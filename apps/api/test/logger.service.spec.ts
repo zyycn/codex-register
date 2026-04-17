@@ -1,0 +1,170 @@
+import { AppLoggerService, buildFrontendLogEntries } from "../src/common/logger.service";
+
+describe("AppLoggerService", () => {
+  it("adds human-readable fields while keeping the raw debug message", () => {
+    const logger = new AppLoggerService().createLogger();
+
+    logger.step("开始步骤 2/8: fill-email", {
+      selector: "input[name='email']",
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0].message).toBe("开始步骤 2/8: fill-email");
+    expect(logger.entries[0].displayMessage).toBe("开始处理「填写邮箱」，先把这一步走稳");
+    expect(logger.entries[0].displayEmoji).toBe("🧩");
+    expect(logger.entries[0].displayLevel).toBe("step");
+    expect(logger.entries[0].displayDetail).toBe("「填写邮箱」正在执行，完成后会自动继续下一步");
+  });
+
+  it("marks skipped steps as success-style human logs", () => {
+    const logger = new AppLoggerService().createLogger();
+
+    logger.success("步骤跳过: fill-password", {
+      reason: "run-condition-not-met",
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0].message).toBe("步骤跳过: fill-password");
+    expect(logger.entries[0].displayMessage).toBe("「填写密码」这一步不用做，直接略过");
+    expect(logger.entries[0].displayEmoji).toBe("🌿");
+    expect(logger.entries[0].displayLevel).toBe("success");
+    expect(logger.entries[0].displayDetail).toBe("「填写密码」当前不需要执行，流程直接往下推进");
+  });
+
+  it("makes resend logs readable without losing resend attempts", () => {
+    const logger = new AppLoggerService().createLogger();
+
+    logger.warn("30 秒未收到验证码，尝试重发", {
+      attempt: 2,
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0].message).toBe("30 秒未收到验证码，尝试重发");
+    expect(logger.entries[0].displayMessage).toBe("验证码还没到，已发起第 2 次重发");
+    expect(logger.entries[0].displayEmoji).toBe("📮");
+    expect(logger.entries[0].displayDetail).toBe("已经等满 30 秒，这次是第 2 次重发");
+    expect(logger.entries[0].meta).toEqual({ attempt: 2 });
+  });
+
+  it("humanizes resend click-only logs", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "warn",
+        emoji: "⚠️",
+        message: "验证码重发已点击，但尚未确认发送",
+        meta: { attempt: 1, confirmation: "click_only" },
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "验证码重发已点击，但尚未确认发送",
+        displayMessage: "重发已经点下去了，先等系统确认发送",
+        displayDetail: "这轮先不继续连点，等下一轮正常窗口再判断",
+      }),
+    ]);
+  });
+
+  it("hides internal switch-to-otp step logs from frontend summaries", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "step",
+        emoji: "🪜",
+        message: "开始步骤 4/8: switch-to-otp-login",
+        meta: {},
+      },
+      {
+        timestamp: "2026-04-16T04:00:01.000Z",
+        level: "success",
+        emoji: "✅",
+        message: "步骤完成: switch-to-otp-login",
+        meta: {},
+      },
+      {
+        timestamp: "2026-04-16T04:00:02.000Z",
+        level: "info",
+        emoji: "ℹ️",
+        message: "OAuth 密码页已进入，直接切换一次性验证码登录",
+        meta: {},
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "OAuth 密码页已进入，直接切换一次性验证码登录",
+        displayMessage: "OAuth 直接走邮箱验证码登录",
+        displayDetail: "这轮不再尝试密码，直接切到验证码这条主路径",
+      }),
+    ]);
+  });
+
+  it("humanizes about-you progress logs for frontend summaries", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "action",
+        emoji: "👉",
+        message: "开始填写 about-you",
+        meta: {},
+      },
+      {
+        timestamp: "2026-04-16T04:00:01.000Z",
+        level: "action",
+        emoji: "👉",
+        message: "about-you 出现年龄/生日字段，开始补填",
+        meta: {},
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "开始填写 about-you",
+        displayMessage: "开始完善资料，先把基本信息填好",
+        displayDetail: "当前正在填写姓名等基础资料",
+      }),
+      expect.objectContaining({
+        message: "about-you 出现年龄/生日字段，开始补填",
+        displayMessage: "资料页还要补生日信息，继续补齐",
+        displayDetail: "页面追加了年龄或生日字段，继续完成资料",
+      }),
+    ]);
+  });
+
+  it("filters debug noise out of frontend log summaries", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "warn",
+        emoji: "⚠️",
+        message: "网络请求失败",
+        meta: { url: "https://chatgpt.com/api/auth" },
+      },
+      {
+        timestamp: "2026-04-16T04:00:01.000Z",
+        level: "wait",
+        emoji: "⏳",
+        message: "轮询邮箱收件箱",
+        meta: {},
+      },
+      {
+        timestamp: "2026-04-16T04:00:02.000Z",
+        level: "success",
+        emoji: "✅",
+        message: "流程执行完成",
+        displayMessage: "这一轮顺利跑完了",
+        displayLevel: "success",
+        meta: {},
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "流程执行完成",
+        displayMessage: "这一轮顺利跑完了",
+        displayDetail: "主流程已经执行结束",
+      }),
+    ]);
+  });
+});

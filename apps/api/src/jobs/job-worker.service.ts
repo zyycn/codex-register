@@ -1,0 +1,233 @@
+import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+
+import {
+  defaultRuntimeScheduleConfig,
+  RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+  RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RuntimeScheduleConfig,
+  SettingsService,
+} from "../settings/settings.service";
+import { JobsService } from "./jobs.service";
+
+@Injectable()
+export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
+  private running = false;
+  private timer: NodeJS.Timeout | null = null;
+  private inFlight = 0;
+  private lastTickAt = 0;
+
+  constructor(
+    private readonly jobs: JobsService,
+    private readonly settings: SettingsService,
+  ) {}
+
+  onModuleInit(): void {
+    this.running = true;
+    this.timer = setInterval(() => {
+      this.tick().catch(() => {});
+    }, 1000);
+  }
+
+  onModuleDestroy(): void {
+    this.running = false;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
+  }
+
+  private async tick(): Promise<void> {
+    if (!this.running) {
+      return;
+    }
+
+    await this.jobs.reconcileRuntimeState();
+    await this.processScheduledRuntime(new Date());
+
+    const { concurrency, intervalMs } = await this.jobs.getWorkerSnapshot();
+    if (intervalMs > 0) {
+      const now = Date.now();
+      if (now - this.lastTickAt < intervalMs) {
+        return;
+      }
+      this.lastTickAt = now;
+    }
+    while (this.inFlight < concurrency) {
+      const job = await this.jobs.claimNextJob();
+      if (!job) {
+        break;
+      }
+      this.inFlight += 1;
+      this.execute(job)
+        .catch((error) => {
+          console.error("job execution failed", {
+            jobId: job?.id,
+            error,
+          });
+        })
+        .finally(() => {
+          this.inFlight -= 1;
+        });
+    }
+  }
+
+  async processScheduledRuntime(now = new Date()): Promise<void> {
+    const config = await this.settings.getJson<RuntimeScheduleConfig>(
+      RUNTIME_SCHEDULE_SETTINGS_KEY,
+      defaultRuntimeScheduleConfig(),
+    );
+    if (!config.enabled) {
+      return;
+    }
+
+    const slot = resolveScheduleSlot(now, config);
+    if (!slot) {
+      return;
+    }
+
+    const cursor = await this.settings.getJson<{ lastSlotKey: string }>(
+      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      { lastSlotKey: "" },
+    );
+    if (cursor.lastSlotKey === slot.slotKey) {
+      return;
+    }
+
+    const activeJobs = await this.jobs.listActiveJobs(10);
+    if (activeJobs.length > 0) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        lastSlotKey: slot.slotKey,
+        updatedAt: now.toISOString(),
+        skippedReason: "active-jobs",
+      });
+      return;
+    }
+
+    await this.jobs.createBatch({
+      name: `Schedule-${slot.slotKey}`,
+      mode: slot.count > 1 ? "parallel" : "sequential",
+      count: slot.count,
+      worker: await this.jobs.getWorkerSnapshot(),
+    });
+
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      lastSlotKey: slot.slotKey,
+      updatedAt: now.toISOString(),
+      skippedReason: "",
+    });
+  }
+
+  private async execute(job: any): Promise<void> {
+    const result = await this.jobs.executeJob(job);
+    try {
+      if (result.status === "completed") {
+        await this.jobs.completeJob(job, result);
+        return;
+      }
+      await this.jobs.failJob(job, result);
+    } catch (error) {
+      try {
+        await this.jobs.failJobPersistence(job, result, error);
+      } catch (persistError) {
+        console.error("job persistence fallback failed", {
+          jobId: job?.id,
+          error,
+          persistError,
+        });
+      }
+    }
+  }
+}
+
+type ResolvedScheduleSlot = {
+  slotKey: string;
+  count: number;
+};
+
+function resolveScheduleSlot(now: Date, config: RuntimeScheduleConfig): ResolvedScheduleSlot | null {
+  const intervalMinutes = config.unit === "hours"
+    ? Math.max(1, config.every) * 60
+    : Math.max(1, config.every);
+  const window = resolveScheduleWindow(now, config.windowStart, config.windowEnd);
+  if (!window) {
+    return null;
+  }
+  if (now < window.start || now >= window.end) {
+    return null;
+  }
+
+  const slotIndex = Math.floor((now.getTime() - window.start.getTime()) / (intervalMinutes * 60_000));
+  if (slotIndex < 0) {
+    return null;
+  }
+
+  const slotTime = new Date(window.start.getTime() + slotIndex * intervalMinutes * 60_000);
+  return {
+    slotKey: formatLocalSlotKey(slotTime),
+    count: Math.max(1, Math.round(Number(config.count || 1))),
+  };
+}
+
+function resolveScheduleWindow(now: Date, windowStart: string, windowEnd: string): { start: Date; end: Date } | null {
+  const startMinutes = parseClockMinutes(windowStart);
+  const endMinutes = parseClockMinutes(windowEnd);
+
+  if (startMinutes === null && endMinutes === null) {
+    return {
+      start: buildLocalDate(now, 0, 0),
+      end: buildLocalDate(now, 24 * 60, 0),
+    };
+  }
+
+  if (startMinutes !== null && endMinutes !== null && startMinutes > endMinutes) {
+    const todayStart = buildLocalDate(now, startMinutes, 0);
+    const todayEnd = buildLocalDate(now, endMinutes, 0);
+    if (now >= todayStart) {
+      return {
+        start: todayStart,
+        end: buildLocalDate(now, endMinutes, 1),
+      };
+    }
+    return {
+      start: buildLocalDate(now, startMinutes, -1),
+      end: todayEnd,
+    };
+  }
+
+  return {
+    start: buildLocalDate(now, startMinutes ?? 0, 0),
+    end: buildLocalDate(now, endMinutes ?? 24 * 60, 0),
+  };
+}
+
+function buildLocalDate(now: Date, minutesOfDay: number, dayOffset: number): Date {
+  const next = new Date(now);
+  next.setSeconds(0, 0);
+  next.setHours(0, 0, 0, 0);
+  next.setDate(next.getDate() + dayOffset);
+  next.setMinutes(minutesOfDay);
+  return next;
+}
+
+function parseClockMinutes(value: string): number | null {
+  const normalized = String(value || "").trim();
+  const match = normalized.match(/^(\d{2}):(\d{2})$/);
+  if (!match) {
+    return null;
+  }
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
+    return null;
+  }
+  return hours * 60 + minutes;
+}
+
+function formatLocalSlotKey(value: Date): string {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  const hours = String(value.getHours()).padStart(2, "0");
+  const minutes = String(value.getMinutes()).padStart(2, "0");
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}

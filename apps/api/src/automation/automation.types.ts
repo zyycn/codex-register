@@ -1,0 +1,170 @@
+export type AutomationJobMode = "run" | "oauth-only";
+
+export interface MailConfig {
+  provider: string;
+  apiBase: string;
+  adminEmail: string;
+  adminPassword: string;
+  adminToken: string;
+  domain: string;
+  subdomain: string;
+  forwardProvider: string;
+  forwardApiBase: string;
+  forwardAdminEmail: string;
+  forwardAdminPassword: string;
+  forwardAdminToken: string;
+  forwardDomain: string;
+  forwardSubdomain: string;
+  mailPoolEmail: string;
+  otpTimeoutMs: number;
+  pollIntervalMs: number;
+  email: string;
+  codes: string[];
+}
+
+export interface OAuthConfig {
+  issuer: string;
+  clientId: string;
+  redirectUri: string;
+  scope: string;
+  consentPathFragment: string;
+}
+
+export interface AutomationConfig {
+  browserProvider: string;
+  browserPath: string;
+  slowMo: number;
+  locale: string;
+  acceptLanguage: string;
+  humanize: boolean;
+  cloakStealthArgs: boolean;
+  fingerprintSeed: string;
+  fingerprintRandom: boolean;
+  debugPort?: number;
+  debugKeepBrowserOpen: boolean;
+  navigationTimeoutMs: number;
+  flowDelayMs: number;
+  artifactsDir: string;
+  userDataDirBase: string;
+  databasePath?: string;
+  signupScenario: string;
+  startUrl: string;
+  mail: MailConfig;
+  oauth: OAuthConfig;
+  sub2apiEnabled: boolean;
+  sub2apiApiUrl: string;
+  sub2apiApiKey: string;
+  sub2apiGroupIds: string;
+}
+
+export interface LoggerEntry {
+  timestamp: string;
+  level: string;
+  emoji: string;
+  message: string;
+  displayEmoji?: string;
+  displayMessage?: string;
+  displayLevel?: string;
+  displayDetail?: string;
+  meta: Record<string, unknown>;
+}
+
+export interface RunLogger {
+  entries: LoggerEntry[];
+  info(message: string, meta?: Record<string, unknown>): void;
+  step(message: string, meta?: Record<string, unknown>): void;
+  action(message: string, meta?: Record<string, unknown>): void;
+  mail(message: string, meta?: Record<string, unknown>): void;
+  wait(message: string, meta?: Record<string, unknown>): void;
+  success(message: string, meta?: Record<string, unknown>): void;
+  warn(message: string, meta?: Record<string, unknown>): void;
+  error(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface LoggerObserverPayload {
+  index: number;
+  entry: LoggerEntry;
+}
+
+export interface AutomationIdentity {
+  email: string;
+  password: string;
+  firstName: string;
+  lastName: string;
+  name: string;
+  birthdate: string;
+  age: string;
+  mailboxAccount?: any;
+  mailProvider?: any;
+  mailOtpTimeoutMs?: number;
+  verificationCode?: string;
+  assertNotStopped?: () => Promise<void>;
+}
+
+export interface BrowserInfo {
+  provider: string;
+  requestedExecutablePath: string;
+  actualExecutablePath: string;
+  browserVersion: string;
+  headless: boolean;
+  fingerprintSeedUsed: string | number;
+  debugPort?: number;
+  lifecycleState?: "open" | "closed";
+  openedAt?: string;
+  closedAt?: string;
+  closeReason?: string;
+}
+
+export interface TokenSnapshot {
+  id: string;
+  createdAt: string;
+  email: string;
+  accessToken: string;
+  refreshToken: string;
+  idToken: string;
+  expiresIn: number;
+  accountId: string;
+}
+
+export interface AccountSnapshot {
+  id: string;
+  createdAt: string;
+  input: {
+    email: string;
+    password: string;
+    name: string;
+    birthdate: string;
+  };
+  result: {
+    finalUrl: string;
+    refreshTokenPresent: boolean;
+  };
+  error: string;
+  artifacts: {
+    runJson: string;
+    directory: string;
+  };
+}
+
+export interface AutomationRunResult {
+  runId: string;
+  status: "completed" | "failed";
+  startedAt: string;
+  finishedAt: string;
+  artifactsDir: string;
+  finalUrl: string;
+  email: string;
+  browser: BrowserInfo;
+  logs: LoggerEntry[];
+  result?: Record<string, unknown>;
+  error?: string;
+  tokenSnapshot?: TokenSnapshot | null;
+  accountSnapshot?: AccountSnapshot | null;
+}
+
+export interface JobPayload {
+  oauthOnly?: boolean;
+  startUrl?: string;
+  note?: string;
+  debug?: boolean;
+}

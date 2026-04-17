@@ -1,0 +1,107 @@
+import {
+  classifyAutomationError,
+  mergeErrorInfoIntoResult,
+  readErrorInfoFromResult,
+} from "../src/common/automation-error-info";
+
+describe("automation error info", () => {
+  it("classifies phone-required failures", () => {
+    expect(classifyAutomationError("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证")).toEqual(
+      expect.objectContaining({
+        code: "phone_required",
+        category: "phone",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies mailbox terminal policy warnings", () => {
+    expect(classifyAutomationError("邮箱出现终态邮件(provider_policy_block): Several accounts created")).toEqual(
+      expect.objectContaining({
+        code: "provider_policy_block",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies unsupported-country failures", () => {
+    expect(classifyAutomationError("OAuth 国家/地区不支持（unsupported_country_region_territory）")).toEqual(
+      expect.objectContaining({
+        code: "country_unsupported",
+        category: "risk",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies mailbox pool exhaustion as a terminal mailbox error", () => {
+    expect(classifyAutomationError("MailPool 邮箱池已耗尽")).toEqual(
+      expect.objectContaining({
+        code: "mailbox_pool_exhausted",
+        category: "mailbox",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies blocked OAuth authorize failures", () => {
+    expect(classifyAutomationError("OAuth authorize 请求被拒绝: https://auth.openai.com/api/accounts/authorize?foo=bar")).toEqual(
+      expect.objectContaining({
+        code: "oauth_authorize_blocked",
+        category: "runtime",
+        retryable: true,
+      }),
+    );
+  });
+
+  it("classifies unrecoverable otp pages", () => {
+    expect(classifyAutomationError("otp_page_unrecoverable: resend_button_missing_after_recovery: test@example.com")).toEqual(
+      expect.objectContaining({
+        code: "otp_page_unrecoverable",
+        category: "ui",
+        retryable: true,
+      }),
+    );
+  });
+
+  it("classifies signup register 429 failures as non-retryable risk errors", () => {
+    expect(classifyAutomationError("signup_register_429: https://auth.openai.com/api/accounts/user/register {\"error\":\"rate_limited\"}")).toEqual(
+      expect.objectContaining({
+        code: "signup_register_rate_limited",
+        category: "risk",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("merges error info into a result payload", () => {
+    expect(mergeErrorInfoIntoResult({ finalUrl: "https://chatgpt.com" }, "任务已停止")).toEqual({
+      finalUrl: "https://chatgpt.com",
+      errorInfo: {
+        code: "manual_stop",
+        category: "manual",
+        retryable: false,
+        detail: "任务已停止",
+      },
+    });
+  });
+
+  it("prefers embedded error info over re-deriving from text", () => {
+    const errorInfo = readErrorInfoFromResult({
+      errorInfo: {
+        code: "signup_risk_control",
+        category: "risk",
+        retryable: false,
+        detail: "邮箱出现终态邮件(signup_risk_control): blocked",
+      },
+    }, "unknown error");
+
+    expect(errorInfo).toEqual({
+      code: "signup_risk_control",
+      category: "risk",
+      retryable: false,
+      detail: "邮箱出现终态邮件(signup_risk_control): blocked",
+    });
+  });
+});

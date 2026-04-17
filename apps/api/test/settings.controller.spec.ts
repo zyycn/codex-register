@@ -1,0 +1,170 @@
+import { SettingsController } from "../src/settings/settings.controller";
+
+describe("SettingsController", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("returns runtime-backed integrations only", async () => {
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+    } as any);
+
+    const config = await controller.getIntegrations();
+
+    expect(config).not.toHaveProperty("flowDelayMs");
+    expect(config).not.toHaveProperty("signupScenario");
+    expect(config).not.toHaveProperty("mailPoolEmail");
+    expect(config).not.toHaveProperty("mailDuckEmail");
+    expect(config).not.toHaveProperty("mailDuckToken");
+  });
+
+  it("persists runtime integrations in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "secret",
+      sub2apiGroupIds: "1,2",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "mailpool",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sub2api_config", {
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "secret",
+      sub2apiGroupIds: "1,2",
+      sub2apiEnabled: true,
+    });
+  });
+
+  it("persists cfworker integration mail settings only", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: {
+          provider: "cfworker",
+          apiBase: "https://mail.example.com",
+        },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      mailProvider: "cfworker",
+      mailAdminEmail: "admin@example.com",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "cfworker",
+      apiBase: "https://mail.example.com",
+      adminEmail: "admin@example.com",
+    });
+  });
+
+  it("keeps cfworker config unchanged for self-built mail", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: {
+          provider: "cfworker",
+          apiBase: "https://mail.example.com",
+          adminEmail: "admin@example.com",
+          adminPassword: "secret",
+          domain: "example.com",
+        },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const config = await controller.getIntegrations();
+    expect(config.mailProvider).toBe("cfworker");
+
+    await controller.updateIntegrations({
+      mailProvider: "cfworker",
+    });
+
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "cfworker",
+      apiBase: "https://mail.example.com",
+      adminEmail: "admin@example.com",
+      adminPassword: "secret",
+      domain: "example.com",
+    });
+  });
+
+  it("returns default schedule settings when none exist", async () => {
+    const controller = new SettingsController({
+      getJson: jest.fn().mockResolvedValue({
+        enabled: false,
+        unit: "minutes",
+        every: 60,
+        count: 1,
+        windowStart: "",
+        windowEnd: "",
+      }),
+    } as any);
+
+    await expect(controller.getSchedule()).resolves.toEqual({
+      enabled: false,
+      unit: "minutes",
+      every: 60,
+      count: 1,
+      windowStart: "",
+      windowEnd: "",
+    });
+  });
+
+  it("persists schedule settings with normalized time values", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateSchedule({
+      enabled: true,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
+      enabled: true,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
+  });
+});

@@ -1,0 +1,65 @@
+# Docker 运行
+
+本文档负责说明镜像构建、Compose 启动和容器相关约定。
+
+## 基础启动
+
+```bash
+cp apps/api/.env.example apps/api/.env
+pnpm docker:up
+```
+
+## 开发环境启动
+
+如果要继续复用宿主机 `runtime/*` 目录：
+
+```bash
+cp apps/api/.env.example apps/api/.env
+pnpm docker:up:dev
+```
+
+脚本统一走 `docker/up.mjs`，并自动注入当前构建时间：
+
+```bash
+pnpm docker:up
+pnpm docker:up:dev
+```
+
+## 常用命令
+
+查看容器状态：
+
+```bash
+docker ps
+```
+
+查看日志：
+
+```bash
+docker logs -f codex-register
+```
+
+验证页面和静态资源：
+
+```bash
+curl -I http://127.0.0.1:1455/settings
+curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
+```
+
+## 约定
+
+- API 同时托管构建后的 Web 静态资源
+- Dockerfile 位于 `docker/Dockerfile`
+- Docker 忽略规则位于 `docker/Dockerfile.dockerignore`
+- 默认 Compose 使用仓库根目录下的 `runtime/data`、`runtime/artifacts`、`runtime/profiles`
+- Compose 没有锁定 `platform`，会按宿主原生架构构建
+- 容器默认时区为 `Asia/Shanghai`
+
+## 缓存说明
+
+当前 Docker 构建已做以下缓存优化：
+
+- `runtime/` 已排除出 build context
+- `pnpm fetch` 和 `pnpm install --offline` 分层
+- `pnpm store` 与 `pnpm cache` 使用 BuildKit cache mount
+- `api deploy` 复用同一套 pnpm cache

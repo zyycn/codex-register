@@ -1,0 +1,178 @@
+import fs from "fs";
+import path from "path";
+import Database from "better-sqlite3";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+
+import { loadConfigFromEnv } from "../common/automation-config";
+import * as schema from "./schema";
+
+type DrizzleDb = ReturnType<typeof drizzle>;
+
+export type SqliteDbHandle = {
+  sqlite: Database.Database;
+  db: DrizzleDb;
+};
+
+export function createSqliteDb(filePath: string): SqliteDbHandle {
+  ensureParentDir(filePath);
+  const sqlite = new Database(filePath);
+  const db = drizzle(sqlite, { schema });
+  ensureSchema(sqlite);
+  return { sqlite, db };
+}
+
+export function createInMemoryDb(): SqliteDbHandle {
+  const sqlite = new Database(":memory:");
+  const db = drizzle(sqlite, { schema });
+  ensureSchema(sqlite);
+  return { sqlite, db };
+}
+
+export function resolveDatabasePath(): string {
+  const configuredPath = String(loadConfigFromEnv().databasePath || "").trim();
+  if (configuredPath) {
+    return configuredPath;
+  }
+  return resolveSqlitePath("file:./runtime/data/data.db");
+}
+
+function resolveSqlitePath(url: string): string {
+  const trimmed = String(url || "").trim();
+  const workspaceRoot = path.resolve(__dirname, "..", "..", "..", "..");
+  if (trimmed.startsWith("file:")) {
+    const filePath = trimmed.slice("file:".length);
+    if (!filePath) {
+      return path.resolve(workspaceRoot, "runtime", "data", "data.db");
+    }
+    if (path.isAbsolute(filePath)) {
+      return filePath;
+    }
+    return path.resolve(workspaceRoot, filePath);
+  }
+
+  if (path.isAbsolute(trimmed)) {
+    return trimmed;
+  }
+  return path.resolve(workspaceRoot, trimmed);
+}
+
+function ensureParentDir(filePath: string): void {
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+
+function ensureSchema(sqlite: Database.Database): void {
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      id TEXT PRIMARY KEY,
+      key TEXT NOT NULL UNIQUE,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS job_batches (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      total_count INTEGER NOT NULL,
+      completed_count INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      payload_template_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY,
+      batch_id TEXT,
+      sequence_index INTEGER,
+      mode TEXT NOT NULL,
+      status TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      started_at TEXT,
+      finished_at TEXT,
+      run_id TEXT,
+      artifacts_dir TEXT,
+      final_url TEXT,
+      error_text TEXT
+    );
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      job_id TEXT UNIQUE,
+      status TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT NOT NULL,
+      email TEXT NOT NULL,
+      final_url TEXT,
+      artifacts_dir TEXT NOT NULL,
+      browser_json TEXT NOT NULL,
+      result_json TEXT,
+      error_text TEXT,
+      logs_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS run_events (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      sequence INTEGER NOT NULL,
+      timestamp TEXT NOT NULL,
+      level TEXT NOT NULL,
+      emoji TEXT NOT NULL,
+      message TEXT NOT NULL,
+      meta_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS run_events_run_event_sequence_key
+      ON run_events(run_id, event_type, sequence);
+    CREATE TABLE IF NOT EXISTS run_sync_records (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      status TEXT NOT NULL,
+      message TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS run_sync_records_account_provider_key
+      ON run_sync_records(account_id, provider);
+    CREATE TABLE IF NOT EXISTS accounts (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL,
+      password TEXT NOT NULL,
+      name TEXT NOT NULL,
+      birthdate TEXT NOT NULL,
+      final_url TEXT NOT NULL,
+      refresh_token_present INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      logs_json TEXT NOT NULL,
+      error_text TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS tokens (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT NOT NULL,
+      id_token TEXT NOT NULL,
+      expires_in INTEGER NOT NULL,
+      account_id TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mailbox_pool_entries (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      status TEXT NOT NULL,
+      note TEXT,
+      cooldown_until TEXT,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+}

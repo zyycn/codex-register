@@ -1,0 +1,943 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+import { AutomationService } from "../src/automation/automation.service";
+import { nowIso } from "../src/common/datetime";
+import { MailboxTerminalError } from "../src/automation/mail/utils";
+import * as oauthFlow from "../src/automation/oauth-flow";
+import * as signupFlow from "../src/automation/signup-flow";
+import type { AutomationConfig, AutomationIdentity, RunLogger } from "../src/automation/automation.types";
+
+const buildLogger = (): RunLogger => {
+  const entries: any[] = [];
+  const push = (level: string, message: string) => {
+    entries.push({ timestamp: nowIso(), level, emoji: "", message, meta: {} });
+  };
+  return {
+    entries,
+    info: (message) => push("info", message),
+    step: (message) => push("step", message),
+    action: (message) => push("action", message),
+    mail: (message) => push("mail", message),
+    wait: (message) => push("wait", message),
+    success: (message) => push("success", message),
+    warn: (message) => push("warn", message),
+    error: (message) => push("error", message),
+  };
+};
+
+const buildConfig = (baseDir: string): AutomationConfig => ({
+  browserProvider: "cloakbrowser",
+  browserPath: "",
+  slowMo: 0,
+  locale: "zh-CN",
+  acceptLanguage: "zh-CN,zh;q=0.9",
+  humanize: false,
+  cloakStealthArgs: true,
+  fingerprintSeed: "",
+  fingerprintRandom: false,
+  debugKeepBrowserOpen: false,
+  navigationTimeoutMs: 1000,
+  flowDelayMs: 120,
+  artifactsDir: path.join(baseDir, "artifacts"),
+  userDataDirBase: path.join(baseDir, "profiles"),
+  signupScenario: "chatgpt",
+  startUrl: "https://chatgpt.com",
+  mail: {
+    provider: "",
+    apiBase: "",
+    adminEmail: "",
+    adminPassword: "",
+    adminToken: "",
+    domain: "",
+    subdomain: "",
+    forwardProvider: "",
+    forwardApiBase: "",
+    forwardAdminEmail: "",
+    forwardAdminPassword: "",
+    forwardAdminToken: "",
+    forwardDomain: "",
+    forwardSubdomain: "",
+    mailPoolEmail: "",
+    otpTimeoutMs: 1000,
+    pollIntervalMs: 500,
+    email: "",
+    codes: [],
+  },
+  oauth: {
+    issuer: "https://auth.openai.com",
+    clientId: "test",
+    redirectUri: "http://localhost:1455/auth/callback",
+    scope: "openid",
+    consentPathFragment: "/consent",
+  },
+  sub2apiEnabled: false,
+  sub2apiApiUrl: "",
+  sub2apiApiKey: "",
+  sub2apiGroupIds: "",
+});
+
+const buildIdentity = (): AutomationIdentity => ({
+  email: "test@example.com",
+  password: "Passw0rd!",
+  firstName: "Test",
+  lastName: "User",
+  name: "Test User",
+  birthdate: "1999-01-01",
+  age: "25",
+});
+
+function createService(params: {
+  browserService: Record<string, unknown>;
+  mailProviderService?: Record<string, unknown>;
+  identityService?: Record<string, unknown>;
+  loggerService?: Record<string, unknown>;
+}): AutomationService {
+  return new AutomationService(
+    params.browserService as any,
+    (params.mailProviderService ?? { create: jest.fn().mockReturnValue(null) }) as any,
+    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as any,
+    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as any,
+  );
+}
+
+describe("AutomationService.runOnce", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it("runs oauth-only flow and writes run.json", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-1"),
+        runId: "run-1",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("completed");
+    expect(result.tokenSnapshot?.refreshToken).toBe("refresh");
+    expect(fs.existsSync(path.join(result.artifactsDir, "run.json"))).toBe(true);
+  });
+
+  it("fails when the flow never reaches OAuth callback or stores tokens", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "https://auth.openai.com/api/accounts/authorize" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-missing-callback"),
+        runId: "run-missing-callback",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      startUrl: "https://chatgpt.com",
+      finalUrl: "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+      stepResults: [
+        { name: "open-signup-modal", action: "click", url: "https://chatgpt.com", skipped: false },
+        { name: "fill-email", action: "type", url: "https://chatgpt.com", skipped: false },
+        { name: "submit-email", action: "click", url: "https://auth.openai.com/api/accounts/authorize", skipped: false },
+      ],
+    });
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(new Error("OAuth authorize 请求被拒绝: https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup"));
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("OAuth authorize 请求被拒绝");
+    expect(result.tokenSnapshot).toBeNull();
+    expect(result.accountSnapshot).toBeNull();
+  });
+
+  it("retries a transient browser launch failure once before running the flow", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    const onStart = jest.fn();
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest
+        .fn()
+        .mockRejectedValueOnce(new Error("browserType.launchPersistentContext: Failed to launch browser process"))
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext,
+          page,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+        })),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true, onStart });
+
+    expect(result.status).toBe("completed");
+    expect(browserService.launch).toHaveBeenCalledTimes(2);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(result.logs.some((entry) => entry.message === "浏览器启动失败，准备重试启动")).toBe(true);
+  });
+
+  it("releases the mail inbox after the run completes", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "alpha@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-release"),
+        runId: "run-release",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({
+      browserService,
+      identityService: { generate: jest.fn().mockReturnValue({ ...buildIdentity(), mailboxAccount }) },
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+    expect(result.status).toBe("completed");
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("does not log temp mailbox creation for mailpool", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "pool@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-mailpool"),
+        runId: "run-mailpool",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+    const logger = buildLogger();
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+      },
+      loggerService: { createLogger: jest.fn().mockReturnValue(logger) },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+    expect(result.status).toBe("completed");
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+    expect(logger.entries.some((entry) => entry.message === "开始创建临时邮箱")).toBe(false);
+  });
+
+  it("marks a mailpool mailbox as used after a successful run", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "pool@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxUsed = jest.fn().mockResolvedValue(undefined);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-mailpool-used"),
+        runId: "run-mailpool-used",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxUsed,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+    expect(result.status).toBe("completed");
+    expect(markMailboxUsed).toHaveBeenCalledWith(config, mailboxAccount);
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("puts a mailpool mailbox into cooldown after a terminal mailbox error", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "https://auth.openai.com/email-verification" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "pool@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxCooldownOnTerminalError = jest.fn().mockResolvedValue(true);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-mailpool-cooldown"),
+        runId: "run-mailpool-cooldown",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const terminalError = new MailboxTerminalError("provider_policy_block", {
+      subject: "Several accounts created for OpenAI",
+      from: "noreply@simplelogin.io",
+      to: "pool@example.com",
+    });
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(terminalError);
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxCooldownOnTerminalError,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+    expect(result.status).toBe("failed");
+    expect(markMailboxCooldownOnTerminalError).toHaveBeenCalledWith(config, mailboxAccount, terminalError, expect.any(Object));
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("runs signup flow then finalizes oauth when about-you reached", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-2"),
+        runId: "run-2",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      finalUrl: "https://auth.openai.com/about-you",
+      stepResults: [],
+    } as any);
+    const completeAboutYouSpy = jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({ ok: true } as any);
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false });
+
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
+    expect(completeAboutYouSpy).toHaveBeenCalledTimes(1);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("completed");
+  });
+
+  it("runs signup flow then finalizes oauth when signup lands on authorize", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-authorize"),
+        runId: "run-authorize",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      finalUrl: "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+      stepResults: [
+        { name: "submit-email", action: "click", url: "https://auth.openai.com/api/accounts/authorize", skipped: false },
+      ],
+    } as any);
+    const completeAboutYouSpy = jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false });
+
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
+    expect(completeAboutYouSpy).toHaveBeenCalledTimes(1);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("completed");
+  });
+
+  it("runs signup flow then finalizes oauth when signup lands on log-in password for an existing account", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-login-password"),
+        runId: "run-login-password",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      finalUrl: "https://auth.openai.com/log-in/password",
+      stepResults: [
+        { name: "submit-email", action: "click", url: "https://auth.openai.com/log-in/password", skipped: false },
+        { name: "fill-password", action: "type", url: "https://auth.openai.com/log-in/password", skipped: true },
+        { name: "submit-password-step", action: "click", url: "https://auth.openai.com/log-in/password", skipped: true },
+      ],
+    } as any);
+    const completeAboutYouSpy = jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false });
+
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
+    expect(completeAboutYouSpy).toHaveBeenCalledTimes(1);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("completed");
+  });
+
+  it("restarts browser once and replays signup flow after replayable startup failure", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    const onStart = jest.fn();
+    const onBrowserStateChange = jest.fn();
+
+    const firstPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const secondPage = {
+      url: () => "about:blank",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const firstContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const secondContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest
+        .fn()
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: firstContext,
+          page: firstPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+        }))
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: secondContext,
+          page: secondPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9224 },
+        })),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow")
+      .mockRejectedValueOnce(signupFlow.createStartupNavigationReplayableError(
+        "https://chatgpt.com",
+        new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
+        firstPage as any,
+      ))
+      .mockResolvedValueOnce({
+        finalUrl: "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+        stepResults: [
+          { name: "submit-email", action: "click", url: "https://auth.openai.com/api/accounts/authorize", skipped: false },
+        ],
+      } as any);
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false, onStart, onBrowserStateChange });
+
+    expect(result.status).toBe("completed");
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(2);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(browserService.launch).toHaveBeenCalledTimes(2);
+    expect(browserService.launch.mock.calls[0][1].runId).toBe(browserService.launch.mock.calls[1][1].runId);
+    expect(String(browserService.launch.mock.calls[1][1].userDataDir || "")).toContain("-launch-2");
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(onBrowserStateChange).toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      reason: "startup-navigation-replay",
+    }));
+    expect(firstContext.close).toHaveBeenCalledTimes(1);
+    expect(firstPage.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails after browser replay still cannot recover the startup page", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const firstPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const secondPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const firstContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const secondContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest
+        .fn()
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: firstContext,
+          page: firstPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+        }))
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: secondContext,
+          page: secondPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9224 },
+        })),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow")
+      .mockRejectedValueOnce(signupFlow.createStartupNavigationReplayableError(
+        "https://chatgpt.com",
+        new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
+        firstPage as any,
+      ))
+      .mockRejectedValueOnce(signupFlow.createStartupNavigationReplayableError(
+        "https://chatgpt.com",
+        new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
+        secondPage as any,
+      ));
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("起始页面打开失败，浏览器重启后仍未恢复");
+    expect(browserService.launch).toHaveBeenCalledTimes(2);
+    expect(firstContext.close).toHaveBeenCalledTimes(1);
+    expect(secondContext.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the browser open in debug mode until manually stopped", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = {
+      url: () => "about:blank",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-debug"),
+        runId: "run-debug",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({
+      config,
+      oauthOnly: true,
+      keepBrowserOpenForDebug: true,
+    });
+
+    expect(result.status).toBe("completed");
+    expect(browserContext.close).not.toHaveBeenCalled();
+    expect(page.close).not.toHaveBeenCalled();
+
+    const stopped = await service.stopAllActiveRuns("manual-stop");
+    expect(stopped).toBe(1);
+    expect(browserContext.close).toHaveBeenCalledTimes(1);
+    expect(page.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("emits a page snapshot event when the run fails", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    const onEvent = jest.fn();
+
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      title: jest.fn().mockResolvedValue("Add phone"),
+      evaluate: jest.fn().mockResolvedValue("Phone required"),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-fail"),
+        runId: "run-fail",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(new Error("OAuth 流程进入 add-phone"));
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true, onEvent });
+
+    expect(result.status).toBe("failed");
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      eventType: "page",
+      message: "运行失败时页面快照",
+      meta: expect.objectContaining({
+        label: "run-failed",
+        url: "https://auth.openai.com/add-phone",
+        title: "Add phone",
+      }),
+    }));
+  });
+
+  it("emits network events for failed requests and abnormal responses", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    const onEvent = jest.fn();
+    const listeners = new Map<string, Function[]>();
+
+    const page = {
+      url: () => "https://chatgpt.com",
+      on: jest.fn((event: string, handler: Function) => {
+        const current = listeners.get(event) ?? [];
+        current.push(handler);
+        listeners.set(event, current);
+      }),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-network"),
+        runId: "run-network",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockImplementation(async () => {
+      for (const handler of listeners.get("requestfailed") ?? []) {
+        handler({
+          url: () => "https://chatgpt.com/api/auth",
+          method: () => "POST",
+          resourceType: () => "xhr",
+          failure: () => ({ errorText: "net::ERR_TIMED_OUT" }),
+        });
+      }
+      for (const handler of listeners.get("response") ?? []) {
+        handler({
+          status: () => 429,
+          url: () => "https://auth.openai.com/api/challenge",
+          request: () => ({
+            method: () => "GET",
+            resourceType: () => "fetch",
+          }),
+        });
+      }
+      return {
+        callbackUrl: "https://chatgpt.com/",
+        tokens: {
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc",
+        },
+      } as any;
+    });
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true, onEvent });
+
+    expect(result.status).toBe("completed");
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      eventType: "network",
+      message: "网络请求失败",
+      meta: expect.objectContaining({
+        url: "https://chatgpt.com/api/auth",
+        errorText: "net::ERR_TIMED_OUT",
+      }),
+    }));
+    expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      eventType: "network",
+      message: "网络响应异常",
+      meta: expect.objectContaining({
+        url: "https://auth.openai.com/api/challenge",
+        status: 429,
+      }),
+    }));
+  });
+
+  it("ignores aborted requests and cloudflare challenge noise", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    const onEvent = jest.fn();
+    const listeners = new Map<string, Function[]>();
+
+    const page = {
+      url: () => "https://chatgpt.com",
+      on: jest.fn((event: string, handler: Function) => {
+        const current = listeners.get(event) ?? [];
+        current.push(handler);
+        listeners.set(event, current);
+      }),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-network-ignore"),
+        runId: "run-network-ignore",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockImplementation(async () => {
+      for (const handler of listeners.get("requestfailed") ?? []) {
+        handler({
+          url: () => "https://auth.openai.com/cdn-cgi/challenge-platform/h/g/jsd/oneshot/test",
+          method: () => "POST",
+          resourceType: () => "xhr",
+          failure: () => ({ errorText: "net::ERR_ABORTED" }),
+        });
+        handler({
+          url: () => "https://chatgpt.com/assets/logo.svg",
+          method: () => "GET",
+          resourceType: () => "image",
+          failure: () => ({ errorText: "net::ERR_CONNECTION_RESET" }),
+        });
+      }
+      for (const handler of listeners.get("response") ?? []) {
+        handler({
+          status: () => 429,
+          url: () => "https://auth.openai.com/cdn-cgi/challenge-platform/h/g/jsd/oneshot/test",
+          request: () => ({
+            method: () => "GET",
+            resourceType: () => "fetch",
+          }),
+        });
+      }
+      return {
+        callbackUrl: "https://chatgpt.com/",
+        tokens: {
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc",
+        },
+      } as any;
+    });
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true, onEvent });
+
+    expect(result.status).toBe("completed");
+    expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      eventType: "network",
+    }));
+  });
+});

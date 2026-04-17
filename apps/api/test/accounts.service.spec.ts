@@ -1,0 +1,96 @@
+import { AccountsService } from "../src/accounts/accounts.service";
+import * as schema from "../src/database/schema";
+import { createInMemoryDb } from "../src/database/sqlite";
+
+const createAccount = (overrides: Record<string, any> = {}) => ({
+  id: "account-1",
+  runId: "run-1",
+  email: "alpha@example.com",
+  password: "secret",
+  name: "Alpha",
+  birthdate: "1990-01-01",
+  finalUrl: "https://example.com",
+  refreshTokenPresent: true,
+  status: "completed",
+  logsJson: "[]",
+  errorText: null,
+  createdAt: "2024-01-03T00:00:00Z",
+  updatedAt: "2024-01-03T00:00:00Z",
+  ...overrides,
+});
+
+describe("AccountsService.list", () => {
+  it("paginates and filters accounts by search keyword", async () => {
+    const { sqlite, db } = createInMemoryDb();
+    const service = new AccountsService({ db } as any);
+
+    await db.insert(schema.accounts).values([
+      createAccount({
+        id: "account-1",
+        runId: "run-1",
+        email: "alpha@example.com",
+        name: "Alpha",
+        createdAt: "2024-01-03T00:00:00Z",
+        updatedAt: "2024-01-03T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-2",
+        runId: "run-2",
+        email: "beta@example.com",
+        name: "Beta",
+        createdAt: "2024-01-02T00:00:00Z",
+        updatedAt: "2024-01-02T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-3",
+        runId: "run-3",
+        email: "gamma@example.com",
+        name: "Gamma",
+        createdAt: "2024-01-01T00:00:00Z",
+        updatedAt: "2024-01-01T00:00:00Z",
+      }),
+    ]);
+    await db.insert(schema.runSyncRecords).values({
+      id: "sync-1",
+      runId: "run-1",
+      accountId: "account-1",
+      provider: "sub2api",
+      status: "success",
+      message: "uploaded",
+      createdAt: "2024-01-03T01:00:00Z",
+      updatedAt: "2024-01-03T01:00:00Z",
+    });
+    await db.insert(schema.tokens).values({
+      id: "token-1",
+      runId: "run-1",
+      email: "alpha@example.com",
+      accessToken: "access-token",
+      refreshToken: "rt_secret_123",
+      idToken: "id-token",
+      expiresIn: 3600,
+      accountId: "remote-account-1",
+      createdAt: "2024-01-03T00:10:00Z",
+    });
+
+    const firstPage = await service.list({ page: 1, pageSize: 2 });
+    expect(firstPage.total).toBe(3);
+    expect(firstPage.totalPages).toBe(2);
+    expect(firstPage.items.map((account) => account.id)).toEqual(["account-1", "account-2"]);
+
+    const secondPage = await service.list({ page: 2, pageSize: 2 });
+    expect(secondPage.items.map((account) => account.id)).toEqual(["account-3"]);
+
+    const searchResult = await service.list({ page: 1, pageSize: 10, search: "BETA" });
+    expect(searchResult.total).toBe(1);
+    expect(searchResult.totalPages).toBe(1);
+    expect(searchResult.items.map((account) => account.id)).toEqual(["account-2"]);
+    expect(firstPage.items[0]?.sub2apiStatus).toBe("success");
+    expect(firstPage.items[0]?.sub2apiMessage).toBe("uploaded");
+    expect(firstPage.items[0]?.password).toBe("secret");
+    expect(firstPage.items[0]?.refreshToken).toBe("rt_secret_123");
+    expect(firstPage.items[0]).not.toHaveProperty("logsJson");
+    expect(firstPage.items[0]).not.toHaveProperty("birthdate");
+
+    sqlite.close();
+  });
+});

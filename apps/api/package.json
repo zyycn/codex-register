@@ -1,0 +1,51 @@
+{
+  "name": "api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NestJS automation service for ChatGPT signup and OAuth flow",
+  "main": "dist/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "xvfb-run -a node dist/main.js",
+    "start:visible": "node dist/main.js",
+    "start:dev": "xvfb-run -a nest start --watch",
+    "start:dev:visible": "nest start --watch",
+    "build": "nest build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
+    "test:e2e": "jest --config jest-e2e.config.cjs --runInBand"
+  },
+  "dependencies": {
+    "@faker-js/faker": "^10.4.0",
+    "@nestjs/common": "^11.1.19",
+    "@nestjs/core": "^11.1.19",
+    "@nestjs/platform-express": "^11.1.19",
+    "@nestjs/schedule": "^6.1.3",
+    "@nestjs/serve-static": "^5.0.5",
+    "better-sqlite3": "^12.9.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cloakbrowser": "^0.3.25",
+    "dayjs": "^1.11.20",
+    "drizzle-orm": "^0.45.2",
+    "playwright-core": "^1.59.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.21",
+    "@nestjs/testing": "^11.1.19",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^25.6.0",
+    "@types/supertest": "^7.2.0",
+    "jest": "^30.3.0",
+    "supertest": "^7.2.2",
+    "ts-jest": "^29.4.9",
+    "ts-node": "^10.9.2",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^6.0.3"
+  }
+}

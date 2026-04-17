@@ -1,0 +1,125 @@
+import { Body, Controller, Get, Put } from "@nestjs/common";
+
+import {
+  DB_BACKED_MAIL_FIELDS,
+  normalizeMailProvider,
+} from "../common/automation-config";
+import type { RuntimeConfigOverrides, RuntimeMailOverrides } from "../common/automation-config";
+import {
+  defaultRuntimeScheduleConfig,
+  RUNTIME_MAIL_SETTINGS_KEY,
+  RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RUNTIME_SUB2API_SETTINGS_KEY,
+  RuntimeScheduleConfig,
+  SettingsService,
+} from "./settings.service";
+import { UpdateConfigDto } from "./dto/update-config.dto";
+import { UpdateScheduleDto } from "./dto/update-schedule.dto";
+
+@Controller("settings")
+export class SettingsController {
+  constructor(private readonly settings: SettingsService) {}
+
+  @Get("integrations")
+  async getIntegrations(): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeMail = runtimeOverrides.mail ?? {};
+    return {
+      mailProvider: normalizeMailProvider(runtimeMail.provider),
+      mailApiBase: String(runtimeMail.apiBase ?? ""),
+      mailAdminEmail: String(runtimeMail.adminEmail ?? ""),
+      mailAdminPassword: String(runtimeMail.adminPassword ?? ""),
+      mailDomain: String(runtimeMail.domain ?? ""),
+      sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
+      sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
+      sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
+      sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
+    };
+  }
+
+  @Put("integrations")
+  async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeMail = { ...(runtimeOverrides.mail ?? {}) } as RuntimeMailOverrides;
+
+    if (body.mailProvider !== undefined) {
+      runtimeMail.provider = normalizeMailProvider(body.mailProvider);
+    }
+    if (body.mailApiBase !== undefined) {
+      runtimeMail.apiBase = body.mailApiBase;
+    }
+    if (body.mailAdminEmail !== undefined) {
+      runtimeMail.adminEmail = body.mailAdminEmail;
+    }
+    if (body.mailAdminPassword !== undefined) {
+      runtimeMail.adminPassword = body.mailAdminPassword;
+    }
+    if (body.mailDomain !== undefined) {
+      runtimeMail.domain = body.mailDomain;
+    }
+    const nextSub2ApiUrl = body.sub2apiApiUrl !== undefined
+      ? body.sub2apiApiUrl
+      : runtimeOverrides.sub2apiApiUrl;
+    const nextSub2ApiKey = body.sub2apiApiKey !== undefined
+      ? body.sub2apiApiKey
+      : runtimeOverrides.sub2apiApiKey;
+    const nextSub2ApiGroupIds = body.sub2apiGroupIds !== undefined
+      ? body.sub2apiGroupIds
+      : runtimeOverrides.sub2apiGroupIds;
+
+    await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
+    await this.settings.setJson(RUNTIME_SUB2API_SETTINGS_KEY, {
+      sub2apiApiUrl: String(nextSub2ApiUrl ?? "").trim(),
+      sub2apiApiKey: String(nextSub2ApiKey ?? "").trim(),
+      sub2apiGroupIds: String(nextSub2ApiGroupIds ?? "").trim(),
+      sub2apiEnabled: Boolean(String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
+    });
+
+    return { ok: true };
+  }
+
+  @Get("schedule")
+  async getSchedule(): Promise<RuntimeScheduleConfig> {
+    return this.settings.getJson<RuntimeScheduleConfig>(
+      RUNTIME_SCHEDULE_SETTINGS_KEY,
+      defaultRuntimeScheduleConfig(),
+    );
+  }
+
+  @Put("schedule")
+  async updateSchedule(@Body() body: UpdateScheduleDto): Promise<{ ok: boolean }> {
+    const nextConfig: RuntimeScheduleConfig = {
+      enabled: Boolean(body.enabled),
+      unit: body.unit === "hours" ? "hours" : "minutes",
+      every: Math.max(1, Math.round(Number(body.every || 1))),
+      count: Math.max(1, Math.round(Number(body.count || 1))),
+      windowStart: normalizeScheduleTime(body.windowStart),
+      windowEnd: normalizeScheduleTime(body.windowEnd),
+    };
+    await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, nextConfig);
+    return { ok: true };
+  }
+
+  private async loadRuntimeOverrides(): Promise<RuntimeConfigOverrides> {
+    const overrides = await this.settings.ensureRuntimeOverrides();
+    return {
+      ...overrides,
+      mail: pickKnownMailOverrides((overrides.mail ?? {}) as RuntimeMailOverrides),
+    };
+  }
+}
+
+function normalizeScheduleTime(value: unknown): string {
+  const text = String(value || "").trim();
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : "";
+}
+
+function pickKnownMailOverrides(value: RuntimeMailOverrides): RuntimeMailOverrides {
+  const result: RuntimeMailOverrides = {};
+  for (const key of DB_BACKED_MAIL_FIELDS) {
+    if (value[key] !== undefined) {
+      (result as Record<string, unknown>)[key] = value[key];
+    }
+  }
+  return result;
+}

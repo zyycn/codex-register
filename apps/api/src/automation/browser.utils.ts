@@ -1,0 +1,1154 @@
+import crypto from "crypto";
+import fs from "fs";
+import http from "http";
+import net from "net";
+import path from "path";
+
+import { createRuntimeTimestamp, nowIso } from "../common/datetime";
+import type { AutomationConfig, RunLogger } from "./automation.types";
+
+const reservedDebugPorts = new Set<number>();
+const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
+
+type BrowserLaunchSessionOptions = {
+  runId?: string;
+  artifactsDir?: string;
+  userDataDir?: string;
+  launchAttempt?: number;
+};
+
+export function resolveFlowDelayMs(source: any, fallback = 120): number {
+  const raw = Number(source?.__flowDelayMs ?? source?.flowDelayMs ?? fallback);
+  if (!Number.isFinite(raw) || raw <= 0) {
+    return fallback;
+  }
+  return Math.max(40, Math.round(raw));
+}
+
+export async function launchBrowser(
+  config: AutomationConfig & { fingerprintSeedUsed?: string | number },
+  sessionOptions: BrowserLaunchSessionOptions = {},
+): Promise<any> {
+  const { runId, artifactsDir, userDataDir } = buildBrowserSessionPaths(config, sessionOptions);
+  const debugPort = await resolveDebugPort(config);
+  const launchArgs = buildLaunchArgs(config, debugPort);
+
+  fs.mkdirSync(artifactsDir, { recursive: true });
+  fs.mkdirSync(userDataDir, { recursive: true });
+
+  try {
+    const browserContext = await launchCloakBrowserContext({
+      config,
+      userDataDir,
+      launchArgs,
+    });
+
+    const page = browserContext.pages()[0] || await browserContext.newPage();
+    await configureContext(browserContext, config);
+    browserContext.setDefaultTimeout(config.navigationTimeoutMs);
+    browserContext.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    page.setDefaultTimeout(config.navigationTimeoutMs);
+    page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+
+    const browserHandle = typeof browserContext.browser === "function"
+      ? browserContext.browser()
+      : null;
+    const browserInfo = await resolveBrowserInfo({
+      browserHandle,
+      browserPath: config.browserPath,
+      provider: config.browserProvider,
+      fingerprintSeedUsed: config.fingerprintSeedUsed ?? "",
+      debugPort,
+    });
+
+    return {
+      browser: browserHandle,
+      browserContext,
+      page,
+      artifactsDir,
+      runId,
+      userDataDir,
+      browserInfo,
+    };
+  } catch (error) {
+    releaseDebugPort(debugPort);
+    throw error;
+  }
+}
+
+export function buildBrowserSessionPaths(
+  config: AutomationConfig,
+  options: BrowserLaunchSessionOptions = {},
+): { runId: string; artifactsDir: string; userDataDir: string } {
+  const runId = String(options.runId || createRunId());
+  const launchAttempt = Number(options.launchAttempt || 1);
+  const artifactsDir = options.artifactsDir || path.join(config.artifactsDir, runId);
+  const userDataDir = options.userDataDir
+    || path.join(
+      config.userDataDirBase,
+      launchAttempt > 1 ? `${runId}-launch-${launchAttempt}` : runId,
+    );
+  return {
+    runId,
+    artifactsDir,
+    userDataDir,
+  };
+}
+
+async function launchCloakBrowserContext({
+  config,
+  userDataDir,
+  launchArgs,
+}: {
+  config: AutomationConfig;
+  userDataDir: string;
+  launchArgs: string[];
+}): Promise<any> {
+  try {
+    const cloakbrowser = await importCloakBrowser();
+    return await cloakbrowser.launchPersistentContext({
+      userDataDir,
+      headless: false,
+      args: launchArgs,
+      locale: config.locale,
+      humanize: Boolean(config.humanize),
+      stealthArgs: config.cloakStealthArgs !== false,
+      viewport: {
+        width: 1440,
+        height: 1024,
+      },
+      launchOptions: {
+        slowMo: config.slowMo,
+        env: buildInvisibleBrowserEnv(),
+      },
+    });
+  } catch (error) {
+    throw normalizeCloakLaunchError(error);
+  }
+}
+
+async function resolveBrowserInfo({
+  browserHandle,
+  browserPath,
+  provider,
+  fingerprintSeedUsed,
+  debugPort,
+}: {
+  browserHandle: any;
+  browserPath: string;
+  provider: string;
+  fingerprintSeedUsed: string | number;
+  debugPort: number;
+}): Promise<Record<string, unknown>> {
+  let actualExecutablePath = String(browserPath || "").trim();
+  let browserVersion = "";
+
+  try {
+    const cloakbrowser = await importCloakBrowser();
+    const info = cloakbrowser.binaryInfo();
+    if (!actualExecutablePath && info?.binaryPath) {
+      actualExecutablePath = info.binaryPath;
+    }
+  } catch (error) {
+    // Ignore metadata lookup failures.
+  }
+
+  try {
+    browserVersion = browserHandle?.version ? await browserHandle.version() : "";
+  } catch (error) {
+    browserVersion = "";
+  }
+
+  return {
+    provider,
+    requestedExecutablePath: browserPath,
+    actualExecutablePath,
+    browserVersion,
+    headless: false,
+    fingerprintSeedUsed,
+    debugPort,
+    lifecycleState: "open",
+    openedAt: nowIso(),
+  };
+}
+
+async function configureContext(browserContext: any, config: AutomationConfig): Promise<void> {
+  const languages = buildNavigatorLanguages(config.locale);
+  const acceptLanguage = String(config.acceptLanguage || config.locale || "").trim();
+
+  if (acceptLanguage) {
+    await browserContext.setExtraHTTPHeaders({
+      "Accept-Language": acceptLanguage,
+    });
+  }
+
+  await browserContext.addInitScript(
+    ({ locale, languages: nextLanguages }: { locale: string; languages: string[] }) => {
+      const defineGetter = (target: any, key: string, value: unknown) => {
+        Object.defineProperty(target, key, {
+          configurable: true,
+          get: () => value,
+        });
+      };
+
+      defineGetter(navigator, "language", locale);
+      defineGetter(navigator, "languages", nextLanguages);
+
+      const originalResolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions;
+      Intl.DateTimeFormat.prototype.resolvedOptions = function resolvedOptions(...args) {
+        const result = originalResolvedOptions.apply(this, args);
+        return {
+          ...result,
+          locale,
+        };
+      };
+    },
+    { locale: config.locale, languages },
+  );
+}
+
+export async function saveScreenshot(page: any, artifactsDir: string, name: string): Promise<string | null> {
+  const filePath = path.join(artifactsDir, `${name}.png`);
+  try {
+    await page.screenshot({
+      path: filePath,
+      fullPage: true,
+    });
+  } catch (error: any) {
+    const message = String(error?.message || error || "");
+    if (
+      message.includes("0 width")
+      || message.includes("Target crashed")
+      || message.includes("Target page, context or browser has been closed")
+      || message.includes("Protocol error")
+    ) {
+      return null;
+    }
+    return null;
+  }
+  await Promise.resolve(page?.__recordRunEvent?.({
+    eventType: "artifact",
+    timestamp: nowIso(),
+    level: "info",
+    emoji: "📸",
+    message: "截图已保存",
+    meta: {
+      kind: "screenshot",
+      name,
+      filePath,
+      url: safePageUrl(page),
+    },
+  })).catch(() => {});
+  return filePath;
+}
+
+export async function recordPageSnapshot(
+  page: any,
+  params: {
+    label: string;
+    level?: string;
+    emoji?: string;
+    message?: string;
+    meta?: Record<string, unknown>;
+    bodyMaxLength?: number;
+  },
+): Promise<void> {
+  const timestamp = nowIso();
+  const title = String(await page?.title?.().catch(() => "") || "");
+  const body = String(await page?.evaluate?.(() => String(document.body?.innerText || "")).catch(() => "") || "");
+  await Promise.resolve(page?.__recordRunEvent?.({
+    eventType: "page",
+    timestamp,
+    level: String(params.level || "info"),
+    emoji: String(params.emoji || "🧾"),
+    message: String(params.message || "页面快照"),
+    meta: {
+      label: params.label,
+      url: safePageUrl(page),
+      title,
+      body: summarizePageText(body, params.bodyMaxLength ?? 240),
+      ...(params.meta ?? {}),
+    },
+  })).catch(() => {});
+}
+
+export async function saveActiveScreenshot(
+  browserContext: any,
+  fallbackPage: any,
+  artifactsDir: string,
+  name: string,
+): Promise<string | null> {
+  const targetPage = await resolveActivePage(browserContext, fallbackPage);
+  if (!targetPage) {
+    return null;
+  }
+  return saveScreenshot(targetPage, artifactsDir, name);
+}
+
+export function createManagedPage<T extends object>(
+  page: T,
+  options: { onReplace?: (page: any) => void } = {},
+): T {
+  let currentPage: any = page;
+  const assignedProps = new Map<PropertyKey, unknown>();
+
+  const applyAssignedProps = (targetPage: any) => {
+    for (const [key, value] of assignedProps.entries()) {
+      try {
+        targetPage[key] = value;
+      } catch (error) {
+        // Ignore target mutation failures.
+      }
+    }
+  };
+
+  return new Proxy({} as T, {
+    get(_target, prop) {
+      if (prop === "__replaceTargetPage") {
+        return async (nextPage: any) => {
+          currentPage = nextPage;
+          applyAssignedProps(currentPage);
+          options.onReplace?.(currentPage);
+          return currentPage;
+        };
+      }
+      if (prop === "__getTargetPage") {
+        return () => currentPage;
+      }
+
+      if (assignedProps.has(prop)) {
+        return assignedProps.get(prop);
+      }
+
+      const value = currentPage?.[prop];
+      return typeof value === "function" ? value.bind(currentPage) : value;
+    },
+    set(_target, prop, value) {
+      assignedProps.set(prop, value);
+      try {
+        currentPage[prop] = value;
+      } catch (error) {
+        // Ignore target mutation failures.
+      }
+      return true;
+    },
+    has(_target, prop) {
+      return prop === "__replaceTargetPage"
+        || prop === "__getTargetPage"
+        || assignedProps.has(prop)
+        || prop in (currentPage || {});
+    },
+  });
+}
+
+export async function recoverNavigationWithFreshPage(
+  page: any,
+  error: unknown,
+  logger?: RunLogger,
+  label = "Navigation",
+): Promise<boolean> {
+  const message = String((error as any)?.message || error || "");
+  const currentUrl = safePageUrl(page);
+  if (!isTransientNavigationFailure(page, error)) {
+    return false;
+  }
+
+  const replaceTargetPage = page?.__replaceTargetPage;
+  const getTargetPage = page?.__getTargetPage;
+  if (typeof replaceTargetPage !== "function") {
+    return false;
+  }
+
+  const activePage = typeof getTargetPage === "function" ? getTargetPage() : page;
+  const context = activePage && typeof activePage.context === "function" ? activePage.context() : null;
+  if (!context || typeof context.newPage !== "function") {
+    return false;
+  }
+
+  try {
+    const nextPage = await context.newPage();
+    await nextPage.bringToFront?.().catch(() => {});
+    await replaceTargetPage(nextPage);
+    if (activePage && activePage !== nextPage && typeof activePage.close === "function") {
+      await activePage.close().catch(() => {});
+    }
+    logger?.warn("页面打开失败，已切换新标签页重试", {
+      step: label,
+      message,
+      url: currentUrl,
+    });
+    return true;
+  } catch (replacementError: any) {
+    logger?.warn("页面切换新标签页失败，继续沿用当前页面重试", {
+      step: label,
+      message: replacementError?.message || String(replacementError),
+      url: currentUrl,
+    });
+    return false;
+  }
+}
+
+export function isTransientNavigationFailure(page: any, error: unknown): boolean {
+  const message = String((error as any)?.message || error || "");
+  const currentUrl = safePageUrl(page);
+  return message.includes("ERR_CONNECTION_CLOSED")
+    || currentUrl.startsWith("chrome-error://chromewebdata/")
+    || message.includes("chrome-error://chromewebdata/");
+}
+
+export function isRetryableBrowserLaunchError(error: unknown): boolean {
+  const message = String((error as any)?.message || error || "");
+  if (!message) {
+    return false;
+  }
+
+  const normalized = message.toLowerCase();
+  const nonRetryableMarkers = [
+    "缺少 chromium 运行库",
+    "error while loading shared libraries",
+    "executable doesn't exist",
+    "enoent",
+    "eacces",
+    "permission denied",
+    "unsupported",
+    "invalid --fingerprint",
+  ];
+  if (nonRetryableMarkers.some((marker) => normalized.includes(marker))) {
+    return false;
+  }
+
+  const retryableMarkers = [
+    "failed to launch browser process",
+    "browser closed",
+    "browser has been closed",
+    "target page, context or browser has been closed",
+    "launchpersistentcontext",
+    "browsertype.launch",
+    "browser process exited",
+    "econnreset",
+    "econnrefused",
+    "epipe",
+    "socket hang up",
+    "timed out",
+    "timeout",
+  ];
+  return retryableMarkers.some((marker) => normalized.includes(marker));
+}
+
+async function resolveActivePage(browserContext: any, fallbackPage: any): Promise<any> {
+  if (fallbackPage && typeof fallbackPage.isClosed === "function" && !fallbackPage.isClosed()) {
+    return fallbackPage;
+  }
+
+  const pages = browserContext?.pages ? browserContext.pages() : [];
+  if (!Array.isArray(pages) || pages.length === 0) {
+    return fallbackPage;
+  }
+
+  for (const page of pages) {
+    try {
+      const isActive = await page.evaluate(() => document.visibilityState === "visible" && document.hasFocus());
+      if (isActive) {
+        return page;
+      }
+    } catch (error) {
+      // Ignore pages that cannot be evaluated.
+    }
+  }
+
+  const nonBlank = pages.filter((page) => {
+    try {
+      const url = String(page.url() || "");
+      return url && !url.startsWith("about:blank");
+    } catch (error) {
+      return false;
+    }
+  });
+
+  if (nonBlank.length) {
+    return nonBlank[nonBlank.length - 1];
+  }
+
+  return pages[pages.length - 1] || fallbackPage;
+}
+
+export async function waitForPageSettled(
+  page: any,
+  timeoutMs: number,
+  options: { timeoutMs?: number; postIdleDelayMs?: number } = {},
+): Promise<void> {
+  const settleTimeoutMs = Math.min(Number(timeoutMs) || 30000, options.timeoutMs || 5000);
+  const networkIdleTimeoutMs = Math.min(settleTimeoutMs, MAX_NETWORK_IDLE_SETTLE_MS);
+  const postIdleDelayMs = options.postIdleDelayMs ?? Math.max(60, resolveFlowDelayMs(page));
+
+  await page.waitForLoadState("domcontentloaded", {
+    timeout: settleTimeoutMs,
+  }).catch(() => {});
+
+  await page.waitForLoadState("networkidle", {
+    timeout: networkIdleTimeoutMs,
+  }).catch(() => {});
+
+  await page.evaluate(async () => {
+    if (!document.fonts?.ready) {
+      return;
+    }
+    await Promise.race([
+      document.fonts.ready,
+      new Promise((resolve) => {
+        setTimeout(resolve, 800);
+      }),
+    ]);
+  }).catch(() => {});
+
+  if (postIdleDelayMs > 0) {
+    await delay(postIdleDelayMs);
+  }
+}
+
+export async function waitForCloudflareClear(
+  page: any,
+  timeoutMs: number,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<boolean> {
+  if (!(await isCloudflareChallengePage(page))) {
+    return false;
+  }
+
+  const startedAt = Date.now();
+  const deadline = startedAt + timeoutMs;
+
+  logger?.warn(`${label} 触发 Cloudflare 验证`, {
+    url: safePageUrl(page),
+  });
+
+  while (Date.now() < deadline) {
+    if (!(await isCloudflareChallengePage(page))) {
+      logger?.success(`${label} Cloudflare 已放行`, {
+        url: safePageUrl(page),
+      });
+      return true;
+    }
+
+    const clicked = await clickCloudflareCheckbox(page, logger, label);
+    if (clicked) {
+      await delay(Math.max(120, resolveFlowDelayMs(page)));
+      continue;
+    }
+
+    await delay(Math.max(120, resolveFlowDelayMs(page)));
+  }
+
+  logger?.warn(`${label} Cloudflare 超时`, {
+    url: safePageUrl(page),
+  });
+
+  return false;
+}
+
+async function clickCloudflareCheckbox(page: any, logger?: RunLogger, label = "Cloudflare"): Promise<boolean> {
+  const scopes = getCloudflareScopes(page);
+  const selectors = [
+    "input[type='checkbox']",
+    "[role='checkbox']",
+    "label input[type='checkbox']",
+    "button[aria-label*='verify' i]",
+    "button[title*='verify' i]",
+    "text=/请验证您是真人/i",
+    "text=/请验证您是人/i",
+    "text=/verify you are human/i",
+    "text=/I'm not a robot/i",
+    "text=/I am human/i",
+  ];
+
+  for (const scope of scopes) {
+    if (typeof scope.$ !== "function") {
+      continue;
+    }
+
+    for (const selector of selectors) {
+      if (selector.startsWith("text=/") || selector.startsWith("text=")) {
+        const textClicked = await clickCloudflareTextTarget(scope, selector, page, logger, label);
+        if (textClicked) {
+          return true;
+        }
+        continue;
+      }
+
+      const handle = await scope.$(selector).catch(() => null);
+      if (!handle) {
+        continue;
+      }
+
+      try {
+        const visible = await handle.isVisible().catch(() => false);
+        if (!visible) {
+          continue;
+        }
+
+        const checked = typeof handle.isChecked === "function"
+          ? await handle.isChecked().catch(() => false)
+          : false;
+        if (checked) {
+          continue;
+        }
+
+        if (typeof handle.scrollIntoViewIfNeeded === "function") {
+          await handle.scrollIntoViewIfNeeded().catch(() => {});
+        }
+        await handle.click({ timeout: 3000 }).catch(async () => {
+          await handle.click({ force: true, timeout: 3000 }).catch(() => {});
+        });
+
+        logger?.warn(`${label} Cloudflare 识别到确认框，已尝试点击 checkbox`, {
+          url: safePageUrl(page),
+          selector,
+          frameUrl: safeFrameUrl(scope),
+        });
+        return true;
+      } finally {
+        await handle.dispose().catch(() => {});
+      }
+    }
+  }
+
+  const iframeBoxes = await collectCloudflareIframeBoxes(page);
+  for (const box of iframeBoxes) {
+    const points = [
+      { x: box.x + Math.max(18, box.width * 0.12), y: box.y + box.height * 0.52 },
+      { x: box.x + Math.max(26, box.width * 0.16), y: box.y + box.height * 0.52 },
+      { x: box.x + Math.max(36, box.width * 0.24), y: box.y + box.height * 0.52 },
+    ];
+
+    for (const point of points) {
+      await page.mouse.click(point.x, point.y).catch(() => {});
+      await delay(Math.max(120, resolveFlowDelayMs(page)));
+      if (!(await isCloudflareChallengePage(page))) {
+        logger?.warn(`${label} Cloudflare 识别到 iframe 验证框，已尝试点击`, {
+          url: safePageUrl(page),
+          box,
+          point,
+        });
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+async function clickCloudflareTextTarget(
+  scope: any,
+  selector: string,
+  page: any,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<boolean> {
+  if (typeof scope.locator !== "function") {
+    return false;
+  }
+
+  const locator = scope.locator(selector).first();
+  const box = await locator.boundingBox().catch(() => null);
+  if (!box || box.width <= 0 || box.height <= 0) {
+    return false;
+  }
+
+  const clickPoint = {
+    x: Math.max(box.x - Math.max(12, Math.min(24, box.width * 0.35)), 1),
+    y: box.y + box.height / 2,
+  };
+
+  await page.mouse.click(clickPoint.x, clickPoint.y).catch(() => {});
+  logger?.warn(`${label} Cloudflare 识别到文字验证框，已尝试点击左侧 checkbox`, {
+    url: safePageUrl(page),
+    selector,
+    box,
+    clickPoint,
+  });
+  return true;
+}
+
+export async function isOpenAiErrorPage(page: any): Promise<boolean> {
+  const title = String(await page.title().catch(() => "")).toLowerCase();
+  if (!title) {
+    return false;
+  }
+
+  if (
+    title.includes("糟糕，出错了")
+    || title.includes("something went wrong")
+    || title.includes("error")
+  ) {
+    return true;
+  }
+
+  const bodyText = String(await page.evaluate(() => document.body?.innerText || "").catch(() => "")).toLowerCase();
+  return bodyText.includes("糟糕，出错了")
+    || bodyText.includes("something went wrong")
+    || bodyText.includes("try again")
+    || bodyText.includes("重试");
+}
+
+function getCloudflareScopes(page: any): any[] {
+  try {
+    const frames = typeof page.frames === "function" ? page.frames() : [];
+    if (Array.isArray(frames) && frames.length > 0) {
+      return frames;
+    }
+  } catch (error) {
+    // Ignore frame discovery failures.
+  }
+
+  return [page];
+}
+
+async function collectCloudflareIframeBoxes(page: any): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
+  const handles = await page.$$("iframe").catch(() => []);
+  const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+
+  for (const handle of handles || []) {
+    try {
+      const box = await handle.boundingBox();
+      if (!box || box.width <= 0 || box.height <= 0) {
+        continue;
+      }
+
+      const meta = await handle.evaluate((element: any) => ({
+        src: String(element.getAttribute("src") || ""),
+        title: String(element.getAttribute("title") || ""),
+        ariaLabel: String(element.getAttribute("aria-label") || ""),
+      })).catch(() => ({ src: "", title: "", ariaLabel: "" }));
+
+      const text = `${meta.src} ${meta.title} ${meta.ariaLabel}`.toLowerCase();
+      if (
+        text.includes("challenges.cloudflare.com")
+        || text.includes("/cdn-cgi/challenge-platform")
+        || text.includes("cloudflare")
+      ) {
+        boxes.push(box);
+      }
+    } finally {
+      await handle.dispose().catch(() => {});
+    }
+  }
+
+  return boxes;
+}
+
+export async function typeLikeHuman(
+  page: any,
+  selector: string | string[],
+  value: unknown,
+  timeoutMs: number,
+  options: { preTypeDelayMs?: number; charDelayMs?: number; postTypeDelayMs?: number } = {},
+): Promise<void> {
+  const query = toSelectorQuery(selector);
+  const text = String(value ?? "");
+  await page.waitForSelector(query, {
+    state: "visible",
+    timeout: timeoutMs,
+  });
+
+  await focusInput(page, query);
+  await delay(options.preTypeDelayMs ?? Math.max(40, Math.round(resolveFlowDelayMs(page) * 0.5)));
+  await page.keyboard.press(selectAllShortcut()).catch(() => {});
+  await page.keyboard.press("Backspace").catch(() => {});
+  await page.type(query, text, {
+    delay: options.charDelayMs ?? Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
+    timeout: timeoutMs,
+  });
+  const typedValue = await readElementValue(page, query);
+  if (typedValue !== text) {
+    await setNativeValue(page, query, text);
+  }
+  await delay(options.postTypeDelayMs ?? resolveFlowDelayMs(page));
+}
+
+export async function waitForUrlIncludes(
+  page: any,
+  fragment: string | string[],
+  timeoutMs: number,
+): Promise<void> {
+  const expectedFragments = Array.isArray(fragment) ? fragment.filter(Boolean) : [fragment].filter(Boolean);
+  await page.waitForFunction(
+    (expectedList: string[]) => expectedList.some((expected) => window.location.href.includes(expected)),
+    expectedFragments,
+    { timeout: timeoutMs },
+  );
+}
+
+export async function closeBrowser(target: any): Promise<void> {
+  if (target && typeof target.close === "function") {
+    await target.close();
+  }
+}
+
+export function createRunId(): string {
+  const suffix = Math.random().toString(36).slice(2, 8);
+  return `${createRuntimeTimestamp()}-${suffix}`;
+}
+
+function normalizeCloakLaunchError(error: any): Error {
+  const message = String(error?.message || "");
+  if (!message.includes("error while loading shared libraries")) {
+    return error;
+  }
+
+  const detail = message.split("stderr:").pop()?.trim() || message;
+  return new Error(
+    `CloakBrowser 启动失败，当前机器缺少 Chromium 运行库。原始错误: ${detail}. `
+    + "请先安装常见依赖，例如 libnspr4、libnss3、libatk1.0-0、libatk-bridge2.0-0、libdbus-1-3、libcups2、libxkbcommon0、libatspi2.0-0、libxcomposite1、libxdamage1、libxfixes3、libxrandr2、libgbm1、libasound2。",
+  );
+}
+
+function buildLaunchArgs(
+  config: AutomationConfig & { fingerprintSeedUsed?: string | number },
+  debugPort: number,
+): string[] {
+  const args = [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-dev-shm-usage",
+    "--disable-features=Translate,OptimizationHints",
+    "--remote-debugging-address=127.0.0.1",
+    `--remote-debugging-port=${debugPort}`,
+  ];
+
+  const fingerprintSeed = resolveFingerprintSeed(config);
+  if (fingerprintSeed !== "") {
+    config.fingerprintSeedUsed = fingerprintSeed;
+    args.push(`--fingerprint=${fingerprintSeed}`);
+  } else {
+    config.fingerprintSeedUsed = "auto-random";
+  }
+
+  if (process.platform === "linux") {
+    args.push("--ozone-platform=x11", "--ozone-platform-hint=x11");
+  }
+
+  return args;
+}
+
+export function buildInvisibleBrowserEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (process.platform !== "linux") {
+    return { ...baseEnv };
+  }
+
+  return {
+    ...baseEnv,
+    WAYLAND_DISPLAY: "",
+    XDG_SESSION_TYPE: "x11",
+    GDK_BACKEND: "x11",
+    QT_QPA_PLATFORM: "xcb",
+    MOZ_ENABLE_WAYLAND: "0",
+  };
+}
+
+export async function resolveDebugPort(config: AutomationConfig): Promise<number> {
+  const explicit = Number((config as { debugPort?: number }).debugPort);
+
+  if (Number.isFinite(explicit) && explicit > 0) {
+    if (!reservedDebugPorts.has(explicit)) {
+      reservedDebugPorts.add(explicit);
+      return explicit;
+    }
+    if (!(await isDebugPortListening(explicit))) {
+      reservedDebugPorts.delete(explicit);
+      reservedDebugPorts.add(explicit);
+      return explicit;
+    }
+    return pickFreePort();
+  }
+
+  return pickFreePort();
+}
+
+function pickFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close(() => resolve(9223));
+        return;
+      }
+      const port = address.port;
+      server.close((closeError) => {
+        if (closeError) {
+          reject(closeError);
+          return;
+        }
+
+        if (reservedDebugPorts.has(port)) {
+          resolve(pickFreePort());
+          return;
+        }
+
+        reservedDebugPorts.add(port);
+        resolve(port);
+      });
+    });
+  });
+}
+
+export function releaseDebugPort(port?: number): void {
+  if (!port) {
+    return;
+  }
+  reservedDebugPorts.delete(port);
+}
+
+export async function isDebugPortListening(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const finish = (value: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(value);
+    };
+
+    socket.setTimeout(300);
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.once("timeout", () => finish(false));
+  });
+}
+
+export async function isDebugBrowserAlive(port: number): Promise<boolean> {
+  if (!Number.isFinite(port) || port <= 0) {
+    return false;
+  }
+
+  if (!(await isDebugPortListening(port))) {
+    return false;
+  }
+
+  return new Promise((resolve) => {
+    const request = http.get(
+      {
+        host: "127.0.0.1",
+        port,
+        path: "/json/version",
+        timeout: 500,
+      },
+      (response) => {
+        if ((response.statusCode || 0) >= 400) {
+          response.resume();
+          resolve(false);
+          return;
+        }
+
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk) => {
+          body += chunk;
+        });
+        response.on("end", () => {
+          try {
+            const parsed = JSON.parse(body);
+            resolve(Boolean(parsed?.Browser || parsed?.webSocketDebuggerUrl));
+          } catch (error) {
+            resolve(false);
+          }
+        });
+      },
+    );
+
+    request.on("timeout", () => {
+      request.destroy();
+      resolve(false);
+    });
+    request.on("error", () => {
+      resolve(false);
+    });
+  });
+}
+
+function resolveFingerprintSeed(config: AutomationConfig): string | number {
+  const raw = config.fingerprintSeed;
+  if (raw !== "" && raw !== null && raw !== undefined && String(raw).toLowerCase() !== "random") {
+    return raw;
+  }
+
+  if (config.fingerprintRandom || String(raw).toLowerCase() === "random") {
+    const buf = crypto.randomBytes(4);
+    return buf.readUInt32BE(0);
+  }
+
+  return "";
+}
+
+function buildNavigatorLanguages(locale: string): string[] {
+  const baseLanguage = locale.split("-")[0];
+  return Array.from(new Set([locale, baseLanguage, "en-US", "en"]));
+}
+
+async function importCloakBrowser(): Promise<any> {
+  const importer = new Function("modulePath", "return import(modulePath)") as (modulePath: string) => Promise<any>;
+  return importer("cloakbrowser");
+}
+
+function toSelectorQuery(selectors: string | string[]): string {
+  if (Array.isArray(selectors)) {
+    return selectors.filter(Boolean).join(", ");
+  }
+
+  return String(selectors || "").trim();
+}
+
+function delay(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+}
+
+export async function isCloudflareChallengePage(page: any): Promise<boolean> {
+  const url = safePageUrl(page).toLowerCase();
+  if (
+    url.includes("challenges.cloudflare.com")
+    || url.includes("/cdn-cgi/challenge-platform")
+    || url.includes("/cdn-cgi/")
+  ) {
+    return true;
+  }
+
+  return page.evaluate(() => {
+    const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const bodyText = normalize(document.body?.innerText || "");
+    const title = normalize(document.title || "");
+    const hasIframe = Array.from(document.querySelectorAll("iframe")).some((iframe) => {
+      const src = normalize(iframe.getAttribute("src") || "");
+      const titleValue = normalize(iframe.getAttribute("title") || "");
+      return src.includes("challenges.cloudflare.com")
+        || src.includes("/cdn-cgi/challenge-platform")
+        || titleValue.includes("cloudflare");
+    });
+
+    if (hasIframe) {
+      return true;
+    }
+
+    const cloudflarePatterns = [
+      "checking your browser",
+      "正在验证",
+      "正在进行安全验证",
+      "请验证您是真人",
+      "cloudflare",
+      "turnstile",
+    ];
+    return cloudflarePatterns.some((pattern) => bodyText.includes(pattern) || title.includes(pattern));
+  }).catch(() => false);
+}
+
+function safePageUrl(page: any): string {
+  try {
+    return String(page.url() || "");
+  } catch (error) {
+    return "";
+  }
+}
+
+function summarizePageText(value: string, maxLength: number): string {
+  const normalized = String(value || "").replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return "";
+  }
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, maxLength - 1)}…`;
+}
+
+function safeFrameUrl(scope: any): string {
+  try {
+    return String(scope?.url?.() || "");
+  } catch (error) {
+    return "";
+  }
+}
+
+function selectAllShortcut(): string {
+  return process.platform === "darwin" ? "Meta+A" : "Control+A";
+}
+
+async function focusInput(page: any, selector: string): Promise<void> {
+  const focused = await page.$eval(selector, (element: any) => {
+    if (typeof element.focus === "function") {
+      element.focus();
+    }
+    if (typeof element.select === "function") {
+      element.select();
+    }
+    return document.activeElement === element;
+  }).catch(() => false);
+
+  if (!focused) {
+    await page.focus(selector).catch(() => {});
+    await page.click(selector).catch(() => {});
+  }
+}
+
+async function readElementValue(page: any, selector: string): Promise<string> {
+  return page.$eval(selector, (element: any) => {
+    if ("value" in element) {
+      return String(element.value ?? "");
+    }
+    if (element.isContentEditable) {
+      return String(element.textContent ?? "");
+    }
+    const ariaNow = element.getAttribute("aria-valuenow") || element.getAttribute("aria-valuetext");
+    if (ariaNow) {
+      return String(ariaNow);
+    }
+    return "";
+  }).catch(() => "");
+}
+
+async function setNativeValue(page: any, selector: string, value: string): Promise<void> {
+  await page.evaluate(({ selector: targetSelector, value: nextValue }: { selector: string; value: string }) => {
+    const element = document.querySelector(targetSelector) as any;
+    if (!element) {
+      return;
+    }
+
+    const text = String(nextValue ?? "");
+    const prototype = element instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : element instanceof HTMLInputElement
+        ? HTMLInputElement.prototype
+        : null;
+
+    const descriptor = prototype
+      ? Object.getOwnPropertyDescriptor(prototype, "value")
+      : null;
+
+    if (descriptor?.set) {
+      descriptor.set.call(element, text);
+    } else if ("value" in element) {
+      element.value = text;
+    } else if (element.isContentEditable) {
+      element.textContent = text;
+    } else if (element.getAttribute("role") === "spinbutton") {
+      element.textContent = text;
+      element.setAttribute("aria-valuenow", text);
+      element.setAttribute("aria-valuetext", text);
+    } else if (["textbox", "combobox"].includes(element.getAttribute("role"))) {
+      element.textContent = text;
+      element.setAttribute("aria-valuetext", text);
+    }
+
+    if (typeof element.focus === "function") {
+      element.focus();
+    }
+
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }, {
+    selector,
+    value,
+  });
+}

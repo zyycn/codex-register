@@ -1,0 +1,19 @@
+export interface IntegrationSettings {
+  mailProvider: string;
+  mailApiBase: string;
+  mailAdminEmail: string;
+  mailAdminPassword: string;
+  mailDomain: string;
+  sub2apiApiUrl: string;
+  sub2apiApiKey: string;
+  sub2apiGroupIds: string;
+}
+
+export interface ScheduleSettings {
+  enabled: boolean;
+  unit: "minutes" | "hours";
+  every: number;
+  count: number;
+  windowStart: string;
+  windowEnd: string;
+}

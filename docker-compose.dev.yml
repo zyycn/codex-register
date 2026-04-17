@@ -1,0 +1,6 @@
+services:
+  app:
+    volumes:
+      - ./runtime/data:/app/runtime/data
+      - ./runtime/artifacts:/app/runtime/artifacts
+      - ./runtime/profiles:/app/runtime/profiles

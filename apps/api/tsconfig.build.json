@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./src"
+  },
+  "exclude": [
+    "dist",
+    "node_modules",
+    "test",
+    "jest.config.cjs",
+    "jest-e2e.config.cjs",
+    "**/*spec.ts"
+  ]
+}

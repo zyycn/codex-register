@@ -1,0 +1,1161 @@
+import {
+  isOpenAiErrorPage,
+  isTransientNavigationFailure,
+  recoverNavigationWithFreshPage,
+  resolveFlowDelayMs,
+  saveScreenshot,
+  typeLikeHuman,
+  waitForCloudflareClear,
+  waitForPageSettled,
+} from "./browser.utils";
+import type { AutomationConfig, AutomationIdentity, RunLogger } from "./automation.types";
+import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
+
+const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
+const CHATGPT_EMAIL_LOGIN_BUTTON = ["text=/继续使用电子邮件地址登录/i"];
+const CHATGPT_EMAIL_INPUT = [
+  "input[name='email']",
+  "input[type='email']",
+  "input[placeholder='电子邮件地址']",
+  "input[placeholder='Email address']",
+  "input[autocomplete='email']",
+];
+const CHATGPT_PRIMARY_SUBMIT = "button[type='submit']";
+const CHATGPT_PASSWORD_INPUT = "input[name='new-password']";
+const CHATGPT_PASSWORD_SELECTORS = [
+  CHATGPT_PASSWORD_INPUT,
+  "input[name='current-password']",
+  "input[type='password']",
+];
+const CHATGPT_OTP_INPUT = "input[name='code']";
+const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
+export const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
+const SIGNUP_ENTRY_CLICK_TIMING = {
+  preSettleMs: 600,
+  postSettleMs: 1200,
+};
+const SIGNUP_ENTRY_TYPE_TIMING = {
+  preSettleMs: 300,
+  postSettleMs: 500,
+};
+
+interface SignupStepResult {
+  name: string;
+  action: string;
+  url: string;
+  skipped: boolean;
+}
+
+type SignupPageState =
+  | "entry"
+  | "email"
+  | "password"
+  | "otp"
+  | "about_you"
+  | "oauth_handoff"
+  | "unknown";
+
+export async function runSignupFlow({
+  page,
+  config,
+  context,
+  artifactsDir,
+  timeoutMs,
+  logger,
+}: {
+  page: any;
+  config: AutomationConfig;
+  context: AutomationIdentity;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: RunLogger;
+}): Promise<{ startUrl: string; finalUrl: string; stepResults: SignupStepResult[] }> {
+  page.__assertNotStopped = context.assertNotStopped;
+  const startUrl = resolveStartUrl(config);
+  const scenario = config.signupScenario;
+  const stepResults: SignupStepResult[] = [];
+
+  logger?.action("打开起始页面", {
+    url: startUrl,
+    scenario,
+  });
+  await navigateWithRetry(page, startUrl, timeoutMs, logger, {
+    allowBrowserRestartReplay: true,
+  });
+  await waitForCloudflareClear(page, timeoutMs, logger, "Signup");
+  await saveScreenshot(page, artifactsDir, "01-opened");
+  logger?.success("起始页面已打开", {
+    url: page.url(),
+    scenario,
+  });
+
+  if (scenario === "chatgpt") {
+    await runChatgptSignup({
+      page,
+      context,
+      artifactsDir,
+      timeoutMs,
+      logger,
+      stepResults,
+    });
+  } else {
+    throw new Error(`Unsupported signupScenario: ${scenario}`);
+  }
+
+  return {
+    startUrl,
+    finalUrl: page.url(),
+    stepResults,
+  };
+}
+
+async function runChatgptSignup({
+  page,
+  context,
+  artifactsDir,
+  timeoutMs,
+  logger,
+  stepResults,
+}: {
+  page: any;
+  context: AutomationIdentity;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: RunLogger;
+  stepResults: SignupStepResult[];
+}): Promise<void> {
+  const steps = buildChatgptSignupSteps({
+    page,
+    context,
+    artifactsDir,
+    timeoutMs,
+    logger,
+  });
+
+  for (const [index, step] of steps.entries()) {
+    const shared = {
+      page,
+      logger,
+      timeoutMs,
+      stepResults,
+      index,
+      total: steps.length,
+      name: step.name,
+      action: step.action,
+      selector: step.selector,
+      text: step.text,
+      execute: step.execute,
+      artifactsDir,
+    };
+
+    if (step.shouldRun) {
+      await runOptionalNamedStep({
+        ...shared,
+        shouldRun: step.shouldRun,
+      });
+      continue;
+    }
+
+    await runNamedStep({
+      ...shared,
+      reloadOnRetry: step.reloadOnRetry,
+    });
+  }
+}
+
+type SignupStepDefinition = {
+  name: string;
+  action: string;
+  selector?: string | string[];
+  text?: string;
+  execute: () => Promise<void>;
+  shouldRun?: () => Promise<boolean>;
+  reloadOnRetry?: boolean;
+};
+
+function buildChatgptSignupSteps(params: {
+  page: any;
+  context: AutomationIdentity;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: RunLogger;
+}): SignupStepDefinition[] {
+  const { page, context, timeoutMs, logger } = params;
+  const hasPassword = hasUsablePassword(context.password);
+
+  return [
+    {
+      name: "open-signup-modal",
+      action: "click",
+      selector: CHATGPT_SIGNUP_BUTTON,
+      reloadOnRetry: false,
+      execute: async () => {
+        await ensureSignupEmailForm(page, timeoutMs, logger);
+      },
+    },
+    {
+      name: "fill-email",
+      action: "type",
+      selector: CHATGPT_EMAIL_INPUT,
+      reloadOnRetry: false,
+      execute: async () => {
+        if (await isSignupEmailStepAlreadyComplete(page)) {
+          return;
+        }
+        await ensureSignupEmailForm(page, timeoutMs, logger);
+        await ensureSignupEmailEntered(page, context.email, timeoutMs);
+      },
+    },
+    {
+      name: "submit-email",
+      action: "click",
+      selector: CHATGPT_PRIMARY_SUBMIT,
+      reloadOnRetry: false,
+      execute: async () => {
+        if (await isSignupEmailStepAlreadyComplete(page)) {
+          return;
+        }
+        await ensureSignupEmailForm(page, timeoutMs, logger);
+        await ensureSignupEmailEntered(page, context.email, timeoutMs);
+        await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+        await waitForAnySuccess({
+          page,
+          timeoutMs,
+          selectors: [CHATGPT_PASSWORD_INPUT, "input[name='current-password']", CHATGPT_OTP_INPUT],
+          urls: ["/create-account/password", "/log-in/password", "/email-verification", "/oauth/authorize", "/api/accounts/authorize"],
+          logger,
+        });
+      },
+    },
+    {
+      name: "fill-password",
+      action: "type",
+      selector: CHATGPT_PASSWORD_INPUT,
+      shouldRun: async () => hasPassword && await shouldRunSignupPasswordStep(page),
+      execute: async () => {
+        await ensureSignupPasswordStepReady(page, timeoutMs, logger);
+        await ensureSignupPasswordEntered(page, context.password, timeoutMs);
+      },
+    },
+    {
+      name: "submit-password-step",
+      action: "click",
+      selector: CHATGPT_PRIMARY_SUBMIT,
+      shouldRun: async () => hasPassword && await shouldRunSignupPasswordStep(page),
+      execute: async () => {
+        if (await isSignupPasswordStepAlreadyComplete(page)) {
+          return;
+        }
+        await ensureSignupPasswordStepReady(page, timeoutMs, logger);
+        await ensureSignupPasswordEntered(page, context.password, timeoutMs);
+        const registerResponse = observeSignupRegisterResponse(page);
+        await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs);
+        try {
+          await waitForAnySuccess({
+            page,
+            timeoutMs,
+            selectors: [CHATGPT_OTP_INPUT, "input[name='name']"],
+            urls: ["/email-verification", "/about-you"],
+            logger,
+            abortWhen: () => buildSignupRegisterAbortError(registerResponse),
+          });
+        } finally {
+          registerResponse.dispose();
+        }
+      },
+    },
+    {
+      name: "fill-verification-code",
+      action: "type",
+      selector: CHATGPT_OTP_INPUT,
+      shouldRun: async () => shouldRunSignupOtpStep(page, hasPassword),
+      execute: async () => {
+        await ensureSignupOtpStepReady(page, timeoutMs, logger, hasPassword);
+        const code = await waitForVerificationCodeWithResend({
+          context,
+          logger,
+          page,
+          timeoutMs: 300000,
+          resendAfterMs: 30000,
+          resendAction: async () => {
+            return clickVerificationResendButton(page, timeoutMs);
+          },
+        });
+        await typeIntoSelector(page, CHATGPT_OTP_INPUT, code, timeoutMs);
+      },
+    },
+    {
+      name: "submit-verification-code",
+      action: "click",
+      selector: CHATGPT_OTP_SUBMIT,
+      shouldRun: async () => hasAnySelector(page, [CHATGPT_OTP_INPUT]),
+      execute: async () => {
+        await clickSelector(page, CHATGPT_OTP_SUBMIT, timeoutMs);
+        await waitForAnySuccess({
+          page,
+          timeoutMs,
+          urls: ["/about-you", "chatgpt.com"],
+          logger,
+        });
+      },
+    },
+  ];
+}
+
+async function runNamedStep({
+  page,
+  logger,
+  timeoutMs,
+  stepResults,
+  index,
+  total,
+  name,
+  action,
+  selector = "",
+  text = "",
+  execute,
+  after,
+  reloadOnRetry = true,
+  artifactsDir,
+}: {
+  page: any;
+  logger: RunLogger;
+  timeoutMs: number;
+  stepResults: SignupStepResult[];
+  index: number;
+  total: number;
+  name: string;
+  action: string;
+  selector?: string | string[];
+  text?: string;
+  execute: () => Promise<void>;
+  after?: (stepResult: SignupStepResult) => Promise<void>;
+  reloadOnRetry?: boolean;
+  artifactsDir: string;
+}): Promise<void> {
+  await assertPageNotStopped(page);
+  logger?.step(`开始步骤 ${index + 1}/${total}: ${name}`, {
+    action,
+    selector: selector || text || "",
+  });
+
+  await retryStep({
+    page,
+    timeoutMs,
+    logger,
+    name,
+    execute,
+    reloadOnRetry,
+  });
+
+  const screenshotName = `${String(index + 2).padStart(2, "0")}-${slugify(name)}`;
+  await saveScreenshot(page, artifactsDir, screenshotName);
+
+  const stepResult: SignupStepResult = {
+    name,
+    action,
+    url: page.url(),
+    skipped: false,
+  };
+
+  if (after) {
+    await after(stepResult);
+  }
+
+  stepResults.push(stepResult);
+  logger?.success(`步骤完成: ${name}`, {
+    url: page.url(),
+  });
+}
+
+async function runOptionalNamedStep({
+  shouldRun,
+  stepResults,
+  logger,
+  name,
+  action,
+  selector = "",
+  text = "",
+  page,
+  ...rest
+}: {
+  shouldRun: () => Promise<boolean>;
+  stepResults: SignupStepResult[];
+  logger: RunLogger;
+  name: string;
+  action: string;
+  selector?: string | string[];
+  text?: string;
+  page: any;
+  timeoutMs: number;
+  index: number;
+  total: number;
+  execute: () => Promise<void>;
+  artifactsDir: string;
+}): Promise<void> {
+  const allowed = await shouldRun();
+  if (!allowed) {
+    stepResults.push({
+      name,
+      action,
+      url: page.url(),
+      skipped: true,
+    });
+    logger?.success(`步骤跳过: ${name}`, {
+      url: page.url(),
+      reason: "run-condition-not-met",
+      selector: selector || text || "",
+    });
+    return;
+  }
+
+  await runNamedStep({
+    page,
+    logger,
+    stepResults,
+    name,
+    action,
+    selector,
+    text,
+    ...rest,
+  });
+}
+
+async function shouldRunSignupOtpStep(page: any, hasPassword: boolean): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  if (state === "otp") {
+    return true;
+  }
+  return !hasPassword && state === "password";
+}
+
+async function ensureSignupOtpStepReady(
+  page: any,
+  timeoutMs: number,
+  logger: RunLogger,
+  hasPassword: boolean,
+): Promise<void> {
+  const state = await detectSignupPageState(page);
+  if (state === "otp") {
+    return;
+  }
+
+  if (!hasPassword && state === "password") {
+    await ensureSignupPasswordStepReady(page, timeoutMs, logger);
+    await switchToSignupEmailOtpLogin(page, timeoutMs);
+    await waitForAnySuccess({
+      page,
+      timeoutMs,
+      selectors: [CHATGPT_OTP_INPUT],
+      urls: ["/email-verification"],
+      logger,
+    });
+    return;
+  }
+
+  throw new Error(`当前页面还没进入验证码步骤: ${String(page.url?.() || "")}`);
+}
+
+async function retryStep(params: {
+  page: any;
+  timeoutMs: number;
+  logger: RunLogger;
+  name: string;
+  execute: () => Promise<void>;
+  reloadOnRetry?: boolean;
+}): Promise<void> {
+  const { page, timeoutMs, logger, name, execute, reloadOnRetry = true } = params;
+  const attempts = 3;
+  let lastError: any = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    await assertPageNotStopped(page);
+    try {
+      await execute();
+      return;
+    } catch (error: any) {
+      lastError = error;
+      if (isNonRetryableSignupStepError(error)) {
+        throw error;
+      }
+      const cloudflareCleared = await waitForCloudflareClear(page, timeoutMs, logger, name).catch(() => false);
+      if (cloudflareCleared) {
+        continue;
+      }
+      logger?.warn("步骤执行失败，准备重试", {
+        step: name,
+        attempt,
+        message: error?.message || String(error),
+      });
+      if (attempt < attempts && reloadOnRetry) {
+        await safeReload(page, timeoutMs, logger);
+      }
+    }
+  }
+
+  throw lastError ?? new Error(`步骤执行失败: ${name}`);
+}
+
+function isNonRetryableSignupStepError(error: unknown): boolean {
+  const detail = String((error as any)?.message || error || "");
+  return detail.includes("signup_register_429");
+}
+
+async function navigateWithRetry(
+  page: any,
+  url: string,
+  timeoutMs: number,
+  logger: RunLogger,
+  options: { allowBrowserRestartReplay?: boolean } = {},
+): Promise<void> {
+  const attempts = 3;
+  let lastError: any = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    await assertPageNotStopped(page);
+    try {
+      await page.goto(url, {
+        waitUntil: "domcontentloaded",
+        timeout: timeoutMs,
+      });
+      await waitForPageSettled(page, timeoutMs, {
+        timeoutMs: 5000,
+        postIdleDelayMs: resolveFlowDelayMs(page),
+      });
+      return;
+    } catch (error: any) {
+      lastError = error;
+      logger?.warn("页面打开失败，准备重试", {
+        url,
+        attempt,
+        message: error?.message || String(error),
+      });
+      if (attempt < attempts) {
+        if (await recoverNavigationWithFreshPage(page, error, logger, "Signup")) {
+          continue;
+        }
+        await safeReload(page, timeoutMs, logger);
+      }
+    }
+  }
+  if (options.allowBrowserRestartReplay && isTransientNavigationFailure(page, lastError)) {
+    throw createStartupNavigationReplayableError(url, lastError, page);
+  }
+  throw lastError ?? new Error(`页面打开失败: ${url}`);
+}
+
+export function createStartupNavigationReplayableError(url: string, error: unknown, page?: any): Error {
+  const detail = String((error as any)?.message || error || "");
+  const replayError = new Error(`起始页面打开失败，可重启浏览器后重放: ${url}. ${detail}`);
+  (replayError as any).code = STARTUP_NAVIGATION_REPLAYABLE_CODE;
+  (replayError as any).startUrl = url;
+  (replayError as any).detail = detail;
+  (replayError as any).currentUrl = String(page?.url?.() || "");
+  return replayError;
+}
+
+export function isStartupNavigationReplayableError(error: unknown): boolean {
+  return (error as any)?.code === STARTUP_NAVIGATION_REPLAYABLE_CODE;
+}
+
+export function normalizeStartupNavigationReplayError(error: unknown): Error {
+  const startUrl = String((error as any)?.startUrl || "");
+  const detail = String((error as any)?.detail || (error as any)?.message || error || "");
+  const currentUrl = String((error as any)?.currentUrl || "");
+  const suffix = currentUrl ? `，当前页面: ${currentUrl}` : "";
+  return new Error(`起始页面打开失败，浏览器重启后仍未恢复: ${startUrl}. ${detail}${suffix}`);
+}
+
+async function safeReload(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+  await assertPageNotStopped(page);
+  try {
+    await page.reload({
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    });
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  } catch (error: any) {
+    logger?.warn("页面刷新失败，继续重试", {
+      message: error?.message || String(error),
+    });
+  }
+}
+
+function resolveStartUrl(config: AutomationConfig): string {
+  if (config.startUrl) {
+    return config.startUrl;
+  }
+
+  return "https://chatgpt.com";
+}
+
+type InteractionTimingOptions = {
+  preSettleMs?: number;
+  postSettleMs?: number;
+};
+
+async function clickSelector(
+  page: any,
+  selector: string | string[],
+  timeoutMs: number,
+  timing: InteractionTimingOptions = {},
+): Promise<void> {
+  const targetSelector = await findFirstVisibleSelector(page, toArray(selector), timeoutMs);
+  if (!targetSelector) {
+    throw new Error(`未找到可点击元素: ${formatForLog(selector)}`);
+  }
+  if ((timing.preSettleMs ?? 4000) > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: timing.preSettleMs ?? 4000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+  await page.click(targetSelector, {
+    timeout: timeoutMs,
+  });
+  if ((timing.postSettleMs ?? 5000) > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: timing.postSettleMs ?? 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+}
+
+async function clickByText(page: any, text: string | string[], timeoutMs: number): Promise<void> {
+  const candidates = Array.isArray(text) ? text : [text];
+  const patterns = candidates
+    .map((value) => String(value || "").trim())
+    .filter(Boolean);
+
+  if (!patterns.length) {
+    throw new Error("clickText 缺少可用文案");
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    for (const pattern of patterns) {
+      const textSelector = `text=/${escapeRegExp(pattern)}/i`;
+      if (await page.isVisible(textSelector).catch(() => false)) {
+        await page.click(textSelector, {
+          timeout: timeoutMs,
+        });
+        await waitForPageSettled(page, timeoutMs, {
+          timeoutMs: 5000,
+          postIdleDelayMs: resolveFlowDelayMs(page),
+        });
+        return;
+      }
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error(`clickText 未找到目标文案: ${patterns.join(" | ")}`);
+}
+
+async function typeIntoSelector(
+  page: any,
+  selector: string | string[],
+  value: unknown,
+  timeoutMs: number,
+  timing: InteractionTimingOptions = {},
+): Promise<void> {
+  const targetSelector = await findFirstVisibleSelector(page, toArray(selector), timeoutMs);
+  if (!targetSelector) {
+    throw new Error(`未找到可输入元素: ${formatForLog(selector)}`);
+  }
+  if ((timing.preSettleMs ?? 4000) > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: timing.preSettleMs ?? 4000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+  await typeLikeHuman(page, targetSelector, value, timeoutMs, {
+    charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
+    postTypeDelayMs: resolveFlowDelayMs(page),
+  });
+  if ((timing.postSettleMs ?? 3000) > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: timing.postSettleMs ?? 3000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+}
+
+export async function waitForAnySuccess({
+  page,
+  timeoutMs,
+  selectors = [],
+  urls = [],
+  logger,
+  abortWhen,
+}: {
+  page: any;
+  timeoutMs: number;
+  selectors?: string[];
+  urls?: string[];
+  logger?: RunLogger;
+  abortWhen?: () => Error | null;
+}): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let errorPageRecoveryCount = 0;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const abortError = abortWhen?.();
+    if (abortError) {
+      throw abortError;
+    }
+    if (selectors.length && await hasAnySelector(page, selectors)) {
+      return;
+    }
+
+    if (urls.length) {
+      const currentUrl = String(page.url() || "");
+      if (urls.some((url) => currentUrl.includes(url))) {
+        return;
+      }
+    }
+
+    if (await isOpenAiErrorPage(page)) {
+      errorPageRecoveryCount += 1;
+      logger?.warn("步骤过渡进入错误页，尝试恢复", {
+        recoveries: errorPageRecoveryCount,
+        url: String(page.url?.() || ""),
+        expectedSelectors: selectors,
+        expectedUrls: urls,
+      });
+      await recoverSignupTransitionErrorPage(page, timeoutMs, logger);
+      if (errorPageRecoveryCount >= 3 && await isOpenAiErrorPage(page)) {
+        throw new Error("signup_transition_error_page_unrecoverable");
+      }
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      continue;
+    }
+
+    if (await waitForCloudflareClear(page, Math.min(15000, Math.max(1000, deadline - Date.now())), undefined, "Signup").catch(() => false)) {
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      continue;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  if (selectors.length) {
+    throw new Error(`未找到目标元素: ${formatForLog(selectors)}`);
+  }
+
+  if (urls.length) {
+    throw new Error(`页面未进入目标 URL: ${urls.join(" | ")}`);
+  }
+}
+
+async function recoverSignupTransitionErrorPage(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+  if (await clickSignupErrorRetryButton(page, timeoutMs)) {
+    logger?.warn("错误页已点击重试按钮，继续等待页面恢复", {
+      url: String(page.url?.() || ""),
+    });
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => {});
+    return;
+  }
+
+  logger?.warn("错误页未找到重试按钮，改用刷新恢复", {
+    url: String(page.url?.() || ""),
+  });
+  await safeReload(page, timeoutMs, logger);
+}
+
+async function clickSignupErrorRetryButton(page: any, timeoutMs: number): Promise<boolean> {
+  const selectors = [
+    "text=/重试/i",
+    "text=/再试一次/i",
+    "text=/try again/i",
+    "text=/retry/i",
+  ];
+
+  for (const selector of selectors) {
+    if (!(await page.isVisible?.(selector).catch(() => false))) {
+      continue;
+    }
+    await page.click(selector, {
+      timeout: Math.min(timeoutMs, 3000),
+    }).catch(async () => {
+      await page.click(selector, {
+        timeout: Math.min(timeoutMs, 3000),
+        force: true,
+      }).catch(() => {});
+    });
+    return true;
+  }
+
+  return false;
+}
+
+async function waitForAnySelector(page: any, selectors: string[], timeoutMs: number): Promise<void> {
+  const targetSelector = await findFirstVisibleSelector(page, toArray(selectors), timeoutMs);
+  if (!targetSelector) {
+    throw new Error(`未找到目标元素: ${formatForLog(selectors)}`);
+  }
+}
+
+export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let openedSignupEntry = false;
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT)) {
+      return;
+    }
+
+    if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
+      await clickSelector(page, CHATGPT_EMAIL_LOGIN_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+      openedSignupEntry = true;
+      continue;
+    }
+
+    if (!openedSignupEntry && await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+      await clickSelector(page, CHATGPT_SIGNUP_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+      openedSignupEntry = true;
+      continue;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  await waitForAnySelector(page, CHATGPT_EMAIL_INPUT, timeoutMs);
+}
+
+export async function ensureSignupPasswordStepReady(
+  page: any,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<void> {
+  await waitForCloudflareClear(page, timeoutMs, logger, "Signup");
+  await waitForAnySelector(page, [...CHATGPT_PASSWORD_SELECTORS, CHATGPT_OTP_INPUT], timeoutMs);
+}
+
+type SignupRegisterResponseState = {
+  status: number;
+  url: string;
+  body: string;
+  dispose: () => void;
+};
+
+function observeSignupRegisterResponse(page: any): SignupRegisterResponseState {
+  const state: SignupRegisterResponseState = {
+    status: 0,
+    url: "",
+    body: "",
+    dispose: () => undefined,
+  };
+
+  const responseHandler = (response: any) => {
+    try {
+      const url = String(response?.url?.() || "");
+      if (!url.includes("/api/accounts/user/register")) {
+        return;
+      }
+      state.status = Number(response?.status?.() || 0);
+      state.url = url;
+      if (state.status < 400 || state.body) {
+        return;
+      }
+      Promise.resolve(response.text?.()).then((text) => {
+        state.body = String(text || "").slice(0, 300);
+      }).catch(() => {
+        state.body = `HTTP ${state.status}`;
+      });
+    } catch {
+      // Ignore response parsing failures.
+    }
+  };
+
+  page.on?.("response", responseHandler);
+  state.dispose = () => {
+    page.off?.("response", responseHandler);
+  };
+  return state;
+}
+
+function buildSignupRegisterAbortError(state: SignupRegisterResponseState): Error | null {
+  if (state.status !== 429) {
+    return null;
+  }
+
+  const detail = state.body ? ` ${state.body}` : "";
+  return new Error(`signup_register_429: ${state.url || "/api/accounts/user/register"}${detail}`);
+}
+
+export async function ensureSignupPasswordEntered(
+  page: any,
+  password: string,
+  timeoutMs: number,
+): Promise<void> {
+  if (!hasUsablePassword(password)) {
+    throw new Error("未提供密码，无法填写注册密码");
+  }
+  const passwordSelector = await findFirstVisibleSelector(page, CHATGPT_PASSWORD_SELECTORS, timeoutMs);
+  if (!passwordSelector) {
+    throw new Error(`未找到可输入元素: ${formatForLog(CHATGPT_PASSWORD_SELECTORS)}`);
+  }
+
+  const currentValue = await readInputValue(page, passwordSelector);
+  if (currentValue === password) {
+    return;
+  }
+
+  await typeIntoSelector(page, passwordSelector, password, timeoutMs);
+}
+
+export async function ensureSignupEmailEntered(
+  page: any,
+  email: string,
+  timeoutMs: number,
+): Promise<void> {
+  const normalizedEmail = String(email || "").trim();
+  if (!normalizedEmail) {
+    throw new Error("未提供邮箱，无法填写注册邮箱");
+  }
+  const emailSelector = await findFirstVisibleSelector(page, CHATGPT_EMAIL_INPUT, timeoutMs);
+  if (!emailSelector) {
+    throw new Error(`未找到可输入元素: ${formatForLog(CHATGPT_EMAIL_INPUT)}`);
+  }
+
+  const currentValue = await readInputValue(page, emailSelector);
+  if (currentValue.trim() === normalizedEmail) {
+    return;
+  }
+
+  await typeIntoSelector(page, emailSelector, normalizedEmail, timeoutMs, SIGNUP_ENTRY_TYPE_TIMING);
+}
+
+export async function switchToSignupEmailOtpLogin(page: any, timeoutMs: number): Promise<void> {
+  const switched = await page.evaluate(() => {
+    const patterns = [
+      "使用一次性验证码登录",
+      "一次性验证码登录",
+      "one-time passcode",
+      "one time passcode",
+      "email code",
+      "验证码登录",
+    ];
+    const candidates = Array.from(document.querySelectorAll("button, a"));
+    const target = candidates.find((element: any) => {
+      const text = String((element.textContent || element.getAttribute("aria-label") || "")).toLowerCase();
+      if (!text) {
+        return false;
+      }
+      return patterns.some((pattern) => text.includes(pattern.toLowerCase()));
+    }) as HTMLElement | undefined;
+    if (!target) {
+      return false;
+    }
+    target.click();
+    return true;
+  }).catch(() => false);
+
+  if (switched) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+    return;
+  }
+
+  await clickByText(page, [
+    "使用一次性验证码登录",
+    "一次性验证码登录",
+  ], timeoutMs).catch(() => {});
+
+  if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return;
+  }
+
+  const url = String(page.url?.() || "");
+  if (url.includes("/email-verification")) {
+    return;
+  }
+
+  throw new Error("未提供密码，且当前页面无法切到一次性验证码登录");
+}
+
+async function hasAnySelector(page: any, selectors: string[]): Promise<boolean> {
+  for (const selector of toArray(selectors)) {
+    if (await isSelectorVisible(page, selector)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function shouldRunSignupPasswordStep(page: any): Promise<boolean> {
+  return (await detectSignupPageState(page)) === "password";
+}
+
+export async function isSignupEmailStepAlreadyComplete(page: any): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "password" || state === "otp" || state === "about_you" || state === "oauth_handoff";
+}
+
+export async function isSignupEntryAlreadyVisible(page: any): Promise<boolean> {
+  return (await detectSignupPageState(page)) !== "unknown";
+}
+
+export async function isSignupPasswordStepAlreadyComplete(page: any): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "otp" || state === "about_you" || state === "oauth_handoff";
+}
+
+export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
+  const url = String(rawUrl || "");
+  return (
+    url.includes("/about-you")
+    || url.includes("/sign-in-with-chatgpt")
+    || url.includes("/log-in/password")
+    || url.includes("email-verification")
+    || url.includes("/oauth/authorize")
+    || url.includes("/api/accounts/authorize")
+  );
+}
+
+async function detectSignupPageState(page: any): Promise<SignupPageState> {
+  const url = String(page.url?.() || "");
+  if (url.includes("/about-you")) {
+    return "about_you";
+  }
+  if (url.includes("/log-in/password")) {
+    return "oauth_handoff";
+  }
+  if (url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize") || url.includes("/sign-in-with-chatgpt")) {
+    return "oauth_handoff";
+  }
+  if (url.includes("/email-verification")) {
+    return "otp";
+  }
+  if (url.includes("/create-account/password")) {
+    return "password";
+  }
+  if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return "otp";
+  }
+  if (await hasAnySelector(page, CHATGPT_PASSWORD_SELECTORS)) {
+    return "password";
+  }
+  if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT)) {
+    return "email";
+  }
+  if (await hasAnySelector(page, [...CHATGPT_SIGNUP_BUTTON, ...CHATGPT_EMAIL_LOGIN_BUTTON])) {
+    return "entry";
+  }
+  return "unknown";
+}
+
+async function isSelectorVisible(page: any, selector: string): Promise<boolean> {
+  const handle = await page.$(selector).catch(() => null);
+  if (!handle) {
+    return false;
+  }
+
+  try {
+    const box = await handle.boundingBox();
+    if (!box || box.width <= 0 || box.height <= 0) {
+      return false;
+    }
+    return await handle.isVisible();
+  } catch (error) {
+    return false;
+  } finally {
+    await handle.dispose().catch(() => {});
+  }
+}
+
+async function readInputValue(page: any, selector: string): Promise<string> {
+  return page.$eval(selector, (element: any) => {
+    if ("value" in element) {
+      return String(element.value ?? "");
+    }
+    if (element.isContentEditable) {
+      return String(element.textContent ?? "");
+    }
+    return "";
+  }).catch(() => "");
+}
+
+async function findFirstVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    for (const selector of selectors) {
+      if (await isSelectorVisible(page, selector)) {
+        return selector;
+      }
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return "";
+}
+
+async function assertPageNotStopped(page: any): Promise<void> {
+  const assertNotStopped = page?.__assertNotStopped;
+  if (typeof assertNotStopped === "function") {
+    await assertNotStopped();
+  }
+}
+
+async function delayWithPageStopCheck(page: any, timeoutMs: number): Promise<void> {
+  const totalMs = Math.max(0, Number(timeoutMs) || 0);
+  const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
+  let remainingMs = totalMs;
+
+  await assertPageNotStopped(page);
+  while (remainingMs > 0) {
+    const sleepMs = Math.min(chunkMs, remainingMs);
+    await delay(sleepMs);
+    remainingMs -= sleepMs;
+    await assertPageNotStopped(page);
+  }
+}
+
+function hasUsablePassword(value: string | undefined): boolean {
+  return Boolean(String(value || "").trim());
+}
+
+function toArray(value: string | string[]): string[] {
+  if (Array.isArray(value)) {
+    return value.filter(Boolean);
+  }
+
+  if (!value) {
+    return [];
+  }
+
+  return [value];
+}
+
+function formatForLog(value: string | string[]): string {
+  const items = toArray(value);
+  if (items.length <= 1) {
+    return items[0] || "";
+  }
+  return items.join(" | ");
+}
+
+function escapeRegExp(value: string): string {
+  return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function slugify(value: string): string {
+  return value.replace(/[^a-zA-Z0-9-_]+/g, "-").replace(/^-+|-+$/g, "");
+}
+
+async function delay(timeoutMs: number): Promise<void> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+}

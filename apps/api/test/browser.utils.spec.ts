@@ -1,0 +1,336 @@
+import net from "net";
+
+import {
+  createManagedPage,
+  createRunId,
+  buildInvisibleBrowserEnv,
+  isRetryableBrowserLaunchError,
+  recoverNavigationWithFreshPage,
+  releaseDebugPort,
+  resolveDebugPort,
+  saveScreenshot,
+  waitForPageSettled,
+  waitForCloudflareClear,
+} from "../src/automation/browser.utils";
+
+describe("waitForCloudflareClear", () => {
+  it("caps networkidle settling so noisy pages do not stall for the full settle timeout", async () => {
+    const waitForLoadState = jest.fn(async () => undefined);
+    const page = {
+      waitForLoadState,
+      evaluate: jest.fn(async () => undefined),
+      __flowDelayMs: 120,
+    };
+
+    await expect(
+      waitForPageSettled(page as any, 10000, { timeoutMs: 5000, postIdleDelayMs: 0 }),
+    ).resolves.toBeUndefined();
+
+    expect(waitForLoadState).toHaveBeenNthCalledWith(1, "domcontentloaded", { timeout: 5000 });
+    expect(waitForLoadState).toHaveBeenNthCalledWith(2, "networkidle", { timeout: 1200 });
+  });
+
+  it("clicks the Cloudflare checkbox before waiting for clearance", async () => {
+    let challengeActive = true;
+    let checkboxClicks = 0;
+    const logs: string[] = [];
+
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      reload: jest.fn(async () => undefined),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+          $: async (selector: string) => {
+            if (selector !== "input[type='checkbox']") {
+              return null;
+            }
+
+            return {
+              isVisible: async () => true,
+              isChecked: async () => false,
+              scrollIntoViewIfNeeded: async () => undefined,
+              click: async () => {
+                checkboxClicks += 1;
+                challengeActive = false;
+              },
+              dispose: async () => undefined,
+            };
+          },
+        },
+      ],
+    };
+
+    const logger = {
+      warn: (message: string) => logs.push(`warn:${message}`),
+      success: (message: string) => logs.push(`success:${message}`),
+    };
+
+    await expect(
+      waitForCloudflareClear(page as any, 2000, logger as any, "Signup"),
+    ).resolves.toBe(true);
+    expect(checkboxClicks).toBe(1);
+    expect(logs.some((line) => line.includes("识别到确认框"))).toBe(true);
+    expect(page.reload).not.toHaveBeenCalled();
+  });
+
+  it("falls back to clicking the Cloudflare iframe when selectors are unavailable", async () => {
+    let challengeActive = true;
+    const mouseClicks: Array<{ x: number; y: number }> = [];
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      $$: jest.fn(async (selector: string) => {
+        if (selector !== "iframe") {
+          return [];
+        }
+
+        return [
+          {
+            boundingBox: async () => ({ x: 100, y: 200, width: 320, height: 120 }),
+            evaluate: async () => ({
+              src: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+              title: "Cloudflare security challenge",
+              ariaLabel: "",
+            }),
+            dispose: async () => undefined,
+          },
+        ];
+      }),
+      mouse: {
+        click: async (x: number, y: number) => {
+          mouseClicks.push({ x, y });
+          challengeActive = false;
+        },
+      },
+    };
+
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(page as any, 2000, logger as any, "OAuth"),
+    ).resolves.toBe(true);
+    expect(mouseClicks.length).toBeGreaterThan(0);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("iframe 验证框"),
+      expect.any(Object),
+    );
+  });
+
+  it("does not treat the Cloudflare title text as a checkbox target", async () => {
+    let challengeActive = true;
+    const mouseClicks: Array<{ x: number; y: number }> = [];
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+          $: async () => null,
+          locator: (selector: string) => {
+            return {
+              first: () => ({
+                boundingBox: async () => (
+                  selector === "text=/正在进行安全验证/i"
+                    ? { x: 420, y: 120, width: 220, height: 28 }
+                    : null
+                ),
+              }),
+            };
+          },
+        },
+      ],
+      $$: jest.fn(async (selector: string) => {
+        if (selector !== "iframe") {
+          return [];
+        }
+
+        return [
+          {
+            boundingBox: async () => ({ x: 100, y: 200, width: 320, height: 120 }),
+            evaluate: async () => ({
+              src: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+              title: "Cloudflare security challenge",
+              ariaLabel: "",
+            }),
+            dispose: async () => undefined,
+          },
+        ];
+      }),
+      mouse: {
+        click: async (x: number, y: number) => {
+          mouseClicks.push({ x, y });
+          challengeActive = false;
+        },
+      },
+    };
+
+    await expect(
+      waitForCloudflareClear(page as any, 2000, { warn: jest.fn(), success: jest.fn() } as any, "OAuth"),
+    ).resolves.toBe(true);
+    expect(mouseClicks).toHaveLength(1);
+    expect(mouseClicks[0].x).toBeLessThan(300);
+  });
+
+  it("clicks the Chinese真人 prompt when the checkbox is exposed as text", async () => {
+    let challengeActive = true;
+    let promptClicks = 0;
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+          $: async () => null,
+          locator: (selector: string) => {
+            return {
+              first: () => ({
+                boundingBox: async () => {
+                  if (selector === "text=/请验证您是真人/i") {
+                    promptClicks += 1;
+                    return { x: 420, y: 220, width: 180, height: 28 };
+                  }
+                  return null;
+                },
+              }),
+            };
+          },
+        },
+      ],
+      mouse: {
+        click: async () => {
+          challengeActive = false;
+        },
+      },
+    };
+
+    await expect(
+      waitForCloudflareClear(page as any, 2000, { warn: jest.fn(), success: jest.fn() } as any, "OAuth"),
+    ).resolves.toBe(true);
+    expect(promptClicks).toBeGreaterThan(0);
+  });
+
+  it("swallows screenshot target crashes and returns null", async () => {
+    const page = {
+      screenshot: jest.fn(async () => {
+        throw new Error("page.screenshot: Target crashed");
+      }),
+    };
+
+    await expect(saveScreenshot(page as any, "/tmp", "error")).resolves.toBeNull();
+  });
+
+  it("forces invisible browser launches onto X11 and clears Wayland env", () => {
+    const env = buildInvisibleBrowserEnv({
+      DISPLAY: ":107",
+      WAYLAND_DISPLAY: "wayland-0",
+      XDG_SESSION_TYPE: "wayland",
+      GDK_BACKEND: "wayland",
+      QT_QPA_PLATFORM: "wayland",
+      MOZ_ENABLE_WAYLAND: "1",
+    } as NodeJS.ProcessEnv);
+
+    expect(env.DISPLAY).toBe(":107");
+    expect(env.WAYLAND_DISPLAY).toBe("");
+    expect(env.XDG_SESSION_TYPE).toBe("x11");
+    expect(env.GDK_BACKEND).toBe("x11");
+    expect(env.QT_QPA_PLATFORM).toBe("xcb");
+    expect(env.MOZ_ENABLE_WAYLAND).toBe("0");
+  });
+
+  it("reclaims a stale reserved debug port when nothing is listening on it", async () => {
+    const server = net.createServer();
+    const port = await new Promise<number>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        if (!address || typeof address === "string") {
+          reject(new Error("no port"));
+          return;
+        }
+        resolve(address.port);
+      });
+    });
+
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const first = await resolveDebugPort({ debugPort: port } as any);
+    expect(first).toBe(port);
+
+    const second = await resolveDebugPort({ debugPort: port } as any);
+    expect(second).toBe(port);
+
+    releaseDebugPort(port);
+  });
+
+  it("keeps managed page properties when replacing the underlying page", async () => {
+    const originalPage = {
+      url: () => "https://chatgpt.com/",
+      marker: "",
+    };
+    const managedPage = createManagedPage(originalPage as any) as any;
+    managedPage.marker = "signup";
+
+    const nextPage = {
+      url: () => "https://chatgpt.com/welcome",
+      marker: "",
+    };
+
+    await managedPage.__replaceTargetPage(nextPage);
+
+    expect(managedPage.url()).toBe("https://chatgpt.com/welcome");
+    expect(nextPage.marker).toBe("signup");
+  });
+
+  it("switches to a fresh page after a connection-closed navigation error", async () => {
+    const closedPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+      context: () => ({
+        newPage: jest.fn().mockResolvedValue({
+          url: () => "about:blank",
+          bringToFront: jest.fn().mockResolvedValue(undefined),
+        }),
+      }),
+    };
+    const managedPage = createManagedPage(closedPage as any) as any;
+
+    await expect(
+      recoverNavigationWithFreshPage(managedPage, new Error("page.goto: net::ERR_CONNECTION_CLOSED"), {
+        warn: jest.fn(),
+      } as any, "Signup"),
+    ).resolves.toBe(true);
+
+    expect(closedPage.close).toHaveBeenCalledTimes(1);
+    expect(managedPage.url()).toBe("about:blank");
+  });
+});
+
+describe("createRunId", () => {
+  it("uses app timezone naming without the UTC Z suffix", () => {
+    jest.useFakeTimers().setSystemTime(new Date("2026-04-17T00:18:52.000Z"));
+
+    const runId = createRunId();
+
+    expect(runId).toMatch(/^2026-04-17_08-18-52-[a-z0-9]{6}$/);
+    expect(runId.includes("Z")).toBe(false);
+
+    jest.useRealTimers();
+  });
+});
+
+describe("isRetryableBrowserLaunchError", () => {
+  it("treats transient browser launch crashes as retryable", () => {
+    expect(isRetryableBrowserLaunchError(new Error("browserType.launchPersistentContext: Failed to launch browser process"))).toBe(true);
+    expect(isRetryableBrowserLaunchError(new Error("Browser closed unexpectedly during startup"))).toBe(true);
+  });
+
+  it("does not retry missing-runtime launch errors", () => {
+    expect(isRetryableBrowserLaunchError(new Error("CloakBrowser 启动失败，当前机器缺少 Chromium 运行库。原始错误: libnspr4"))).toBe(false);
+    expect(isRetryableBrowserLaunchError(new Error("Executable doesn't exist at /tmp/chrome"))).toBe(false);
+  });
+});

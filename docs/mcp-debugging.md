@@ -1,0 +1,193 @@
+# MCP 调试与启动手册
+
+这是一份单一权威文档，负责说明本项目里 API、UI、`9222`、`9223` 和 `chrome-devtools-mcp` 的启动与联调方式。
+
+如果它和其他文档冲突，涉及浏览器、端口、MCP、真实 DOM、现场排障的部分以这里为准。
+
+## 约定
+
+- API 默认端口：`1455`
+- 本地前端开发端口：`5173`
+- 注册链路 MCP：`9222`
+- UI 调试 MCP：`9223`
+- `chrome-devtools-mcp` 只负责附着和观察，不负责执行点击
+- `9222` 不是长期复用的浏览器，它只属于当前这次真实任务
+- 每次要调试注册链路，都先新起一条 `debug: true` 的任务，再直接连 `9222`
+- `debug: true` 会强制浏览器走 headful，不要再把调试任务改回无头；无头更容易触发 Cloudflare 和人机验证
+- 如果你想“有头但不占桌面”，把 API/worker 放进 `xvfb-run` 里启动，浏览器仍然是 headful，只是画到虚拟显示上
+- `9222` 只有在真实任务运行时才会出现可用页面，空白页或失联都表示当前这轮不可再用
+- 旧任务结束、停止、失败后，原来的 `9222` 视为作废；不要拿它接着调试下一轮
+- 系统 Chrome 只允许用于 UI 调试，不允许用于注册自动化
+
+## Codex 侧配置
+
+Codex CLI 读取本机 `~/.codex/config.toml`。当前和本项目相关的 MCP 配置约定是：
+
+- `chrome-devtools` -> `http://127.0.0.1:9223`
+- `chrome-devtools-run` -> `http://127.0.0.1:9222`
+
+这意味着：
+
+- 看 UI 时，用 `chrome-devtools`
+- 看真实注册链路时，用 `chrome-devtools-run`
+- 如果你改了端口，先改 `~/.codex/config.toml`，再改本手册
+
+## 启动模式
+
+### 模式一：本地开发
+
+1. 启动 API
+
+```bash
+pnpm dev
+```
+
+如果需要直接看到窗口：
+
+```bash
+pnpm dev:visible
+```
+
+2. 启动 Web
+
+```bash
+pnpm web:dev
+```
+
+3. 确认 API 活着
+
+```bash
+curl -s http://127.0.0.1:1455/health
+```
+
+4. 此时 UI 调试页面入口是：
+
+- `http://127.0.0.1:5173`
+
+### 模式二：Docker 运行
+
+如果你是通过容器跑整套服务：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+
+确认服务健康：
+
+```bash
+curl -s http://127.0.0.1:1455/health
+```
+
+此时 UI 页面入口是：
+
+- `http://127.0.0.1:1455`
+
+## 启动 UI 调试浏览器并暴露 `9223`
+
+推荐 CloakBrowser：
+
+本地前端开发模式：
+
+```bash
+xvfb-run -a node --input-type=module -e "const cloak=await import('cloakbrowser'); const ctx=await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-mcp-ui', headless: false, viewport: null, args: ['--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9223'] }); const page=ctx.pages()[0] || await ctx.newPage(); await page.goto('http://127.0.0.1:5173', { waitUntil: 'domcontentloaded' }); setInterval(()=>{}, 1<<30);"
+```
+
+如果要调 Docker 里的控制台：
+
+```bash
+xvfb-run -a node --input-type=module -e "const cloak=await import('cloakbrowser'); const ctx=await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-mcp-ui', headless: false, viewport: null, args: ['--no-first-run','--no-default-browser-check','--remote-debugging-address=127.0.0.1','--remote-debugging-port=9223'] }); const page=ctx.pages()[0] || await ctx.newPage(); await page.goto('http://127.0.0.1:1455', { waitUntil: 'domcontentloaded' }); setInterval(()=>{}, 1<<30);"
+```
+
+系统 Chrome 只用于 UI：
+
+```bash
+xvfb-run -a google-chrome --ozone-platform=x11 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9223 --user-data-dir=/tmp/codex-mcp-ui-system --no-first-run --no-default-browser-check --no-sandbox --disable-dev-shm-usage http://127.0.0.1:1455
+```
+
+确认 `9223` 可连：
+
+```bash
+curl -s http://127.0.0.1:9223/json/version
+```
+
+## 触发真实注册链路，让 worker 自己起 `9222`
+
+当前后端接口已经没有 `/api/settings/worker`。调试注册链路的最短方式是直接启动一轮 runtime：
+
+```bash
+curl -s -X POST http://127.0.0.1:1455/api/runtime/start \
+  -H 'Content-Type: application/json' \
+  -d '{"count":1,"concurrency":1,"intervalMs":0}'
+```
+
+等待 `9222`：
+
+```bash
+for i in {1..20}; do
+  curl -s http://127.0.0.1:9222/json/version && break
+  sleep 0.5
+done
+```
+
+如果需要停止当前运行：
+
+```bash
+curl -s -X POST http://127.0.0.1:1455/api/runtime/stop
+```
+
+## 怎么连 MCP
+
+- 连接 UI：`http://127.0.0.1:9223`
+- 连接注册链路：`http://127.0.0.1:9222`
+- 连接注册链路前，先确认当前这轮任务真的已经启动
+- 如果 `9222` 还没出现，或者已经是旧 run 的页面，先重新起一条 `debug: true` 任务
+- `9222` 一旦结束就不要复用，下一轮直接等新任务拉起新的 `9222`
+
+最先执行这三个命令：
+
+- `list_pages`
+- `select_page`
+- `take_snapshot`
+
+如果 `9222` 里只看到 `about:blank`，通常表示没有活跃任务，或者任务已经结束；这时要新起任务，不要继续沿用旧连接。
+
+## 现场判断
+
+- `GET /api/dashboard/snapshot` 可以一次性看 worker、active jobs、runs、stats、logs
+- `GET /api/jobs?status=starting,running` 应该能看到活跃任务
+- `GET /api/runs?limit=5` 里应能看到 `browserJson.debugPort=9222`
+- 运行截图和 `run.json` 在 `runtime/artifacts/<runId>/`
+
+常见问题只看这几个点：
+
+1. `9222` 没起来
+- 看是不是已经触发了 `POST /api/runtime/start`
+- 看 `GET /api/dashboard/snapshot` 里的 `jobs` 和 `runs`
+- 看 API 是否还活着
+
+2. `9223` 没起来
+- 看 UI 页面地址是不是用对了：本地开发 `5173`，Docker 模式 `1455`
+- 看 UI 浏览器进程是否存在
+- 看端口是否被别的进程占用
+
+3. 页面看起来不对
+- 先 `list_pages`
+- 再 `select_page`
+- 再 `take_snapshot`
+- 最后读 `run.json` 和截图
+
+4. selector 漂移
+- 先看真实 DOM，再改 selector
+- 对应代码在 `apps/api/src/automation/signup-flow.ts`、`apps/api/src/automation/oauth-flow.ts`、`apps/api/src/automation/browser.utils.ts`
+
+## 代码位置
+
+- 浏览器启动与 CDP 端口：`apps/api/src/automation/browser.utils.ts`
+- worker 轮询：`apps/api/src/jobs/job-worker.service.ts`
+- runtime 启停入口：`apps/api/src/jobs/jobs.controller.ts`
+- dashboard 聚合快照与 SSE：`apps/api/src/dashboard/dashboard.controller.ts`
+- 注册 / OAuth 流程：`apps/api/src/automation/signup-flow.ts`、`apps/api/src/automation/oauth-flow.ts`
+
+## 结论
+
+`9222` 是注册链路，`9223` 是 UI 调试。先决定你是在本地开发模式还是 Docker 模式，再起对应的 UI 浏览器，最后让 `chrome-devtools-mcp` 附着到已经存在的浏览器。

@@ -1,0 +1,1435 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { asc, eq } from "drizzle-orm";
+
+import { JobsService } from "../src/jobs/jobs.service";
+import * as browserUtils from "../src/automation/browser.utils";
+import * as schema from "../src/database/schema";
+import { createInMemoryDb } from "../src/database/sqlite";
+import { listRunLogEntries } from "../src/runs/run-events";
+
+const createDb = () => {
+  return createInMemoryDb();
+};
+
+describe("JobsService.claimNextJob", () => {
+  it("lists only matching jobs when a status filter is provided", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-running",
+        batchId: null,
+        sequenceIndex: null,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:02Z",
+        startedAt: now,
+        finishedAt: null,
+        runId: "r1",
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: "浏览器进程已退出，运行状态已回收",
+      },
+      {
+        id: "j-pending",
+        batchId: null,
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:01Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const runningJobs = await service.listJobs({ status: "running" });
+    const allJobs = await service.listJobs();
+
+    expect(runningJobs.map((job) => job.id)).toEqual(["j-running"]);
+    expect(allJobs.map((job) => job.id)).toEqual(["j-running", "j-pending"]);
+    expect(runningJobs[0]?.errorCode).toBe("browser_disconnected");
+    expect(runningJobs[0]?.errorCategory).toBe("runtime");
+
+    sqlite.close();
+  });
+
+  it("enforces sequential batch order", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobBatches).values({
+      id: "b1",
+      name: "batch",
+      mode: "sequential",
+      totalCount: 2,
+      completedCount: 0,
+      status: "pending",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j1",
+        batchId: "b1",
+        sequenceIndex: 1,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:00Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j2",
+        batchId: "b1",
+        sequenceIndex: 2,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:01Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const first = await service.claimNextJob();
+    expect(first?.id).toBe("j1");
+
+    const second = await service.claimNextJob();
+    expect(second).toBeNull();
+
+    await db.update(schema.jobs).set({ status: "completed" }).where(eq(schema.jobs.id, "j1"));
+
+    const third = await service.claimNextJob();
+    expect(third?.id).toBe("j2");
+
+    sqlite.close();
+  });
+
+  it("marks a claimed job as starting until the browser is confirmed", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-starting",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "pending",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: null,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const claimed = await service.claimNextJob();
+
+    expect(claimed?.status).toBe("starting");
+    expect(claimed?.startedAt).toBeTruthy();
+
+    sqlite.close();
+  });
+
+  it("starts runtime from the backend and waits until a job becomes active", async () => {
+    const service = new JobsService({ db: {} } as any, {} as any, {} as any, {} as any);
+    jest.spyOn(service, "createBatch").mockResolvedValue({ id: "b-start" } as any);
+    jest.spyOn(service, "listActiveJobs")
+      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as any)
+      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as any);
+
+    const result = await service.startRuntime({
+      count: 1,
+      concurrency: 2,
+      intervalMs: 500,
+    });
+
+    expect(service.createBatch).toHaveBeenCalledWith({
+      name: expect.stringMatching(/^Batch-/),
+      mode: "sequential",
+      count: 1,
+      worker: {
+        concurrency: 2,
+        intervalMs: 500,
+      },
+    });
+    expect(result.reachedActive).toBe(true);
+    expect(result.activeJobs).toEqual([{ id: "job-1", status: "starting" }]);
+  });
+
+  it("allows parallel batch jobs to be claimed concurrently", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobBatches).values({
+      id: "b2",
+      name: "batch",
+      mode: "parallel",
+      totalCount: 2,
+      completedCount: 0,
+      status: "pending",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j1",
+        batchId: "b2",
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-02-01T00:00:00Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j2",
+        batchId: "b2",
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-02-01T00:00:01Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const first = await service.claimNextJob();
+    const second = await service.claimNextJob();
+
+    const claimedIds = [first?.id, second?.id].filter(Boolean);
+    expect(new Set(claimedIds).size).toBe(2);
+
+    sqlite.close();
+  });
+
+  it("stops pending and running jobs immediately", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobBatches).values({
+      id: "b3",
+      name: "batch",
+      mode: "parallel",
+      totalCount: 2,
+      completedCount: 0,
+      status: "running",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-running",
+        batchId: "b3",
+        sequenceIndex: null,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        runId: "r1",
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-pending",
+        batchId: "b3",
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    await db.insert(schema.runs).values({
+      id: "r1",
+      jobId: "j-running",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-r1",
+      browserJson: "{}",
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { stopAllActiveRuns: jest.fn().mockResolvedValue(1) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+
+    const result = await service.stopActiveJobs();
+    const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.id));
+    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b3"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r1"));
+
+    expect(result).toEqual({ stoppedRuns: 1, stoppedJobs: 2 });
+    expect(automation.stopAllActiveRuns).toHaveBeenCalledWith("manual-stop");
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["任务已停止", "任务已停止"]);
+    expect(batch?.status).toBe("failed");
+    expect(run?.status).toBe("failed");
+    expect(run?.errorText).toBe("任务已停止");
+
+    sqlite.close();
+  });
+
+  it("stops runtime from the backend and waits until no active jobs remain", async () => {
+    const service = new JobsService({ db: {} } as any, {} as any, {} as any, {} as any);
+    jest.spyOn(service, "stopActiveJobs").mockResolvedValue({ stoppedRuns: 1, stoppedJobs: 2 });
+    jest.spyOn(service, "getWorkerSnapshot").mockResolvedValue({ concurrency: 3, intervalMs: 1000 });
+    jest.spyOn(service, "listActiveJobs").mockResolvedValueOnce([] as any).mockResolvedValueOnce([] as any);
+
+    const result = await service.stopRuntime();
+
+    expect(service.stopActiveJobs).toHaveBeenCalledTimes(1);
+    expect(result.reachedIdle).toBe(true);
+    expect(result.activeJobs).toEqual([]);
+    expect(result.worker).toEqual({ concurrency: 0, intervalMs: 1000 });
+  });
+
+  it("derives worker snapshot from the latest pending or active batch metadata", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobBatches).values([
+      {
+        id: "b-old",
+        name: "old",
+        mode: "parallel",
+        totalCount: 1,
+        completedCount: 0,
+        status: "running",
+        payloadTemplateJson: JSON.stringify({
+          __config: {
+            worker: {
+              concurrency: 2,
+              intervalMs: 500,
+            },
+          },
+        }),
+        createdAt: "2024-01-01T00:00:00.000Z",
+        updatedAt: now,
+      },
+      {
+        id: "b-new",
+        name: "new",
+        mode: "parallel",
+        totalCount: 1,
+        completedCount: 0,
+        status: "pending",
+        payloadTemplateJson: JSON.stringify({
+          __config: {
+            worker: {
+              concurrency: 4,
+              intervalMs: 1500,
+            },
+          },
+        }),
+        createdAt: "2024-01-01T00:00:01.000Z",
+        updatedAt: now,
+      },
+    ]);
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-old",
+        batchId: "b-old",
+        sequenceIndex: null,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:00.000Z",
+        startedAt: now,
+        finishedAt: null,
+        runId: "r-old",
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-new",
+        batchId: "b-new",
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2024-01-01T00:00:01.000Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+
+    await expect(service.getWorkerSnapshot()).resolves.toEqual({
+      concurrency: 4,
+      intervalMs: 1500,
+    });
+
+    sqlite.close();
+  });
+
+  it("sends debug jobs through the headful invisible browser path without a headless payload flag", async () => {
+    const automation = {
+      runOnce: jest.fn().mockResolvedValue({
+        runId: "run-1",
+        status: "completed",
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        finalUrl: "https://chatgpt.com/",
+      }),
+    };
+    const service = new JobsService(
+      { db: {} } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: JSON.stringify({
+        debug: true,
+        startUrl: "https://chatgpt.com",
+      }),
+    });
+
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    const options = automation.runOnce.mock.calls[0][0];
+    expect(options.config).not.toHaveProperty("headless");
+    expect(options.keepBrowserOpenForDebug).toBe(true);
+    expect(options.waitForDebugOnError).toBe(true);
+  });
+
+  it("persists live run logs into run_events during execution", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = "2026-04-15T03:34:24.000Z";
+    const finishedAt = "2026-04-15T03:34:27.000Z";
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        await options.onStart({
+          runId: "run-events-1",
+          artifactsDir: "/tmp/run-events-1",
+          email: "user@example.com",
+          browser: {
+            provider: "cloakbrowser",
+            requestedExecutablePath: "",
+            actualExecutablePath: "",
+            browserVersion: "1.0",
+            headless: false,
+            fingerprintSeedUsed: "",
+          },
+          startedAt,
+          finalUrl: "https://chatgpt.com",
+          mode: "run",
+          logs: [{
+            timestamp: startedAt,
+            level: "info",
+            emoji: "ℹ️",
+            message: "准备启动浏览器",
+            meta: {},
+          }],
+        });
+        await options.onLog({
+          index: 1,
+          entry: {
+            timestamp: "2026-04-15T03:34:26.000Z",
+            level: "step",
+            emoji: "🪜",
+            message: "开始步骤 1/3: fill-email",
+            meta: { action: "input", selector: "#email" },
+          },
+        });
+        await options.onLog({
+          index: 2,
+          entry: {
+            timestamp: finishedAt,
+            level: "success",
+            emoji: "✅",
+            message: "流程执行完成",
+            meta: {},
+          },
+        });
+        return {
+          runId: "run-events-1",
+          status: "completed",
+          startedAt,
+          finishedAt,
+          artifactsDir: "/tmp/run-events-1",
+          finalUrl: "https://chatgpt.com/",
+          email: "user@example.com",
+          browser: {
+            provider: "cloakbrowser",
+            requestedExecutablePath: "",
+            actualExecutablePath: "",
+            browserVersion: "1.0",
+            headless: false,
+            fingerprintSeedUsed: "",
+          },
+          logs: [
+            {
+              timestamp: startedAt,
+              level: "info",
+              emoji: "ℹ️",
+              message: "准备启动浏览器",
+              meta: {},
+            },
+            {
+              timestamp: "2026-04-15T03:34:26.000Z",
+              level: "step",
+              emoji: "🪜",
+              message: "开始步骤 1/3: fill-email",
+              meta: { action: "input", selector: "#email" },
+            },
+            {
+              timestamp: finishedAt,
+              level: "success",
+              emoji: "✅",
+              message: "流程执行完成",
+              meta: {},
+            },
+          ],
+        };
+      }),
+    };
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    await service.executeJob({
+      id: "job-run-events-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    const entries = await listRunLogEntries(db, "run-events-1");
+    expect(entries.map((item) => item.message)).toEqual([
+      "准备启动浏览器",
+      "开始步骤 1/3: fill-email",
+      "流程执行完成",
+    ]);
+    const eventRows = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "run-events-1")).orderBy(asc(schema.runEvents.eventType), asc(schema.runEvents.sequence));
+    expect(eventRows.some((item) => item.eventType === "status" && item.message === "运行开始")).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "browser" && item.message === "浏览器已连接")).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "step" && item.message === "步骤开始: fill-email")).toBe(true);
+
+    sqlite.close();
+  });
+
+  it("stores only a recent log summary on runs while keeping full events", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = "2026-04-15T03:34:24.000Z";
+    const finishedAt = "2026-04-15T03:35:24.000Z";
+    const logs = Array.from({ length: 25 }).map((_, index) => ({
+      timestamp: new Date(Date.parse(startedAt) + (index * 1000)).toISOString(),
+      level: index === 24 ? "success" : "info",
+      emoji: index === 24 ? "✅" : "ℹ️",
+      message: `log-${index + 1}`,
+      meta: {},
+    }));
+    const automation = {
+      runOnce: jest.fn().mockResolvedValue({
+        runId: "run-log-summary-1",
+        status: "completed",
+        startedAt,
+        finishedAt,
+        artifactsDir: "/tmp/run-log-summary-1",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "1.0",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs,
+      }),
+    };
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    const result = await service.executeJob({
+      id: "job-log-summary-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+    await service.completeJob({
+      id: "job-log-summary-1",
+      batchId: null,
+    }, result);
+
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "run-log-summary-1"));
+    const eventLogs = await listRunLogEntries(db, "run-log-summary-1");
+    const storedSummary = JSON.parse(String(run?.logsJson || "[]"));
+
+    expect(eventLogs).toHaveLength(25);
+    expect(storedSummary).toHaveLength(20);
+    expect(storedSummary[0]?.message).toBe("log-6");
+    expect(storedSummary[19]?.message).toBe("log-25");
+
+    sqlite.close();
+  });
+
+  it("reports debug failures without leaking a headless config flag", async () => {
+    const automation = {
+      runOnce: jest.fn().mockRejectedValue(new Error("boom")),
+    };
+    const service = new JobsService(
+      { db: {} } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    const result = await service.executeJob({
+      id: "job-2",
+      mode: "run",
+      payloadJson: JSON.stringify({
+        debug: true,
+      }),
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.browser.headless).toBe(false);
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks pending jobs in the same batch as failed when a batch job fails", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobBatches).values({
+      id: "b4",
+      name: "batch",
+      mode: "sequential",
+      totalCount: 2,
+      completedCount: 0,
+      status: "running",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-running",
+        batchId: "b4",
+        sequenceIndex: 1,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        runId: "r2",
+        artifactsDir: "/tmp/run-r2",
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-pending",
+        batchId: "b4",
+        sequenceIndex: 2,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, { setNumber: jest.fn() } as any);
+    const result = {
+      runId: "r2",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-r2",
+      finalUrl: "https://chatgpt.com/",
+      email: "user@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "boom",
+    };
+
+    await service.failJob(
+      {
+        id: "j-running",
+        batchId: "b4",
+      },
+      result as any,
+    );
+
+    const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
+    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b4"));
+
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["boom", "boom"]);
+    expect(batch?.status).toBe("failed");
+
+    sqlite.close();
+  });
+
+  it("does not create placeholder accounts for failed runs without OAuth tokens", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const result = {
+      runId: "r-failed-no-token",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-r-failed-no-token",
+      finalUrl: "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+      email: "placeholder@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "OAuth 未完成，未拿到回调或令牌",
+      tokenSnapshot: null,
+      accountSnapshot: null,
+    };
+
+    await service.failJob(
+      {
+        id: "job-failed-no-token",
+        batchId: null,
+      },
+      result as any,
+    );
+
+    const accounts = await db.select().from(schema.accounts).where(eq(schema.accounts.runId, "r-failed-no-token"));
+    expect(accounts).toEqual([]);
+
+    sqlite.close();
+  });
+
+  it("pauses runtime when the mailbox pool is exhausted", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobBatches).values({
+      id: "b-mailpool-empty",
+      name: "batch",
+      mode: "sequential",
+      totalCount: 2,
+      completedCount: 0,
+      status: "running",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-mailpool-running",
+        batchId: "b-mailpool-empty",
+        sequenceIndex: 1,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        runId: "r-mailpool-running",
+        artifactsDir: "/tmp/run-mailpool-running",
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-mailpool-pending",
+        batchId: "b-mailpool-empty",
+        sequenceIndex: 2,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    await db.insert(schema.runs).values({
+      id: "r-mailpool-running",
+      jobId: "j-mailpool-running",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-mailpool-running",
+      browserJson: JSON.stringify({ lifecycleState: "open" }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = {
+      stopAllActiveRuns: jest.fn().mockResolvedValue(1),
+    };
+    const settings = {
+      setNumber: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobsService({ db } as any, automation as any, {} as any, settings as any);
+    const result = {
+      runId: "r-mailpool-running",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-mailpool-running",
+      finalUrl: null,
+      email: "user@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "MailPool 邮箱池已耗尽",
+    };
+
+    await service.failJob(
+      {
+        id: "j-mailpool-running",
+        batchId: "b-mailpool-empty",
+      },
+      result as any,
+    );
+
+    const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
+    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-mailpool-empty"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-mailpool-running"));
+
+    expect(automation.stopAllActiveRuns).toHaveBeenCalledWith("mailpool-exhausted");
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["MailPool 邮箱池已耗尽", "MailPool 邮箱池已耗尽"]);
+    expect(batch?.status).toBe("failed");
+    expect(run?.status).toBe("failed");
+    expect(run?.errorText).toBe("MailPool 邮箱池已耗尽");
+
+    sqlite.close();
+  });
+
+  it("reconciles stale starting jobs when the browser never comes up", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = new Date(Date.now() - 120_000).toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-stale-starting",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "starting",
+      payloadJson: "{}",
+      createdAt: startedAt,
+      startedAt,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-stale-starting"));
+    expect(job?.status).toBe("failed");
+    expect(job?.errorText).toBe("浏览器未成功启动，任务状态已回收");
+
+    sqlite.close();
+  });
+
+  it("reconciles stale running runs when the browser process is gone", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date(Date.now() - 20_000).toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-running-stale",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-stale",
+      artifactsDir: "/tmp/run-stale",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await db.insert(schema.runs).values({
+      id: "r-stale",
+      jobId: "j-running-stale",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-stale",
+      browserJson: JSON.stringify({
+        debugPort: 1,
+        lifecycleState: "open",
+      }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+    const isDebugBrowserAliveSpy = jest.spyOn(browserUtils, "isDebugBrowserAlive").mockResolvedValue(false);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-running-stale"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-stale"));
+    const browser = JSON.parse(String(run?.browserJson || "{}"));
+
+    expect(job?.status).toBe("failed");
+    expect(job?.errorText).toBe("浏览器进程已退出，运行状态已回收");
+    expect(run?.status).toBe("failed");
+    expect(run?.errorText).toBe("浏览器进程已退出，运行状态已回收");
+    expect(browser.lifecycleState).toBe("closed");
+    expect(typeof browser.closedAt).toBe("string");
+    isDebugBrowserAliveSpy.mockRestore();
+
+    sqlite.close();
+  });
+
+  it("does not reconcile freshly started running runs during the grace window", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-running-fresh",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-fresh",
+      artifactsDir: "/tmp/run-fresh",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await db.insert(schema.runs).values({
+      id: "r-fresh",
+      jobId: "j-running-fresh",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-fresh",
+      browserJson: JSON.stringify({
+        debugPort: 1,
+        lifecycleState: "open",
+      }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+    const isDebugBrowserAliveSpy = jest.spyOn(browserUtils, "isDebugBrowserAlive").mockResolvedValue(false);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-running-fresh"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-fresh"));
+
+    expect(job?.status).toBe("running");
+    expect(job?.errorText).toBeNull();
+    expect(run?.status).toBe("running");
+    expect(run?.errorText).toBeNull();
+    expect(isDebugBrowserAliveSpy).not.toHaveBeenCalled();
+    isDebugBrowserAliveSpy.mockRestore();
+
+    sqlite.close();
+  });
+
+  it("does not reconcile running runs while artifacts are still updating", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = new Date(Date.now() - 30_000).toISOString();
+    const artifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-run-active-"));
+    fs.writeFileSync(
+      path.join(artifactsDir, "run.json"),
+      JSON.stringify({ runId: "r-active-artifacts", status: "running", logs: [] }),
+      "utf8",
+    );
+
+    await db.insert(schema.jobs).values({
+      id: "j-running-artifacts",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: startedAt,
+      startedAt,
+      finishedAt: null,
+      runId: "r-active-artifacts",
+      artifactsDir,
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await db.insert(schema.runs).values({
+      id: "r-active-artifacts",
+      jobId: "j-running-artifacts",
+      status: "running",
+      startedAt,
+      finishedAt: startedAt,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir,
+      browserJson: JSON.stringify({
+        debugPort: 1,
+        lifecycleState: "open",
+      }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+    const isDebugBrowserAliveSpy = jest.spyOn(browserUtils, "isDebugBrowserAlive").mockResolvedValue(false);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-running-artifacts"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-active-artifacts"));
+
+    expect(job?.status).toBe("running");
+    expect(run?.status).toBe("running");
+    expect(isDebugBrowserAliveSpy).not.toHaveBeenCalled();
+    isDebugBrowserAliveSpy.mockRestore();
+    fs.rmSync(artifactsDir, { recursive: true, force: true });
+
+    sqlite.close();
+  });
+
+  it("preserves persisted browser closure metadata when final results are written", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const closedAt = "2024-01-01T00:00:00.000Z";
+
+    await db.insert(schema.jobs).values({
+      id: "j-complete",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-complete",
+      artifactsDir: "/tmp/run-complete",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await db.insert(schema.runs).values({
+      id: "r-complete",
+      jobId: "j-complete",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-complete",
+      browserJson: JSON.stringify({
+        debugPort: 9222,
+        lifecycleState: "closed",
+        closedAt,
+        closeReason: "browser-context-closed",
+      }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    await service.completeJob(
+      { id: "j-complete", batchId: null },
+      {
+        runId: "r-complete",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-complete",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+          debugPort: 9222,
+          lifecycleState: "open",
+        },
+        logs: [],
+      } as any,
+    );
+
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-complete"));
+    const browser = JSON.parse(String(run?.browserJson || "{}"));
+
+    expect(run?.status).toBe("completed");
+    expect(browser.lifecycleState).toBe("closed");
+    expect(browser.closedAt).toBe(closedAt);
+    expect(browser.closeReason).toBe("browser-context-closed");
+
+    sqlite.close();
+  });
+
+  it("keeps local completion committed when Sub2API upload fails", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-sub2api",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-sub2api",
+      artifactsDir: "/tmp/run-sub2api",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const sub2api = {
+      resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
+      uploadAccount: jest.fn().mockResolvedValue({
+        attempted: true,
+        ok: false,
+        message: "upstream down",
+      }),
+    };
+    const service = new JobsService(
+      { db } as any,
+      {} as any,
+      sub2api as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    await service.completeJob(
+      { id: "j-sub2api", batchId: null },
+      {
+        runId: "r-sub2api",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-sub2api",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        accountSnapshot: {
+          id: "r-sub2api",
+          createdAt: now,
+          input: {
+            email: "user@example.com",
+            password: "pw",
+            name: "user",
+            birthdate: "1990-01-01",
+          },
+          result: {
+            finalUrl: "https://chatgpt.com/",
+            refreshTokenPresent: true,
+          },
+          error: "",
+          artifacts: {
+            runJson: "/tmp/run-sub2api/run.json",
+            directory: "/tmp/run-sub2api",
+          },
+        },
+        tokenSnapshot: {
+          id: "r-sub2api",
+          createdAt: now,
+          email: "user@example.com",
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc",
+        },
+      } as any,
+    );
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-sub2api"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-sub2api"));
+    const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, "r-sub2api"));
+    const [syncRecord] = await db.select().from(schema.runSyncRecords).where(eq(schema.runSyncRecords.accountId, "r-sub2api"));
+    const logs = JSON.parse(String(run?.logsJson || "[]"));
+    const events = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "r-sub2api"));
+
+    expect(job?.status).toBe("completed");
+    expect(run?.status).toBe("completed");
+    expect(account?.status).toBe("completed");
+    expect(syncRecord?.status).toBe("failed");
+    expect(syncRecord?.message).toBe("upstream down");
+    expect(syncRecord?.provider).toBe("sub2api");
+    expect(logs.some((entry: any) => entry.message === "Sub2API 上传失败")).toBe(true);
+    expect(events.some((event) => event.eventType === "integration" && event.message === "Sub2API 同步失败")).toBe(true);
+
+    sqlite.close();
+  });
+
+  it("stores only a sanitized result summary on runs", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-result-summary",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-result-summary",
+      artifactsDir: "/tmp/run-result-summary",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    await service.completeJob(
+      { id: "j-result-summary", batchId: null },
+      {
+        runId: "r-result-summary",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-result-summary",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        result: {
+          finalUrl: "https://chatgpt.com/",
+          steps: [
+            { name: "fill-email", skipped: false, url: "https://chatgpt.com" },
+            { name: "submit-email", skipped: true, action: "click" },
+          ],
+          errorInfo: {
+            code: "mailbox_code_timeout",
+            category: "provider",
+            retryable: true,
+            detail: "timeout",
+          },
+          accountCompletion: {
+            aboutYou: {
+              skipped: false,
+              continueUrl: "https://auth.openai.com/continue",
+            },
+            oauth: {
+              callbackUrl: "https://chatgpt.com/",
+              tokens: {
+                accessToken: "secret-access",
+                refreshToken: "secret-refresh",
+              },
+            },
+          },
+        },
+      } as any,
+    );
+
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-result-summary"));
+    const summary = JSON.parse(String(run?.resultJson || "null"));
+
+    expect(summary.finalUrl).toBe("https://chatgpt.com/");
+    expect(summary.steps).toEqual([
+      { name: "fill-email", skipped: false },
+      { name: "submit-email", skipped: true },
+    ]);
+    expect(summary.errorInfo.code).toBe("mailbox_code_timeout");
+    expect(summary.accountCompletion.oauth.callbackUrl).toBe("https://chatgpt.com/");
+    expect(summary.accountCompletion.oauth.tokens).toBeUndefined();
+
+    sqlite.close();
+  });
+
+  it("stores only a sanitized browser summary on runs", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-browser-summary",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-browser-summary",
+      artifactsDir: "/tmp/run-browser-summary",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    await service.completeJob(
+      { id: "j-browser-summary", batchId: null },
+      {
+        runId: "r-browser-summary",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-browser-summary",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "/Applications/Cloak.app",
+          actualExecutablePath: "/Applications/Cloak.app/real",
+          browserVersion: "1.2.3",
+          headless: false,
+          fingerprintSeedUsed: "seed-1",
+          debugPort: 9222,
+          lifecycleState: "open",
+          openedAt: now,
+        },
+        logs: [],
+      } as any,
+    );
+
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-browser-summary"));
+    const browser = JSON.parse(String(run?.browserJson || "{}"));
+
+    expect(browser).toEqual({
+      provider: "cloakbrowser",
+      debugPort: 9222,
+      lifecycleState: "open",
+      openedAt: now,
+    });
+    expect(browser.actualExecutablePath).toBeUndefined();
+    expect(browser.browserVersion).toBeUndefined();
+    expect(browser.fingerprintSeedUsed).toBeUndefined();
+
+    sqlite.close();
+  });
+});

@@ -1,0 +1,127 @@
+FROM node:24-bookworm-slim AS base
+
+ARG APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+ENV NPM_CONFIG_REGISTRY=$NPM_REGISTRY
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+ENV TZ=Asia/Shanghai
+
+RUN set -eux; \
+  if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+    sed -i "s|http://deb.debian.org/debian|http://${APT_MIRROR}/debian|g; s|http://security.debian.org/debian-security|http://${APT_MIRROR}/debian-security|g" /etc/apt/sources.list.d/debian.sources; \
+  fi; \
+  if [ -f /etc/apt/sources.list ]; then \
+    sed -i "s|http://deb.debian.org/debian|http://${APT_MIRROR}/debian|g; s|http://security.debian.org/debian-security|http://${APT_MIRROR}/debian-security|g" /etc/apt/sources.list; \
+  fi; \
+  apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    tzdata \
+  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
+  && echo $TZ >/etc/timezone \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM base AS builder-base
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+ENV XDG_CACHE_HOME=/pnpm/cache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  g++ \
+  make \
+  python3 \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g pnpm@10.33.0 --registry="$NPM_CONFIG_REGISTRY"
+
+WORKDIR /app
+
+COPY pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+
+RUN --mount=type=cache,target=/pnpm/store \
+  --mount=type=cache,target=/pnpm/cache \
+  pnpm fetch --frozen-lockfile
+
+COPY package.json ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+
+RUN --mount=type=cache,target=/pnpm/store \
+  --mount=type=cache,target=/pnpm/cache \
+  pnpm install --frozen-lockfile --offline
+
+RUN pnpm --filter api exec cloakbrowser install
+
+FROM base AS runtime-base
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+  fonts-liberation \
+  fonts-noto-cjk \
+  fonts-noto-color-emoji \
+  libasound2 \
+  libatk-bridge2.0-0 \
+  libatk1.0-0 \
+  libcups2 \
+  libdbus-1-3 \
+  libdrm2 \
+  libgbm1 \
+  libglib2.0-0 \
+  libgtk-3-0 \
+  libnspr4 \
+  libnss3 \
+  libu2f-udev \
+  libx11-6 \
+  libx11-xcb1 \
+  libxcb1 \
+  libxcomposite1 \
+  libxdamage1 \
+  libxext6 \
+  libxfixes3 \
+  libxkbcommon0 \
+  libxrandr2 \
+  libxrender1 \
+  libxshmfence1 \
+  libxss1 \
+  libxtst6 \
+  xauth \
+  xdg-utils \
+  xvfb \
+  && rm -rf /var/lib/apt/lists/*
+
+FROM builder-base AS web-build
+
+COPY apps/web /app/apps/web
+
+RUN pnpm --filter web build
+
+FROM builder-base AS api-build
+
+COPY apps/api /app/apps/api
+
+RUN --mount=type=cache,target=/pnpm/store \
+  --mount=type=cache,target=/pnpm/cache \
+  pnpm --filter api build \
+  && rm -rf /tmp/api-runtime \
+  && pnpm --filter api deploy --legacy --prod /tmp/api-runtime
+
+FROM runtime-base AS runtime
+
+WORKDIR /app
+
+COPY --from=api-build /tmp/api-runtime /app/apps/api
+COPY --from=web-build /app/apps/web/dist /app/apps/web/dist
+COPY --from=builder-base /root/.cloakbrowser /root/.cloakbrowser
+COPY docker/start.sh /usr/local/bin/start-codex-register
+
+RUN chmod +x /usr/local/bin/start-codex-register
+
+ARG APP_BUILD_TIME=""
+
+ENV NODE_ENV=production
+ENV APP_BUILD_TIME=$APP_BUILD_TIME
+
+EXPOSE 1455 9222 9223
+
+CMD ["start-codex-register"]
