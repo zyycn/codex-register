@@ -32,7 +32,7 @@
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `BROWSER_PROFILE` | `default` | 当前底层浏览器参数模板。wrapper 固定是 CloakBrowser，这里只决定底层浏览器参数行为。 |
-| `BROWSER_PATH` | `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage` | 底层浏览器二进制路径。CloakBrowser 启动时会把它映射到官方 `CLOAKBROWSER_BINARY_PATH`。 |
+| `BROWSER_PATH` | `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage` | 底层浏览器二进制路径。CloakBrowser 启动时会把它映射到官方 `CLOAKBROWSER_BINARY_PATH`。当 `BROWSER_PROFILE=fingerprint-chromium` 时，这个值必填。 |
 
 ### 通用浏览器参数
 
@@ -84,6 +84,12 @@
 | `CLOAKBROWSER_DOWNLOAD_URL` | 自定义下载地址 |
 | `CLOAKBROWSER_AUTO_UPDATE` | 是否禁用后台自动更新检查 |
 | `CLOAKBROWSER_SKIP_CHECKSUM` | 是否跳过下载校验 |
+
+### 选择规则
+
+- `BROWSER_PATH` 非空：始终走外挂浏览器目录，不回退到 CloakBrowser 默认下载浏览器。
+- `BROWSER_PATH` 为空且 `BROWSER_PROFILE=default`：允许 CloakBrowser 下载默认浏览器。
+- `BROWSER_PATH` 为空且 `BROWSER_PROFILE=fingerprint-chromium`：直接报错，避免静默回退到 CloakBrowser 默认浏览器。
 
 ### OAuth
 

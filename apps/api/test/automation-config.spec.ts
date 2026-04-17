@@ -8,7 +8,7 @@ describe("automation config env loading", () => {
   it("loads boot config from env and leaves db-backed fields out of env source", () => {
     const resolved = loadConfigFromEnv({
       BROWSER_PROFILE: "fingerprint-chromium",
-      BROWSER_PATH: "",
+      BROWSER_PATH: "./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage",
       SLOW_MO: "25",
       START_URL: "https://chatgpt.com",
       LOCALE: "zh-CN",
@@ -89,5 +89,12 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiApiUrl).toBe("https://relay.example.com");
     expect(resolved.sub2apiApiKey).toBe("secret-key");
     expect(resolved.sub2apiGroupIds).toBe("8,9");
+  });
+
+  it("requires an external browser path for the fingerprint-chromium profile", () => {
+    expect(() => loadConfigFromEnv({
+      BROWSER_PROFILE: "fingerprint-chromium",
+      BROWSER_PATH: "",
+    })).toThrow("fingerprint-chromium profile requires BROWSER_PATH");
   });
 });

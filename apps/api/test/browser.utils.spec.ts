@@ -291,6 +291,17 @@ describe("waitForCloudflareClear", () => {
     expect(env.MOZ_ENABLE_WAYLAND).toBe("0");
   });
 
+  it("enables AppImage extract-and-run for external AppImage browser paths", () => {
+    const env = buildInvisibleBrowserEnv(
+      {
+        DISPLAY: ":107",
+      } as NodeJS.ProcessEnv,
+      "/app/runtime/browser/ungoogled-chromium.AppImage",
+    );
+
+    expect(env.APPIMAGE_EXTRACT_AND_RUN).toBe("1");
+  });
+
   it("reclaims a stale reserved debug port when nothing is listening on it", async () => {
     const server = net.createServer();
     const port = await new Promise<number>((resolve, reject) => {

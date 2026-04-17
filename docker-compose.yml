@@ -15,6 +15,7 @@ services:
     ports:
       - "1455:1455"  
     volumes:
+      - ./runtime/browser:/app/runtime/browser:ro
       - ./runtime/data:/app/runtime/data
       - ./runtime/artifacts:/app/runtime/artifacts
       - ./runtime/profiles:/app/runtime/profiles

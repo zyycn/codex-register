@@ -131,7 +131,7 @@ async function launchCloakBrowserContext({
       stealthArgs: config.package.cloakbrowser.stealthArgs !== false,
       launchOptions: {
         slowMo: config.package.slowMo,
-        env: buildInvisibleBrowserEnv(),
+        env: buildInvisibleBrowserEnv(process.env, configuredBrowserPath),
       },
     });
   } catch (error) {
@@ -933,19 +933,27 @@ function buildLaunchArgs(
   return args;
 }
 
-export function buildInvisibleBrowserEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  if (process.platform !== "linux") {
-    return { ...baseEnv };
+export function buildInvisibleBrowserEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  browserPath = "",
+): NodeJS.ProcessEnv {
+  const nextEnv: NodeJS.ProcessEnv = {
+    ...baseEnv,
+  };
+
+  if (process.platform === "linux") {
+    nextEnv.WAYLAND_DISPLAY = "";
+    nextEnv.XDG_SESSION_TYPE = "x11";
+    nextEnv.GDK_BACKEND = "x11";
+    nextEnv.QT_QPA_PLATFORM = "xcb";
+    nextEnv.MOZ_ENABLE_WAYLAND = "0";
   }
 
-  return {
-    ...baseEnv,
-    WAYLAND_DISPLAY: "",
-    XDG_SESSION_TYPE: "x11",
-    GDK_BACKEND: "x11",
-    QT_QPA_PLATFORM: "xcb",
-    MOZ_ENABLE_WAYLAND: "0",
-  };
+  if (String(browserPath || "").trim().endsWith(".AppImage")) {
+    nextEnv.APPIMAGE_EXTRACT_AND_RUN = "1";
+  }
+
+  return nextEnv;
 }
 
 export async function resolveDebugPort(config: AutomationConfig): Promise<number> {

@@ -51,9 +51,25 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 - API 同时托管构建后的 Web 静态资源
 - Dockerfile 位于 `docker/Dockerfile`
 - Docker 忽略规则位于 `docker/Dockerfile.dockerignore`
-- 默认 Compose 使用仓库根目录下的 `runtime/data`、`runtime/artifacts`、`runtime/profiles`
+- 默认 Compose 使用仓库根目录下的 `runtime/browser`、`runtime/data`、`runtime/artifacts`、`runtime/profiles`
 - Compose 没有锁定 `platform`，会按宿主原生架构构建
 - 容器默认时区为 `Asia/Shanghai`
+
+## 外挂浏览器目录
+
+当前 Docker 方案不把额外浏览器二进制打进镜像，而是走外挂目录：
+
+- 宿主机目录：`./runtime/browser`
+- 容器目录：`/app/runtime/browser`
+
+如果使用：
+
+```env
+BROWSER_PROFILE=fingerprint-chromium
+BROWSER_PATH=./runtime/browser/your-browser
+```
+
+则容器启动时必须能在外挂目录里看到对应浏览器文件；否则后端会直接报错，不会静默回退到 CloakBrowser 默认下载浏览器。
 
 ## 缓存说明
 

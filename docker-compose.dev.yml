@@ -1,6 +1,7 @@
 services:
   app:
     volumes:
+      - ./runtime/browser:/app/runtime/browser:ro
       - ./runtime/data:/app/runtime/data
       - ./runtime/artifacts:/app/runtime/artifacts
       - ./runtime/profiles:/app/runtime/profiles

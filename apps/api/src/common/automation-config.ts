@@ -93,6 +93,10 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
     throw new Error(`Configured browserPath was not found: ${config.browser.path}`);
   }
 
+  if (config.browser.profile === "fingerprint-chromium" && !config.browser.path) {
+    throw new Error("fingerprint-chromium profile requires BROWSER_PATH to point to an external browser binary");
+  }
+
   return config;
 }
 
