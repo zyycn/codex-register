@@ -19,6 +19,7 @@ import {
   isRetryableBrowserLaunchError,
   recordPageSnapshot,
   releaseDebugPort,
+  setPageFlowDelay,
 } from "./browser.utils";
 import type {
   AutomationConfig,
@@ -210,7 +211,7 @@ export class AutomationService {
             setPreviewPage(nextPage);
           },
         });
-        page.__flowDelayMs = config.flowDelayMs;
+        setPageFlowDelay(page, config.flowDelayMs);
         page.__recordRunEvent = (event: {
           eventType: string;
           timestamp?: string;

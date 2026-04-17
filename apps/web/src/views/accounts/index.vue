@@ -218,7 +218,7 @@ const formatAccountTime = (value?: string) => value ? formatChinaTime(value) || 
 
 const canUpload = (account: AccountRecord) =>
   account?.status === "completed"
-  && (!account?.sub2apiStatus || account?.sub2apiStatus === "pending");
+  && account?.sub2apiStatus !== "success";
 
 onMounted(load);
 </script>

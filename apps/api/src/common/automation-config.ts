@@ -5,7 +5,6 @@ import type { AutomationConfig, MailConfig, OAuthConfig } from "../automation/au
 
 export const DB_BACKED_MAIL_FIELDS = [
   "provider",
-  "forwardProvider",
   "apiBase",
   "adminEmail",
   "adminPassword",
@@ -39,7 +38,6 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       adminPassword: "",
       adminToken: "",
       domain: "",
-      forwardProvider: "cfworker",
       otpTimeoutMs: 1800000,
       pollIntervalMs: 3000,
     },
@@ -54,7 +52,7 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
   const source = parsed as Record<string, any>;
 
   const config: AutomationConfig = {
-    browserProvider: normalizeBrowserProvider(source.browserProvider),
+    browserProvider: "cloakbrowser",
     browserPath: resolveFromAppRoot(source.browserPath),
     slowMo: source.slowMo ?? 0,
     locale: source.locale ?? "zh-CN",
@@ -70,7 +68,7 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
     artifactsDir: resolveFromAppRoot(source.artifactsDir ?? "./runtime/artifacts"),
     userDataDirBase: resolveFromAppRoot(source.userDataDirBase ?? "./runtime/profiles"),
     databasePath: resolveFromAppRoot(source.databasePath ?? ""),
-    signupScenario: normalizeSignupScenario(source.signupScenario),
+    signupScenario: "chatgpt",
     startUrl: String(source.startUrl ?? "").trim(),
     mail: normalizeMailConfig(source.mail as Record<string, unknown> | undefined),
     oauth: normalizeOAuthConfig(source.oauth as Record<string, unknown> | undefined),
@@ -124,23 +122,6 @@ export function applyRuntimeOverrides(
   return config;
 }
 
-function normalizeBrowserProvider(value: unknown): string {
-  const provider = String(value || "cloakbrowser").trim().toLowerCase();
-  if (provider === "cloakbrowser") {
-    return provider;
-  }
-
-  throw new Error(`Unsupported browserProvider: ${value}. 当前仅支持 cloakbrowser。`);
-}
-
-function normalizeSignupScenario(value: unknown): string {
-  const scenario = String(value || "chatgpt").trim().toLowerCase();
-  if (scenario === "chatgpt") {
-    return scenario;
-  }
-
-  throw new Error(`Unsupported signupScenario: ${value}. 当前仅支持 chatgpt。`);
-}
 function resolveFromAppRoot(value: unknown): string {
   if (!value) {
     return "";
@@ -170,13 +151,6 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
     adminToken: String(source.adminToken ?? "").trim(),
     domain: String(source.domain ?? "").trim(),
     subdomain: String(source.subdomain ?? "").trim(),
-    forwardProvider: normalizeMailProvider(source.forwardProvider ?? "cfworker"),
-    forwardApiBase: String(source.forwardApiBase ?? "").trim(),
-    forwardAdminEmail: String(source.forwardAdminEmail ?? "").trim(),
-    forwardAdminPassword: String(source.forwardAdminPassword ?? "").trim(),
-    forwardAdminToken: String(source.forwardAdminToken ?? "").trim(),
-    forwardDomain: String(source.forwardDomain ?? "").trim(),
-    forwardSubdomain: String(source.forwardSubdomain ?? "").trim(),
     mailPoolEmail: String(source.mailPoolEmail ?? "").trim(),
     otpTimeoutMs: Number(source.otpTimeoutMs ?? 180000) || 180000,
     pollIntervalMs: Number(source.pollIntervalMs ?? 3000) || 3000,
@@ -215,10 +189,10 @@ function resolvePositiveNumber(value: unknown, fallback: number): number {
 
 function buildRawConfigFromEnv(source: Record<string, string | undefined>): Record<string, unknown> {
   return {
-    browserProvider: source.BROWSER_PROVIDER ?? "cloakbrowser",
+    browserProvider: "cloakbrowser",
     browserPath: source.BROWSER_PATH ?? "",
     slowMo: resolveNumberEnv(source.SLOW_MO, 0),
-    signupScenario: source.SIGNUP_SCENARIO ?? "chatgpt",
+    signupScenario: "chatgpt",
     startUrl: source.START_URL ?? "https://chatgpt.com",
     locale: source.LOCALE ?? "zh-CN",
     acceptLanguage: source.ACCEPT_LANGUAGE ?? "zh-CN,zh;q=0.9,en;q=0.8",

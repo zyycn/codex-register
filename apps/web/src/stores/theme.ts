@@ -12,13 +12,6 @@ function resolveStoredTheme(): ThemeMode {
   return stored === "light" || stored === "dark" ? stored : "light";
 }
 
-const getPreferredTheme = (): ThemeMode => {
-  if (typeof window === "undefined") {
-    return "light";
-  }
-  return "light";
-};
-
 const applyTheme = (theme: ThemeMode) => {
   if (typeof document === "undefined") {
     return;
@@ -33,7 +26,7 @@ export function applyStoredThemeToDocument(): void {
 
 export const useThemeStore = defineStore("theme", {
   state: () => ({
-    mode: getPreferredTheme() as ThemeMode,
+    mode: resolveStoredTheme() as ThemeMode,
     ready: false,
   }),
   actions: {

@@ -1,5 +1,3 @@
-export const APP_BUILD_TIME = "";
-
 export function isDevBuild(): boolean {
   return import.meta.env.DEV;
 }

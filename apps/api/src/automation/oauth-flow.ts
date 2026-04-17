@@ -7,6 +7,7 @@ import {
   recoverNavigationWithFreshPage,
   resolveFlowDelayMs,
   saveScreenshot,
+  setPageFlowDelay,
   typeLikeHuman,
   waitForCloudflareClear,
   waitForPageSettled,
@@ -180,7 +181,7 @@ export async function runOAuthFlow({
     },
   });
   oauthPage.__assertNotStopped = context.assertNotStopped;
-  oauthPage.__flowDelayMs = flowDelayMs ?? resolveFlowDelayMs(page);
+  setPageFlowDelay(oauthPage, flowDelayMs ?? resolveFlowDelayMs(page));
   await oauthPage.bringToFront().catch(() => {});
   onPreviewPage?.(oauthRawPage);
   const oauthTimeoutMs = Math.max(timeoutMs, 120000);
@@ -1090,7 +1091,7 @@ async function exchangeCodeForTokensViaBrowser({
 
   if (!String(page.url() || "").startsWith(oauth.issuer)) {
     tokenPage = await page.context().newPage();
-    tokenPage.__flowDelayMs = resolveFlowDelayMs(page);
+    setPageFlowDelay(tokenPage, resolveFlowDelayMs(page));
     configureOAuthPage(tokenPage, 30000);
     await tokenPage.bringToFront().catch(() => {});
     onPreviewPage?.(tokenPage);

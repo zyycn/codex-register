@@ -8,6 +8,7 @@
         </div>
         <div class="flex items-center gap-3">
           <div
+            v-if="showBuildInfo"
             class="rounded-(--ui-radius-sm) bg-(--ui-surface) px-3 py-2 text-right text-[10px] leading-none text-(--ui-text-faint) shadow-(--ui-shadow-soft)"
             :title="buildInfoTitle"
             aria-label="构建标识"
@@ -57,7 +58,6 @@ import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseThemeToggle from "@/components/ui/BaseThemeToggle.vue";
 import {
-  APP_BUILD_TIME,
   fetchDockerBuildTime,
   isDevBuild,
 } from "@/lib/build-info";
@@ -69,7 +69,8 @@ const auth = useAuthStore();
 const router = useRouter();
 const dockerBuildTime = shallowRef("");
 
-const displayBuildTime = computed(() => dockerBuildTime.value || APP_BUILD_TIME);
+const displayBuildTime = computed(() => dockerBuildTime.value);
+const showBuildInfo = computed(() => isDevBuild() || Boolean(displayBuildTime.value));
 const formattedChinaBuildTime = computed(() => formatChinaTime(displayBuildTime.value) || displayBuildTime.value);
 
 onMounted(async () => {

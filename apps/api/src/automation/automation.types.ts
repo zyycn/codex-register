@@ -1,4 +1,6 @@
 export type AutomationJobMode = "run" | "oauth-only";
+export type BrowserProvider = "cloakbrowser";
+export type SignupScenario = "chatgpt";
 
 export interface MailConfig {
   provider: string;
@@ -8,13 +10,6 @@ export interface MailConfig {
   adminToken: string;
   domain: string;
   subdomain: string;
-  forwardProvider: string;
-  forwardApiBase: string;
-  forwardAdminEmail: string;
-  forwardAdminPassword: string;
-  forwardAdminToken: string;
-  forwardDomain: string;
-  forwardSubdomain: string;
   mailPoolEmail: string;
   otpTimeoutMs: number;
   pollIntervalMs: number;
@@ -31,7 +26,7 @@ export interface OAuthConfig {
 }
 
 export interface AutomationConfig {
-  browserProvider: string;
+  browserProvider: BrowserProvider;
   browserPath: string;
   slowMo: number;
   locale: string;
@@ -47,7 +42,7 @@ export interface AutomationConfig {
   artifactsDir: string;
   userDataDirBase: string;
   databasePath?: string;
-  signupScenario: string;
+  signupScenario: SignupScenario;
   startUrl: string;
   mail: MailConfig;
   oauth: OAuthConfig;

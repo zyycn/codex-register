@@ -9,6 +9,7 @@ import type { AutomationConfig, RunLogger } from "./automation.types";
 
 const reservedDebugPorts = new Set<number>();
 const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
+const FLOW_DELAY_PROPERTY = "__flowDelayMs";
 
 type BrowserLaunchSessionOptions = {
   runId?: string;
@@ -17,8 +18,15 @@ type BrowserLaunchSessionOptions = {
   launchAttempt?: number;
 };
 
+export function setPageFlowDelay(source: any, flowDelayMs: number): void {
+  if (!source || typeof source !== "object") {
+    return;
+  }
+  source[FLOW_DELAY_PROPERTY] = flowDelayMs;
+}
+
 export function resolveFlowDelayMs(source: any, fallback = 120): number {
-  const raw = Number(source?.__flowDelayMs ?? source?.flowDelayMs ?? fallback);
+  const raw = Number(source?.[FLOW_DELAY_PROPERTY] ?? source?.flowDelayMs ?? fallback);
   if (!Number.isFinite(raw) || raw <= 0) {
     return fallback;
   }

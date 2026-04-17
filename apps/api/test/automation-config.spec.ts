@@ -7,10 +7,8 @@ import {
 describe("automation config env loading", () => {
   it("loads boot config from env and leaves db-backed fields out of env source", () => {
     const resolved = loadConfigFromEnv({
-      BROWSER_PROVIDER: "cloakbrowser",
       BROWSER_PATH: "",
       SLOW_MO: "25",
-      SIGNUP_SCENARIO: "chatgpt",
       START_URL: "https://chatgpt.com",
       LOCALE: "zh-CN",
       ACCEPT_LANGUAGE: "zh-CN,zh;q=0.9",
@@ -44,8 +42,6 @@ describe("automation config env loading", () => {
 
   it("applies runtime overrides from db over env boot config", () => {
     const bootConfig = loadConfigFromEnv({
-      BROWSER_PROVIDER: "cloakbrowser",
-      SIGNUP_SCENARIO: "chatgpt",
       START_URL: "https://chatgpt.com",
       FLOW_DELAY_MS: "120",
       ARTIFACTS_DIR: "./runtime/artifacts",
