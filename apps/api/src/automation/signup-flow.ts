@@ -805,7 +805,6 @@ async function waitForAnySelector(page: any, selectors: string[], timeoutMs: num
 
 export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  let openedSignupEntry = false;
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -815,20 +814,18 @@ export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger
 
     if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
       await clickSelector(page, CHATGPT_EMAIL_LOGIN_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
-      openedSignupEntry = true;
       continue;
     }
 
-    if (!openedSignupEntry && await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+    if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
       await clickSelector(page, CHATGPT_SIGNUP_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
-      openedSignupEntry = true;
       continue;
     }
 
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
-  await waitForAnySelector(page, CHATGPT_EMAIL_INPUT, timeoutMs);
+  throw new Error(`未找到目标元素: ${formatForLog(CHATGPT_EMAIL_INPUT)}`);
 }
 
 export async function ensureSignupPasswordStepReady(

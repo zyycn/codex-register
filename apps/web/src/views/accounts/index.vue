@@ -188,6 +188,9 @@ const statusPillClass = (status?: string) => {
   if (status === "completed") {
     return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
   }
+  if (status === "disabled") {
+    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-text-faint) 18%, transparent)] px-2.5 py-1 text-xs text-(--ui-text-muted) shadow-(--ui-shadow-soft)";
+  }
   if (status === "failed") {
     return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-danger) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
   }
@@ -197,6 +200,9 @@ const statusPillClass = (status?: string) => {
 const accountStatusText = (status?: string) => {
   if (status === "completed") {
     return "已完成";
+  }
+  if (status === "disabled") {
+    return "停用";
   }
   if (status === "failed") {
     return "失败";

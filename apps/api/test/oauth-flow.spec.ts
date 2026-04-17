@@ -16,6 +16,7 @@ jest.mock("../src/automation/browser.utils", () => ({
 
 import {
   detectOAuthPageState,
+  generateOAuthStart,
   setHiddenBirthdayInput,
   submitHiddenBirthdayInput,
   waitForOAuthEmailSubmissionTransition,
@@ -190,6 +191,20 @@ describe("detectOAuthPageState", () => {
     ).resolves.toEqual({ type: "about_you" });
   });
 
+  it("detects add-phone pages", async () => {
+    const page = buildPage("https://auth.openai.com/add-phone");
+
+    await expect(
+      detectOAuthPageState(page as any, {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toEqual({ type: "add_phone" });
+  });
+
   it("detects authorize transition pages before consent or callback settles", async () => {
     const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar");
 
@@ -266,6 +281,31 @@ describe("detectOAuthPageState", () => {
         consentPathFragment: "/consent",
       }),
     ).resolves.toEqual({ type: "unsupported_country" });
+  });
+});
+
+describe("generateOAuthStart", () => {
+  it("matches the current OpenAI OAuth query shape", () => {
+    const oauthStart = generateOAuthStart({
+      issuer: "https://auth.openai.com",
+      clientId: "app_EMoamEEZ73f0CkXaXp7hrann",
+      redirectUri: "http://localhost:1455/auth/callback",
+      scope: "openid profile email offline_access",
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    });
+
+    const url = new URL(oauthStart.authUrl);
+
+    expect(`${url.origin}${url.pathname}`).toBe("https://auth.openai.com/oauth/authorize");
+    expect(url.searchParams.get("client_id")).toBe("app_EMoamEEZ73f0CkXaXp7hrann");
+    expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:1455/auth/callback");
+    expect(url.searchParams.get("response_type")).toBe("code");
+    expect(url.searchParams.get("scope")).toBe("openid profile email offline_access");
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("codex_cli_simplified_flow")).toBe("true");
+    expect(url.searchParams.get("id_token_add_organizations")).toBe("true");
+    expect(url.searchParams.get("state")).toMatch(/^[a-f0-9]{64}$/);
+    expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 });
 

@@ -782,6 +782,65 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("disables accounts when a run fails after account data has been captured", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const result = {
+      runId: "r-failed-account",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-failed-account",
+      finalUrl: "https://chatgpt.com/",
+      email: "disabled@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "流程执行失败",
+      tokenSnapshot: null,
+      accountSnapshot: {
+        id: "r-failed-account",
+        createdAt: now,
+        input: {
+          email: "disabled@example.com",
+          password: "secret",
+          name: "Disabled User",
+          birthdate: "1990-01-01",
+        },
+        result: {
+          finalUrl: "https://chatgpt.com/",
+          refreshTokenPresent: false,
+        },
+        error: "流程执行失败",
+        artifacts: {
+          runJson: "/tmp/run-failed-account/run.json",
+          directory: "/tmp/run-failed-account",
+        },
+      },
+    };
+
+    await service.failJob(
+      {
+        id: "job-failed-account",
+        batchId: null,
+      },
+      result as any,
+    );
+
+    const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, "r-failed-account"));
+    expect(account?.status).toBe("disabled");
+    expect(account?.errorText).toBe("流程执行失败");
+
+    sqlite.close();
+  });
+
   it("pauses runtime when the mailbox pool is exhausted", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();

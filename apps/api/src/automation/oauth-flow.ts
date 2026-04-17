@@ -18,7 +18,7 @@ import { clickVerificationResendButton, waitForVerificationCodeWithResend } from
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
 const DEFAULT_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const DEFAULT_OAUTH_REDIRECT_URI = "http://localhost:1455/auth/callback";
-const DEFAULT_OAUTH_SCOPE = "openid email profile offline_access";
+const DEFAULT_OAUTH_SCOPE = "openid profile email offline_access";
 const DEFAULT_OAUTH_CONSENT_URL_FRAGMENT = "/sign-in-with-chatgpt/codex/consent";
 
 const NAME_SELECTORS = [
@@ -617,8 +617,8 @@ function isOAuthAuthorizeUrl(candidate: string, oauth: AutomationConfig["oauth"]
   return url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize");
 }
 
-function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl: string; state: string; codeVerifier: string } {
-  const state = crypto.randomBytes(16).toString("base64url");
+export function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl: string; state: string; codeVerifier: string } {
+  const state = crypto.randomBytes(32).toString("hex");
   const codeVerifier = crypto.randomBytes(48).toString("base64url");
   const codeChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
   const params = new URLSearchParams({

@@ -269,6 +269,42 @@ describe("signup flow password step gating", () => {
     expect(opened).toBe(true);
   });
 
+  it("retries the signup button when the first click does not reveal the email form", async () => {
+    let clickCount = 0;
+    const page = {
+      url: () => "https://chatgpt.com",
+      waitForLoadState: async () => undefined,
+      evaluate: async () => undefined,
+      $: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        if (selector === "input[name='email']" && clickCount >= 2) {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        return null;
+      },
+      click: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          clickCount += 1;
+        }
+      },
+    };
+
+    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    expect(clickCount).toBeGreaterThanOrEqual(2);
+  });
+
   it("waits for Cloudflare to clear before continuing the password step", async () => {
     let challengeActive = true;
     const page = {
