@@ -3,6 +3,7 @@ import {
   isTransientNavigationFailure,
   recoverNavigationWithFreshPage,
   resolveFlowDelayMs,
+  runGuardedPageAction,
   saveScreenshot,
   typeLikeHuman,
   waitForCloudflareClear,
@@ -38,6 +39,8 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
   preSettleMs: 300,
   postSettleMs: 500,
 };
+const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
+const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
 
 interface SignupStepResult {
   name: string;
@@ -601,26 +604,28 @@ async function clickSelector(
   selector: string | string[],
   timeoutMs: number,
   timing: InteractionTimingOptions = {},
+  logger?: RunLogger,
+  label = "Signup",
 ): Promise<void> {
   const targetSelector = await findFirstVisibleSelector(page, toArray(selector), timeoutMs);
   if (!targetSelector) {
     throw new Error(`未找到可点击元素: ${formatForLog(selector)}`);
   }
-  if ((timing.preSettleMs ?? 4000) > 0) {
-    await waitForPageSettled(page, timeoutMs, {
-      timeoutMs: timing.preSettleMs ?? 4000,
-      postIdleDelayMs: resolveFlowDelayMs(page),
-    });
-  }
-  await page.click(targetSelector, {
-    timeout: timeoutMs,
-  });
-  if ((timing.postSettleMs ?? 5000) > 0) {
-    await waitForPageSettled(page, timeoutMs, {
-      timeoutMs: timing.postSettleMs ?? 5000,
-      postIdleDelayMs: resolveFlowDelayMs(page),
-    });
-  }
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await page.click(targetSelector, {
+        timeout: timeoutMs,
+      });
+    },
+    {
+      logger,
+      label,
+      preSettleMs: timing.preSettleMs ?? 4000,
+      postSettleMs: timing.postSettleMs ?? 5000,
+    },
+  );
 }
 
 async function clickByText(page: any, text: string | string[], timeoutMs: number): Promise<void> {
@@ -639,13 +644,20 @@ async function clickByText(page: any, text: string | string[], timeoutMs: number
     for (const pattern of patterns) {
       const textSelector = `text=/${escapeRegExp(pattern)}/i`;
       if (await page.isVisible(textSelector).catch(() => false)) {
-        await page.click(textSelector, {
-          timeout: timeoutMs,
-        });
-        await waitForPageSettled(page, timeoutMs, {
-          timeoutMs: 5000,
-          postIdleDelayMs: resolveFlowDelayMs(page),
-        });
+        await runGuardedPageAction(
+          page,
+          timeoutMs,
+          async () => {
+            await page.click(textSelector, {
+              timeout: timeoutMs,
+            });
+          },
+          {
+            label: "Signup",
+            preSettleMs: 0,
+            postSettleMs: 5000,
+          },
+        );
         return;
       }
     }
@@ -662,27 +674,29 @@ async function typeIntoSelector(
   value: unknown,
   timeoutMs: number,
   timing: InteractionTimingOptions = {},
+  logger?: RunLogger,
+  label = "Signup",
 ): Promise<void> {
   const targetSelector = await findFirstVisibleSelector(page, toArray(selector), timeoutMs);
   if (!targetSelector) {
     throw new Error(`未找到可输入元素: ${formatForLog(selector)}`);
   }
-  if ((timing.preSettleMs ?? 4000) > 0) {
-    await waitForPageSettled(page, timeoutMs, {
-      timeoutMs: timing.preSettleMs ?? 4000,
-      postIdleDelayMs: resolveFlowDelayMs(page),
-    });
-  }
-  await typeLikeHuman(page, targetSelector, value, timeoutMs, {
-    charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
-    postTypeDelayMs: resolveFlowDelayMs(page),
-  });
-  if ((timing.postSettleMs ?? 3000) > 0) {
-    await waitForPageSettled(page, timeoutMs, {
-      timeoutMs: timing.postSettleMs ?? 3000,
-      postIdleDelayMs: resolveFlowDelayMs(page),
-    });
-  }
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await typeLikeHuman(page, targetSelector, value, timeoutMs, {
+        charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
+        postTypeDelayMs: resolveFlowDelayMs(page),
+      });
+    },
+    {
+      logger,
+      label,
+      preSettleMs: timing.preSettleMs ?? 4000,
+      postSettleMs: timing.postSettleMs ?? 3000,
+    },
+  );
 }
 
 export async function waitForAnySuccess({
@@ -805,6 +819,7 @@ async function waitForAnySelector(page: any, selectors: string[], timeoutMs: num
 
 export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
   const deadline = Date.now() + timeoutMs;
+  let lastEntryOpenAttemptAt = 0;
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -814,11 +829,26 @@ export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger
 
     if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
       await clickSelector(page, CHATGPT_EMAIL_LOGIN_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+      lastEntryOpenAttemptAt = Date.now();
       continue;
     }
 
     if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+      if (
+        lastEntryOpenAttemptAt > 0
+        && Date.now() - lastEntryOpenAttemptAt < Math.min(timeoutMs, SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS)
+      ) {
+        await delayWithPageStopCheck(
+          page,
+          Math.min(
+            SIGNUP_MODAL_CHECK_INTERVAL_MS,
+            Math.max(40, deadline - Date.now()),
+          ),
+        );
+        continue;
+      }
       await clickSelector(page, CHATGPT_SIGNUP_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+      lastEntryOpenAttemptAt = Date.now();
       continue;
     }
 

@@ -103,7 +103,7 @@ export class AutomationService {
       keepBrowserOpenForDebug: keepBrowserOpenRequested = false,
       waitForDebugOnError = false,
     } = options;
-    const keepBrowserOpenFromConfig = Boolean(config.debugKeepBrowserOpen);
+    const keepBrowserOpenFromConfig = Boolean(config.package.debugKeepBrowserOpen);
     const waitForDebugOnErrorEnabled = Boolean(waitForDebugOnError || keepBrowserOpenFromConfig);
     const logger = this.loggerService.createLogger({
       onEntry: options.onLog,
@@ -211,7 +211,7 @@ export class AutomationService {
             setPreviewPage(nextPage);
           },
         });
-        setPageFlowDelay(page, config.flowDelayMs);
+        setPageFlowDelay(page, config.package.flowDelayMs);
         page.__recordRunEvent = (event: {
           eventType: string;
           timestamp?: string;
@@ -366,9 +366,9 @@ export class AutomationService {
               page,
               context: identity,
               oauth: config.oauth,
-              flowDelayMs: config.flowDelayMs,
+              flowDelayMs: config.package.flowDelayMs,
               artifactsDir,
-              timeoutMs: config.navigationTimeoutMs,
+              timeoutMs: config.package.navigationTimeoutMs,
               logger,
               onPreviewPage: setPreviewPage,
             });
@@ -390,7 +390,7 @@ export class AutomationService {
               config,
               context: identity,
               artifactsDir,
-              timeoutMs: config.navigationTimeoutMs,
+              timeoutMs: config.package.navigationTimeoutMs,
               logger,
             });
 
@@ -402,9 +402,9 @@ export class AutomationService {
                 page,
                 context: identity,
                 oauthConfig: config.oauth,
-                flowDelayMs: config.flowDelayMs,
+                flowDelayMs: config.package.flowDelayMs,
                 artifactsDir,
-                timeoutMs: config.navigationTimeoutMs,
+                timeoutMs: config.package.navigationTimeoutMs,
                 logger,
                 onPreviewPage: setPreviewPage,
               });

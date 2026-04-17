@@ -301,8 +301,52 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(page as any, 12000)).resolves.toBeUndefined();
     expect(clickCount).toBeGreaterThanOrEqual(2);
+  }, 15000);
+
+  it("waits for the signup modal content to load before re-clicking the signup button", async () => {
+    let clickCount = 0;
+    let firstClickAt = 0;
+    const page = {
+      url: () => "https://chatgpt.com",
+      waitForLoadState: async () => undefined,
+      evaluate: async () => undefined,
+      $: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        if (
+          selector === "input[name='email']"
+          && firstClickAt > 0
+          && Date.now() - firstClickAt >= 700
+        ) {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        return null;
+      },
+      click: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          clickCount += 1;
+          if (!firstClickAt) {
+            firstClickAt = Date.now();
+          }
+        }
+      },
+    };
+
+    await expect(ensureSignupEmailForm(page as any, 2000)).resolves.toBeUndefined();
+    expect(clickCount).toBe(1);
   });
 
   it("waits for Cloudflare to clear before continuing the password step", async () => {

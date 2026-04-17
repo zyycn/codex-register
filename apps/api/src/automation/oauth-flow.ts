@@ -6,6 +6,7 @@ import {
   recordPageSnapshot,
   recoverNavigationWithFreshPage,
   resolveFlowDelayMs,
+  runGuardedPageAction,
   saveScreenshot,
   setPageFlowDelay,
   typeLikeHuman,
@@ -56,8 +57,10 @@ const SUBMIT_SELECTORS = [
   "button[type='submit'][name='intent'][value='validate']",
   "button[type='submit']",
   "button[name='intent'][value='continue']",
+  "form button",
 ];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
+const OAUTH_CLOUDFLARE_WAIT_MS = 15000;
 
 export async function completeAboutYou({
   page,
@@ -462,7 +465,12 @@ async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promis
 }
 
 async function handleOAuthCloudflareState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await waitForCloudflareClear(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth");
+  await waitForCloudflareClear(
+    params.oauthPage,
+    Math.min(params.oauthTimeoutMs, OAUTH_CLOUDFLARE_WAIT_MS),
+    params.logger,
+    "OAuth",
+  );
   return { action: "continue", stepIndex: params.stepIndex };
 }
 
@@ -1264,32 +1272,42 @@ async function fillFirstVisibleSelector(page: any, selectors: string[], value: s
     throw new Error(`未找到可输入的元素: ${selectors.join(" | ")}`);
   }
 
-  await waitForPageSettled(page, timeoutMs, {
-    timeoutMs: 4000,
-    postIdleDelayMs: resolveFlowDelayMs(page),
-  });
-  await typeLikeHuman(page, selector, String(value || ""), timeoutMs, {
-    charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
-    postTypeDelayMs: resolveFlowDelayMs(page),
-  });
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await typeLikeHuman(page, selector, String(value || ""), timeoutMs, {
+        charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
+        postTypeDelayMs: resolveFlowDelayMs(page),
+      });
+    },
+    {
+      label: "OAuth",
+      preSettleMs: 4000,
+      postSettleMs: 0,
+    },
+  );
   return selector;
 }
 
-async function submitPrimaryAction(page: any, timeoutMs: number): Promise<void> {
+export async function submitPrimaryAction(page: any, timeoutMs: number): Promise<void> {
   const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
   if (!selector) {
     throw new Error(`未找到可提交按钮: ${SUBMIT_SELECTORS.join(" | ")}`);
   }
 
-  await waitForPageSettled(page, timeoutMs, {
-    timeoutMs: 4000,
-    postIdleDelayMs: resolveFlowDelayMs(page),
-  });
-  await page.click(selector);
-  await waitForPageSettled(page, timeoutMs, {
-    timeoutMs: 5000,
-    postIdleDelayMs: resolveFlowDelayMs(page),
-  });
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await page.click(selector);
+    },
+    {
+      label: "OAuth",
+      preSettleMs: 4000,
+      postSettleMs: 5000,
+    },
+  );
 }
 
 async function waitForAnyVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<string> {

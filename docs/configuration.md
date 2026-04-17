@@ -27,36 +27,63 @@
 
 启动配置文件示例见 [apps/api/.env.example](/home/zyy/Codes/codex-register/apps/api/.env.example)。
 
-### 浏览器与自动化
+### 底层浏览器选择
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `BROWSER_PATH` | 空 | 自定义浏览器可执行文件路径。留空表示走默认查找逻辑。 |
-| `SLOW_MO` | `0` | 浏览器操作慢放时间，单位毫秒。 |
-| `START_URL` | `https://chatgpt.com` | 注册链路起始地址。 |
+| `BROWSER_PROFILE` | `default` | 当前底层浏览器参数模板。wrapper 固定是 CloakBrowser，这里只决定底层浏览器参数行为。 |
+| `BROWSER_PATH` | `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage` | 底层浏览器二进制路径。CloakBrowser 启动时会把它映射到官方 `CLOAKBROWSER_BINARY_PATH`。 |
+
+### 通用浏览器参数
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
 | `LOCALE` | `zh-CN` | 浏览器 locale。 |
 | `ACCEPT_LANGUAGE` | `zh-CN,zh;q=0.9,en;q=0.8` | 请求头里的 `Accept-Language`。 |
-| `HUMANIZE` | `true` | 是否启用更拟人的交互节奏。 |
-| `CLOAK_STEALTH_ARGS` | `true` | 是否启用 CloakBrowser 的 stealth 参数。 |
 | `FINGERPRINT_RANDOM` | `true` | 是否为每轮运行使用随机指纹种子。 |
 | `FINGERPRINT_SEED` | 空 | 固定指纹种子；留空表示不固定。 |
-| `FLOW_DELAY_MS` | `120` | 自动化步骤之间的默认等待间隔，单位毫秒。 |
-| `NAVIGATION_TIMEOUT_MS` | `30000` | 页面导航超时时间，单位毫秒。 |
 
-### 调试
+### CloakBrowser wrapper 参数
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
+| `SLOW_MO` | `0` | wrapper 启动时传给 Playwright/CloakBrowser 的慢放时间。 |
+| `BROWSER_HUMANIZE` | `true` | 项目级配置，映射到 CloakBrowser launch option `humanize`。这是 wrapper 行为层参数，不是官方 env。 |
+| `BROWSER_HUMAN_PRESET` | `careful` | 项目级配置，映射到 CloakBrowser launch option `humanPreset`。 |
+| `BROWSER_STEALTH_ARGS` | `true` | 项目级配置，映射到 CloakBrowser launch option `stealthArgs`。这是 wrapper 传入的浏览器指纹参数开关，不是官方 env。 |
+
+### fingerprint-chromium profile 专属参数
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `FINGERPRINT_CHROMIUM_BRAND` | 空 | 传给底层 `fingerprint-chromium` 的品牌伪装参数。 |
+| `FINGERPRINT_CHROMIUM_PLATFORM` | 空 | 传给底层 `fingerprint-chromium` 的平台伪装参数。 |
+| `FINGERPRINT_CHROMIUM_EXTRA_ARGS` | 空 | 额外底层浏览器参数，使用英文逗号分隔。 |
+
+### 项目运行参数
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `START_URL` | `https://chatgpt.com` | 注册链路起始地址。 |
+| `NAVIGATION_TIMEOUT_MS` | `30000` | wrapper 使用的导航超时时间。 |
+| `FLOW_DELAY_MS` | `120` | 项目动作编排层的默认等待间隔。 |
 | `DEBUG_KEEP_BROWSER_OPEN` | `false` | 任务结束后不自动关闭浏览器，便于调试接管。 |
 | `DEBUG_PORT` | `9222` | 自动化浏览器远程调试端口。 |
-
-### 路径
-
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `ARTIFACTS_DIR` | `./runtime/artifacts` | 运行产物目录，保存截图、`run.json` 等现场文件。 |
+| `ARTIFACTS_DIR` | `./runtime/artifacts` | 运行产物目录。 |
 | `USER_DATA_DIR_BASE` | `./runtime/profiles` | 浏览器用户数据目录根路径。 |
 | `DATABASE_PATH` | `./runtime/data/data.db` | SQLite 数据库路径。 |
+
+### CloakBrowser 官方环境变量
+
+这些是 CloakBrowser 包本身支持的官方 env，不是项目动作/指纹配置：
+
+| 变量 | 说明 |
+| --- | --- |
+| `CLOAKBROWSER_BINARY_PATH` | 跳过下载，直接使用本地 Chromium 二进制 |
+| `CLOAKBROWSER_CACHE_DIR` | 二进制缓存目录 |
+| `CLOAKBROWSER_DOWNLOAD_URL` | 自定义下载地址 |
+| `CLOAKBROWSER_AUTO_UPDATE` | 是否禁用后台自动更新检查 |
+| `CLOAKBROWSER_SKIP_CHECKSUM` | 是否跳过下载校验 |
 
 ### OAuth
 
@@ -150,7 +177,7 @@
 
 以下能力已经固定在代码里，不再作为外部配置项暴露：
 
-- `browserProvider` 固定为 `cloakbrowser`
+- wrapper 固定为 `cloakbrowser`
 - `signupScenario` 固定为 `chatgpt`
 
 这两项仍可能出现在内部运行对象或历史记录中，但不再建议也不再需要通过 `.env` 配置。

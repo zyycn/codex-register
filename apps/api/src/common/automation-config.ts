@@ -1,7 +1,14 @@
 import fs from "fs";
 import path from "path";
 
-import type { AutomationConfig, MailConfig, OAuthConfig } from "../automation/automation.types";
+import type {
+  AutomationConfig,
+  BrowserProfile,
+  FingerprintChromiumConfig,
+  HumanPreset,
+  MailConfig,
+  OAuthConfig,
+} from "../automation/automation.types";
 
 export const DB_BACKED_MAIL_FIELDS = [
   "provider",
@@ -52,22 +59,26 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
   const source = parsed as Record<string, any>;
 
   const config: AutomationConfig = {
-    browserProvider: "cloakbrowser",
-    browserPath: resolveFromAppRoot(source.browserPath),
-    slowMo: source.slowMo ?? 0,
-    locale: source.locale ?? "zh-CN",
-    acceptLanguage: source.acceptLanguage ?? "",
-    humanize: source.humanize ?? false,
-    cloakStealthArgs: source.cloakStealthArgs ?? true,
-    fingerprintSeed: source.fingerprintSeed ?? "",
-    fingerprintRandom: source.fingerprintRandom ?? false,
-    debugPort: source.debugPort ?? undefined,
-    debugKeepBrowserOpen: Boolean(source.debugKeepBrowserOpen ?? false),
-    navigationTimeoutMs: source.navigationTimeoutMs ?? 30000,
-    flowDelayMs: resolvePositiveNumber(source.flowDelayMs, 120),
-    artifactsDir: resolveFromAppRoot(source.artifactsDir ?? "./runtime/artifacts"),
-    userDataDirBase: resolveFromAppRoot(source.userDataDirBase ?? "./runtime/profiles"),
-    databasePath: resolveFromAppRoot(source.databasePath ?? ""),
+    browser: {
+      profile: normalizeBrowserProfile(source.browserProfile),
+      path: resolveFromAppRoot(source.browserPath),
+      locale: source.locale ?? "zh-CN",
+      acceptLanguage: source.acceptLanguage ?? "",
+      fingerprintSeed: source.fingerprintSeed ?? "",
+      fingerprintRandom: source.fingerprintRandom ?? false,
+      fingerprintChromium: normalizeFingerprintChromiumConfig(source.fingerprintChromium as Record<string, unknown> | undefined),
+    },
+    package: {
+      slowMo: source.slowMo ?? 0,
+      debugPort: source.debugPort ?? undefined,
+      debugKeepBrowserOpen: Boolean(source.debugKeepBrowserOpen ?? false),
+      navigationTimeoutMs: source.navigationTimeoutMs ?? 30000,
+      flowDelayMs: resolvePositiveNumber(source.flowDelayMs, 120),
+      artifactsDir: resolveFromAppRoot(source.artifactsDir ?? "./runtime/artifacts"),
+      userDataDirBase: resolveFromAppRoot(source.userDataDirBase ?? "./runtime/profiles"),
+      databasePath: resolveFromAppRoot(source.databasePath ?? ""),
+      cloakbrowser: normalizeCloakBrowserConfig(source.cloakbrowser as Record<string, unknown> | undefined),
+    },
     signupScenario: "chatgpt",
     startUrl: String(source.startUrl ?? "").trim(),
     mail: normalizeMailConfig(source.mail as Record<string, unknown> | undefined),
@@ -78,8 +89,8 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
     sub2apiGroupIds: String(source.sub2apiGroupIds ?? "").trim(),
   };
 
-  if (config.browserPath && !fs.existsSync(config.browserPath)) {
-    throw new Error(`Configured browserPath was not found: ${config.browserPath}`);
+  if (config.browser.path && !fs.existsSync(config.browser.path)) {
+    throw new Error(`Configured browserPath was not found: ${config.browser.path}`);
   }
 
   return config;
@@ -179,6 +190,26 @@ function normalizeOAuthConfig(oauth: Record<string, unknown> | undefined): OAuth
   };
 }
 
+function normalizeCloakBrowserConfig(source: Record<string, unknown> | undefined) {
+  const value = source ?? {};
+  return {
+    humanize: Boolean(value.humanize ?? false),
+    humanPreset: normalizeHumanPreset(value.humanPreset),
+    stealthArgs: value.stealthArgs === undefined ? true : Boolean(value.stealthArgs),
+  };
+}
+
+function normalizeFingerprintChromiumConfig(source: Record<string, unknown> | undefined): FingerprintChromiumConfig {
+  const value = source ?? {};
+  return {
+    brand: String(value.brand ?? "").trim(),
+    platform: String(value.platform ?? "").trim(),
+    extraArgs: Array.isArray(value.extraArgs)
+      ? value.extraArgs.map((item) => String(item ?? "").trim()).filter(Boolean)
+      : [],
+  };
+}
+
 function resolvePositiveNumber(value: unknown, fallback: number): number {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -189,17 +220,25 @@ function resolvePositiveNumber(value: unknown, fallback: number): number {
 
 function buildRawConfigFromEnv(source: Record<string, string | undefined>): Record<string, unknown> {
   return {
-    browserProvider: "cloakbrowser",
+    browserProfile: source.BROWSER_PROFILE ?? "default",
     browserPath: source.BROWSER_PATH ?? "",
     slowMo: resolveNumberEnv(source.SLOW_MO, 0),
     signupScenario: "chatgpt",
     startUrl: source.START_URL ?? "https://chatgpt.com",
     locale: source.LOCALE ?? "zh-CN",
     acceptLanguage: source.ACCEPT_LANGUAGE ?? "zh-CN,zh;q=0.9,en;q=0.8",
-    humanize: resolveBooleanEnv(source.HUMANIZE, true),
-    cloakStealthArgs: resolveBooleanEnv(source.CLOAK_STEALTH_ARGS, true),
     fingerprintRandom: resolveBooleanEnv(source.FINGERPRINT_RANDOM, true),
     fingerprintSeed: source.FINGERPRINT_SEED ?? "",
+    cloakbrowser: {
+      humanize: resolveBooleanEnv(source.BROWSER_HUMANIZE, true),
+      humanPreset: source.BROWSER_HUMAN_PRESET ?? "careful",
+      stealthArgs: resolveBooleanEnv(source.BROWSER_STEALTH_ARGS, true),
+    },
+    fingerprintChromium: {
+      brand: source.FINGERPRINT_CHROMIUM_BRAND ?? "",
+      platform: source.FINGERPRINT_CHROMIUM_PLATFORM ?? "",
+      extraArgs: parseEnvList(source.FINGERPRINT_CHROMIUM_EXTRA_ARGS),
+    },
     flowDelayMs: resolveNumberEnv(source.FLOW_DELAY_MS, 120),
     debugPort: resolveOptionalNumberEnv(source.DEBUG_PORT),
     debugKeepBrowserOpen: resolveBooleanEnv(source.DEBUG_KEEP_BROWSER_OPEN, false),
@@ -215,6 +254,18 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       consentPathFragment: source.OAUTH_CONSENT_PATH_FRAGMENT ?? "/sign-in-with-chatgpt/codex/consent",
     },
   };
+}
+
+function normalizeBrowserProfile(value: unknown): BrowserProfile {
+  const profile = String(value || "default").trim().toLowerCase();
+  if (profile === "default" || profile === "fingerprint-chromium") {
+    return profile;
+  }
+  throw new Error(`Unsupported browser profile: ${value}. 当前仅支持 default / fingerprint-chromium。`);
+}
+
+function normalizeHumanPreset(value: unknown): HumanPreset {
+  return String(value || "").trim().toLowerCase() === "default" ? "default" : "careful";
 }
 
 function readMergedEnvSource(): Record<string, string | undefined> {
@@ -318,4 +369,15 @@ function resolveOptionalNumberEnv(value: string | undefined): number | undefined
   }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseEnvList(value: string | undefined): string[] {
+  const raw = String(value || "").trim();
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }

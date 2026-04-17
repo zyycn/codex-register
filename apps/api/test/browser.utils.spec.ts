@@ -8,6 +8,7 @@ import {
   recoverNavigationWithFreshPage,
   releaseDebugPort,
   resolveDebugPort,
+  runGuardedPageAction,
   saveScreenshot,
   waitForPageSettled,
   waitForCloudflareClear,
@@ -176,6 +177,54 @@ describe("waitForCloudflareClear", () => {
     expect(mouseClicks[0].x).toBeLessThan(300);
   });
 
+  it("wraps page actions with Cloudflare checks before and after execution", async () => {
+    let challengeActive = true;
+    let actionRuns = 0;
+    const page = {
+      url: () => "https://auth.openai.com/oauth/authorize",
+      waitForLoadState: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/orchestrate/jsch/v1",
+          $: async (selector: string) => {
+            if (selector !== "input[type='checkbox']") {
+              return null;
+            }
+            return {
+              isVisible: async () => true,
+              isChecked: async () => false,
+              scrollIntoViewIfNeeded: async () => undefined,
+              click: async () => {
+                challengeActive = false;
+              },
+              dispose: async () => undefined,
+            };
+          },
+        },
+      ],
+      __flowDelayMs: 1,
+    };
+
+    await runGuardedPageAction(
+      page as any,
+      2000,
+      async () => {
+        actionRuns += 1;
+        challengeActive = true;
+      },
+      {
+        label: "OAuth",
+        preSettleMs: 0,
+        postSettleMs: 0,
+      },
+    );
+
+    expect(actionRuns).toBe(1);
+    expect(page.evaluate).toHaveBeenCalled();
+    expect(challengeActive).toBe(false);
+  });
+
   it("clicks the Chinese真人 prompt when the checkbox is exposed as text", async () => {
     let challengeActive = true;
     let promptClicks = 0;
@@ -258,10 +307,10 @@ describe("waitForCloudflareClear", () => {
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
 
-    const first = await resolveDebugPort({ debugPort: port } as any);
+    const first = await resolveDebugPort({ package: { debugPort: port } } as any);
     expect(first).toBe(port);
 
-    const second = await resolveDebugPort({ debugPort: port } as any);
+    const second = await resolveDebugPort({ package: { debugPort: port } } as any);
     expect(second).toBe(port);
 
     releaseDebugPort(port);

@@ -8,6 +8,7 @@ jest.mock("../src/automation/browser.utils", () => ({
   }),
   recordPageSnapshot: jest.fn(async () => undefined),
   resolveFlowDelayMs: jest.fn(() => 1),
+  runGuardedPageAction: jest.fn(async (_page: any, _timeoutMs: number, execute: () => Promise<void>) => execute()),
   saveScreenshot: jest.fn(async () => undefined),
   typeLikeHuman: jest.fn(async () => undefined),
   waitForCloudflareClear: jest.fn(async () => false),
@@ -18,6 +19,7 @@ import {
   detectOAuthPageState,
   generateOAuthStart,
   setHiddenBirthdayInput,
+  submitPrimaryAction,
   submitHiddenBirthdayInput,
   waitForOAuthEmailSubmissionTransition,
   waitForOAuthPasswordOtpSwitchReady,
@@ -448,5 +450,28 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
     await expect(
       waitForOAuthPasswordOtpSwitchReady(page as any, 1200),
     ).resolves.toBe("email_otp");
+  });
+});
+
+describe("submitPrimaryAction", () => {
+  it("falls back to a visible form button when submit-specific selectors are absent", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "form button") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      click: jest.fn(async () => undefined),
+    };
+
+    await submitPrimaryAction(page as any, 500);
+
+    expect(page.click).toHaveBeenCalledWith("form button");
   });
 });

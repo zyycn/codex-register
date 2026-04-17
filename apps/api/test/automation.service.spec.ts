@@ -28,20 +28,32 @@ const buildLogger = (): RunLogger => {
 };
 
 const buildConfig = (baseDir: string): AutomationConfig => ({
-  browserProvider: "cloakbrowser",
-  browserPath: "",
-  slowMo: 0,
-  locale: "zh-CN",
-  acceptLanguage: "zh-CN,zh;q=0.9",
-  humanize: false,
-  cloakStealthArgs: true,
-  fingerprintSeed: "",
-  fingerprintRandom: false,
-  debugKeepBrowserOpen: false,
-  navigationTimeoutMs: 1000,
-  flowDelayMs: 120,
-  artifactsDir: path.join(baseDir, "artifacts"),
-  userDataDirBase: path.join(baseDir, "profiles"),
+  browser: {
+    profile: "default",
+    path: "",
+    locale: "zh-CN",
+    acceptLanguage: "zh-CN,zh;q=0.9",
+    fingerprintSeed: "",
+    fingerprintRandom: false,
+    fingerprintChromium: {
+      brand: "",
+      platform: "",
+      extraArgs: [],
+    },
+  },
+  package: {
+    slowMo: 0,
+    debugKeepBrowserOpen: false,
+    navigationTimeoutMs: 1000,
+    flowDelayMs: 120,
+    artifactsDir: path.join(baseDir, "artifacts"),
+    userDataDirBase: path.join(baseDir, "profiles"),
+    cloakbrowser: {
+      humanize: false,
+      humanPreset: "careful",
+      stealthArgs: true,
+    },
+  },
   signupScenario: "chatgpt",
   startUrl: "https://chatgpt.com",
   mail: {

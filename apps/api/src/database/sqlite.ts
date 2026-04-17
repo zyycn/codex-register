@@ -29,7 +29,7 @@ export function createInMemoryDb(): SqliteDbHandle {
 }
 
 export function resolveDatabasePath(): string {
-  const configuredPath = String(loadConfigFromEnv().databasePath || "").trim();
+  const configuredPath = String(loadConfigFromEnv().package.databasePath || "").trim();
   if (configuredPath) {
     return configuredPath;
   }

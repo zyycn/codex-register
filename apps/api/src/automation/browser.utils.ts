@@ -10,6 +10,7 @@ import type { AutomationConfig, RunLogger } from "./automation.types";
 const reservedDebugPorts = new Set<number>();
 const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
 const FLOW_DELAY_PROPERTY = "__flowDelayMs";
+const ACTION_CHALLENGE_TIMEOUT_MS = 15000;
 
 type BrowserLaunchSessionOptions = {
   runId?: string;
@@ -53,18 +54,19 @@ export async function launchBrowser(
 
     const page = browserContext.pages()[0] || await browserContext.newPage();
     await configureContext(browserContext, config);
-    browserContext.setDefaultTimeout(config.navigationTimeoutMs);
-    browserContext.setDefaultNavigationTimeout(config.navigationTimeoutMs);
-    page.setDefaultTimeout(config.navigationTimeoutMs);
-    page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    browserContext.setDefaultTimeout(config.package.navigationTimeoutMs);
+    browserContext.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
+    page.setDefaultTimeout(config.package.navigationTimeoutMs);
+    page.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
 
     const browserHandle = typeof browserContext.browser === "function"
       ? browserContext.browser()
       : null;
     const browserInfo = await resolveBrowserInfo({
       browserHandle,
-      browserPath: config.browserPath,
-      provider: config.browserProvider,
+      browserProfile: config.browser.profile,
+      browserPath: config.browser.path,
+      provider: "cloakbrowser",
       fingerprintSeedUsed: config.fingerprintSeedUsed ?? "",
       debugPort,
     });
@@ -90,10 +92,10 @@ export function buildBrowserSessionPaths(
 ): { runId: string; artifactsDir: string; userDataDir: string } {
   const runId = String(options.runId || createRunId());
   const launchAttempt = Number(options.launchAttempt || 1);
-  const artifactsDir = options.artifactsDir || path.join(config.artifactsDir, runId);
+  const artifactsDir = options.artifactsDir || path.join(config.package.artifactsDir, runId);
   const userDataDir = options.userDataDir
     || path.join(
-      config.userDataDirBase,
+      config.package.userDataDirBase,
       launchAttempt > 1 ? `${runId}-launch-${launchAttempt}` : runId,
     );
   return {
@@ -112,37 +114,69 @@ async function launchCloakBrowserContext({
   userDataDir: string;
   launchArgs: string[];
 }): Promise<any> {
+  const configuredBrowserPath = resolveConfiguredBrowserPath(config.browser.path);
+  const previousBinaryPath = process.env.CLOAKBROWSER_BINARY_PATH;
   try {
+    if (configuredBrowserPath) {
+      process.env.CLOAKBROWSER_BINARY_PATH = configuredBrowserPath;
+    }
     const cloakbrowser = await importCloakBrowser();
     return await cloakbrowser.launchPersistentContext({
       userDataDir,
       headless: false,
       args: launchArgs,
-      locale: config.locale,
-      humanize: Boolean(config.humanize),
-      stealthArgs: config.cloakStealthArgs !== false,
-      viewport: {
-        width: 1440,
-        height: 1024,
-      },
+      locale: config.browser.locale,
+      humanize: Boolean(config.package.cloakbrowser.humanize),
+      humanPreset: config.package.cloakbrowser.humanPreset,
+      stealthArgs: config.package.cloakbrowser.stealthArgs !== false,
       launchOptions: {
-        slowMo: config.slowMo,
+        slowMo: config.package.slowMo,
         env: buildInvisibleBrowserEnv(),
       },
     });
   } catch (error) {
     throw normalizeCloakLaunchError(error);
+  } finally {
+    if (configuredBrowserPath) {
+      if (previousBinaryPath === undefined) {
+        delete process.env.CLOAKBROWSER_BINARY_PATH;
+      } else {
+        process.env.CLOAKBROWSER_BINARY_PATH = previousBinaryPath;
+      }
+    }
   }
+}
+
+function resolveConfiguredBrowserPath(browserPath: string): string | undefined {
+  const executablePath = String(browserPath || "").trim();
+  if (!executablePath) {
+    return undefined;
+  }
+  ensureExecutableOnLinux(executablePath);
+  return executablePath;
+}
+
+function ensureExecutableOnLinux(filePath: string): void {
+  if (process.platform !== "linux" || !filePath) {
+    return;
+  }
+  const stat = fs.statSync(filePath);
+  if ((stat.mode & 0o111) !== 0) {
+    return;
+  }
+  fs.chmodSync(filePath, stat.mode | 0o755);
 }
 
 async function resolveBrowserInfo({
   browserHandle,
+  browserProfile,
   browserPath,
   provider,
   fingerprintSeedUsed,
   debugPort,
 }: {
   browserHandle: any;
+  browserProfile: string;
   browserPath: string;
   provider: string;
   fingerprintSeedUsed: string | number;
@@ -169,6 +203,7 @@ async function resolveBrowserInfo({
 
   return {
     provider,
+    profile: browserProfile,
     requestedExecutablePath: browserPath,
     actualExecutablePath,
     browserVersion,
@@ -181,8 +216,8 @@ async function resolveBrowserInfo({
 }
 
 async function configureContext(browserContext: any, config: AutomationConfig): Promise<void> {
-  const languages = buildNavigatorLanguages(config.locale);
-  const acceptLanguage = String(config.acceptLanguage || config.locale || "").trim();
+  const languages = buildNavigatorLanguages(config.browser.locale);
+  const acceptLanguage = String(config.browser.acceptLanguage || config.browser.locale || "").trim();
 
   if (acceptLanguage) {
     await browserContext.setExtraHTTPHeaders({
@@ -211,7 +246,7 @@ async function configureContext(browserContext: any, config: AutomationConfig): 
         };
       };
     },
-    { locale: config.locale, languages },
+    { locale: config.browser.locale, languages },
   );
 }
 
@@ -555,6 +590,48 @@ export async function waitForCloudflareClear(
   return false;
 }
 
+export async function runGuardedPageAction(
+  page: any,
+  timeoutMs: number,
+  execute: () => Promise<void>,
+  options: {
+    logger?: RunLogger;
+    label?: string;
+    preSettleMs?: number;
+    postSettleMs?: number;
+    challengeTimeoutMs?: number;
+  } = {},
+): Promise<void> {
+  const {
+    logger,
+    label = "Page action",
+    preSettleMs = 0,
+    postSettleMs = 0,
+    challengeTimeoutMs = ACTION_CHALLENGE_TIMEOUT_MS,
+  } = options;
+
+  const guardedChallengeTimeoutMs = Math.min(timeoutMs, Math.max(1000, challengeTimeoutMs));
+  await waitForCloudflareClear(page, guardedChallengeTimeoutMs, logger, label).catch(() => false);
+
+  if (preSettleMs > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: preSettleMs,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+
+  await execute();
+
+  await waitForCloudflareClear(page, guardedChallengeTimeoutMs, logger, label).catch(() => false);
+
+  if (postSettleMs > 0) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: postSettleMs,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  }
+}
+
 async function clickCloudflareCheckbox(page: any, logger?: RunLogger, label = "Cloudflare"): Promise<boolean> {
   const scopes = getCloudflareScopes(page);
   const selectors = [
@@ -836,6 +913,23 @@ function buildLaunchArgs(
     args.push("--ozone-platform=x11", "--ozone-platform-hint=x11");
   }
 
+  if (config.browser.profile === "fingerprint-chromium") {
+    const brand = String(config.browser.fingerprintChromium.brand || "").trim();
+    const platform = String(config.browser.fingerprintChromium.platform || "").trim();
+    if (brand) {
+      args.push(`--fingerprint-brand=${brand}`);
+    }
+    if (platform) {
+      args.push(`--fingerprint-platform=${platform}`);
+    }
+    for (const extraArg of config.browser.fingerprintChromium.extraArgs || []) {
+      const value = String(extraArg || "").trim();
+      if (value) {
+        args.push(value);
+      }
+    }
+  }
+
   return args;
 }
 
@@ -855,7 +949,7 @@ export function buildInvisibleBrowserEnv(baseEnv: NodeJS.ProcessEnv = process.en
 }
 
 export async function resolveDebugPort(config: AutomationConfig): Promise<number> {
-  const explicit = Number((config as { debugPort?: number }).debugPort);
+  const explicit = Number(config.package.debugPort);
 
   if (Number.isFinite(explicit) && explicit > 0) {
     if (!reservedDebugPorts.has(explicit)) {
@@ -977,12 +1071,12 @@ export async function isDebugBrowserAlive(port: number): Promise<boolean> {
 }
 
 function resolveFingerprintSeed(config: AutomationConfig): string | number {
-  const raw = config.fingerprintSeed;
+  const raw = config.browser.fingerprintSeed;
   if (raw !== "" && raw !== null && raw !== undefined && String(raw).toLowerCase() !== "random") {
     return raw;
   }
 
-  if (config.fingerprintRandom || String(raw).toLowerCase() === "random") {
+  if (config.browser.fingerprintRandom || String(raw).toLowerCase() === "random") {
     const buf = crypto.randomBytes(4);
     return buf.readUInt32BE(0);
   }

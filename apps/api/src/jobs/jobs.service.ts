@@ -1246,9 +1246,10 @@ export class JobsService {
       finalUrl: "",
       email: "",
       browser: {
-        provider: config.browserProvider,
-        requestedExecutablePath: config.browserPath,
-        actualExecutablePath: config.browserPath,
+        provider: "cloakbrowser",
+        profile: config.browser.profile,
+        requestedExecutablePath: config.browser.path,
+        actualExecutablePath: config.browser.path,
         browserVersion: "",
         headless: false,
         fingerprintSeedUsed: "",

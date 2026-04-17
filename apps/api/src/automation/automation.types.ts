@@ -1,6 +1,41 @@
 export type AutomationJobMode = "run" | "oauth-only";
-export type BrowserProvider = "cloakbrowser";
+export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt";
+export type HumanPreset = "default" | "careful";
+
+export interface CloakBrowserConfig {
+  humanize: boolean;
+  humanPreset: HumanPreset;
+  stealthArgs: boolean;
+}
+
+export interface FingerprintChromiumConfig {
+  brand: string;
+  platform: string;
+  extraArgs: string[];
+}
+
+export interface BrowserConfig {
+  profile: BrowserProfile;
+  path: string;
+  locale: string;
+  acceptLanguage: string;
+  fingerprintSeed: string;
+  fingerprintRandom: boolean;
+  fingerprintChromium: FingerprintChromiumConfig;
+}
+
+export interface PackageConfig {
+  slowMo: number;
+  debugPort?: number;
+  debugKeepBrowserOpen: boolean;
+  navigationTimeoutMs: number;
+  flowDelayMs: number;
+  artifactsDir: string;
+  userDataDirBase: string;
+  databasePath?: string;
+  cloakbrowser: CloakBrowserConfig;
+}
 
 export interface MailConfig {
   provider: string;
@@ -26,22 +61,8 @@ export interface OAuthConfig {
 }
 
 export interface AutomationConfig {
-  browserProvider: BrowserProvider;
-  browserPath: string;
-  slowMo: number;
-  locale: string;
-  acceptLanguage: string;
-  humanize: boolean;
-  cloakStealthArgs: boolean;
-  fingerprintSeed: string;
-  fingerprintRandom: boolean;
-  debugPort?: number;
-  debugKeepBrowserOpen: boolean;
-  navigationTimeoutMs: number;
-  flowDelayMs: number;
-  artifactsDir: string;
-  userDataDirBase: string;
-  databasePath?: string;
+  browser: BrowserConfig;
+  package: PackageConfig;
   signupScenario: SignupScenario;
   startUrl: string;
   mail: MailConfig;
@@ -98,6 +119,7 @@ export interface AutomationIdentity {
 
 export interface BrowserInfo {
   provider: string;
+  profile?: string;
   requestedExecutablePath: string;
   actualExecutablePath: string;
   browserVersion: string;

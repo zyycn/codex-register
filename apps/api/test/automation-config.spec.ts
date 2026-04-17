@@ -7,15 +7,20 @@ import {
 describe("automation config env loading", () => {
   it("loads boot config from env and leaves db-backed fields out of env source", () => {
     const resolved = loadConfigFromEnv({
+      BROWSER_PROFILE: "fingerprint-chromium",
       BROWSER_PATH: "",
       SLOW_MO: "25",
       START_URL: "https://chatgpt.com",
       LOCALE: "zh-CN",
       ACCEPT_LANGUAGE: "zh-CN,zh;q=0.9",
-      HUMANIZE: "false",
-      CLOAK_STEALTH_ARGS: "true",
+      BROWSER_HUMANIZE: "false",
+      BROWSER_HUMAN_PRESET: "default",
+      BROWSER_STEALTH_ARGS: "true",
       FINGERPRINT_RANDOM: "false",
       FINGERPRINT_SEED: "seed-1",
+      FINGERPRINT_CHROMIUM_BRAND: "ungoogled-chromium",
+      FINGERPRINT_CHROMIUM_PLATFORM: "windows",
+      FINGERPRINT_CHROMIUM_EXTRA_ARGS: "--disable-blink-features=AutomationControlled,--test-flag=value",
       FLOW_DELAY_MS: "120",
       DEBUG_PORT: "9222",
       NAVIGATION_TIMEOUT_MS: "30000",
@@ -30,11 +35,20 @@ describe("automation config env loading", () => {
       SUB2API_API_URL: "https://relay.example.com",
     });
 
-    expect(resolved.slowMo).toBe(25);
-    expect(resolved.locale).toBe("zh-CN");
-    expect(resolved.humanize).toBe(false);
-    expect(resolved.fingerprintSeed).toBe("seed-1");
-    expect(resolved.debugPort).toBe(9222);
+    expect(resolved.browser.profile).toBe("fingerprint-chromium");
+    expect(resolved.package.slowMo).toBe(25);
+    expect(resolved.browser.locale).toBe("zh-CN");
+    expect(resolved.package.cloakbrowser.humanize).toBe(false);
+    expect(resolved.package.cloakbrowser.humanPreset).toBe("default");
+    expect(resolved.package.cloakbrowser.stealthArgs).toBe(true);
+    expect(resolved.browser.fingerprintSeed).toBe("seed-1");
+    expect(resolved.browser.fingerprintChromium.brand).toBe("ungoogled-chromium");
+    expect(resolved.browser.fingerprintChromium.platform).toBe("windows");
+    expect(resolved.browser.fingerprintChromium.extraArgs).toEqual([
+      "--disable-blink-features=AutomationControlled",
+      "--test-flag=value",
+    ]);
+    expect(resolved.package.debugPort).toBe(9222);
     expect(resolved.oauth.clientId).toBe("client-id");
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.sub2apiApiUrl).toBe("");
@@ -66,6 +80,7 @@ describe("automation config env loading", () => {
     const resolved = applyRuntimeOverrides(bootConfig, overrides);
 
     expect(resolved.mail.provider).toBe("mailpool");
+    expect(resolved.package.cloakbrowser.humanPreset).toBe("careful");
     expect(resolved.mail.apiBase).toBe("https://cloudmail.example.com");
     expect(resolved.mail.adminEmail).toBe("admin@example.com");
     expect(resolved.mail.adminPassword).toBe("db-password");
