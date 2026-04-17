@@ -5,9 +5,12 @@ import {
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RuntimeScheduleConfig,
+  RuntimeScheduleCursor,
   SettingsService,
 } from "../settings/settings.service";
 import { JobsService } from "./jobs.service";
+
+const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
 
 @Injectable()
 export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -85,11 +88,34 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const cursor = await this.settings.getJson<{ lastSlotKey: string }>(
+    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
       RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
-      { lastSlotKey: "" },
+      {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        skippedReason: "",
+        updatedAt: "",
+      },
     );
     if (cursor.lastSlotKey === slot.slotKey) {
+      return;
+    }
+
+    const { scheduledAt, cursorUpdated } = await ensureScheduledRuntimeAt(
+      this.settings,
+      now,
+      slot,
+      cursor,
+    );
+    if (cursorUpdated) {
+      cursor.pendingSlotKey = slot.slotKey;
+      cursor.scheduledAt = scheduledAt.toISOString();
+      cursor.updatedAt = now.toISOString();
+      cursor.skippedReason = "";
+    }
+
+    if (now.getTime() < scheduledAt.getTime()) {
       return;
     }
 
@@ -97,6 +123,8 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     if (activeJobs.length > 0) {
       await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
         lastSlotKey: slot.slotKey,
+        pendingSlotKey: "",
+        scheduledAt: scheduledAt.toISOString(),
         updatedAt: now.toISOString(),
         skippedReason: "active-jobs",
       });
@@ -112,6 +140,8 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
       lastSlotKey: slot.slotKey,
+      pendingSlotKey: "",
+      scheduledAt: scheduledAt.toISOString(),
       updatedAt: now.toISOString(),
       skippedReason: "",
     });
@@ -142,6 +172,8 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 type ResolvedScheduleSlot = {
   slotKey: string;
   count: number;
+  start: Date;
+  end: Date;
 };
 
 function resolveScheduleSlot(now: Date, config: RuntimeScheduleConfig): ResolvedScheduleSlot | null {
@@ -162,10 +194,54 @@ function resolveScheduleSlot(now: Date, config: RuntimeScheduleConfig): Resolved
   }
 
   const slotTime = new Date(window.start.getTime() + slotIndex * intervalMinutes * 60_000);
+  const nextSlotTime = new Date(slotTime.getTime() + intervalMinutes * 60_000);
+  const slotEnd = new Date(Math.min(nextSlotTime.getTime(), window.end.getTime()));
   return {
     slotKey: formatLocalSlotKey(slotTime),
     count: Math.max(1, Math.round(Number(config.count || 1))),
+    start: slotTime,
+    end: slotEnd,
   };
+}
+
+async function ensureScheduledRuntimeAt(
+  settings: SettingsService,
+  now: Date,
+  slot: ResolvedScheduleSlot,
+  cursor: RuntimeScheduleCursor,
+): Promise<{ scheduledAt: Date; cursorUpdated: boolean }> {
+  if (cursor.pendingSlotKey === slot.slotKey) {
+    const persisted = new Date(String(cursor.scheduledAt || ""));
+    if (Number.isFinite(persisted.getTime())) {
+      return {
+        scheduledAt: persisted,
+        cursorUpdated: false,
+      };
+    }
+  }
+
+  const scheduledAt = pickScheduledRuntimeAt(slot);
+  await settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    lastSlotKey: cursor.lastSlotKey || "",
+    pendingSlotKey: slot.slotKey,
+    scheduledAt: scheduledAt.toISOString(),
+    updatedAt: now.toISOString(),
+    skippedReason: "",
+  });
+  return {
+    scheduledAt,
+    cursorUpdated: true,
+  };
+}
+
+function pickScheduledRuntimeAt(slot: ResolvedScheduleSlot): Date {
+  const latestTriggerAt = Math.max(slot.start.getTime(), slot.end.getTime() - MIN_SCHEDULE_GAP_MS);
+  const availableRange = latestTriggerAt - slot.start.getTime();
+  if (availableRange <= 0) {
+    return new Date(slot.start.getTime());
+  }
+  const offset = Math.floor(Math.random() * (availableRange + 1));
+  return new Date(slot.start.getTime() + offset);
 }
 
 function resolveScheduleWindow(now: Date, windowStart: string, windowEnd: string): { start: Date; end: Date } | null {

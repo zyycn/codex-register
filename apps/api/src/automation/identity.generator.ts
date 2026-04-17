@@ -39,17 +39,18 @@ async function loadFakerModule(): Promise<any> {
 }
 
 function generateHumanPassword(faker: any): string {
-  const left = fitWord(capitalizeWord(faker.word.adjective()), 4, 6);
-  const right = fitWord(capitalizeWord(faker.word.noun()), 4, 6);
-  const suffix = String(faker.number.int({ min: 100, max: 9999 }));
-  const symbol = faker.helpers.arrayElement(["!", "@", "#", "$"]);
-  const shapes = [
-    () => `${left}${right}${suffix}${symbol}`,
-    () => `${left}${suffix}${right}${symbol}`,
-    () => `${left}${symbol}${right}${suffix}`,
-    () => `${left}${right}${symbol}${suffix}`,
-  ];
-  return faker.helpers.arrayElement(shapes)();
+  const left = fitWord(capitalizeWord(faker.word.adjective()), 4, 5);
+  const right = fitWord(capitalizeWord(faker.word.noun()), 4, 5);
+  const digits = String(faker.number.int({ min: 10, max: 999 })).padStart(2, "0");
+  const symbol = faker.helpers.arrayElement(["!", "@", "#", "$", "%", "&"]);
+  const segments = faker.helpers.arrayElement([
+    `${left}${right}${digits}${symbol}`,
+    `${left}${symbol}${right}${digits}`,
+    `${left}${digits}${right}${symbol}`,
+    `${left}${right}${symbol}${digits}`,
+  ]);
+
+  return normalizePasswordLength(segments, faker);
 }
 
 function sanitizeLocalPart(value: string): string {
@@ -71,6 +72,35 @@ function fitWord(value: string, minLength: number, maxLength: number): string {
     return sliced;
   }
   return `${sliced}${"x".repeat(minLength - sliced.length)}`;
+}
+
+function normalizePasswordLength(password: string, faker: any): string {
+  const minLength = 13;
+  const maxLength = 15;
+  let next = String(password || "");
+
+  while (next.length < minLength) {
+    next += faker.helpers.arrayElement(["7", "8", "9", "!", "@", "#", "$", "%", "&"]);
+  }
+
+  if (next.length > maxLength) {
+    next = next.slice(0, maxLength);
+  }
+
+  if (!/[A-Z]/.test(next)) {
+    next = `A${next.slice(1)}`;
+  }
+  if (!/[a-z]/.test(next)) {
+    next = `${next.slice(0, -1)}z`;
+  }
+  if (!/\d/.test(next)) {
+    next = `${next.slice(0, -1)}7`;
+  }
+  if (!/[!@#$%&]/.test(next)) {
+    next = `${next.slice(0, -1)}!`;
+  }
+
+  return next;
 }
 
 function hashSeed(input: string): number {

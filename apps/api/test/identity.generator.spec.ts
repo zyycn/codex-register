@@ -14,12 +14,12 @@ describe("identity generator", () => {
     expect(identity.password).not.toContain("seed-alpha");
     expect(identity.password).not.toContain("Codex-");
     expect(identity.password).not.toContain("-safe1");
-    expect(identity.password.length).toBeGreaterThanOrEqual(12);
-    expect(identity.password.length).toBeLessThanOrEqual(18);
+    expect(identity.password.length).toBeGreaterThanOrEqual(13);
+    expect(identity.password.length).toBeLessThanOrEqual(15);
     expect(identity.password).toMatch(/[A-Z]/);
     expect(identity.password).toMatch(/[a-z]/);
     expect(identity.password).toMatch(/\d/);
-    expect(identity.password).toMatch(/[!@#$]/);
+    expect(identity.password).toMatch(/[!@#$%&]/);
   });
 
   it("spreads names across a much larger pool", async () => {

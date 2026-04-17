@@ -535,6 +535,21 @@ export class AutomationService {
               message: error.message,
             });
 
+            if (!accountSnapshot && shouldPersistFailedAccountSnapshot({
+              oauthOnly,
+              finalUrl: safeCurrentUrl(page),
+              logs: logger.entries,
+            })) {
+              accountSnapshot = buildAccountSnapshot({
+                runId,
+                identity,
+                finalUrl: safeCurrentUrl(page),
+                artifactsDir,
+                refreshTokenPresent: false,
+                error: error.message,
+              });
+            }
+
             return {
               runId,
               status: "failed",
@@ -730,6 +745,8 @@ function buildAccountSnapshot(params: {
   identity: AutomationIdentity;
   finalUrl: string;
   artifactsDir: string;
+  refreshTokenPresent?: boolean;
+  error?: string;
 }): AccountSnapshot {
   return {
     id: params.runId,
@@ -742,14 +759,34 @@ function buildAccountSnapshot(params: {
     },
     result: {
       finalUrl: params.finalUrl,
-      refreshTokenPresent: true,
+      refreshTokenPresent: Boolean(params.refreshTokenPresent ?? true),
     },
-    error: "",
+    error: String(params.error || ""),
     artifacts: {
       runJson: path.join(params.artifactsDir, "run.json"),
       directory: params.artifactsDir,
     },
   };
+}
+
+function shouldPersistFailedAccountSnapshot(params: {
+  oauthOnly: boolean;
+  finalUrl: string;
+  logs: LoggerEntry[];
+}): boolean {
+  if (params.oauthOnly) {
+    return false;
+  }
+
+  const finalUrl = String(params.finalUrl || "");
+  if (/(?:\/add-phone|\/about-you)(?:[/?#]|$)/.test(finalUrl)) {
+    return true;
+  }
+
+  return params.logs.some((entry) => {
+    const message = String(entry.message || "");
+    return message === "步骤完成: submit-password-step";
+  });
 }
 
 function writeRunRecord(artifactsDir: string, record: Record<string, unknown>): void {

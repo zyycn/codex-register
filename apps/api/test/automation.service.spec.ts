@@ -790,6 +790,64 @@ describe("AutomationService.runOnce", () => {
     }));
   });
 
+  it("captures a disabled account snapshot when registration fails at add-phone after signup completion", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      title: jest.fn().mockResolvedValue("Add phone"),
+      evaluate: jest.fn().mockResolvedValue("Phone required"),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-add-phone"),
+        runId: "run-add-phone",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      startUrl: "https://chatgpt.com",
+      finalUrl: "https://auth.openai.com/about-you",
+      stepResults: [
+        { name: "open-signup-modal", action: "click", url: "https://chatgpt.com", skipped: false },
+        { name: "fill-email", action: "type", url: "https://chatgpt.com", skipped: false },
+        { name: "submit-email", action: "click", url: "https://auth.openai.com/create-account/password", skipped: false },
+        { name: "fill-password", action: "type", url: "https://auth.openai.com/create-account/password", skipped: false },
+        { name: "submit-password-step", action: "click", url: "https://auth.openai.com/email-verification", skipped: false },
+      ],
+    } as any);
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
+    );
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("failed");
+    expect(result.accountSnapshot).toEqual(expect.objectContaining({
+      input: expect.objectContaining({
+        email: expect.any(String),
+        password: expect.any(String),
+      }),
+      result: expect.objectContaining({
+        finalUrl: "https://auth.openai.com/add-phone",
+        refreshTokenPresent: false,
+      }),
+      error: "OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证",
+    }));
+  });
+
   it("emits network events for failed requests and abnormal responses", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

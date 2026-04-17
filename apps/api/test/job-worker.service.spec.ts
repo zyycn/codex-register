@@ -39,6 +39,7 @@ describe("JobWorkerService.execute", () => {
   });
 
   it("creates a scheduled batch once per slot and resumes worker concurrency when paused", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ concurrency: 1, intervalMs: 0 }),
       listActiveJobs: jest.fn().mockResolvedValue([]),
@@ -76,12 +77,21 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
-      lastSlotKey: "2026-04-15T09:30",
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+      pendingSlotKey: "2026-04-15T09:30",
+      scheduledAt: "2026-04-15T01:42:30.000Z",
     }));
+    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
+      lastSlotKey: "2026-04-15T09:30",
+      pendingSlotKey: "",
+      scheduledAt: "2026-04-15T01:42:30.000Z",
+    }));
+
+    (Math.random as jest.Mock).mockRestore();
   });
 
-  it("consumes the current slot without creating new jobs when active work exists", async () => {
+  it("consumes the current slot without creating new jobs when active work exists after the randomized trigger time", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
       listActiveJobs: jest.fn().mockResolvedValue([{ id: "job-1", status: "running" }]),
       createBatch: jest.fn(),
@@ -107,12 +117,94 @@ describe("JobWorkerService.execute", () => {
     };
     const service = new JobWorkerService(jobs as any, settings as any);
 
-    await service.processScheduledRuntime(new Date("2026-04-15T10:10:00+08:00"));
+    await service.processScheduledRuntime(new Date("2026-04-15T10:30:00+08:00"));
 
     expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+      pendingSlotKey: "2026-04-15T10:00",
+      scheduledAt: "2026-04-15T02:27:30.000Z",
+    }));
+    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
       lastSlotKey: "2026-04-15T10:00",
+      pendingSlotKey: "",
       skippedReason: "active-jobs",
     }));
+
+    (Math.random as jest.Mock).mockRestore();
+  });
+
+  it("waits for the randomized trigger time inside the slot before creating the batch", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ concurrency: 1, intervalMs: 0 }),
+      listActiveJobs: jest.fn().mockResolvedValue([]),
+      createBatch: jest.fn().mockResolvedValue({ id: "batch-1" }),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            unit: "minutes",
+            every: 15,
+            count: 1,
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return { lastSlotKey: "", pendingSlotKey: "", scheduledAt: "", skippedReason: "", updatedAt: "" };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:04:00+08:00"));
+
+    expect(jobs.createBatch).not.toHaveBeenCalled();
+    expect(settings.setJson).toHaveBeenCalledTimes(1);
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      pendingSlotKey: "2026-04-15T09:00",
+      scheduledAt: "2026-04-15T01:05:00.000Z",
+    }));
+
+    settings.getJson = jest.fn(async (key: string, fallback: unknown) => {
+      if (key === "runtime_schedule_config") {
+        return {
+          enabled: true,
+          unit: "minutes",
+          every: 15,
+          count: 1,
+          windowStart: "09:00",
+          windowEnd: "18:00",
+        };
+      }
+      if (key === "runtime_schedule_cursor") {
+        return {
+          lastSlotKey: "",
+          pendingSlotKey: "2026-04-15T09:00",
+          scheduledAt: "2026-04-15T01:05:00.000Z",
+          skippedReason: "",
+          updatedAt: "2026-04-15T01:04:00.000Z",
+        };
+      }
+      return fallback;
+    });
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:05:00+08:00"));
+
+    expect(jobs.createBatch).toHaveBeenCalledWith({
+      name: "Schedule-2026-04-15T09:00",
+      mode: "sequential",
+      count: 1,
+      worker: {
+        concurrency: 1,
+        intervalMs: 0,
+      },
+    });
+
+    (Math.random as jest.Mock).mockRestore();
   });
 });
