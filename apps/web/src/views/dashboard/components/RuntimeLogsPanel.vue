@@ -17,7 +17,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="order-3 flex min-h-0 flex-col gap-2 md:order-0 md:flex-1 md:gap-2 md:overflow-hidden">
+  <div class="order-3 flex min-h-0 flex-col gap-2 md:order-0 md:gap-2 xl:flex-1 xl:overflow-hidden">
     <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-(--ui-text-muted)">
       <div class="flex items-center gap-2">
         <AppIcon name="icon-[mdi--console-line]" :size="16" />
@@ -30,10 +30,10 @@ const emit = defineEmits<{
         <BaseButton variant="outline" size="sm" :active="logFilter === 'error'" @click="emit('update:logFilter', 'error')">错误</BaseButton>
       </div>
     </div>
-    <BaseCard class="flex min-h-56 max-h-[40dvh] flex-col overflow-hidden md:min-h-0 md:max-h-none md:flex-1" padding="sm">
+    <BaseCard class="flex min-h-56 max-h-[40dvh] flex-col overflow-hidden xl:min-h-0 xl:max-h-none xl:flex-1" padding="sm">
       <div
         v-if="logs.length === 0"
-        class="flex min-h-40 flex-1 items-center justify-center py-8 text-center text-sm text-(--ui-text-faint) md:min-h-0 md:py-0"
+        class="flex min-h-40 flex-1 items-center justify-center py-8 text-center text-sm text-(--ui-text-faint) xl:min-h-0 xl:py-0"
       >
         暂无日志
       </div>

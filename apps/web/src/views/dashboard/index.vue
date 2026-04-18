@@ -37,9 +37,9 @@ const {
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-col gap-1 overflow-visible text-(--ui-text) md:h-full md:gap-2 md:overflow-hidden">
-    <div class="grid min-h-0 flex-1 grid-cols-1 gap-1 md:gap-2 md:items-stretch">
-      <section class="flex min-h-0 flex-col gap-1 md:flex-1 md:gap-2 md:overflow-hidden">
+  <div class="flex min-h-0 flex-col gap-1 overflow-y-auto text-(--ui-text) md:gap-2 xl:h-full xl:overflow-hidden">
+    <div class="grid min-h-0 grid-cols-1 gap-1 md:gap-2 md:items-stretch xl:flex-1">
+      <section class="flex min-h-0 flex-col gap-1 md:gap-2 xl:flex-1 xl:overflow-hidden">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2 text-sm text-(--ui-text-muted)">
             <AppIcon name="icon-[mdi--connection]" :size="16" />
