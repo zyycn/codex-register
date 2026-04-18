@@ -68,7 +68,7 @@
 | `NAVIGATION_TIMEOUT_MS` | `30000` | wrapper 使用的导航超时时间。 |
 | `FLOW_DELAY_MS` | `120` | 项目动作编排层的默认等待间隔。 |
 | `DEBUG_KEEP_BROWSER_OPEN` | `false` | 任务结束后不自动关闭浏览器，便于调试接管。 |
-| `DEBUG_PORT` | `9222` | 自动化浏览器远程调试端口。 |
+| `DEBUG_PORT` | `9222` | 自动化浏览器远程调试端口。本地直接运行时通常就是浏览器监听端口；Docker 模式下会在容器启动时被重定向到容器内目标端口 `19222`，宿主机仍通过 `9222` 附着。 |
 | `ARTIFACTS_DIR` | `./runtime/artifacts` | 运行产物目录。 |
 | `USER_DATA_DIR_BASE` | `./runtime/profiles` | 浏览器用户数据目录根路径。 |
 | `DATABASE_PATH` | `./runtime/data/data.db` | SQLite 数据库路径。 |

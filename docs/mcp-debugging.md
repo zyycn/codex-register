@@ -8,8 +8,10 @@
 
 - API 默认端口：`1455`
 - 本地前端开发端口：`5173`
-- 注册链路 MCP：`9222`
-- UI 调试 MCP：`9223`
+- 宿主机注册链路 MCP：`9222`
+- 宿主机 UI 调试 MCP：`9223`
+- 容器内运行浏览器 debug target：`19222`
+- 容器内 UI 调试浏览器 debug target：`19223`
 - `chrome-devtools-mcp` 只负责附着和观察，不负责执行点击
 - `9222` 不是长期复用的浏览器，它只属于当前这次真实任务
 - Docker 容器默认不会自动拉起 `9222`、`9223` 和 noVNC 调试附件；需要时再显式启动
@@ -31,6 +33,7 @@ Codex CLI 读取本机 `~/.codex/config.toml`。当前和本项目相关的 MCP 
 
 - 看 UI 时，用 `chrome-devtools`
 - 看真实注册链路时，用 `chrome-devtools-run`
+- `9222` / `9223` 是宿主机附着入口，不是容器内浏览器自己监听的原始端口
 - 如果你改了端口，先改 `~/.codex/config.toml`，再改本手册
 
 ## 启动模式
@@ -98,6 +101,16 @@ docker exec -d codex-register start-codex-mcp-debug takeover
 docker exec codex-register start-codex-mcp-debug stop all
 ```
 
+命令语义：
+
+- `start-codex-mcp-debug run`：只打开宿主机 `9222 -> 容器内 19222` 代理，真实任务浏览器仍由 runtime 自己启动
+- `start-codex-mcp-debug ui`：打开宿主机 `9223 -> 容器内 19223` 代理；如果容器里还没有 UI 调试浏览器，会顺手启动一份
+- `start-codex-mcp-debug takeover`：按需启动 `x11vnc + websockify + noVNC`
+- `start-codex-mcp-debug status`：显示 `running` / `stopped` / `external`
+- `start-codex-mcp-debug stop all`：停止所有由这个脚本启动的调试附件
+
+其中 `external` 表示端口已经被其他非托管进程占用，不表示当前脚本成功接管了这条调试链路。
+
 ## 启动 UI 调试浏览器并暴露 `9223`
 
 推荐 CloakBrowser：
@@ -142,6 +155,12 @@ curl -s -X POST http://127.0.0.1:1455/api/runtime/start \
 docker exec -d codex-register start-codex-mcp-debug run
 ```
 
+这里的关系要分清：
+
+- 容器内真实浏览器监听 `19222`
+- 宿主机 MCP 连接 `9222`
+- `start-codex-mcp-debug run` 只负责把两者桥起来
+
 等待 `9222`：
 
 ```bash
@@ -177,7 +196,9 @@ curl -s -X POST http://127.0.0.1:1455/api/runtime/stop
 
 - `GET /api/dashboard/snapshot` 可以一次性看 worker、active jobs、runs、stats、logs
 - `GET /api/jobs?status=starting,running` 应该能看到活跃任务
-- `GET /api/runs?limit=5` 里应能看到 `browserJson.debugPort=9222`
+- `GET /api/runs?limit=5` 里应能看到 `browserJson.debugPort`
+- 本地直跑时这个值通常就是 `9222`
+- Docker 模式下这个值会是容器内端口 `19222`，宿主机 MCP 仍然连 `9222`
 - 运行截图和 `run.json` 在 `runtime/artifacts/<runId>/`
 
 常见问题只看这几个点：

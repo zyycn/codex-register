@@ -46,6 +46,10 @@ pid_file() {
   echo "$PID_DIR/$1.pid"
 }
 
+child_pid_key() {
+  echo "$1-$2"
+}
+
 read_pid() {
   FILE="$(pid_file "$1")"
   if [ -f "$FILE" ]; then
@@ -59,6 +63,18 @@ write_pid() {
 
 clear_pid() {
   rm -f "$(pid_file "$1")"
+}
+
+read_child_pid() {
+  read_pid "$(child_pid_key "$1" "$2")"
+}
+
+write_child_pid() {
+  write_pid "$(child_pid_key "$1" "$2")" "$3"
+}
+
+clear_child_pid() {
+  clear_pid "$(child_pid_key "$1" "$2")"
 }
 
 is_pid_running() {
@@ -97,10 +113,13 @@ cleanup_active_mode() {
   case "$ACTIVE_MODE" in
     run)
       stop_pid "$RUN_DEBUG_PROXY_PID"
+      clear_child_pid "run" "proxy"
       ;;
     ui)
       stop_pid "$UI_DEBUG_PID"
       stop_pid "$UI_DEBUG_PROXY_PID"
+      clear_child_pid "ui" "browser"
+      clear_child_pid "ui" "proxy"
       ;;
     takeover)
       stop_display_takeover
@@ -112,6 +131,11 @@ cleanup_active_mode() {
   if [ -n "$ACTIVE_MODE" ]; then
     clear_pid "$ACTIVE_MODE"
   fi
+}
+
+handle_stop_signal() {
+  cleanup_active_mode
+  exit 0
 }
 
 wait_forever() {
@@ -141,8 +165,10 @@ start_run_mode() {
   ensure_available "run" "$RUN_DEBUG_PROXY_PORT"
   ACTIVE_MODE="run"
   write_pid "$ACTIVE_MODE" "$$"
-  trap cleanup_active_mode EXIT INT TERM
+  trap cleanup_active_mode EXIT
+  trap handle_stop_signal INT TERM
   RUN_DEBUG_PROXY_PID="$(spawn_tcp_proxy "$RUN_DEBUG_PROXY_PORT" "$RUN_DEBUG_TARGET_PORT" /tmp/run-debug-proxy.log)"
+  write_child_pid "run" "proxy" "$RUN_DEBUG_PROXY_PID"
   wait_forever
 }
 
@@ -150,15 +176,18 @@ start_ui_mode() {
   ensure_available "ui" "$UI_DEBUG_PROXY_PORT"
   ACTIVE_MODE="ui"
   write_pid "$ACTIVE_MODE" "$$"
-  trap cleanup_active_mode EXIT INT TERM
+  trap cleanup_active_mode EXIT
+  trap handle_stop_signal INT TERM
   UI_DEBUG_PROXY_PID="$(spawn_tcp_proxy "$UI_DEBUG_PROXY_PORT" "$UI_DEBUG_PORT" /tmp/ui-debug-proxy.log)"
+  write_child_pid "ui" "proxy" "$UI_DEBUG_PROXY_PID"
 
   if ! is_tcp_listening "$UI_DEBUG_PORT"; then
     (
       cd "$API_DIR"
-      UI_DEBUG_PORT="$UI_DEBUG_PORT" UI_DEBUG_URL="$UI_DEBUG_URL" node --input-type=module -e "const url = process.env.UI_DEBUG_URL || 'http://127.0.0.1:1455'; const debugPort = process.env.UI_DEBUG_PORT || '19223'; const cloak = await import('cloakbrowser'); const ctx = await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-mcp-ui', headless: true, viewport: { width: 1400, height: 820 }, args: ['--no-first-run', '--no-default-browser-check', '--remote-debugging-address=127.0.0.1', `--remote-debugging-port=${debugPort}`], launchOptions: { env: { ...process.env, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', GDK_BACKEND: 'x11', QT_QPA_PLATFORM: 'xcb', MOZ_ENABLE_WAYLAND: '0' } } }); const page = ctx.pages()[0] || await ctx.newPage(); for (let attempt = 0; attempt < 30; attempt += 1) { try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 2000 }); break; } catch { await new Promise((resolve) => setTimeout(resolve, 1000)); } } setInterval(() => {}, 1 << 30);"
+      UI_DEBUG_PORT="$UI_DEBUG_PORT" UI_DEBUG_URL="$UI_DEBUG_URL" node --input-type=module -e "const url = process.env.UI_DEBUG_URL || 'http://127.0.0.1:1455'; const debugPort = process.env.UI_DEBUG_PORT || '19223'; const cloak = await import('cloakbrowser'); const ctx = await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-mcp-ui', headless: true, viewport: { width: 1400, height: 820 }, args: ['--no-first-run', '--no-default-browser-check', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + debugPort], launchOptions: { env: { ...process.env, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', GDK_BACKEND: 'x11', QT_QPA_PLATFORM: 'xcb', MOZ_ENABLE_WAYLAND: '0' } } }); const page = ctx.pages()[0] || await ctx.newPage(); for (let attempt = 0; attempt < 30; attempt += 1) { try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 2000 }); break; } catch { await new Promise((resolve) => setTimeout(resolve, 1000)); } } setInterval(() => {}, 1 << 30);"
     ) >/tmp/ui-debug-browser.log 2>&1 &
     UI_DEBUG_PID=$!
+    write_child_pid "ui" "browser" "$UI_DEBUG_PID"
   fi
 
   wait_forever
@@ -172,7 +201,8 @@ start_takeover_mode() {
   fi
   ACTIVE_MODE="takeover"
   write_pid "$ACTIVE_MODE" "$$"
-  trap cleanup_active_mode EXIT INT TERM
+  trap cleanup_active_mode EXIT
+  trap handle_stop_signal INT TERM
   start_display_takeover
   wait_forever
 }
@@ -208,6 +238,20 @@ show_status() {
 stop_mode() {
   MODE="$1"
   PID="$(read_pid "$MODE")"
+  case "$MODE" in
+    run)
+      stop_pid "$(read_child_pid "$MODE" "proxy")"
+      clear_child_pid "$MODE" "proxy"
+      ;;
+    ui)
+      stop_pid "$(read_child_pid "$MODE" "browser")"
+      stop_pid "$(read_child_pid "$MODE" "proxy")"
+      clear_child_pid "$MODE" "browser"
+      clear_child_pid "$MODE" "proxy"
+      ;;
+    *)
+      ;;
+  esac
   if ! is_pid_running "$PID"; then
     clear_pid "$MODE"
     echo "$MODE: stopped"
@@ -220,6 +264,9 @@ stop_mode() {
     sleep 0.1
     ATTEMPT=$((ATTEMPT + 1))
   done
+  if is_pid_running "$PID"; then
+    kill -KILL "$PID" 2>/dev/null || true
+  fi
   clear_pid "$MODE"
   echo "$MODE: stopped"
 }

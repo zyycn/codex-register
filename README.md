@@ -9,7 +9,7 @@
 - 数据层：Drizzle ORM + SQLite
 - 自动化执行：CloakBrowser + Playwright wrapper
 - 控制台：登录页 + 运行控制台 + 设置 + 资源库存 + 运行记录
-- 调试与联调：MCP + 双浏览器调试端口
+- 调试与联调：MCP + 按需暴露的双调试端口
 
 ## 目录
 
@@ -53,7 +53,7 @@
   测试命令、构建命令和验证边界。
 
 - [docs/mcp-debugging.md](docs/mcp-debugging.md)
-  真实站点联调与启动手册。看 selector、MCP 端口、浏览器职责、启动顺序、排障原则时先看这份。
+  真实站点联调与启动手册。看 selector、MCP 端口、容器内外端口映射、按需调试入口、浏览器职责、启动顺序、排障原则时先看这份。
 
 ## 约束
 

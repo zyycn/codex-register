@@ -4,6 +4,7 @@ set -eu
 . "/app/docker/display-stack.sh"
 
 APP_PID=""
+RUN_DEBUG_TARGET_PORT="${RUN_DEBUG_TARGET_PORT:-19222}"
 
 cleanup() {
   stop_pid "$APP_PID"
@@ -21,7 +22,7 @@ trap forward_signal INT TERM
 
 start_display_runtime
 
-export DEBUG_PORT="${DEBUG_PORT:-19222}"
+export DEBUG_PORT="$RUN_DEBUG_TARGET_PORT"
 
 node /app/apps/api/dist/main.js &
 APP_PID=$!
