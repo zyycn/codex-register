@@ -52,7 +52,9 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 - Dockerfile 位于 `docker/Dockerfile`
 - Docker 忽略规则位于 `docker/Dockerfile.dockerignore`
 - 默认 Compose 使用仓库根目录下的 `runtime/browser`、`runtime/data`、`runtime/artifacts`、`runtime/profiles`
-- noVNC 接管入口默认暴露在 `http://127.0.0.1:6080/codex-takeover.html?path=websockify`
+- 容器默认只启动 API 和浏览器运行所需的 X 环境，不会自动拉起 `9222`、`9223`、`6080` 对应的调试附件
+- 需要时再显式执行 `docker exec -d codex-register start-codex-mcp-debug run|ui|takeover`
+- noVNC 接管入口只会在 `start-codex-mcp-debug takeover` 后暴露在 `http://127.0.0.1:6080/codex-takeover.html?path=websockify`
 - Compose 没有锁定 `platform`，会按宿主原生架构构建
 - 容器默认时区为 `Asia/Shanghai`
 
@@ -72,15 +74,27 @@ BROWSER_PATH=./runtime/browser/your-browser
 
 则容器启动时必须能在外挂目录里看到对应浏览器文件；否则后端会直接报错，不会静默回退到 CloakBrowser 默认下载浏览器。
 
-## 浏览器接管
+## 按需调试入口
 
-容器启动时会额外拉起：
+容器镜像里提供了一个独立命令：
 
-- `x11vnc`
-- `websockify`
-- `noVNC` 静态页面
+```bash
+docker exec codex-register start-codex-mcp-debug status
+```
 
-这样可以直接在浏览器里查看并接管当前 Xvfb 显示器上的真实浏览器窗口，不需要再通过 MCP 或本地图形界面进入容器。
+需要哪条调试链路，就只启动哪条：
+
+```bash
+docker exec -d codex-register start-codex-mcp-debug run
+docker exec -d codex-register start-codex-mcp-debug ui
+docker exec -d codex-register start-codex-mcp-debug takeover
+```
+
+停止全部调试附件：
+
+```bash
+docker exec codex-register start-codex-mcp-debug stop all
+```
 
 ## 缓存说明
 

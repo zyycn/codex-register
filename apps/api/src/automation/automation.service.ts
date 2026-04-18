@@ -3,7 +3,6 @@ import path from "path";
 
 import { Injectable } from "@nestjs/common";
 
-import { BrowserService } from "./browser.service";
 import { MailProviderService } from "./mail-provider.service";
 import { IdentityService } from "./identity.service";
 import { completeAboutYou, runOAuthFlow } from "./oauth-flow";
@@ -17,17 +16,26 @@ import {
   buildBrowserSessionPaths,
   createManagedPage,
   isRetryableBrowserLaunchError,
+  launchBrowser,
   recordPageSnapshot,
   releaseDebugPort,
+  saveActiveScreenshot,
+  saveScreenshot,
   setPageFlowDelay,
+  waitForPageSettled,
 } from "./browser.utils";
 import type {
   AutomationConfig,
+  AutomationBrowserContext,
   AutomationIdentity,
+  AutomationPage,
+  AutomationRequest,
+  AutomationResponse,
   AutomationRunResult,
   BrowserInfo,
   LoggerEntry,
   LoggerObserverPayload,
+  OAuthTokenPayload,
   RunLogger,
   TokenSnapshot,
   AccountSnapshot,
@@ -38,17 +46,16 @@ import { AppLoggerService } from "../common/logger.service";
 
 type ActiveRunEntry = {
   runId: string;
-  browserContext: any;
-  page: any;
+  browserContext: AutomationBrowserContext;
+  page: AutomationPage;
   logger: RunLogger;
   stopState: { stopped: boolean; reason: string };
   browserInfo: BrowserInfo;
+  ownsBrowserContext: boolean;
+  ownsPage: boolean;
+  ownsDebugPort: boolean;
   livePreviewTimer: NodeJS.Timeout | null;
   liveRecordTimer: NodeJS.Timeout | null;
-};
-
-type PageObserverState = {
-  observedPages: WeakSet<object>;
 };
 
 @Injectable()
@@ -59,7 +66,6 @@ export class AutomationService {
   >();
 
   constructor(
-    private readonly browserService: BrowserService,
     private readonly mailProviderService: MailProviderService,
     private readonly identityService: IdentityService,
     private readonly loggerService: AppLoggerService,
@@ -112,7 +118,7 @@ export class AutomationService {
     const mailProvider = await this.mailProviderService.create(config, logger);
     const stopState = { stopped: false, reason: "" };
 
-    const ensureNotStopped = async (): Promise<void> => {
+    const ensureNotStopped = async () => {
       if (stopState.stopped) {
         logger.warn("任务已停止，终止当前流程", {
           reason: stopState.reason || "manual",
@@ -168,19 +174,16 @@ export class AutomationService {
           launchAttempt: browserLaunchAttempt,
         });
 
-        let browserSession: any;
-        try {
-          browserSession = await this.browserService.launch(
-            {
-              ...config,
-            },
-            buildBrowserSessionPaths(config, {
-              runId,
-              artifactsDir,
-              launchAttempt: browserLaunchAttempt,
-            }),
-          );
-        } catch (error: any) {
+        const browserSession = await launchBrowser(
+          {
+            ...config,
+          },
+          buildBrowserSessionPaths(config, {
+            runId,
+            artifactsDir,
+            launchAttempt: browserLaunchAttempt,
+          }),
+        ).catch((error) => {
           if (isRetryableBrowserLaunchError(error) && browserLaunchRetryCount < maxBrowserLaunchRetries) {
             browserLaunchRetryCount += 1;
             artifactState.browserLaunchRetryCount = browserLaunchRetryCount;
@@ -188,19 +191,30 @@ export class AutomationService {
             logger.warn("浏览器启动失败，准备重试启动", {
               launchAttempt: browserLaunchAttempt,
               retryCount: browserLaunchRetryCount,
-              message: error?.message || String(error),
+              message: errorMessage(error),
             });
-            continue;
+            return null;
           }
           throw error;
+        });
+        if (!browserSession) {
+          continue;
         }
 
-        const { browser, browserContext, page: launchedPage, browserInfo } = browserSession;
-        let previewPage: any = launchedPage;
-        const pageObserverState: PageObserverState = {
+        const {
+          browser,
+          browserContext,
+          page: launchedPage,
+          browserInfo,
+          ownsBrowserContext,
+          ownsPage,
+          ownsDebugPort,
+        } = browserSession;
+        let previewPage = launchedPage;
+        const pageObserverState = {
           observedPages: new WeakSet<object>(),
         };
-        const setPreviewPage = (nextPage?: any) => {
+        const setPreviewPage = (nextPage?: AutomationPage) => {
           if (nextPage) {
             previewPage = nextPage;
             attachNetworkObservers(nextPage, pageObserverState);
@@ -212,14 +226,7 @@ export class AutomationService {
           },
         });
         setPageFlowDelay(page, config.package.flowDelayMs);
-        page.__recordRunEvent = (event: {
-          eventType: string;
-          timestamp?: string;
-          level?: string;
-          emoji?: string;
-          message: string;
-          meta?: Record<string, unknown>;
-        }) => Promise.resolve(options.onEvent?.({
+        page.__recordRunEvent = (event) => Promise.resolve(options.onEvent?.({
           runId,
           eventType: String(event.eventType || ""),
           timestamp: String(event.timestamp || nowIso()),
@@ -237,6 +244,7 @@ export class AutomationService {
         let livePreviewTimer: NodeJS.Timeout | null = null;
         let liveRecordTimer: NodeJS.Timeout | null = null;
         let replayStartupFlow = false;
+        let resultData: Record<string, unknown> | undefined;
 
         this.activeRuns.set(runId, {
           runId,
@@ -244,7 +252,10 @@ export class AutomationService {
           page,
           logger,
           stopState,
-          browserInfo: browserInfo as BrowserInfo,
+          browserInfo,
+          ownsBrowserContext,
+          ownsPage,
+          ownsDebugPort,
           livePreviewTimer,
           liveRecordTimer,
         });
@@ -260,7 +271,7 @@ export class AutomationService {
           browserInfo.closeReason = reason;
           const sync = options.onBrowserStateChange?.({
             runId,
-            browser: { ...(browserInfo as BrowserInfo) },
+            browser: { ...browserInfo },
             changedAt,
             reason,
           });
@@ -273,7 +284,9 @@ export class AutomationService {
             this.clearRunTimers(activeEntry);
             this.activeRuns.delete(runId);
           }
-          releaseDebugPort(browserInfo.debugPort);
+          if (ownsDebugPort) {
+            releaseDebugPort(browserInfo.debugPort);
+          }
         };
 
         if (browserContext && typeof browserContext.once === "function") {
@@ -291,7 +304,7 @@ export class AutomationService {
           const changedAt = nowIso();
           const sync = options.onBrowserStateChange?.({
             runId,
-            browser: { ...(browserInfo as BrowserInfo) },
+            browser: { ...browserInfo },
             changedAt,
             reason: "startup-navigation-replay",
           });
@@ -315,16 +328,16 @@ export class AutomationService {
                 runId,
                 artifactsDir,
                 email: identity.email,
-                browser: browserInfo as BrowserInfo,
+                browser: browserInfo,
                 startedAt,
                 finalUrl: page.url(),
                 mode: oauthOnly ? "oauth-only" : "run",
                 logs: [...logger.entries],
               });
               onStartNotified = true;
-            } catch (error: any) {
+            } catch (error) {
               logger.warn("运行记录写入失败", {
-                message: error?.message ?? String(error),
+                message: errorMessage(error),
               });
             }
           }
@@ -333,9 +346,7 @@ export class AutomationService {
           artifactState.logs = logger.entries;
           writeRunRecord(artifactsDir, { ...artifactState, logs: logger.entries });
           livePreviewTimer = setInterval(() => {
-            this.browserService
-              .saveActiveScreenshot(browserContext, previewPage, artifactsDir, "live")
-              .catch(() => {});
+            saveActiveScreenshot(browserContext, previewPage, artifactsDir, "live").catch(() => {});
           }, 1500);
           liveRecordTimer = setInterval(() => {
             writeRunRecord(artifactsDir, { ...artifactState, logs: logger.entries });
@@ -354,7 +365,7 @@ export class AutomationService {
             finalUrl: page.url(),
             stepResults: [],
           };
-          let accountCompletion: any = null;
+          let accountCompletion: Awaited<ReturnType<typeof finalizeAccountRegistration>> | null = null;
           if (oauthOnly) {
             if (!identity.email) {
               throw new Error("OAuth-only 模式需要可用的 email");
@@ -425,13 +436,14 @@ export class AutomationService {
 
           artifactState.status = "completed";
           artifactState.finishedAt = nowIso();
-          artifactState.result = {
+          resultData = {
             finalUrl,
             steps: flowResult.stepResults,
             accountCompletion: accountCompletion ? summarizeAccountCompletion(accountCompletion) : null,
             tokenFilePath: "",
             accountFilePath: "",
           };
+          artifactState.result = resultData;
           artifactState.logs = logger.entries;
           writeRunRecord(artifactsDir, artifactState);
           logger.success("流程执行完成", {
@@ -440,11 +452,11 @@ export class AutomationService {
           });
           if (identity.mailboxAccount) {
             try {
-              await this.mailProviderService.markMailboxUsed?.(config, identity.mailboxAccount);
-            } catch (error: any) {
+              await this.mailProviderService.markMailboxUsed(config, identity.mailboxAccount);
+            } catch (error) {
               logger.warn("邮箱池成功标记失败", {
                 email: identity.mailboxAccount?.email || "",
-                message: error?.message ?? String(error),
+                message: errorMessage(error),
               });
             }
           }
@@ -457,42 +469,42 @@ export class AutomationService {
             artifactsDir,
             finalUrl,
             email: identity.email,
-            browser: browserInfo as BrowserInfo,
+            browser: browserInfo,
             logs: logger.entries,
-            result: artifactState.result as Record<string, unknown>,
+            result: resultData,
             tokenSnapshot,
             accountSnapshot,
           };
-        } catch (rawError: any) {
-          let error = rawError;
+        } catch (rawError) {
+          let error = rawError instanceof Error ? rawError : new Error(String(rawError || "automation failed"));
           if (stopState.stopped) {
             error = new Error("任务已停止");
           }
           if (identity.mailboxAccount) {
             try {
-              await this.mailProviderService.markMailboxCooldownOnTerminalError?.(
+              await this.mailProviderService.markMailboxCooldownOnTerminalError(
                 config,
                 identity.mailboxAccount,
                 error,
                 logger,
               );
-            } catch (cooldownError: any) {
+            } catch (cooldownError) {
               logger.warn("邮箱冷却标记失败", {
                 email: identity.mailboxAccount?.email || "",
-                message: cooldownError?.message ?? String(cooldownError),
+                message: errorMessage(cooldownError),
               });
             }
             try {
-              await this.mailProviderService.markMailboxDisabledOnPhoneRequired?.(
+              await this.mailProviderService.markMailboxDisabledOnPhoneRequired(
                 config,
                 identity.mailboxAccount,
                 error,
                 logger,
               );
-            } catch (disableError: any) {
+            } catch (disableError) {
               logger.warn("邮箱停用标记失败", {
                 email: identity.mailboxAccount?.email || "",
-                message: disableError?.message ?? String(disableError),
+                message: errorMessage(disableError),
               });
             }
           }
@@ -543,7 +555,7 @@ export class AutomationService {
                 error: error.message,
               },
             }).catch(() => {});
-            await this.browserService.saveScreenshot(page, artifactsDir, "99-error");
+            await saveScreenshot(page, artifactsDir, "99-error");
             logger.error("流程执行失败", {
               message: error.message,
             });
@@ -556,9 +568,9 @@ export class AutomationService {
               artifactsDir,
               finalUrl: safeCurrentUrl(page),
               email: identity.email,
-              browser: browserInfo as BrowserInfo,
+              browser: browserInfo,
               logs: logger.entries,
-              result: (artifactState.result ?? undefined) as Record<string, unknown> | undefined,
+              result: resultData,
               error: error.message,
               tokenSnapshot,
               accountSnapshot: null,
@@ -577,10 +589,14 @@ export class AutomationService {
             await this.closeRunResources({
               browserContext,
               page,
+              ownsBrowserContext,
+              ownsPage,
               livePreviewTimer,
               liveRecordTimer,
             });
-            releaseDebugPort(browserInfo.debugPort);
+            if (ownsDebugPort) {
+              releaseDebugPort(browserInfo.debugPort);
+            }
           } else if (keepBrowserOpenForDebug) {
             if (!browserClosedNotified) {
               logger.warn("保留浏览器用于 MCP 调试", {
@@ -593,16 +609,20 @@ export class AutomationService {
             await this.closeRunResources({
               browserContext,
               page,
+              ownsBrowserContext,
+              ownsPage,
               livePreviewTimer,
               liveRecordTimer,
             });
-            releaseDebugPort(browserInfo.debugPort);
+            if (ownsDebugPort) {
+              releaseDebugPort(browserInfo.debugPort);
+            }
           }
         }
       }
     } finally {
       if (mailProvider && identity.mailboxAccount) {
-        await mailProvider.releaseInbox?.(identity.mailboxAccount).catch(() => {});
+        await mailProvider.releaseInbox(identity.mailboxAccount).catch(() => {});
       }
     }
   }
@@ -623,14 +643,18 @@ export class AutomationService {
       stopped += 1;
       await this.closeRunResources(entry);
       this.activeRuns.delete(entry.runId);
-      releaseDebugPort(entry.browserInfo.debugPort);
+      if (entry.ownsDebugPort) {
+        releaseDebugPort(entry.browserInfo.debugPort);
+      }
     }
     return stopped;
   }
 
   private async closeRunResources(entry: {
-    browserContext: any;
-    page: any;
+    browserContext: AutomationBrowserContext;
+    page: AutomationPage;
+    ownsBrowserContext?: boolean;
+    ownsPage?: boolean;
     livePreviewTimer?: NodeJS.Timeout | null;
     liveRecordTimer?: NodeJS.Timeout | null;
   }): Promise<void> {
@@ -640,12 +664,12 @@ export class AutomationService {
     if (entry.liveRecordTimer) {
       clearInterval(entry.liveRecordTimer);
     }
-    await this.browserService.waitForPageSettled(entry.page, 1000).catch(() => {});
-    if (entry.browserContext && typeof entry.browserContext.close === "function") {
-      await entry.browserContext.close().catch(() => {});
-    }
-    if (entry.page && typeof entry.page.close === "function") {
+    await waitForPageSettled(entry.page, 1000).catch(() => {});
+    if (entry.ownsPage !== false && entry.page && typeof entry.page.close === "function") {
       await entry.page.close().catch(() => {});
+    }
+    if (entry.ownsBrowserContext && entry.browserContext && typeof entry.browserContext.close === "function") {
+      await entry.browserContext.close().catch(() => {});
     }
   }
 
@@ -668,16 +692,19 @@ export class AutomationService {
 
 async function finalizeAccountRegistration(
   params: {
-    page: any;
+    page: AutomationPage;
     context: AutomationIdentity;
     oauthConfig: AutomationConfig["oauth"];
     flowDelayMs: number;
     artifactsDir: string;
     timeoutMs: number;
     logger: RunLogger;
-    onPreviewPage?: (page: any) => void;
+    onPreviewPage?: (page: AutomationPage) => void;
   },
-): Promise<any> {
+): Promise<{
+  aboutYou: Awaited<ReturnType<typeof completeAboutYou>> | null;
+  oauth: Awaited<ReturnType<typeof runOAuthFlow>>;
+}> {
   const aboutYou = await completeAboutYou({
     page: params.page,
     context: params.context,
@@ -725,7 +752,7 @@ function shouldFinalizeWithOAuth(flowResult: { finalUrl: string; stepResults?: A
   return false;
 }
 
-function buildTokenSnapshot(runId: string, identity: AutomationIdentity, tokens: any): TokenSnapshot {
+function buildTokenSnapshot(runId: string, identity: AutomationIdentity, tokens: OAuthTokenPayload): TokenSnapshot {
   return {
     id: runId,
     createdAt: nowIso(),
@@ -772,14 +799,16 @@ function writeRunRecord(artifactsDir: string, record: Record<string, unknown>): 
   fs.writeFileSync(path.join(artifactsDir, "run.json"), `${JSON.stringify(record, null, 2)}\n`, "utf8");
 }
 
-function summarizeAccountCompletion(accountCompletion: any): Record<string, unknown> {
+function summarizeAccountCompletion(
+  accountCompletion: Awaited<ReturnType<typeof finalizeAccountRegistration>> | null,
+): Record<string, unknown> {
   return {
     aboutYou: accountCompletion?.aboutYou ?? null,
     oauth: accountCompletion?.oauth ?? null,
   };
 }
 
-function safeCurrentUrl(page: any): string {
+function safeCurrentUrl(page: AutomationPage): string {
   try {
     return String(page.url() || "");
   } catch (error) {
@@ -792,13 +821,13 @@ function shouldKeepBrowserOpenOnError(error: Error): boolean {
   return message.includes("MCP") || message.includes("selector") || message.includes("cloudflare");
 }
 
-function attachNetworkObservers(page: any, state: PageObserverState): void {
+function attachNetworkObservers(page: AutomationPage, state: { observedPages: WeakSet<object> }): void {
   if (!page || typeof page !== "object" || typeof page.on !== "function" || state.observedPages.has(page)) {
     return;
   }
   state.observedPages.add(page);
 
-  page.on("requestfailed", (request: any) => {
+  page.on("requestfailed", (request: AutomationRequest) => {
     const url = asString(request?.url?.());
     const method = asString(request?.method?.());
     const resourceType = asString(request?.resourceType?.());
@@ -825,7 +854,7 @@ function attachNetworkObservers(page: any, state: PageObserverState): void {
     })).catch(() => {});
   });
 
-  page.on("response", (response: any) => {
+  page.on("response", (response: AutomationResponse) => {
     const status = Number(response?.status?.() ?? 0);
     if (status < 400) {
       return;
@@ -911,4 +940,10 @@ function asString(value: unknown): string {
     return "";
   }
   return String(value);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
 }

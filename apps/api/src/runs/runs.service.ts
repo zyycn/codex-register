@@ -5,6 +5,7 @@ import { Injectable } from "@nestjs/common";
 import { count, desc, eq, or, sql } from "drizzle-orm";
 
 import { DrizzleService } from "../database/drizzle.service";
+import type { LoggerEntry } from "../automation/automation.types";
 import { runs } from "../database/schema";
 import { readErrorInfoFromResult } from "../common/automation-error-info";
 import { buildFrontendLogEntries } from "../common/logger.service";
@@ -14,44 +15,30 @@ import { listRunEvents, listRunLogEntries } from "./run-events";
 export class RunsService {
   constructor(private readonly drizzle: DrizzleService) {}
 
-  async list(options?: {
-    page?: number;
-    pageSize?: number;
-    search?: string;
-  }): Promise<{
-    items: any[];
-    total: number;
-    page: number;
-    pageSize: number;
-    totalPages: number;
-  }>;
-  async list(limit?: number): Promise<any[]>;
-  async list(
-    optionsOrLimit: number | {
-      page?: number;
-      pageSize?: number;
-      search?: string;
-    } = 50,
-  ): Promise<any[] | {
-    items: any[];
-    total: number;
-    page: number;
-    pageSize: number;
-    totalPages: number;
-  }> {
-    if (typeof optionsOrLimit === "number") {
-      const limit = Math.max(1, Math.round(optionsOrLimit || 50));
-      const rows = await this.drizzle.db.select().from(runs).orderBy(desc(runs.startedAt)).limit(limit);
-      return Promise.all(rows.map((run) => hydrateRunForApi(this.drizzle.db, run)));
-    }
+  async listDashboardRuns(limit = 20): Promise<DashboardRunSummary[]> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(runs)
+      .orderBy(desc(runs.startedAt), desc(runs.id))
+      .limit(Math.max(1, Math.round(limit || 20)));
 
-    const pageSize = Number.isFinite(optionsOrLimit.pageSize)
-      ? Math.max(1, Math.min(Math.round(optionsOrLimit.pageSize || 0), 100))
+    return rows.map((run) => hydrateRunSummaryForDashboard(run));
+  }
+
+  async list(limit: number): Promise<ApiRunRecord[]>;
+  async list(options?: RunListOptions): Promise<RunListPage>;
+  async list(options?: RunListOptions | number): Promise<RunListPage | ApiRunRecord[]> {
+    if (typeof options === "number") {
+      return this.listRecent(options);
+    }
+    const listOptions = options ?? {};
+    const pageSize = Number.isFinite(listOptions.pageSize)
+      ? Math.max(1, Math.min(Math.round(listOptions.pageSize || 0), 100))
       : 20;
-    const page = Number.isFinite(optionsOrLimit.page)
-      ? Math.max(1, Math.round(optionsOrLimit.page || 0))
+    const page = Number.isFinite(listOptions.page)
+      ? Math.max(1, Math.round(listOptions.page || 0))
       : 1;
-    const search = String(optionsOrLimit.search || "").trim().toLowerCase();
+    const search = String(listOptions.search || "").trim().toLowerCase();
     const offset = (page - 1) * pageSize;
     const searchClause = search
       ? or(
@@ -61,18 +48,22 @@ export class RunsService {
         )
       : undefined;
 
-    const countQuery = this.drizzle.db.select({ count: sql<number>`count(*)` }).from(runs);
-    const totalResult = searchClause ? await countQuery.where(searchClause) : await countQuery;
+    const totalResult = searchClause
+      ? await this.drizzle.db.select({ count: sql<number>`count(*)` }).from(runs).where(searchClause)
+      : await this.drizzle.db.select({ count: sql<number>`count(*)` }).from(runs);
     const total = Number(totalResult[0]?.count || 0);
 
-    const query = this.drizzle.db.select().from(runs);
     const rows = searchClause
-      ? await query
+      ? await this.drizzle.db
+          .select()
+          .from(runs)
           .where(searchClause)
           .orderBy(desc(runs.startedAt), desc(runs.id))
           .limit(pageSize)
           .offset(offset)
-      : await query
+      : await this.drizzle.db
+          .select()
+          .from(runs)
           .orderBy(desc(runs.startedAt), desc(runs.id))
           .limit(pageSize)
           .offset(offset);
@@ -86,58 +77,60 @@ export class RunsService {
     };
   }
 
+  async listRecent(limit = 50): Promise<ApiRunRecord[]> {
+    const normalizedLimit = Math.max(1, Math.round(limit || 50));
+    const rows = await this.drizzle.db.select().from(runs).orderBy(desc(runs.startedAt)).limit(normalizedLimit);
+    return Promise.all(rows.map((run) => hydrateRunForApi(this.drizzle.db, run)));
+  }
+
   async getStats(): Promise<{ total: number; completed: number; failed: number; running: number }> {
     const [totals] = await this.drizzle.db
       .select({
         total: count(),
+        completed: sql<number>`sum(case when ${runs.status} = 'completed' then 1 else 0 end)`,
+        failed: sql<number>`sum(case when ${runs.status} = 'failed' then 1 else 0 end)`,
+        running: sql<number>`sum(case when ${runs.status} = 'running' then 1 else 0 end)`,
       })
       .from(runs);
 
-    const [completed] = await this.drizzle.db
-      .select({
-        completed: count(),
-      })
-      .from(runs)
-      .where(eq(runs.status, "completed"));
-
-    const [failed] = await this.drizzle.db
-      .select({
-        failed: count(),
-      })
-      .from(runs)
-      .where(eq(runs.status, "failed"));
-
-    const [running] = await this.drizzle.db
-      .select({
-        running: count(),
-      })
-      .from(runs)
-      .where(eq(runs.status, "running"));
-
     return {
       total: Number(totals?.total ?? 0) || 0,
-      completed: Number(completed?.completed ?? 0) || 0,
-      failed: Number(failed?.failed ?? 0) || 0,
-      running: Number(running?.running ?? 0) || 0,
+      completed: Number(totals?.completed ?? 0) || 0,
+      failed: Number(totals?.failed ?? 0) || 0,
+      running: Number(totals?.running ?? 0) || 0,
     };
   }
 
-  async get(runId: string): Promise<any | null> {
+  async get(runId: string): Promise<ApiRunRecord | null> {
     const [run] = await this.drizzle.db.select().from(runs).where(eq(runs.id, runId)).limit(1);
     return run ? hydrateRunForApi(this.drizzle.db, run) : null;
   }
 
-  async getLogs(runId: string): Promise<any[]> {
+  async getLogs(runId: string): Promise<ReturnType<typeof buildFrontendLogEntries>> {
     const eventLogs = await listRunLogEntries(this.drizzle.db, runId);
     return buildFrontendLogEntries(eventLogs);
   }
 
-  async getEvents(runId: string): Promise<any[]> {
+  async getEvents(runId: string): Promise<Awaited<ReturnType<typeof listRunEvents>>> {
     return listRunEvents(this.drizzle.db, runId);
   }
 
+  async getPreviewState(runId: string): Promise<RunPreviewState | null> {
+    const [run] = await this.drizzle.db
+      .select({
+        id: runs.id,
+        status: runs.status,
+        artifactsDir: runs.artifactsDir,
+      })
+      .from(runs)
+      .where(eq(runs.id, runId))
+      .limit(1);
+
+    return run ?? null;
+  }
+
   async getPreviewPath(runId: string): Promise<string | null> {
-    const run = await this.get(runId);
+    const run = await this.getPreviewState(runId);
     if (!run?.artifactsDir || run.status !== "running") {
       return null;
     }
@@ -151,7 +144,69 @@ export class RunsService {
   }
 }
 
-async function hydrateRunForApi(db: any, run: any): Promise<any> {
+export type RunListOptions = {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+};
+
+type RunRow = typeof runs.$inferSelect;
+
+export type RunListPage = {
+  items: ApiRunRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export type DashboardRunSummary = {
+  id: string;
+  status: string;
+  email: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  finalUrl: string | null;
+  errorText: string | null;
+  errorCategory: string | null;
+  retryable: boolean | null;
+  startUrl: string | null;
+};
+
+export type RunPreviewState = Pick<RunRow, "id" | "status" | "artifactsDir">;
+
+export type ApiRunRecord = Omit<RunRow, "finishedAt"> & {
+  finishedAt: string | null;
+  logsJson: string;
+  resultJson: string | null;
+  errorCode: string | null;
+  errorCategory: string | null;
+  retryable: boolean | null;
+  startUrl?: string;
+  signupScenario?: string;
+  mode?: string;
+};
+
+function hydrateRunSummaryForDashboard(run: RunRow): DashboardRunSummary {
+  const parsedResult = safeParseObject(run?.resultJson);
+  const errorInfo = readErrorInfoFromResult(parsedResult, run?.errorText ?? null);
+  const meta = readRunMeta(run?.artifactsDir ?? null);
+
+  return {
+    id: String(run.id),
+    status: String(run.status),
+    email: run.email ? String(run.email) : null,
+    startedAt: run.startedAt ? String(run.startedAt) : null,
+    finishedAt: run.status === "running" ? null : run.finishedAt ? String(run.finishedAt) : null,
+    finalUrl: run.finalUrl ? String(run.finalUrl) : null,
+    errorText: run.errorText ? String(run.errorText) : null,
+    errorCategory: errorInfo?.category ?? null,
+    retryable: errorInfo?.retryable ?? null,
+    startUrl: meta.startUrl ?? null,
+  };
+}
+
+async function hydrateRunForApi(db: DrizzleService["db"], run: RunRow): Promise<ApiRunRecord> {
   const eventLogs = await listRunLogEntries(db, run.id);
   const liveLogs = eventLogs.length
     ? buildFrontendLogEntries(eventLogs)
@@ -170,9 +225,10 @@ async function hydrateRunForApi(db: any, run: any): Promise<any> {
   };
 }
 
-function readLogsFromRunFile(artifactsDir: string | null): any[] {
+function readLogsFromRunFile(artifactsDir: string | null): LoggerEntry[] {
   const parsed = readRunRecord(artifactsDir);
-  return Array.isArray(parsed?.logs) ? parsed.logs : [];
+  const logs = parsed?.logs;
+  return Array.isArray(logs) ? logs.filter(isLoggerEntry) : [];
 }
 
 function readRunMeta(artifactsDir: string | null): {
@@ -198,24 +254,9 @@ function readRunRecord(artifactsDir: string | null): Record<string, unknown> | n
   }
   try {
     const raw = fs.readFileSync(runFile, "utf8");
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
+    return readObject(JSON.parse(raw));
   } catch (error) {
     return null;
-  }
-}
-
-function safeParseArray(raw: string | null): any[] {
-  if (!raw) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch (error) {
-    return [];
   }
 }
 
@@ -224,13 +265,27 @@ function safeParseObject(raw: string | null): Record<string, unknown> | null {
     return null;
   }
   try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed as Record<string, unknown>
-      : null;
+    return readObject(JSON.parse(raw));
   } catch (error) {
     return null;
   }
+}
+
+function isLoggerEntry(value: unknown): value is LoggerEntry {
+  const entry = readObject<Partial<LoggerEntry>>(value);
+  return Boolean(
+    entry
+      && typeof entry.timestamp === "string"
+      && typeof entry.level === "string"
+      && typeof entry.emoji === "string"
+      && typeof entry.message === "string",
+  );
+}
+
+function readObject<T extends Record<string, unknown> = Record<string, unknown>>(value: unknown): T | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as T
+    : null;
 }
 
 function findLatestScreenshot(artifactsDir: string): string | null {

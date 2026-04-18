@@ -169,10 +169,8 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
 }
 
 export function mergeErrorInfoIntoResult(result: unknown, error: unknown): Record<string, unknown> | null {
-  const base =
-    result && typeof result === "object" && !Array.isArray(result)
-      ? { ...(result as Record<string, unknown>) }
-      : {};
+  const source = readObject(result);
+  const base = source ? { ...source } : {};
   const errorInfo = classifyAutomationError(error);
   if (!errorInfo) {
     return Object.keys(base).length ? base : null;
@@ -184,23 +182,42 @@ export function mergeErrorInfoIntoResult(result: unknown, error: unknown): Recor
 }
 
 export function readErrorInfoFromResult(result: unknown, fallbackError?: unknown): AutomationErrorInfo | null {
-  if (result && typeof result === "object" && !Array.isArray(result)) {
-    const candidate = (result as Record<string, unknown>).errorInfo;
-    if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
-      const code = String((candidate as Record<string, unknown>).code || "").trim();
-      const category = String((candidate as Record<string, unknown>).category || "").trim();
-      const detail = String((candidate as Record<string, unknown>).detail || normalizeErrorText(fallbackError)).trim();
-      if (code && category && detail) {
-        return {
-          code,
-          category: category as AutomationErrorInfo["category"],
-          retryable: Boolean((candidate as Record<string, unknown>).retryable),
-          detail,
-        };
-      }
+  const candidate = readObject(readObject(result)?.errorInfo);
+  if (candidate) {
+    const code = String(candidate.code || "").trim();
+    const category = normalizeCategory(candidate.category);
+    const detail = String(candidate.detail || normalizeErrorText(fallbackError)).trim();
+    if (code && category && detail) {
+      return {
+        code,
+        category,
+        retryable: Boolean(candidate.retryable),
+        detail,
+      };
     }
   }
   return classifyAutomationError(fallbackError);
+}
+
+function readObject<T extends Record<string, unknown> = Record<string, unknown>>(value: unknown): T | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as T
+    : null;
+}
+
+function normalizeCategory(value: unknown): AutomationErrorInfo["category"] | null {
+  const category = String(value || "").trim();
+  return category === "manual"
+    || category === "mailbox"
+    || category === "provider"
+    || category === "risk"
+    || category === "phone"
+    || category === "runtime"
+    || category === "ui"
+    || category === "persistence"
+    || category === "unknown"
+    ? category
+    : null;
 }
 
 function normalizeErrorText(error: unknown): string {

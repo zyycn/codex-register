@@ -3,6 +3,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 
 import { nowIso } from "../common/datetime";
 import type { LoggerEntry } from "../automation/automation.types";
+import type { DrizzleService } from "../database/drizzle.service";
 import { runEvents } from "../database/schema";
 
 export type RunEventType = "log" | "browser" | "status" | "step" | "artifact" | "page" | "integration" | "network";
@@ -19,10 +20,17 @@ export type RunEventRecord = {
   meta: Record<string, unknown>;
 };
 
-const LOG_EVENT_TYPE: RunEventType = "log";
+const LOG_EVENT_TYPE = "log";
+const DISPLAY_META_FIELDS = [
+  ["displayEmoji", "__displayEmoji"],
+  ["displayMessage", "__displayMessage"],
+  ["displayLevel", "__displayLevel"],
+  ["displayDetail", "__displayDetail"],
+] as const;
+type RunsDb = DrizzleService["db"];
 
 export async function listRunEvents(
-  db: any,
+  db: RunsDb,
   runId: string,
   eventType?: RunEventType,
 ): Promise<RunEventRecord[]> {
@@ -37,7 +45,7 @@ export async function listRunEvents(
     .where(and(...clauses))
     .orderBy(asc(runEvents.timestamp), asc(runEvents.eventType), asc(runEvents.sequence), asc(runEvents.createdAt));
 
-  return rows.map((row: any) => ({
+  return rows.map((row) => ({
     id: String(row.id || ""),
     runId: String(row.runId || ""),
     eventType: normalizeEventType(row.eventType),
@@ -50,7 +58,7 @@ export async function listRunEvents(
   }));
 }
 
-export async function listRunLogEntries(db: any, runId: string): Promise<LoggerEntry[]> {
+export async function listRunLogEntries(db: RunsDb, runId: string): Promise<LoggerEntry[]> {
   const rows = await listRunEvents(db, runId, LOG_EVENT_TYPE);
   return rows.map((row) => ({
     timestamp: row.timestamp,
@@ -65,7 +73,7 @@ export async function listRunLogEntries(db: any, runId: string): Promise<LoggerE
   }));
 }
 
-export async function syncRunLogEvents(db: any, runId: string, entries: LoggerEntry[]): Promise<void> {
+export async function syncRunLogEvents(db: RunsDb, runId: string, entries: LoggerEntry[]): Promise<void> {
   if (!runId || !Array.isArray(entries) || !entries.length) {
     return;
   }
@@ -100,7 +108,7 @@ export async function syncRunLogEvents(db: any, runId: string, entries: LoggerEn
     .run();
 }
 
-export function appendRunLogEvent(db: any, runId: string, entry: LoggerEntry, sequence: number): void {
+export function appendRunLogEvent(db: RunsDb, runId: string, entry: LoggerEntry, sequence: number): void {
   if (!runId || !Number.isFinite(sequence)) {
     return;
   }
@@ -118,7 +126,7 @@ export function appendRunLogEvent(db: any, runId: string, entry: LoggerEntry, se
 }
 
 export async function appendSequencedRunEvent(
-  db: any,
+  db: RunsDb,
   event: Omit<RunEventRecord, "sequence" | "id">,
 ): Promise<void> {
   const sequence = await getEventCount(db, event.runId, event.eventType);
@@ -129,28 +137,21 @@ export async function appendSequencedRunEvent(
 }
 
 function buildEventMeta(entry: LoggerEntry): Record<string, unknown> {
-  const meta = { ...(entry.meta ?? {}) } as Record<string, unknown>;
-  if (entry.displayEmoji) {
-    meta.__displayEmoji = entry.displayEmoji;
-  }
-  if (entry.displayMessage) {
-    meta.__displayMessage = entry.displayMessage;
-  }
-  if (entry.displayLevel) {
-    meta.__displayLevel = entry.displayLevel;
-  }
-  if (entry.displayDetail) {
-    meta.__displayDetail = entry.displayDetail;
+  const meta = { ...entry.meta };
+  for (const [entryKey, metaKey] of DISPLAY_META_FIELDS) {
+    const value = entry[entryKey];
+    if (value) {
+      meta[metaKey] = value;
+    }
   }
   return meta;
 }
 
 function stripDisplayMeta(meta: Record<string, unknown>): Record<string, unknown> {
   const next = { ...(meta ?? {}) };
-  delete next.__displayEmoji;
-  delete next.__displayMessage;
-  delete next.__displayLevel;
-  delete next.__displayDetail;
+  for (const [, metaKey] of DISPLAY_META_FIELDS) {
+    delete next[metaKey];
+  }
   return next;
 }
 
@@ -160,7 +161,7 @@ function optionalDisplayValue(value: unknown): string | undefined {
 }
 
 function insertRunEvent(
-  db: any,
+  db: RunsDb,
   event: Omit<RunEventRecord, "id">,
 ): void {
   db
@@ -172,7 +173,7 @@ function insertRunEvent(
     .run();
 }
 
-async function getEventCount(db: any, runId: string, eventType: RunEventType): Promise<number> {
+async function getEventCount(db: RunsDb, runId: string, eventType: RunEventType): Promise<number> {
   const [existingRow] = await db
     .select({ count: sql<number>`count(*)` })
     .from(runEvents)
@@ -180,7 +181,7 @@ async function getEventCount(db: any, runId: string, eventType: RunEventType): P
   return Number(existingRow?.count ?? 0);
 }
 
-function buildRunEvent(event: Omit<RunEventRecord, "id">): Record<string, unknown> {
+function buildRunEvent(event: Omit<RunEventRecord, "id">) {
   const createdAt = nowIso();
   return {
     id: randomUUID(),

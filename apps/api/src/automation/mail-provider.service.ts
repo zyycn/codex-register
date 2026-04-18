@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import type { AutomationConfig, RunLogger } from "./automation.types";
+import type { AutomationConfig, MailProvider, MailboxAccount, RunLogger } from "./automation.types";
 import { createMailProvider } from "./mail";
 import { MailboxTerminalError, resolveMailboxTerminalDisposition } from "./mail/utils";
 import { classifyAutomationError } from "../common/automation-error-info";
@@ -10,12 +10,12 @@ import { ResourcesService } from "../resources/resources.service";
 export class MailProviderService {
   constructor(private readonly resources: ResourcesService) {}
 
-  async create(config: AutomationConfig, logger: RunLogger | undefined): Promise<any> {
+  async create(config: AutomationConfig, logger: RunLogger | undefined): Promise<MailProvider | null> {
     const resolvedMail = await this.resources.applyMailInventory(config.mail);
-    return createMailProvider({ ...config, mail: resolvedMail } as any, logger as any);
+    return createMailProvider({ ...config, mail: resolvedMail }, logger);
   }
 
-  async markMailboxUsed(config: AutomationConfig, mailboxAccount: any): Promise<void> {
+  async markMailboxUsed(config: AutomationConfig, mailboxAccount: MailboxAccount): Promise<void> {
     if (config.mail.provider !== "mailpool") {
       return;
     }
@@ -28,7 +28,7 @@ export class MailProviderService {
 
   async markMailboxCooldownOnTerminalError(
     config: AutomationConfig,
-    mailboxAccount: any,
+    mailboxAccount: MailboxAccount,
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
@@ -63,7 +63,7 @@ export class MailProviderService {
 
   async markMailboxDisabledOnPhoneRequired(
     config: AutomationConfig,
-    mailboxAccount: any,
+    mailboxAccount: MailboxAccount,
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {

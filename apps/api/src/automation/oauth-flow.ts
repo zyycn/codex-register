@@ -13,7 +13,15 @@ import {
   waitForCloudflareClear,
   waitForPageSettled,
 } from "./browser.utils";
-import type { AutomationConfig, AutomationIdentity, RunLogger } from "./automation.types";
+import type {
+  AutomationConfig,
+  AutomationIdentity,
+  AutomationPage,
+  AutomationResponse,
+  JsonObject,
+  OAuthTokenPayload,
+  RunLogger,
+} from "./automation.types";
 import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
 
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
@@ -59,6 +67,17 @@ const SUBMIT_SELECTORS = [
   "button[name='intent'][value='continue']",
   "form button",
 ];
+const OAUTH_EMAIL_SELECTORS = ["#email", "input[name='email']"];
+const OAUTH_PASSWORD_SELECTORS = ["input[name='password']", "input[name='new-password']", "input[type='password']"];
+const OAUTH_CODE_SELECTORS = ["input[name='code']"];
+const OAUTH_OTP_LOGIN_TEXTS = [
+  "使用一次性验证码登录",
+  "一次性验证码登录",
+  "one-time passcode",
+  "one time passcode",
+  "email code",
+  "验证码登录",
+];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
 const OAUTH_CLOUDFLARE_WAIT_MS = 15000;
 
@@ -69,12 +88,12 @@ export async function completeAboutYou({
   timeoutMs,
   logger,
 }: {
-  page: any;
+  page: AutomationPage;
   context: AutomationIdentity;
   artifactsDir: string;
   timeoutMs: number;
   logger: RunLogger;
-}): Promise<any> {
+}): Promise<Record<string, unknown>> {
   const aboutYouPresent = await waitForAboutYouPresence(page, timeoutMs);
   if (!aboutYouPresent) {
     logger?.warn("未检测到 about-you 页面，跳过资料填写", {
@@ -94,7 +113,7 @@ export async function completeAboutYou({
     error: "",
   };
 
-  const responseHandler = async (response: any) => {
+  const responseHandler = async (response: AutomationResponse) => {
     if (!response.url().includes("/api/accounts/create_account")) {
       return;
     }
@@ -104,8 +123,8 @@ export async function completeAboutYou({
       const payload = await response.json();
       createAccountState.continueUrl = String(payload.continue_url || "").trim();
       createAccountState.responsePageType = String((payload.page || {}).type || "").trim();
-    } catch (error: any) {
-      createAccountState.error = `create_account 响应解析失败: ${error.message}`;
+    } catch (error) {
+      createAccountState.error = `create_account 响应解析失败: ${errorMessage(error)}`;
     }
 
     if (response.status() >= 400 && !createAccountState.error) {
@@ -163,19 +182,19 @@ export async function runOAuthFlow({
   logger,
   onPreviewPage,
 }: {
-  page: any;
+  page: AutomationPage;
   context: AutomationIdentity;
   oauth: AutomationConfig["oauth"];
   flowDelayMs?: number;
   artifactsDir: string;
   timeoutMs: number;
   logger: RunLogger;
-  onPreviewPage?: (page: any) => void;
-}): Promise<any> {
+  onPreviewPage?: (page: AutomationPage) => void;
+}): Promise<{ callbackUrl: string; tokens: OAuthTokenPayload }> {
   const oauthConfig = resolveOAuthConfig(oauth);
   const oauthStart = generateOAuthStart(oauthConfig);
   const oauthRawPage = await page.context().newPage();
-  let bindOAuthPage = (nextPage: any) => {
+  let bindOAuthPage = (nextPage: AutomationPage) => {
     onPreviewPage?.(nextPage);
   };
   const oauthPage = createManagedPage(oauthRawPage, {
@@ -191,7 +210,7 @@ export async function runOAuthFlow({
   const callbackState = {
     callbackUrl: "",
   };
-  const authorizeObservation: OAuthAuthorizeObservation = {
+  const authorizeObservation = {
     status: 0,
     url: "",
   };
@@ -201,7 +220,7 @@ export async function runOAuthFlow({
 
   configureOAuthPage(oauthPage, oauthTimeoutMs);
 
-  const responseHandler = (response: any) => {
+  const responseHandler = (response: AutomationResponse) => {
     captureCallbackCandidate(callbackState, response.url());
     captureAuthorizeObservation(authorizeObservation, response, oauthConfig);
     try {
@@ -212,7 +231,7 @@ export async function runOAuthFlow({
     }
   };
 
-  bindOAuthPage = (nextPage: any) => {
+  bindOAuthPage = (nextPage: AutomationPage) => {
     nextPage.on?.("response", responseHandler);
     onPreviewPage?.(nextPage);
   };
@@ -244,11 +263,11 @@ export async function runOAuthFlow({
       }
 
       const state = await detectOAuthPageState(oauthPage, oauthConfig, authorizeObservation);
-      if (state.type !== lastState) {
-        logger?.step(`OAuth 页面状态: ${state.type}`, {
+      if (state !== lastState) {
+        logger?.step(`OAuth 页面状态: ${state}`, {
           url: oauthPage.url(),
         });
-        lastState = state.type;
+        lastState = state;
       }
 
       const next = await handleOAuthState({
@@ -306,7 +325,7 @@ export async function runOAuthFlow({
   }
 }
 
-type OAuthPageStateType =
+type OAuthPageState =
   | "callback"
   | "authorize"
   | "authorize_blocked"
@@ -320,8 +339,6 @@ type OAuthPageStateType =
   | "consent"
   | "unknown";
 
-type OAuthPageState = { type: OAuthPageStateType };
-
 type OAuthStateHandleResult = {
   action: "break" | "continue" | "idle";
   stepIndex: number;
@@ -333,7 +350,7 @@ type OAuthAuthorizeObservation = {
 };
 
 type OAuthStateHandlerParams = {
-  oauthPage: any;
+  oauthPage: AutomationPage;
   oauthTimeoutMs: number;
   artifactsDir: string;
   context: AutomationIdentity;
@@ -343,20 +360,12 @@ type OAuthStateHandlerParams = {
   consentPathFragment: string;
 };
 
-async function handleOAuthState(params: {
+async function handleOAuthState(params: OAuthStateHandlerParams & {
   state: OAuthPageState;
-  oauthPage: any;
-  oauthTimeoutMs: number;
-  artifactsDir: string;
-  context: AutomationIdentity;
-  logger: RunLogger;
-  callbackState: { callbackUrl: string };
-  stepIndex: number;
-  consentPathFragment: string;
 }): Promise<OAuthStateHandleResult> {
   const { state, ...shared } = params;
 
-  switch (state.type) {
+  switch (state) {
     case "callback":
       return handleOAuthCallbackState(shared);
     case "authorize":
@@ -476,7 +485,7 @@ async function handleOAuthCloudflareState(params: OAuthStateHandlerParams): Prom
 
 async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 邮箱输入", async () => {
-    await fillFirstVisibleSelector(params.oauthPage, ["#email", "input[name='email']"], params.context.email, params.oauthTimeoutMs);
+    await fillFirstVisibleSelector(params.oauthPage, OAUTH_EMAIL_SELECTORS, params.context.email, params.oauthTimeoutMs);
     await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
   });
   const nextStepIndex = params.stepIndex + 1;
@@ -522,7 +531,7 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
     },
   });
   await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 验证码输入", async () => {
-    await fillFirstVisibleSelector(params.oauthPage, ["input[name='code']"], code, params.oauthTimeoutMs);
+    await fillFirstVisibleSelector(params.oauthPage, OAUTH_CODE_SELECTORS, code, params.oauthTimeoutMs);
     await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
   });
   await waitForOAuthOtpSubmissionTransition(
@@ -546,7 +555,7 @@ async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise
 }
 
 async function handleOAuthPasswordState(params: {
-  oauthPage: any;
+  oauthPage: AutomationPage;
   oauthTimeoutMs: number;
   artifactsDir: string;
   logger: RunLogger;
@@ -569,20 +578,18 @@ async function handleOAuthPasswordState(params: {
   return nextStepIndex;
 }
 
-function configureOAuthPage(page: any, timeoutMs: number): void {
+function configureOAuthPage(page: AutomationPage, timeoutMs: number): void {
   page.setDefaultTimeout(timeoutMs);
   page.setDefaultNavigationTimeout(timeoutMs);
 }
 
 function resolveOAuthConfig(oauth: AutomationConfig["oauth"]): AutomationConfig["oauth"] {
-  const source = oauth || ({} as AutomationConfig["oauth"]);
-
   return {
-    issuer: String(source.issuer || DEFAULT_OAUTH_ISSUER).trim(),
-    clientId: String(source.clientId || DEFAULT_OAUTH_CLIENT_ID).trim(),
-    redirectUri: String(source.redirectUri || DEFAULT_OAUTH_REDIRECT_URI).trim(),
-    scope: String(source.scope || DEFAULT_OAUTH_SCOPE).trim(),
-    consentPathFragment: String(source.consentPathFragment || DEFAULT_OAUTH_CONSENT_URL_FRAGMENT).trim(),
+    issuer: String(oauth.issuer || DEFAULT_OAUTH_ISSUER).trim(),
+    clientId: String(oauth.clientId || DEFAULT_OAUTH_CLIENT_ID).trim(),
+    redirectUri: String(oauth.redirectUri || DEFAULT_OAUTH_REDIRECT_URI).trim(),
+    scope: String(oauth.scope || DEFAULT_OAUTH_SCOPE).trim(),
+    consentPathFragment: String(oauth.consentPathFragment || DEFAULT_OAUTH_CONSENT_URL_FRAGMENT).trim(),
   };
 }
 
@@ -601,7 +608,7 @@ function summarizeDiagnosticText(value: string, maxLength = 160): string {
 
 function captureAuthorizeObservation(
   state: OAuthAuthorizeObservation,
-  response: any,
+  response: AutomationResponse,
   oauth: AutomationConfig["oauth"],
 ): void {
   try {
@@ -649,7 +656,7 @@ export function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl:
 }
 
 export async function detectOAuthPageState(
-  page: any,
+  page: AutomationPage,
   oauth: AutomationConfig["oauth"],
   authorizeObservation?: OAuthAuthorizeObservation,
 ): Promise<OAuthPageState> {
@@ -657,30 +664,30 @@ export async function detectOAuthPageState(
   const pageText = await readOAuthPageText(page);
 
   if (containsCallbackCode(url)) {
-    return { type: "callback" };
+    return "callback";
   }
 
   if (url.includes("/add-phone")) {
-    return { type: "add_phone" };
+    return "add_phone";
   }
 
   if (url.includes("/about-you")) {
-    return { type: "about_you" };
+    return "about_you";
   }
 
   if (url.includes(oauth.consentPathFragment)) {
-    return { type: "consent" };
+    return "consent";
   }
 
   if (
     pageText.includes("unsupported_country_region_territory")
     || pageText.includes("country, region, or territory not supported")
   ) {
-    return { type: "unsupported_country" };
+    return "unsupported_country";
   }
 
   if (await isCloudflareChallengePage(page)) {
-    return { type: "cloudflare" };
+    return "cloudflare";
   }
 
   if (isOAuthAuthorizeUrl(url, oauth)) {
@@ -690,42 +697,42 @@ export async function detectOAuthPageState(
       || pageText.includes("forbidden")
       || pageText.includes("access denied")
     ) {
-      return { type: "authorize_blocked" };
+      return "authorize_blocked";
     }
-    return { type: "authorize" };
+    return "authorize";
   }
 
-  if (await hasVisibleSelector(page, ["input[name='code']"], 200)) {
-    return { type: "email_otp" };
+  if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
+    return "email_otp";
   }
 
   if (url.includes("/log-in/password")) {
-    return { type: "password" };
+    return "password";
   }
 
-  if (await hasVisibleSelector(page, ["#email", "input[name='email']"], 200)) {
-    return { type: "email" };
+  if (await hasVisibleSelector(page, OAUTH_EMAIL_SELECTORS, 200)) {
+    return "email";
   }
 
-  if (await hasVisibleSelector(page, ["input[name='password']", "input[name='new-password']", "input[type='password']"], 200)) {
-    return { type: "password" };
+  if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200)) {
+    return "password";
   }
 
   if (url.includes("/log-in") || url.includes("/log-in-or-create-account")) {
-    return { type: "email" };
+    return "email";
   }
 
   if (await hasVisibleSelector(page, SUBMIT_SELECTORS, 200)) {
     if (pageText.includes("codex") || pageText.includes("继续") || pageText.includes("continue")) {
-      return { type: "consent" };
+      return "consent";
     }
   }
 
-  return { type: "unknown" };
+  return "unknown";
 }
 
 export async function waitForOAuthOtpSubmissionTransition(
-  page: any,
+  page: AutomationPage,
   consentPathFragment: string,
   timeoutMs: number,
 ): Promise<void> {
@@ -745,7 +752,7 @@ export async function waitForOAuthOtpSubmissionTransition(
       return;
     }
 
-    if (!(await hasVisibleSelector(page, ["input[name='code']"], 200))) {
+    if (!(await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200))) {
       return;
     }
 
@@ -764,7 +771,7 @@ type OAuthEmailSubmissionState =
   | "unknown";
 
 export async function waitForOAuthEmailSubmissionTransition(
-  page: any,
+  page: AutomationPage,
   consentPathFragment: string,
   timeoutMs: number,
 ): Promise<OAuthEmailSubmissionState> {
@@ -792,10 +799,10 @@ export async function waitForOAuthEmailSubmissionTransition(
     if (currentUrl.includes("/email-verification") || currentUrl.includes("/email-otp")) {
       return "email_otp";
     }
-    if (await hasVisibleSelector(page, ["input[name='password']", "input[name='new-password']", "input[type='password']"], 200)) {
+    if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200)) {
       return "password";
     }
-    if (await hasVisibleSelector(page, ["input[name='code']"], 200)) {
+    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
       return "email_otp";
     }
 
@@ -806,7 +813,7 @@ export async function waitForOAuthEmailSubmissionTransition(
 }
 
 export async function waitForOAuthPasswordOtpSwitchReady(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
 ): Promise<"switch_ready" | "email_otp"> {
   const deadline = Date.now() + Math.min(timeoutMs, 10000);
@@ -820,12 +827,12 @@ export async function waitForOAuthPasswordOtpSwitchReady(
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
 
-    if (await hasVisibleSelector(page, ["input[name='code']"], 200)) {
+    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
       return "email_otp";
     }
 
     const passwordVisible = page.url().includes("/log-in/password")
-      || await hasVisibleSelector(page, ["input[name='password']", "input[name='new-password']", "input[type='password']"], 200);
+      || await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200);
     const switchReady = await hasReadyEmailOtpSwitch(page);
 
     if (passwordVisible && switchReady) {
@@ -843,23 +850,15 @@ export async function waitForOAuthPasswordOtpSwitchReady(
   throw new Error("OAuth 验证码登录入口未稳定出现");
 }
 
-async function readOAuthPageText(page: any): Promise<string> {
+async function readOAuthPageText(page: AutomationPage): Promise<string> {
   const value = await page
     .evaluate(() => String(document.body?.innerText || ""))
     .catch(() => "");
   return String(value || "").toLowerCase();
 }
 
-async function hasReadyEmailOtpSwitch(page: any): Promise<boolean> {
-  return Boolean(await page.evaluate(() => {
-    const patterns = [
-      "使用一次性验证码登录",
-      "一次性验证码登录",
-      "one-time passcode",
-      "one time passcode",
-      "email code",
-      "验证码登录",
-    ];
+async function hasReadyEmailOtpSwitch(page: AutomationPage): Promise<boolean> {
+  return Boolean(await page.evaluate((patterns: string[]) => {
     const candidates = Array.from(document.querySelectorAll("button, a"));
     return candidates.some((node) => {
       const element = node as HTMLElement;
@@ -877,19 +876,11 @@ async function hasReadyEmailOtpSwitch(page: any): Promise<boolean> {
         && element.getBoundingClientRect().width > 0
         && element.getBoundingClientRect().height > 0;
     });
-  }).catch(() => false));
+  }, OAUTH_OTP_LOGIN_TEXTS).catch(() => false));
 }
 
-async function switchToEmailOtpLogin(page: any, timeoutMs: number): Promise<void> {
-  const switched = await page.evaluate(() => {
-    const patterns = [
-      "使用一次性验证码登录",
-      "一次性验证码登录",
-      "one-time passcode",
-      "one time passcode",
-      "email code",
-      "验证码登录",
-    ];
+async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const switched = await page.evaluate((patterns: string[]) => {
     const candidates = Array.from(document.querySelectorAll("button, a"));
     for (const element of candidates) {
       const text = String((element.textContent || element.getAttribute("aria-label") || "")).toLowerCase();
@@ -902,20 +893,20 @@ async function switchToEmailOtpLogin(page: any, timeoutMs: number): Promise<void
       }
     }
     return false;
-  }).catch(() => false);
+  }, OAUTH_OTP_LOGIN_TEXTS).catch(() => false);
 
   if (!switched) {
     throw new Error("OAuth 无法切到一次性验证码登录");
   }
 
   await Promise.race([
-    page.waitForSelector("input[name='code']", { state: "visible", timeout: timeoutMs }).catch(() => null),
+    page.waitForSelector(OAUTH_CODE_SELECTORS[0], { state: "visible", timeout: timeoutMs }).catch(() => null),
     page.waitForFunction(() => window.location.href.includes("/email-verification"), undefined, { timeout: timeoutMs }).catch(() => null),
   ]);
 }
 
 async function fillAboutYouExtraFields(
-  page: any,
+  page: AutomationPage,
   context: AutomationIdentity,
   timeoutMs: number,
 ): Promise<{ filled: boolean; submitted: boolean }> {
@@ -937,11 +928,11 @@ async function fillAboutYouExtraFields(
 }
 
 async function waitForAboutYouCompletion(
-  page: any,
+  page: AutomationPage,
   createAccountState: { status: number; continueUrl: string; responsePageType: string; error: string },
   timeoutMs: number,
   logger: RunLogger,
-): Promise<any> {
+): Promise<Record<string, unknown>> {
   let deadline = Date.now() + timeoutMs;
   let extendedForCreateAccount = false;
   let extendedForSubmitting = false;
@@ -1015,14 +1006,14 @@ async function exchangeCodeForTokens({
   logger,
   onPreviewPage,
 }: {
-  page: any;
+  page: AutomationPage;
   callbackUrl: string;
   expectedState: string;
   codeVerifier: string;
   oauth: AutomationConfig["oauth"];
   logger: RunLogger;
-  onPreviewPage?: (page: any) => void;
-}): Promise<any> {
+  onPreviewPage?: (page: AutomationPage) => void;
+}): Promise<OAuthTokenPayload> {
   const parsed = parseCallbackUrl(callbackUrl);
   if (parsed.error) {
     throw new Error(`OAuth callback 返回错误: ${parsed.error}: ${parsed.errorDescription}`);
@@ -1062,10 +1053,10 @@ async function exchangeCodeForTokens({
       throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`);
     }
 
-    return normalizeTokenPayload(JSON.parse(text));
-  } catch (error: any) {
+    return normalizeTokenPayload(asObject(JSON.parse(text)));
+  } catch (error) {
     logger?.warn("Node 侧 token 交换失败，改用浏览器上下文重试", {
-      message: error.message,
+      message: errorMessage(error),
     });
   }
 
@@ -1080,7 +1071,7 @@ async function exchangeCodeForTokens({
     throw new Error(browserResult.error || "浏览器上下文 token 交换失败");
   }
 
-  return normalizeTokenPayload(browserResult.data);
+  return normalizeTokenPayload(browserResult.data ?? {});
 }
 
 async function exchangeCodeForTokensViaBrowser({
@@ -1089,11 +1080,11 @@ async function exchangeCodeForTokensViaBrowser({
   oauth,
   onPreviewPage,
 }: {
-  page: any;
+  page: AutomationPage;
   payload: string;
   oauth: AutomationConfig["oauth"];
-  onPreviewPage?: (page: any) => void;
-}): Promise<{ ok: boolean; data?: any; error?: string }> {
+  onPreviewPage?: (page: AutomationPage) => void;
+}): Promise<{ ok: boolean; data?: JsonObject; error?: string }> {
   let tokenPage = page;
   let ownsPage = false;
 
@@ -1115,7 +1106,15 @@ async function exchangeCodeForTokensViaBrowser({
   }
 
   try {
-    const result = await tokenPage.evaluate(async ({ payload, issuer, consentPath }: any) => {
+    const result = await tokenPage.evaluate(async ({
+      payload,
+      issuer,
+      consentPath,
+    }: {
+      payload: string;
+      issuer: string;
+      consentPath: string;
+    }) => {
       const response = await fetch(`${issuer}/oauth/token`, {
         method: "POST",
         headers: {
@@ -1153,25 +1152,17 @@ async function exchangeCodeForTokensViaBrowser({
   }
 }
 
-function normalizeTokenPayload(payload: any): {
-  accessToken: string;
-  refreshToken: string;
-  idToken: string;
-  expiresIn: number;
-  email: string;
-  accountId: string;
-  raw: any;
-} {
+function normalizeTokenPayload(payload: JsonObject): OAuthTokenPayload {
   const idToken = String(payload.id_token || "").trim();
   const claims = parseJwtPayload(idToken);
-  const authClaims = (claims as any)["https://api.openai.com/auth"] || {};
+  const authClaims = asObject(claims["https://api.openai.com/auth"]);
 
   return {
     accessToken: String(payload.access_token || "").trim(),
     refreshToken: String(payload.refresh_token || "").trim(),
     idToken,
     expiresIn: Number(payload.expires_in || 0) || 0,
-    email: String((claims as any).email || "").trim(),
+    email: String(claims.email || "").trim(),
     accountId: String(authClaims.chatgpt_account_id || "").trim(),
     raw: payload,
   };
@@ -1230,7 +1221,7 @@ function parseCallbackUrl(callbackUrl: string): {
   };
 }
 
-function parseJwtPayload(token: string): Record<string, any> {
+function parseJwtPayload(token: string): JsonObject {
   const parts = String(token || "").split(".");
   if (parts.length < 2) {
     return {};
@@ -1266,7 +1257,7 @@ function inferPageTypeFromUrl(url: string): string {
 }
 
 
-async function fillFirstVisibleSelector(page: any, selectors: string[], value: string, timeoutMs: number): Promise<string> {
+async function fillFirstVisibleSelector(page: AutomationPage, selectors: string[], value: string, timeoutMs: number): Promise<string> {
   const selector = await findFirstVisibleSelector(page, selectors, timeoutMs);
   if (!selector) {
     throw new Error(`未找到可输入的元素: ${selectors.join(" | ")}`);
@@ -1290,7 +1281,7 @@ async function fillFirstVisibleSelector(page: any, selectors: string[], value: s
   return selector;
 }
 
-export async function submitPrimaryAction(page: any, timeoutMs: number): Promise<void> {
+export async function submitPrimaryAction(page: AutomationPage, timeoutMs: number): Promise<void> {
   const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
   if (!selector) {
     throw new Error(`未找到可提交按钮: ${SUBMIT_SELECTORS.join(" | ")}`);
@@ -1310,7 +1301,7 @@ export async function submitPrimaryAction(page: any, timeoutMs: number): Promise
   );
 }
 
-async function waitForAnyVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<string> {
+async function waitForAnyVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
   const selector = await findFirstVisibleSelector(page, selectors, timeoutMs);
   if (!selector) {
     throw new Error(`未找到目标元素: ${selectors.join(" | ")}`);
@@ -1318,7 +1309,7 @@ async function waitForAnyVisibleSelector(page: any, selectors: string[], timeout
   return selector;
 }
 
-async function findFirstVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<string> {
+async function findFirstVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1332,11 +1323,11 @@ async function findFirstVisibleSelector(page: any, selectors: string[], timeoutM
   return "";
 }
 
-async function hasVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<boolean> {
+async function hasVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<boolean> {
   return Boolean(await findFirstVisibleSelector(page, selectors, timeoutMs));
 }
 
-async function waitForAboutYouPresence(page: any, timeoutMs: number): Promise<boolean> {
+async function waitForAboutYouPresence(page: AutomationPage, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + Math.min(timeoutMs, 15000);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1351,14 +1342,14 @@ async function waitForAboutYouPresence(page: any, timeoutMs: number): Promise<bo
   return false;
 }
 
-async function isStillOnAboutYou(page: any): Promise<boolean> {
+async function isStillOnAboutYou(page: AutomationPage): Promise<boolean> {
   if (page.url().includes("/about-you")) {
     return true;
   }
   return hasVisibleSelector(page, NAME_SELECTORS, 200);
 }
 
-async function isSelectorVisible(page: any, selector: string): Promise<boolean> {
+async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {
   const handle = await page.$(selector).catch(() => null);
   if (!handle) {
     return false;
@@ -1377,7 +1368,7 @@ async function isSelectorVisible(page: any, selector: string): Promise<boolean> 
   }
 }
 
-export async function setHiddenBirthdayInput(page: any, birthdate: string): Promise<boolean> {
+export async function setHiddenBirthdayInput(page: AutomationPage, birthdate: string): Promise<boolean> {
   const value = String(birthdate || "").trim();
   if (!value) {
     return false;
@@ -1401,7 +1392,7 @@ export async function setHiddenBirthdayInput(page: any, birthdate: string): Prom
   }, value);
 }
 
-export async function submitHiddenBirthdayInput(page: any, birthdate: string, timeoutMs: number): Promise<boolean> {
+export async function submitHiddenBirthdayInput(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
   const value = String(birthdate || "").trim();
   if (!value) {
     return false;
@@ -1432,7 +1423,7 @@ export async function submitHiddenBirthdayInput(page: any, birthdate: string, ti
   }, value);
 }
 
-async function waitForHiddenBirthdayInput(page: any, timeoutMs: number): Promise<boolean> {
+async function waitForHiddenBirthdayInput(page: AutomationPage, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1449,7 +1440,7 @@ async function waitForHiddenBirthdayInput(page: any, timeoutMs: number): Promise
   return false;
 }
 
-async function isAboutYouSubmitting(page: any): Promise<boolean> {
+async function isAboutYouSubmitting(page: AutomationPage): Promise<boolean> {
   return page.evaluate(() => {
     const submit = document.querySelector("button[type='submit']") as HTMLButtonElement | null;
     const nameInput = document.querySelector("input[name='name']") as HTMLInputElement | null;
@@ -1462,20 +1453,20 @@ async function isAboutYouSubmitting(page: any): Promise<boolean> {
 }
 
 async function retryAction(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   logger: RunLogger,
   label: string,
   execute: () => Promise<void>,
 ): Promise<void> {
   const attempts = 3;
-  let lastError: any = null;
+  let lastError: unknown = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await assertPageNotStopped(page);
     try {
       await execute();
       return;
-    } catch (error: any) {
+    } catch (error) {
       lastError = error;
       const cloudflareCleared = await waitForCloudflareClear(page, timeoutMs, logger, label).catch(() => false);
       if (cloudflareCleared) {
@@ -1484,7 +1475,7 @@ async function retryAction(
       logger?.warn("OAuth 操作失败，准备重试", {
         step: label,
         attempt,
-        message: error?.message || String(error),
+        message: errorMessage(error),
       });
       if (attempt < attempts) {
         await safeReload(page, timeoutMs, logger);
@@ -1495,14 +1486,14 @@ async function retryAction(
 }
 
 async function navigateWithRetry(
-  page: any,
+  page: AutomationPage,
   url: string,
   timeoutMs: number,
   logger: RunLogger,
   label: string,
 ): Promise<void> {
   const attempts = 3;
-  let lastError: any = null;
+  let lastError: unknown = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await assertPageNotStopped(page);
     try {
@@ -1515,13 +1506,13 @@ async function navigateWithRetry(
         postIdleDelayMs: resolveFlowDelayMs(page),
       });
       return;
-    } catch (error: any) {
+    } catch (error) {
       lastError = error;
       logger?.warn("页面打开失败，准备重试", {
         step: label,
         url,
         attempt,
-        message: error?.message || String(error),
+        message: errorMessage(error),
       });
       if (attempt < attempts) {
         if (await recoverNavigationWithFreshPage(page, error, logger, label)) {
@@ -1534,7 +1525,7 @@ async function navigateWithRetry(
   throw lastError ?? new Error(`页面打开失败: ${label}`);
 }
 
-async function safeReload(page: any, timeoutMs: number, logger: RunLogger): Promise<void> {
+async function safeReload(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
   await assertPageNotStopped(page);
   try {
     await page.reload({
@@ -1545,21 +1536,21 @@ async function safeReload(page: any, timeoutMs: number, logger: RunLogger): Prom
       timeoutMs: 5000,
       postIdleDelayMs: resolveFlowDelayMs(page),
     });
-  } catch (error: any) {
+  } catch (error) {
     logger?.warn("页面刷新失败，继续重试", {
-      message: error?.message || String(error),
+      message: errorMessage(error),
     });
   }
 }
 
-async function assertPageNotStopped(page: any): Promise<void> {
+async function assertPageNotStopped(page: AutomationPage): Promise<void> {
   const assertNotStopped = page?.__assertNotStopped;
   if (typeof assertNotStopped === "function") {
     await assertNotStopped();
   }
 }
 
-async function delayWithPageStopCheck(page: any, timeoutMs: number): Promise<void> {
+async function delayWithPageStopCheck(page: AutomationPage, timeoutMs: number): Promise<void> {
   const totalMs = Math.max(0, Number(timeoutMs) || 0);
   const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
   let remainingMs = totalMs;
@@ -1577,4 +1568,16 @@ function delay(timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, timeoutMs);
   });
+}
+
+function asObject(value: unknown): JsonObject {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as JsonObject
+    : {};
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
 }

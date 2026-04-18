@@ -53,9 +53,7 @@ prepare_novnc_root() {
   echo "$DISPLAY_STACK_TMP_ROOT"
 }
 
-start_display_stack() {
-  NOVNC_WEB_ROOT="$(prepare_novnc_root)"
-
+start_display_runtime() {
   Xvfb "$DISPLAY_NUMBER" -screen 0 "$XVFB_SCREEN" -nolisten tcp >/tmp/xvfb.log 2>&1 &
   XVFB_PID=$!
 
@@ -67,7 +65,10 @@ start_display_stack() {
 
   openbox >/tmp/openbox.log 2>&1 &
   OPENBOX_PID=$!
+}
 
+start_display_takeover() {
+  NOVNC_WEB_ROOT="$(prepare_novnc_root)"
   sleep 1
 
   x11vnc \
@@ -88,12 +89,25 @@ start_display_stack() {
   WEBSOCKIFY_PID=$!
 }
 
-stop_display_stack() {
-  stop_pid "$WEBSOCKIFY_PID"
+stop_display_runtime() {
   stop_pid "$OPENBOX_PID"
-  stop_pid "$X11VNC_PID"
   stop_pid "$XVFB_PID"
+}
+
+stop_display_takeover() {
+  stop_pid "$WEBSOCKIFY_PID"
+  stop_pid "$X11VNC_PID"
   if [ -n "$DISPLAY_STACK_TMP_ROOT" ] && [ -d "$DISPLAY_STACK_TMP_ROOT" ]; then
     rm -rf "$DISPLAY_STACK_TMP_ROOT"
   fi
+}
+
+start_display_stack() {
+  start_display_runtime
+  start_display_takeover
+}
+
+stop_display_stack() {
+  stop_display_takeover
+  stop_display_runtime
 }

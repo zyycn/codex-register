@@ -6,7 +6,7 @@ export class CreateJobDto {
   oauthOnly?: boolean;
 
   @IsOptional()
-  @IsBoolean()
+  @IsString()
   startUrl?: string;
 
   @IsOptional()

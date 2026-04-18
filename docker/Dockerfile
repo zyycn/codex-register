@@ -119,10 +119,11 @@ COPY --from=api-build /tmp/api-runtime /app/apps/api
 COPY --from=web-build /app/apps/web/dist /app/apps/web/dist
 COPY --from=builder-base /root/.cloakbrowser /root/.cloakbrowser
 COPY docker/display-stack.sh /app/docker/display-stack.sh
+COPY docker/mcp-debug.sh /usr/local/bin/start-codex-mcp-debug
 COPY docker/start.sh /usr/local/bin/start-codex-register
 COPY docker/novnc/codex-takeover.html /usr/share/novnc/codex-takeover.html
 
-RUN chmod +x /usr/local/bin/start-codex-register /app/docker/display-stack.sh
+RUN chmod +x /usr/local/bin/start-codex-register /usr/local/bin/start-codex-mcp-debug /app/docker/display-stack.sh
 
 ARG APP_BUILD_TIME=""
 

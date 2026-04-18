@@ -1,4 +1,4 @@
-import type { RunLogger } from "../automation.types";
+import type { MailboxAccount, RunLogger } from "../automation.types";
 
 import {
   delayWithStopCheck,
@@ -22,7 +22,18 @@ export class CFWorkerProvider {
   private pollIntervalMs: number;
   private logger?: RunLogger;
 
-  constructor(config: any, logger?: RunLogger) {
+  constructor(
+    config: {
+      apiBase: string;
+      adminPassword?: string;
+      adminToken?: string;
+      domain: string;
+      subdomain?: string;
+      otpTimeoutMs?: number;
+      pollIntervalMs?: number;
+    },
+    logger?: RunLogger,
+  ) {
     this.apiBase = String(config.apiBase || "").replace(/\/+$/, "");
     this.adminPassword = String(config.adminPassword || "").trim();
     this.adminToken = String(config.adminToken || "").trim();
@@ -33,7 +44,7 @@ export class CFWorkerProvider {
     this.logger = logger;
   }
 
-  async createInbox(): Promise<any> {
+  async createInbox(): Promise<MailboxAccount> {
     this.ensureConfigured();
 
     const payload = {
@@ -42,7 +53,7 @@ export class CFWorkerProvider {
       domain: this.mailDomain(),
     };
 
-    const data = await this.requestJson("/admin/new_address", {
+    const data = await this.requestJsonObject("/admin/new_address", {
       method: "POST",
       body: payload,
     });
@@ -67,7 +78,19 @@ export class CFWorkerProvider {
     return account;
   }
 
-  async getVerificationCode(options: any): Promise<string> {
+  async releaseInbox(_account: MailboxAccount): Promise<void> {}
+
+  async getVerificationCode(options: {
+    account: MailboxAccount;
+    timeoutMs?: number;
+    senderHint?: string;
+    codePattern?: string;
+    emailHint?: string;
+    notBeforeMs?: number | (() => number);
+    subjectAllowPatterns?: Array<string | RegExp>;
+    subjectIgnorePatterns?: Array<string | RegExp>;
+    assertNotStopped?: () => Promise<void>;
+  }): Promise<string> {
     const {
       account,
       timeoutMs = this.otpTimeoutMs,
@@ -81,7 +104,7 @@ export class CFWorkerProvider {
     const beforeIds = new Set(account.beforeIds || []);
     const deadline = Date.now() + timeoutMs;
     const assertNotStopped = typeof options.assertNotStopped === "function" ? options.assertNotStopped : undefined;
-    let lastMessages: any[] = [];
+    let lastMessages: Array<Record<string, unknown>> = [];
 
     this.logger?.wait("开始等待邮箱验证码", {
       email: account.email,
@@ -93,14 +116,14 @@ export class CFWorkerProvider {
       this.logger?.wait("轮询邮箱收件箱", {
         email: account.email,
       });
-      let messages: any[] = [];
+      let messages: Array<Record<string, unknown>> = [];
       try {
         messages = await this.listMails(account.email);
-      } catch (error: any) {
+      } catch (error) {
         this.logger?.warn("邮箱轮询失败，继续重试", {
           provider: "cfworker",
           email: account.email,
-          message: error.message,
+          message: formatError(error),
         });
         await delayWithStopCheck(this.pollIntervalMs, assertNotStopped);
         continue;
@@ -165,7 +188,7 @@ export class CFWorkerProvider {
     }
   }
 
-  async listMails(email: string): Promise<any[]> {
+  async listMails(email: string): Promise<Array<Record<string, unknown>>> {
     const search = new URLSearchParams({
       limit: "20",
       offset: "0",
@@ -175,18 +198,16 @@ export class CFWorkerProvider {
       method: "GET",
     });
 
-    if (Array.isArray(payload.results)) {
-      return payload.results.filter((item: unknown) => item && typeof item === "object");
-    }
+    const records = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload.results)
+        ? payload.results
+        : [];
 
-    if (Array.isArray(payload)) {
-      return payload.filter((item) => item && typeof item === "object");
-    }
-
-    return [];
+    return records.filter(isRecord);
   }
 
-  async requestJson(pathname: string, options: any = {}): Promise<any> {
+  async requestJson(pathname: string, options: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown> | Record<string, unknown>[]> {
     const { method = "GET", body } = options;
     const attempts = 3;
     let lastError: Error | null = null;
@@ -209,18 +230,21 @@ export class CFWorkerProvider {
       if (!bodyText) {
         lastError = new Error(`CFWorker ${pathname} 返回空响应: HTTP ${response.status} content-type=${contentType || "(missing)"}`);
       } else {
-        let payload: any;
+        let payload: unknown;
         try {
           payload = JSON.parse(text);
         } catch {
           lastError = new Error(`CFWorker ${pathname} 返回非 JSON: HTTP ${response.status} content-type=${contentType || "(missing)"} body=${bodyText.slice(0, 200)}`);
         }
 
-        if (payload) {
+        if (payload !== undefined) {
           if (!response.ok) {
             lastError = new Error(`CFWorker ${pathname} 请求失败: HTTP ${response.status} ${JSON.stringify(payload)}`);
           } else {
-            return payload;
+            if (Array.isArray(payload)) {
+              return payload.filter(isRecord);
+            }
+            return isRecord(payload) ? payload : {};
           }
         }
       }
@@ -250,4 +274,20 @@ export class CFWorkerProvider {
   mailDomain(): string {
     return this.subdomain ? `${this.subdomain}.${this.domain}` : this.domain;
   }
+
+  private async requestJsonObject(pathname: string, options: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown>> {
+    const payload = await this.requestJson(pathname, options);
+    return Array.isArray(payload) ? {} : payload;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error || "");
 }

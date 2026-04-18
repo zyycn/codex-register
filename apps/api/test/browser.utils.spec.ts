@@ -13,6 +13,15 @@ import {
   waitForPageSettled,
   waitForCloudflareClear,
 } from "../src/automation/browser.utils";
+import type { RunLogger } from "../src/automation/automation.types";
+
+const asBrowserPage = <T extends object>(page: T) => {
+  return page as Parameters<typeof waitForPageSettled>[0];
+};
+
+const asRunLogger = <T extends object>(logger: T) => {
+  return logger as RunLogger;
+};
 
 describe("waitForCloudflareClear", () => {
   it("caps networkidle settling so noisy pages do not stall for the full settle timeout", async () => {
@@ -24,7 +33,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await expect(
-      waitForPageSettled(page as any, 10000, { timeoutMs: 5000, postIdleDelayMs: 0 }),
+      waitForPageSettled(asBrowserPage(page), 10000, { timeoutMs: 5000, postIdleDelayMs: 0 }),
     ).resolves.toBeUndefined();
 
     expect(waitForLoadState).toHaveBeenNthCalledWith(1, "domcontentloaded", { timeout: 5000 });
@@ -69,7 +78,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await expect(
-      waitForCloudflareClear(page as any, 2000, logger as any, "Signup"),
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger(logger), "Signup"),
     ).resolves.toBe(true);
     expect(checkboxClicks).toBe(1);
     expect(logs.some((line) => line.includes("识别到确认框"))).toBe(true);
@@ -113,7 +122,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await expect(
-      waitForCloudflareClear(page as any, 2000, logger as any, "OAuth"),
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger(logger), "OAuth"),
     ).resolves.toBe(true);
     expect(mouseClicks.length).toBeGreaterThan(0);
     expect(logger.warn).toHaveBeenCalledWith(
@@ -171,7 +180,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await expect(
-      waitForCloudflareClear(page as any, 2000, { warn: jest.fn(), success: jest.fn() } as any, "OAuth"),
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger({ warn: jest.fn(), success: jest.fn() }), "OAuth"),
     ).resolves.toBe(true);
     expect(mouseClicks).toHaveLength(1);
     expect(mouseClicks[0].x).toBeLessThan(300);
@@ -207,7 +216,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await runGuardedPageAction(
-      page as any,
+      asBrowserPage(page),
       2000,
       async () => {
         actionRuns += 1;
@@ -258,7 +267,7 @@ describe("waitForCloudflareClear", () => {
     };
 
     await expect(
-      waitForCloudflareClear(page as any, 2000, { warn: jest.fn(), success: jest.fn() } as any, "OAuth"),
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger({ warn: jest.fn(), success: jest.fn() }), "OAuth"),
     ).resolves.toBe(true);
     expect(promptClicks).toBeGreaterThan(0);
   });
@@ -270,7 +279,7 @@ describe("waitForCloudflareClear", () => {
       }),
     };
 
-    await expect(saveScreenshot(page as any, "/tmp", "error")).resolves.toBeNull();
+    await expect(saveScreenshot(asBrowserPage(page), "/tmp", "error")).resolves.toBeNull();
   });
 
   it("forces invisible browser launches onto X11 and clears Wayland env", () => {
@@ -318,10 +327,10 @@ describe("waitForCloudflareClear", () => {
 
     await new Promise<void>((resolve) => server.close(() => resolve()));
 
-    const first = await resolveDebugPort({ package: { debugPort: port } } as any);
+    const first = await resolveDebugPort({ package: { debugPort: port } } as Parameters<typeof resolveDebugPort>[0]);
     expect(first).toBe(port);
 
-    const second = await resolveDebugPort({ package: { debugPort: port } } as any);
+    const second = await resolveDebugPort({ package: { debugPort: port } } as Parameters<typeof resolveDebugPort>[0]);
     expect(second).toBe(port);
 
     releaseDebugPort(port);
@@ -332,7 +341,9 @@ describe("waitForCloudflareClear", () => {
       url: () => "https://chatgpt.com/",
       marker: "",
     };
-    const managedPage = createManagedPage(originalPage as any) as any;
+    const managedPage = createManagedPage(asBrowserPage(originalPage)) as unknown as typeof originalPage & {
+      __replaceTargetPage: (nextPage: typeof originalPage) => Promise<void>;
+    };
     managedPage.marker = "signup";
 
     const nextPage = {
@@ -357,16 +368,19 @@ describe("waitForCloudflareClear", () => {
         }),
       }),
     };
-    const managedPage = createManagedPage(closedPage as any) as any;
+    const managedPage = createManagedPage(asBrowserPage(closedPage));
+    const testManagedPage = managedPage as unknown as typeof closedPage & {
+      __replaceTargetPage: (nextPage: { url: () => string; bringToFront: jest.Mock }) => Promise<void>;
+    };
 
     await expect(
-      recoverNavigationWithFreshPage(managedPage, new Error("page.goto: net::ERR_CONNECTION_CLOSED"), {
+      recoverNavigationWithFreshPage(managedPage, new Error("page.goto: net::ERR_CONNECTION_CLOSED"), asRunLogger({
         warn: jest.fn(),
-      } as any, "Signup"),
+      }), "Signup"),
     ).resolves.toBe(true);
 
     expect(closedPage.close).toHaveBeenCalledTimes(1);
-    expect(managedPage.url()).toBe("about:blank");
+    expect(testManagedPage.url()).toBe("about:blank");
   });
 });
 

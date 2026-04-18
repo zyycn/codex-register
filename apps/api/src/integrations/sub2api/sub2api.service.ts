@@ -29,16 +29,30 @@ export type Sub2ApiTokenSnapshot = {
   email: string;
 };
 
+type JwtAuthClaim = {
+  chatgpt_account_id?: unknown;
+  chatgpt_user_id?: unknown;
+  organization_id?: unknown;
+  organizations?: unknown;
+};
+
+type JwtPayload = Record<string, unknown> & {
+  exp?: unknown;
+  email?: unknown;
+  "https://api.openai.com/auth"?: JwtAuthClaim | unknown;
+};
+
 @Injectable()
 export class Sub2ApiService {
   resolveConfig(raw: Record<string, unknown> | null | undefined): Sub2ApiConfig {
-    const source = (raw ?? {}) as Record<string, any>;
+    const source = raw ?? {};
+    const oauth = readObject(source.oauth);
     return {
       enabled: Boolean(source.sub2apiEnabled ?? false),
       apiUrl: String(source.sub2apiApiUrl ?? "").trim(),
       apiKey: String(source.sub2apiApiKey ?? "").trim(),
       groupIds: String(source.sub2apiGroupIds ?? "").trim(),
-      clientId: String(source.oauth?.clientId ?? DEFAULT_CLIENT_ID).trim() || DEFAULT_CLIENT_ID,
+      clientId: String(oauth?.clientId ?? DEFAULT_CLIENT_ID).trim() || DEFAULT_CLIENT_ID,
     };
   }
 
@@ -87,12 +101,12 @@ export class Sub2ApiService {
 
         const message = await extractResponseMessage(response, `上传失败: HTTP ${response.status}`);
         return { attempted: true, ok: false, message, statusCode: response.status };
-      } catch (error: any) {
+      } catch (error) {
         if (isTransientTlsError(error) && attempt < DEFAULT_UPLOAD_RETRY_ATTEMPTS) {
           await delay(DEFAULT_UPLOAD_RETRY_DELAY_MS);
           continue;
         }
-        return { attempted: true, ok: false, message: `上传异常: ${error?.message ?? error}` };
+        return { attempted: true, ok: false, message: `上传异常: ${formatError(error)}` };
       }
     }
 
@@ -160,7 +174,7 @@ function parseGroupIds(raw: unknown): number[] {
   return values.length ? values : [...DEFAULT_GROUP_IDS];
 }
 
-function decodeJwtPayload(token: string): Record<string, any> {
+function decodeJwtPayload(token: string): JwtPayload {
   try {
     const parts = String(token || "").split(".");
     if (parts.length < 2) {
@@ -170,18 +184,18 @@ function decodeJwtPayload(token: string): Record<string, any> {
     const padded = payload.padEnd(Math.ceil(payload.length / 4) * 4, "=");
     const decoded = Buffer.from(padded, "base64").toString("utf8");
     const data = JSON.parse(decoded);
-    return data && typeof data === "object" ? data : {};
+    return readObject(data) ?? {};
   } catch (error) {
     return {};
   }
 }
 
-function extractAuth(payload: Record<string, any>): Record<string, any> {
+function extractAuth(payload: JwtPayload): JwtAuthClaim {
   const auth = payload["https://api.openai.com/auth"];
-  return auth && typeof auth === "object" ? auth : {};
+  return readObject(auth) ?? {};
 }
 
-function extractOrganizationId(payload: Record<string, any>): string {
+function extractOrganizationId(payload: JwtPayload): string {
   const auth = extractAuth(payload);
   const orgId = String(auth.organization_id || "").trim();
   if (orgId) {
@@ -190,18 +204,17 @@ function extractOrganizationId(payload: Record<string, any>): string {
 
   const organizations = Array.isArray(auth.organizations) ? auth.organizations : [];
   for (const item of organizations) {
-    if (item && typeof item === "object") {
-      const value = String((item as any).id || "").trim();
-      if (value) {
-        return value;
-      }
+    const organization = readObject(item);
+    const value = String(organization?.id || "").trim();
+    if (value) {
+      return value;
     }
   }
 
   return "";
 }
 
-function resolveExpiresAt(payload: Record<string, any>): number {
+function resolveExpiresAt(payload: JwtPayload): number {
   const exp = Number(payload.exp);
   if (Number.isFinite(exp) && exp > 0) {
     return Math.floor(exp);
@@ -249,7 +262,7 @@ async function extractResponseMessage(response: Response, fallback: string): Pro
 }
 
 function isTransientTlsError(error: unknown): boolean {
-  const message = String((error as any)?.message || error || "").toLowerCase();
+  const message = formatError(error).toLowerCase();
   if (!message) {
     return false;
   }
@@ -263,4 +276,17 @@ function isTransientTlsError(error: unknown): boolean {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function readObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error || "");
 }

@@ -7,6 +7,8 @@ import { addMsToIso, nowIso, toIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
 import { mailboxPoolEntries } from "../database/schema";
 
+export type MailboxPoolEntry = typeof mailboxPoolEntries.$inferSelect;
+
 type MailboxPoolEntryInput = {
   email: string;
   note?: string;
@@ -19,6 +21,14 @@ type MailboxPoolEntryPatch = {
   cooldownUntil?: string | null;
 };
 
+export type MailboxPoolEntryListPage = {
+  items: MailboxPoolEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
 @Injectable()
 export class ResourcesService {
   constructor(private readonly drizzle: DrizzleService) {}
@@ -27,13 +37,7 @@ export class ResourcesService {
     page?: number;
     pageSize?: number;
     search?: string;
-  }): Promise<{
-    items: any[];
-    total: number;
-    page: number;
-    pageSize: number;
-    totalPages: number;
-  }> {
+  }): Promise<MailboxPoolEntryListPage> {
     const pageSize = clampPageSize(options?.pageSize);
     const page = Math.max(1, Math.round(Number(options?.page || 1)));
     const search = String(options?.search || "").trim().toLowerCase();
@@ -43,24 +47,29 @@ export class ResourcesService {
           sql`lower(coalesce(${mailboxPoolEntries.note}, '')) like ${`%${search}%`}`,
         )
       : undefined;
-    const countQuery = this.drizzle.db
-      .select({ count: sql<number>`count(*)` })
-      .from(mailboxPoolEntries);
-    const totalResult = searchClause ? await countQuery.where(searchClause) : await countQuery;
+    const totalResult = searchClause
+      ? await this.drizzle.db
+          .select({ count: sql<number>`count(*)` })
+          .from(mailboxPoolEntries)
+          .where(searchClause)
+      : await this.drizzle.db
+          .select({ count: sql<number>`count(*)` })
+          .from(mailboxPoolEntries);
     const total = Number(totalResult[0]?.count || 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * pageSize;
-    const query = this.drizzle.db
-      .select()
-      .from(mailboxPoolEntries);
     const items = searchClause
-      ? await query
+      ? await this.drizzle.db
+        .select()
+        .from(mailboxPoolEntries)
         .where(searchClause)
         .orderBy(desc(mailboxPoolEntries.createdAt), desc(mailboxPoolEntries.updatedAt), asc(mailboxPoolEntries.email))
         .limit(pageSize)
         .offset(offset)
-      : await query
+      : await this.drizzle.db
+        .select()
+        .from(mailboxPoolEntries)
         .orderBy(desc(mailboxPoolEntries.createdAt), desc(mailboxPoolEntries.updatedAt), asc(mailboxPoolEntries.email))
         .limit(pageSize)
         .offset(offset);
@@ -74,7 +83,7 @@ export class ResourcesService {
     };
   }
 
-  async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<any> {
+  async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
     const now = nowIso();
     const email = normalizeEmail(input.email);
     const existing = await this.findMailboxPoolEntryByEmail(email);
@@ -92,16 +101,20 @@ export class ResourcesService {
         createdAt: now,
         updatedAt: now,
       });
-    } catch (error: any) {
+    } catch (error) {
       if (!isUniqueEmailConstraint(error)) {
         throw error;
       }
     }
-    return this.findMailboxPoolEntryByEmail(email);
+    const entry = await this.findMailboxPoolEntryByEmail(email);
+    if (!entry) {
+      throw new Error("邮箱资源创建后未找到");
+    }
+    return entry;
   }
 
-  async createMailboxPoolEntries(inputs: MailboxPoolEntryInput[]): Promise<any[]> {
-    const results: any[] = [];
+  async createMailboxPoolEntries(inputs: MailboxPoolEntryInput[]): Promise<MailboxPoolEntry[]> {
+    const results = [];
     for (const input of inputs) {
       const email = String(input?.email || "").trim();
       if (!email) {
@@ -115,7 +128,7 @@ export class ResourcesService {
     return results;
   }
 
-  async updateMailboxPoolEntry(id: string, patch: MailboxPoolEntryPatch): Promise<any | null> {
+  async updateMailboxPoolEntry(id: string, patch: MailboxPoolEntryPatch): Promise<MailboxPoolEntry | null> {
     const now = nowIso();
     await this.drizzle.db
       .update(mailboxPoolEntries)
@@ -132,7 +145,7 @@ export class ResourcesService {
     return row ?? null;
   }
 
-  async markMailboxPoolEntryUsedByEmail(emailInput: string): Promise<any | null> {
+  async markMailboxPoolEntryUsedByEmail(emailInput: string): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
     const now = nowIso();
     await this.drizzle.db
@@ -151,7 +164,7 @@ export class ResourcesService {
   async markMailboxPoolEntryCooldownByEmail(
     emailInput: string,
     options?: { cooldownMs?: number; reason?: string },
-  ): Promise<any | null> {
+  ): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
     const now = Date.now();
     const cooldownMs = Math.max(Number(options?.cooldownMs || 30 * 60 * 1000), 1000);
@@ -173,7 +186,7 @@ export class ResourcesService {
   async markMailboxPoolEntryDisabledByEmail(
     emailInput: string,
     options?: { reason?: string },
-  ): Promise<any | null> {
+  ): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
     const now = nowIso();
     const reason = String(options?.reason || "").trim();
@@ -224,7 +237,7 @@ export class ResourcesService {
     };
   }
 
-  private async findMailboxPoolEntryByEmail(email: string): Promise<any | null> {
+  private async findMailboxPoolEntryByEmail(email: string): Promise<MailboxPoolEntry | null> {
     const rows = await this.drizzle.db.select().from(mailboxPoolEntries).where(eq(mailboxPoolEntries.email, email)).limit(1);
     return rows[0] ?? null;
   }
@@ -255,7 +268,7 @@ function normalizeStatus(value: string): string {
 }
 
 function isUniqueEmailConstraint(error: unknown): boolean {
-  const message = String((error as any)?.message || error || "");
+  const message = error instanceof Error ? error.message : String(error || "");
   return message.includes("UNIQUE constraint failed: mailbox_pool_entries.email");
 }
 

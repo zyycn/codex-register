@@ -18,9 +18,7 @@ const emit = defineEmits<{
 }>();
 
 const controlMode = shallowRef(false);
-const takeoverUrl = typeof window === "undefined"
-  ? ""
-  : `${window.location.protocol === "https:" ? "https:" : "http:"}//${window.location.hostname}:6080/codex-takeover.html?path=websockify`;
+const takeoverUrl = `${window.location.protocol === "https:" ? "https:" : "http:"}//${window.location.hostname}:6080/codex-takeover.html?path=websockify`;
 
 function openMonitor(preview: RuntimeRun): void {
   controlMode.value = false;
@@ -116,13 +114,12 @@ watch(
             variant="primary"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="!activePreview || !takeoverUrl"
+            :disabled="!activePreview"
             @click="controlMode = true"
           >
             接管
           </BaseButton>
           <BaseButton
-            v-if="takeoverUrl"
             as="a"
             variant="outline"
             size="sm"
@@ -164,7 +161,6 @@ watch(
                 返回监看
               </BaseButton>
               <BaseButton
-                v-if="takeoverUrl"
                 as="a"
                 variant="outline"
                 size="sm"
@@ -188,17 +184,10 @@ watch(
 
           <div class="h-full w-full overflow-hidden bg-black">
             <iframe
-              v-if="takeoverUrl"
               :src="takeoverUrl"
               class="block h-full w-full border-0"
               title="browser-takeover"
             />
-            <div
-              v-else
-              class="flex h-full w-full items-center justify-center text-sm text-white/70"
-            >
-              正在接管浏览器...
-            </div>
           </div>
         </div>
       </div>

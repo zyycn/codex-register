@@ -40,7 +40,7 @@ export class SettingsController {
   @Put("integrations")
   async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
-    const runtimeMail = { ...(runtimeOverrides.mail ?? {}) } as RuntimeMailOverrides;
+    const runtimeMail = { ...(runtimeOverrides.mail ?? {}) };
 
     if (body.mailProvider !== undefined) {
       runtimeMail.provider = normalizeMailProvider(body.mailProvider);
@@ -88,7 +88,7 @@ export class SettingsController {
 
   @Put("schedule")
   async updateSchedule(@Body() body: UpdateScheduleDto): Promise<{ ok: boolean }> {
-    const nextConfig: RuntimeScheduleConfig = {
+    const nextConfig = {
       enabled: Boolean(body.enabled),
       unit: body.unit === "hours" ? "hours" : "minutes",
       every: Math.max(1, Math.round(Number(body.every || 1))),
@@ -104,7 +104,7 @@ export class SettingsController {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return {
       ...overrides,
-      mail: pickKnownMailOverrides((overrides.mail ?? {}) as RuntimeMailOverrides),
+      mail: pickKnownMailOverrides(overrides.mail),
     };
   }
 }
@@ -114,11 +114,12 @@ function normalizeScheduleTime(value: unknown): string {
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : "";
 }
 
-function pickKnownMailOverrides(value: RuntimeMailOverrides): RuntimeMailOverrides {
+function pickKnownMailOverrides(value: RuntimeMailOverrides | undefined): RuntimeMailOverrides {
   const result: RuntimeMailOverrides = {};
   for (const key of DB_BACKED_MAIL_FIELDS) {
-    if (value[key] !== undefined) {
-      (result as Record<string, unknown>)[key] = value[key];
+    const nextValue = value?.[key];
+    if (nextValue !== undefined) {
+      (result as Record<string, unknown>)[key] = nextValue;
     }
   }
   return result;

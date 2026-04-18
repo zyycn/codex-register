@@ -1,4 +1,4 @@
-import type { RunLogger } from "../automation.types";
+import type { MailConfig, MailboxAccount, RunLogger } from "../automation.types";
 
 import { CFWorkerProvider } from "./cfworker.provider";
 
@@ -8,13 +8,13 @@ export class MailPoolProvider {
   private mailReader: CFWorkerProvider;
   private logger?: RunLogger;
 
-  constructor(config: any, logger?: RunLogger) {
+  constructor(config: Pick<MailConfig, "mailPoolEmail" | "apiBase" | "adminPassword" | "adminToken" | "domain" | "subdomain" | "otpTimeoutMs" | "pollIntervalMs">, logger?: RunLogger) {
     this.poolEmails = parseMailPoolEmails(config.mailPoolEmail);
     this.mailReader = new CFWorkerProvider(config, logger);
     this.logger = logger;
   }
 
-  async createInbox(): Promise<any> {
+  async createInbox(): Promise<MailboxAccount> {
     this.ensureConfigured();
 
     const reservedEmail = this.reservePoolEmail();
@@ -45,14 +45,20 @@ export class MailPoolProvider {
     }
   }
 
-  async releaseInbox(account: any): Promise<void> {
+  async releaseInbox(account: MailboxAccount): Promise<void> {
     const email = String(account?.email || "").trim().toLowerCase();
     if (email) {
       this.releasePoolEmail(email);
     }
   }
 
-  async getVerificationCode(options: any): Promise<string> {
+  async getVerificationCode(options: {
+    account: MailboxAccount;
+    timeoutMs?: number;
+    senderHint?: string;
+    codePattern?: string;
+    assertNotStopped?: () => Promise<void>;
+  }): Promise<string> {
     const { account, timeoutMs, senderHint = "openai", codePattern = "" } = options;
     const forwardAccount = account?.forwardAccount || account;
     if (!forwardAccount?.email && !account?.email) {
@@ -104,21 +110,11 @@ export class MailPoolProvider {
 }
 
 function parseMailPoolEmails(raw: string): string[] {
-  const value = String(raw || "").trim();
-  if (!value) {
-    return [];
-  }
-  const result: string[] = [];
-  const seen = new Set<string>();
-  value.replace(/;/g, "\n").split(/\r?\n/).forEach((line) => {
-    line.split(",").forEach((item) => {
-      const email = String(item || "").trim().toLowerCase();
-      if (!email || seen.has(email)) {
-        return;
-      }
-      seen.add(email);
-      result.push(email);
-    });
-  });
-  return result;
+  return [...new Set(
+    String(raw || "")
+      .replace(/;/g, "\n")
+      .split(/\r?\n|,/)
+      .map(item => String(item || "").trim().toLowerCase())
+      .filter(Boolean),
+  )];
 }

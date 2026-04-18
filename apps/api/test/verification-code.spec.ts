@@ -2,7 +2,7 @@ import { clickVerificationResendButton, waitForVerificationCodeWithResend } from
 import type { AutomationIdentity, RunLogger } from "../src/automation/automation.types";
 
 const buildLogger = (): RunLogger => {
-  const entries: any[] = [];
+  const entries: RunLogger["entries"] = [];
   const push = (level: string, message: string) => {
     entries.push({ timestamp: new Date().toISOString(), level, emoji: "", message, meta: {} });
   };
@@ -49,12 +49,31 @@ const buildMissingResendResult = () => ({
   url: "",
 });
 
+const testGlobals = global as Record<string, unknown>;
+
+const asVerificationPage = <T extends object>(page: T) => {
+  return page as Parameters<typeof clickVerificationResendButton>[0];
+};
+
+const attachMailProvider = (
+  context: AutomationIdentity,
+  overrides: Pick<NonNullable<AutomationIdentity["mailProvider"]>, "getVerificationCode">,
+) => {
+  const mailProvider = {
+    createInbox: jest.fn(),
+    releaseInbox: jest.fn(async () => undefined),
+    ...overrides,
+  };
+  context.mailProvider = mailProvider;
+  return mailProvider;
+};
+
 describe("verification code wait helper", () => {
   it("clicks resend safely and ignores document-level email verification posts", async () => {
-    const originalDocument = (global as any).document;
-    const originalWindow = (global as any).window;
-    const originalMouseEvent = (global as any).MouseEvent;
-    const originalHtmlButtonElement = (global as any).HTMLButtonElement;
+    const originalDocument = testGlobals.document;
+    const originalWindow = testGlobals.window;
+    const originalMouseEvent = testGlobals.MouseEvent;
+    const originalHtmlButtonElement = testGlobals.HTMLButtonElement;
 
     class FakeButton {
       textContent = "重新发送";
@@ -84,15 +103,15 @@ describe("verification code wait helper", () => {
     }
 
     const resendButton = new FakeButton();
-    (global as any).document = {
+    testGlobals.document = {
       body: { innerText: "" },
       querySelectorAll: () => [resendButton],
     };
-    (global as any).window = {};
-    (global as any).MouseEvent = class FakeMouseEvent {
-      constructor(public type: string, public init: any) {}
+    testGlobals.window = {};
+    testGlobals.MouseEvent = class FakeMouseEvent {
+      constructor(public type: string, public init: unknown) {}
     };
-    (global as any).HTMLButtonElement = FakeButton;
+    testGlobals.HTMLButtonElement = FakeButton;
 
     const buildResponse = (url: string, resourceType: string, status: number) => ({
       url: () => url,
@@ -104,8 +123,8 @@ describe("verification code wait helper", () => {
     });
 
     const page = {
-      evaluate: jest.fn(async (fn: (...args: any[]) => any, ...args: any[]) => fn(...args)),
-      waitForResponse: jest.fn(async (predicate: (response: any) => boolean) => {
+      evaluate: jest.fn(async <T, TArgs extends unknown[]>(fn: (...args: TArgs) => T, ...args: TArgs) => fn(...args)),
+      waitForResponse: jest.fn(async (predicate: (response: ReturnType<typeof buildResponse>) => boolean) => {
         const documentPost = buildResponse("https://auth.openai.com/email-verification", "document", 405);
         if (predicate(documentPost)) {
           return documentPost;
@@ -120,7 +139,7 @@ describe("verification code wait helper", () => {
     };
 
     try {
-      const result = await clickVerificationResendButton(page, 5000);
+      const result = await clickVerificationResendButton(asVerificationPage(page), 5000);
 
       expect(result).toEqual({
         clicked: true,
@@ -133,10 +152,10 @@ describe("verification code wait helper", () => {
       expect(resendButton.getAttribute("type")).toBeNull();
       expect(page.waitForFunction).not.toHaveBeenCalled();
     } finally {
-      (global as any).document = originalDocument;
-      (global as any).window = originalWindow;
-      (global as any).MouseEvent = originalMouseEvent;
-      (global as any).HTMLButtonElement = originalHtmlButtonElement;
+      testGlobals.document = originalDocument;
+      testGlobals.window = originalWindow;
+      testGlobals.MouseEvent = originalMouseEvent;
+      testGlobals.HTMLButtonElement = originalHtmlButtonElement;
     }
   });
 
@@ -148,9 +167,10 @@ describe("verification code wait helper", () => {
     const codePromise = new Promise<string>((resolve) => {
       resolveCode = resolve;
     });
-    const mailProvider = {
+    const context = buildContext();
+    const mailProvider = attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(codePromise),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
@@ -159,9 +179,6 @@ describe("verification code wait helper", () => {
         resolveCode?.("123456");
       }
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     const code = await waitForVerificationCodeWithResend({
       context,
@@ -182,25 +199,23 @@ describe("verification code wait helper", () => {
   it("moves the mailbox time window forward after resend", async () => {
     let currentTime = 0;
     let resolveCode: ((value: string) => void) | null = null;
-    let mailOptions: any = null;
-    const mailProvider = {
-      getVerificationCode: jest.fn().mockImplementation((options: any) => {
+    let mailOptions: { notBeforeMs?: number | (() => number) } | null = null;
+    const context = buildContext();
+    const mailProvider = attachMailProvider(context, {
+      getVerificationCode: jest.fn().mockImplementation((options) => {
         mailOptions = options;
         return new Promise<string>((resolve) => {
           resolveCode = resolve;
         });
       }),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
-      if (mailOptions?.notBeforeMs?.() >= 30000) {
+      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 30000) {
         resolveCode?.("123457");
       }
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     const code = await waitForVerificationCodeWithResend({
       context,
@@ -224,16 +239,17 @@ describe("verification code wait helper", () => {
   it("does not move the mailbox time window forward until resend is confirmed", async () => {
     let currentTime = 0;
     let resolveCode: ((value: string) => void) | null = null;
-    let mailOptions: any = null;
+    let mailOptions: { notBeforeMs?: number | (() => number) } | null = null;
     let resendCalls = 0;
-    const mailProvider = {
-      getVerificationCode: jest.fn().mockImplementation((options: any) => {
+    const context = buildContext();
+    attachMailProvider(context, {
+      getVerificationCode: jest.fn().mockImplementation((options) => {
         mailOptions = options;
         return new Promise<string>((resolve) => {
           resolveCode = resolve;
         });
       }),
-    };
+    });
     const resendAction = jest.fn().mockImplementation(async () => {
       resendCalls += 1;
       if (resendCalls === 1) {
@@ -243,13 +259,10 @@ describe("verification code wait helper", () => {
     });
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
-      if (mailOptions?.notBeforeMs?.() >= 60000) {
+      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 60000) {
         resolveCode?.("123458");
       }
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     const code = await waitForVerificationCodeWithResend({
       context,
@@ -263,15 +276,19 @@ describe("verification code wait helper", () => {
 
     expect(code).toBe("123458");
     expect(resendAction).toHaveBeenCalledTimes(2);
-    expect(mailOptions.notBeforeMs()).toBeGreaterThanOrEqual(60000);
+    const currentMailOptions = mailOptions ?? {};
+    const notBefore = Reflect.get(currentMailOptions, "notBeforeMs");
+    const notBeforeMs = typeof notBefore === "function" ? Number(notBefore()) : -1;
+    expect(notBeforeMs).toBeGreaterThanOrEqual(60000);
   });
 
   it("does not rapidly re-click resend when the send is not yet confirmed", async () => {
     let currentTime = 0;
     let resendCalls = 0;
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(new Promise(() => {})),
-    };
+    });
     const resendAction = jest.fn().mockImplementation(async () => {
       resendCalls += 1;
       return { clicked: true, confirmed: false, confirmation: "click_only" };
@@ -279,9 +296,6 @@ describe("verification code wait helper", () => {
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     await expect(
       waitForVerificationCodeWithResend({
@@ -300,16 +314,14 @@ describe("verification code wait helper", () => {
 
   it("fails after five minutes when no mail arrives", async () => {
     let currentTime = 0;
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(new Promise(() => {})),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     await expect(
       waitForVerificationCodeWithResend({
@@ -332,9 +344,10 @@ describe("verification code wait helper", () => {
     const codePromise = new Promise<string>((resolve) => {
       resolveCode = resolve;
     });
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(codePromise),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const recoverPage = jest.fn().mockImplementation(async () => {
       resolveCode?.("654321");
@@ -348,9 +361,6 @@ describe("verification code wait helper", () => {
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     const code = await waitForVerificationCodeWithResend({
       context,
@@ -377,9 +387,10 @@ describe("verification code wait helper", () => {
     const codePromise = new Promise<string>((resolve) => {
       resolveCode = resolve;
     });
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(codePromise),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
@@ -396,9 +407,6 @@ describe("verification code wait helper", () => {
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     const code = await waitForVerificationCodeWithResend({
       context,
@@ -420,9 +428,10 @@ describe("verification code wait helper", () => {
 
   it("stops after the third consecutive error page recovery", async () => {
     let currentTime = 0;
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(new Promise(() => {})),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
@@ -433,9 +442,6 @@ describe("verification code wait helper", () => {
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     await expect(
       waitForVerificationCodeWithResend({
@@ -456,9 +462,10 @@ describe("verification code wait helper", () => {
 
   it("fails fast when recovery cannot find otp input or resend button repeatedly", async () => {
     let currentTime = 0;
-    const mailProvider = {
+    const context = buildContext();
+    attachMailProvider(context, {
       getVerificationCode: jest.fn().mockReturnValue(new Promise(() => {})),
-    };
+    });
     const resendAction = jest.fn().mockResolvedValue(buildMissingResendResult());
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
@@ -470,9 +477,6 @@ describe("verification code wait helper", () => {
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += Math.max(timeoutMs, 5000);
     });
-
-    const context = buildContext();
-    context.mailProvider = mailProvider as any;
 
     await expect(
       waitForVerificationCodeWithResend({

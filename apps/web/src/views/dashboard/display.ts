@@ -71,7 +71,13 @@ export function runtimeRecommendationIcon(run: RuntimeRun): string {
 
 export function summarizeLatestRun(run: RuntimeRun): string {
   if (String(run?.status || "") === "failed")
-    return summarizeRuntimeError(run);
+    return summarizeRuntimeError({
+      ...run,
+      errorCategory: run.errorCategory ?? undefined,
+      errorText: run.errorText ?? undefined,
+      finalUrl: run.finalUrl ?? undefined,
+      retryable: run.retryable ?? undefined,
+    });
   if (String(run?.status || "") === "completed")
     return run?.finalUrl ? "这轮跑通了，回调地址也拿到了。" : "这轮顺利收尾。";
   if (String(run?.status || "") === "running")

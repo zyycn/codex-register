@@ -29,7 +29,7 @@ describe("RunsController.stream", () => {
 
   it("keeps waiting while the run is still active and live.png is not ready yet", async () => {
     const runs = {
-      get: jest
+      getPreviewState: jest
         .fn()
         .mockResolvedValue({ id: "run-1", status: "running", artifactsDir: "/tmp/run-1" }),
       getPreviewPath: jest.fn().mockResolvedValue(null),
@@ -57,7 +57,7 @@ describe("RunsController.stream", () => {
     expect(res.write).toHaveBeenCalledWith(Buffer.from("fake-image"));
     expect(res.end).not.toHaveBeenCalled();
 
-    runs.get.mockResolvedValueOnce({ id: "run-1", status: "completed", artifactsDir: "/tmp/run-1" });
+    runs.getPreviewState.mockResolvedValueOnce({ id: "run-1", status: "completed", artifactsDir: "/tmp/run-1" });
     await jest.advanceTimersByTimeAsync(1000);
 
     expect(res.end).toHaveBeenCalled();

@@ -10,6 +10,15 @@ import {
   switchToSignupEmailOtpLogin,
   waitForAnySuccess,
 } from "../src/automation/signup-flow";
+import type { RunLogger } from "../src/automation/automation.types";
+
+const asSignupPage = <T extends object>(page: T) => {
+  return page as Parameters<typeof ensureSignupEmailForm>[0];
+};
+
+const asRunLogger = <T extends object>(logger: T) => {
+  return logger as RunLogger;
+};
 
 describe("signup flow password step gating", () => {
   it("runs on the create-account password page even before selectors settle", async () => {
@@ -17,7 +26,7 @@ describe("signup flow password step gating", () => {
       url: () => "https://auth.openai.com/create-account/password",
     };
 
-    await expect(shouldRunSignupPasswordStep(page as any)).resolves.toBe(true);
+    await expect(shouldRunSignupPasswordStep(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("runs on the log-in password page even before selectors settle", async () => {
@@ -25,7 +34,7 @@ describe("signup flow password step gating", () => {
       url: () => "https://auth.openai.com/log-in/password",
     };
 
-    await expect(shouldRunSignupPasswordStep(page as any)).resolves.toBe(false);
+    await expect(shouldRunSignupPasswordStep(asSignupPage(page))).resolves.toBe(false);
   });
 
   it("treats the log-in password page as already complete for the signup password step", async () => {
@@ -33,7 +42,7 @@ describe("signup flow password step gating", () => {
       url: () => "https://auth.openai.com/log-in/password",
     };
 
-    await expect(isSignupPasswordStepAlreadyComplete(page as any)).resolves.toBe(true);
+    await expect(isSignupPasswordStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("treats the email-verification page as already complete for the submit-email step", async () => {
@@ -41,7 +50,7 @@ describe("signup flow password step gating", () => {
       url: () => "https://auth.openai.com/email-verification",
     };
 
-    await expect(isSignupEmailStepAlreadyComplete(page as any)).resolves.toBe(true);
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("treats the authorize page as a completed signup handoff for the submit-email step", async () => {
@@ -50,7 +59,7 @@ describe("signup flow password step gating", () => {
       $: async () => null,
     };
 
-    await expect(isSignupEmailStepAlreadyComplete(page as any)).resolves.toBe(true);
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("treats the email form as already visible when the email input exists", async () => {
@@ -68,7 +77,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(isSignupEntryAlreadyVisible(page as any)).resolves.toBe(true);
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("treats the password page as already visible for the modal open step", async () => {
@@ -76,7 +85,7 @@ describe("signup flow password step gating", () => {
       url: () => "https://auth.openai.com/create-account/password",
     };
 
-    await expect(isSignupEntryAlreadyVisible(page as any)).resolves.toBe(true);
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("treats the authorize page as already visible for the modal open step", async () => {
@@ -85,7 +94,7 @@ describe("signup flow password step gating", () => {
       $: async () => null,
     };
 
-    await expect(isSignupEntryAlreadyVisible(page as any)).resolves.toBe(true);
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
   });
 
   it("reopens the signup form when the email input is missing", async () => {
@@ -120,7 +129,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(opened).toBe(true);
   });
 
@@ -156,7 +165,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(emailSelected).toBe(true);
   });
 
@@ -208,7 +217,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(openedSignup).toBe(true);
     expect(emailSelected).toBe(true);
   });
@@ -222,7 +231,7 @@ describe("signup flow password step gating", () => {
       $: async () => null,
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).rejects.toThrow("任务已停止");
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).rejects.toThrow("任务已停止");
     expect(page.__assertNotStopped).toHaveBeenCalled();
   });
 
@@ -264,7 +273,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(checks).toBeGreaterThanOrEqual(3);
     expect(opened).toBe(true);
   });
@@ -301,7 +310,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 12000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 12000)).resolves.toBeUndefined();
     expect(clickCount).toBeGreaterThanOrEqual(2);
   }, 15000);
 
@@ -345,7 +354,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailForm(page as any, 2000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailForm(asSignupPage(page), 2000)).resolves.toBeUndefined();
     expect(clickCount).toBe(1);
   });
 
@@ -386,7 +395,7 @@ describe("signup flow password step gating", () => {
     };
 
     await expect(
-      ensureSignupPasswordStepReady(page as any, 2000, { warn: jest.fn(), success: jest.fn() } as any),
+      ensureSignupPasswordStepReady(asSignupPage(page), 2000, asRunLogger({ warn: jest.fn(), success: jest.fn() })),
     ).resolves.toBeUndefined();
   });
 
@@ -411,7 +420,7 @@ describe("signup flow password step gating", () => {
       type,
       focus: async () => undefined,
       click: async () => undefined,
-      $eval: async (_selector: string, fn: (...args: any[]) => unknown) => {
+      $eval: async (_selector: string, fn: (element: HTMLInputElement) => unknown) => {
         const source = String(fn);
         if (source.includes("document.activeElement")) {
           return true;
@@ -430,7 +439,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupPasswordEntered(page as any, "Passw0rd!", 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupPasswordEntered(asSignupPage(page), "Passw0rd!", 1000)).resolves.toBeUndefined();
     expect(type).toHaveBeenCalledWith("input[name='new-password']", "Passw0rd!", expect.anything());
     expect(passwordValue).toBe("Passw0rd!");
   });
@@ -449,7 +458,7 @@ describe("signup flow password step gating", () => {
       type,
       focus: async () => undefined,
       click: async () => undefined,
-      $eval: async (_selector: string, fn: (...args: any[]) => unknown) => {
+      $eval: async (_selector: string, fn: (element: HTMLInputElement) => unknown) => {
         const source = String(fn);
         if (source.includes("document.activeElement")) {
           return true;
@@ -468,7 +477,7 @@ describe("signup flow password step gating", () => {
       },
     };
 
-    await expect(ensureSignupEmailEntered(page as any, "user@example.com", 1000)).resolves.toBeUndefined();
+    await expect(ensureSignupEmailEntered(asSignupPage(page), "user@example.com", 1000)).resolves.toBeUndefined();
     expect(type).not.toHaveBeenCalled();
   });
 
@@ -497,7 +506,7 @@ describe("signup flow password step gating", () => {
       waitForLoadState: async () => undefined,
     };
 
-    await expect(switchToSignupEmailOtpLogin(page as any, 1000)).resolves.toBeUndefined();
+    await expect(switchToSignupEmailOtpLogin(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(switched).toBe(true);
   });
 
@@ -509,7 +518,7 @@ describe("signup flow password step gating", () => {
       waitForLoadState: async () => undefined,
     };
 
-    await expect(switchToSignupEmailOtpLogin(page as any, 1000)).rejects.toThrow(
+    await expect(switchToSignupEmailOtpLogin(asSignupPage(page), 1000)).rejects.toThrow(
       "未提供密码，且当前页面无法切到一次性验证码登录",
     );
   });
@@ -549,10 +558,10 @@ describe("signup flow password step gating", () => {
 
     await expect(
       waitForAnySuccess({
-        page: page as any,
+        page: asSignupPage(page),
         timeoutMs: 1000,
         selectors: ["input[name='code']"],
-        logger: { warn: jest.fn() } as any,
+        logger: asRunLogger({ warn: jest.fn() }),
       }),
     ).resolves.toBeUndefined();
     expect(state).toBe("otp");
@@ -578,10 +587,10 @@ describe("signup flow password step gating", () => {
 
     await expect(
       waitForAnySuccess({
-        page: page as any,
+        page: asSignupPage(page),
         timeoutMs: 1000,
         selectors: ["input[name='code']"],
-        logger: { warn: jest.fn() } as any,
+        logger: asRunLogger({ warn: jest.fn() }),
       }),
     ).rejects.toThrow("signup_transition_error_page_unrecoverable");
   });
@@ -599,10 +608,10 @@ describe("signup flow password step gating", () => {
 
     await expect(
       waitForAnySuccess({
-        page: page as any,
+        page: asSignupPage(page),
         timeoutMs: 1000,
         selectors: ["input[name='code']"],
-        logger: { warn: jest.fn() } as any,
+        logger: asRunLogger({ warn: jest.fn() }),
         abortWhen: () => new Error("signup_register_429: https://auth.openai.com/api/accounts/user/register"),
       }),
     ).rejects.toThrow("signup_register_429");

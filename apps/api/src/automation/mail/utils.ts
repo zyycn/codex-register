@@ -1,17 +1,58 @@
-export function normalizeMailList(payload: any): any[] {
-  if (!payload || typeof payload !== "object") {
+export type MailMessage = {
+  emailId?: unknown;
+  id?: unknown;
+  mailId?: unknown;
+  messageId?: unknown;
+  source?: unknown;
+  subject?: unknown;
+  sendEmail?: unknown;
+  sendName?: unknown;
+  fromEmail?: unknown;
+  from?: unknown;
+  address?: unknown;
+  toEmail?: unknown;
+  to?: unknown;
+  text?: unknown;
+  content?: unknown;
+  html?: unknown;
+  raw?: unknown;
+  replyTo?: unknown;
+  createdAt?: unknown;
+  created_at?: unknown;
+  receivedAt?: unknown;
+  received_at?: unknown;
+  sentAt?: unknown;
+  sent_at?: unknown;
+  date?: unknown;
+  timestamp?: unknown;
+};
+
+export type InspectVerificationOptions = {
+  beforeIds?: Iterable<unknown>;
+  senderHint?: string;
+  codePattern?: string;
+  emailHint?: string;
+  addressFiltered?: boolean;
+  notBeforeMs?: number | (() => number);
+  subjectAllowPatterns?: Array<string | RegExp>;
+  subjectIgnorePatterns?: Array<string | RegExp>;
+};
+
+export function normalizeMailList(payload: unknown): MailMessage[] {
+  const source = readObject(payload);
+  if (!source) {
     return [];
   }
 
-  const data = payload.data;
+  const data = source.data;
   if (!Array.isArray(data)) {
     return [];
   }
 
-  return data.filter((item) => item && typeof item === "object");
+  return data.filter(isMailMessage);
 }
 
-export function summarizeMailMessages(messages: any[], limit = 3): Array<Record<string, unknown>> {
+export function summarizeMailMessages(messages: MailMessage[], limit = 3): Array<Record<string, unknown>> {
   if (!Array.isArray(messages) || !messages.length) {
     return [];
   }
@@ -68,7 +109,7 @@ export function resolveMailboxTerminalDisposition(reason: string): MailboxTermin
   };
 }
 
-export function inspectVerificationMessages(messages: any[], options: any): {
+export function inspectVerificationMessages(messages: MailMessage[], options: InspectVerificationOptions): {
   code: string;
   terminalError: MailboxTerminalError | null;
 } {
@@ -79,7 +120,7 @@ export function inspectVerificationMessages(messages: any[], options: any): {
     emailHint,
     addressFiltered,
   } = options;
-  const knownIds = beforeIds instanceof Set ? beforeIds : new Set(beforeIds || []);
+  const knownIds = new Set(Array.from(beforeIds ?? []).map((item) => String(item || "").trim()).filter(Boolean));
   const senderNeedle = String(senderHint || "").trim().toLowerCase();
   const localPartHint = String(emailHint || "").split("@", 1)[0].toLowerCase();
   const shouldRequireLocalPartHint = Boolean(localPartHint) && !Boolean(addressFiltered);
@@ -171,11 +212,11 @@ export function inspectVerificationMessages(messages: any[], options: any): {
   };
 }
 
-export function extractCodeFromMessages(messages: any[], options: any): string {
+export function extractCodeFromMessages(messages: MailMessage[], options: InspectVerificationOptions): string {
   return inspectVerificationMessages(messages, options).code;
 }
 
-export function findVerificationCode(message: any, matcher: RegExp): string {
+export function findVerificationCode(message: MailMessage, matcher: RegExp): string {
   const sources = [
     decodeMimeHeaderValue(extractRawHeader(message.raw, "Subject") || message.subject || ""),
     decodeMimeHeaderValue(extractRawHeader(message.raw, "Reply-To") || message.replyTo || ""),
@@ -203,7 +244,7 @@ export function findVerificationCode(message: any, matcher: RegExp): string {
   return "";
 }
 
-export function extractRawHeader(raw: any, headerName: string): string {
+export function extractRawHeader(raw: unknown, headerName: string): string {
   const source = String(raw || "");
   if (!source) {
     return "";
@@ -222,7 +263,7 @@ export function extractRawHeader(raw: any, headerName: string): string {
   return match[1].replace(/\n[ \t]+/g, " ").trim();
 }
 
-export function decodeMimeHeaderValue(value: any): string {
+export function decodeMimeHeaderValue(value: unknown): string {
   const source = String(value || "");
   if (!source || !source.includes("=?")) {
     return source.trim();
@@ -244,7 +285,7 @@ export function decodeMimeHeaderValue(value: any): string {
   }).trim();
 }
 
-export function cleanupText(value: any): string {
+export function cleanupText(value: unknown): string {
   return String(value || "")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
@@ -254,7 +295,7 @@ export function cleanupText(value: any): string {
     .trim();
 }
 
-export function resolveMessageId(message: any, index: number): string {
+export function resolveMessageId(message: MailMessage, index: number): string {
   return String(
     message.emailId
     || message.id
@@ -264,7 +305,7 @@ export function resolveMessageId(message: any, index: number): string {
   ).trim();
 }
 
-export function extractRawBody(raw: any): string {
+export function extractRawBody(raw: unknown): string {
   const source = String(raw || "");
   if (!source) {
     return "";
@@ -274,12 +315,12 @@ export function extractRawBody(raw: any): string {
   return parts.length > 1 ? parts.slice(1).join("\n\n") : source;
 }
 
-function resolveDynamicTimestamp(value: any): number {
+function resolveDynamicTimestamp(value: InspectVerificationOptions["notBeforeMs"]): number {
   const raw = typeof value === "function" ? value() : value;
   return normalizeTimestampMs(raw);
 }
 
-function resolveMessageTimestampMs(message: any): number {
+function resolveMessageTimestampMs(message: MailMessage): number {
   const candidates = [
     message?.createdAt,
     message?.created_at,
@@ -302,7 +343,7 @@ function resolveMessageTimestampMs(message: any): number {
   return 0;
 }
 
-function normalizeTimestampMs(value: any): number {
+function normalizeTimestampMs(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) {
     if (value <= 0) {
       return 0;
@@ -324,7 +365,7 @@ function normalizeTimestampMs(value: any): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function normalizePatternList(value: any): Array<string | RegExp> {
+function normalizePatternList(value: unknown): Array<string | RegExp> {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -362,7 +403,7 @@ function detectTerminalMailReason(searchable: string): string {
   return "";
 }
 
-export function normalizeDomain(value: any): string {
+export function normalizeDomain(value: unknown): string {
   return String(value || "").trim().replace(/^@/, "").replace(/\.+$/, "").toLowerCase();
 }
 
@@ -408,9 +449,9 @@ export async function delayWithStopCheck(
   await assertNotStopped?.();
 }
 
-export async function fetchWithRetry(url: string, options: any, label: string): Promise<Response> {
+export async function fetchWithRetry(url: string, options: RequestInit, label: string): Promise<Response> {
   const attempts = 4;
-  let lastError: any;
+  let lastError: unknown;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
@@ -418,7 +459,7 @@ export async function fetchWithRetry(url: string, options: any, label: string): 
         ...options,
         signal: AbortSignal.timeout(15000),
       });
-    } catch (error: any) {
+    } catch (error) {
       lastError = error;
       if (attempt === attempts) {
         break;
@@ -427,5 +468,22 @@ export async function fetchWithRetry(url: string, options: any, label: string): 
     }
   }
 
-  throw new Error(`${label} fetch failed: ${lastError?.message || "unknown error"}`);
+  throw new Error(`${label} fetch failed: ${formatError(lastError) || "unknown error"}`);
+}
+
+function isMailMessage(value: unknown): value is MailMessage {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function readObject(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error || "");
 }

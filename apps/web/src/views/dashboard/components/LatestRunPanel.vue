@@ -27,7 +27,7 @@ defineProps<{
           <span>最近运行</span>
         </div>
         <span class="text-[11px] text-(--ui-text-faint)">
-          {{ formatChinaTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt || "") }}
+          {{ formatChinaTime(latestRun.finishedAt || latestRun.startedAt || "") }}
         </span>
       </div>
       <div class="mt-1.5 rounded-(--ui-radius-md) bg-(--ui-control) px-3 py-1.5">

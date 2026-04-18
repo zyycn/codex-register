@@ -3,6 +3,7 @@ import fs from "fs";
 
 import { Controller, Get, Param, Query, Res } from "@nestjs/common";
 
+import type { ApiRunRecord, RunListPage } from "./runs.service";
 import { RunsService } from "./runs.service";
 
 @Controller("runs")
@@ -19,7 +20,7 @@ export class RunsController {
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
     @Query("search") search?: string,
-  ): Promise<any> {
+  ): Promise<RunListPage> {
     return this.runs.list({
       page: page ? Number.parseInt(page, 10) : undefined,
       pageSize: pageSize ? Number.parseInt(pageSize, 10) : undefined,
@@ -28,17 +29,17 @@ export class RunsController {
   }
 
   @Get(":id")
-  async get(@Param("id") id: string): Promise<any | null> {
+  async get(@Param("id") id: string): Promise<ApiRunRecord | null> {
     return this.runs.get(id);
   }
 
   @Get(":id/logs")
-  async logs(@Param("id") id: string): Promise<any[]> {
+  async logs(@Param("id") id: string): Promise<Awaited<ReturnType<RunsService["getLogs"]>>> {
     return this.runs.getLogs(id);
   }
 
   @Get(":id/events")
-  async events(@Param("id") id: string): Promise<any[]> {
+  async events(@Param("id") id: string): Promise<Awaited<ReturnType<RunsService["getEvents"]>>> {
     return this.runs.getEvents(id);
   }
 
@@ -66,11 +67,11 @@ export class RunsController {
     let closed = false;
 
     const tick = async (): Promise<void> => {
-      if (closed || (res as any).writableEnded || (res as any).destroyed) {
+      if (closed || res.writableEnded || res.destroyed) {
         return;
       }
 
-      const run = await this.runs.get(id).catch(() => null);
+      const run = await this.runs.getPreviewState(id).catch(() => null);
       if (!run || run.status !== "running") {
         closed = true;
         if (interval) {

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Q
 import { IsArray, IsOptional, IsString, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 
+import type { MailboxPoolEntry, MailboxPoolEntryListPage } from "./resources.service";
 import { ResourcesService } from "./resources.service";
 
 class CreateMailboxPoolEntryDto {
@@ -52,7 +53,7 @@ export class ResourcesController {
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
     @Query("search") search?: string,
-  ): Promise<any> {
+  ): Promise<MailboxPoolEntryListPage> {
     return this.resources.listMailboxPoolEntries({
       page: Number(page || 1),
       pageSize: Number(pageSize || 20),
@@ -61,19 +62,19 @@ export class ResourcesController {
   }
 
   @Post("mailboxes")
-  async createMailbox(@Body() body: CreateMailboxPoolEntryDto): Promise<any> {
+  async createMailbox(@Body() body: CreateMailboxPoolEntryDto): Promise<MailboxPoolEntry> {
     return this.resources.createMailboxPoolEntry(body);
   }
 
   @Post("mailboxes/import")
-  async importMailboxes(@Body() body: ImportMailboxPoolEntriesDto): Promise<{ items: any[] }> {
+  async importMailboxes(@Body() body: ImportMailboxPoolEntriesDto): Promise<{ items: MailboxPoolEntry[] }> {
     return {
       items: await this.resources.createMailboxPoolEntries(body.items || []),
     };
   }
 
   @Patch("mailboxes/:id")
-  async updateMailbox(@Param("id") id: string, @Body() body: UpdateMailboxPoolEntryDto): Promise<any> {
+  async updateMailbox(@Param("id") id: string, @Body() body: UpdateMailboxPoolEntryDto): Promise<MailboxPoolEntry> {
     const updated = await this.resources.updateMailboxPoolEntry(id, body);
     if (!updated) {
       throw new NotFoundException("Mailbox resource not found");

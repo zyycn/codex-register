@@ -56,33 +56,33 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
 }
 
 export function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationConfig {
-  const source = parsed as Record<string, any>;
+  const source = parsed;
 
-  const config: AutomationConfig = {
+  const config = {
     browser: {
       profile: normalizeBrowserProfile(source.browserProfile),
       path: resolveFromAppRoot(source.browserPath),
-      locale: source.locale ?? "zh-CN",
-      acceptLanguage: source.acceptLanguage ?? "",
-      fingerprintSeed: source.fingerprintSeed ?? "",
-      fingerprintRandom: source.fingerprintRandom ?? false,
-      fingerprintChromium: normalizeFingerprintChromiumConfig(source.fingerprintChromium as Record<string, unknown> | undefined),
+      locale: String(source.locale ?? "zh-CN").trim() || "zh-CN",
+      acceptLanguage: String(source.acceptLanguage ?? "").trim(),
+      fingerprintSeed: String(source.fingerprintSeed ?? "").trim(),
+      fingerprintRandom: Boolean(source.fingerprintRandom ?? false),
+      fingerprintChromium: normalizeFingerprintChromiumConfig(readObject(source.fingerprintChromium)),
     },
     package: {
-      slowMo: source.slowMo ?? 0,
-      debugPort: source.debugPort ?? undefined,
+      slowMo: resolveNonNegativeNumber(source.slowMo, 0),
+      debugPort: resolveOptionalPositiveInteger(source.debugPort),
       debugKeepBrowserOpen: Boolean(source.debugKeepBrowserOpen ?? false),
-      navigationTimeoutMs: source.navigationTimeoutMs ?? 30000,
+      navigationTimeoutMs: resolvePositiveNumber(source.navigationTimeoutMs, 30000),
       flowDelayMs: resolvePositiveNumber(source.flowDelayMs, 120),
       artifactsDir: resolveFromAppRoot(source.artifactsDir ?? "./runtime/artifacts"),
       userDataDirBase: resolveFromAppRoot(source.userDataDirBase ?? "./runtime/profiles"),
       databasePath: resolveFromAppRoot(source.databasePath ?? ""),
-      cloakbrowser: normalizeCloakBrowserConfig(source.cloakbrowser as Record<string, unknown> | undefined),
+      cloakbrowser: normalizeCloakBrowserConfig(readObject(source.cloakbrowser)),
     },
-    signupScenario: "chatgpt",
+    signupScenario: "chatgpt" as const,
     startUrl: String(source.startUrl ?? "").trim(),
-    mail: normalizeMailConfig(source.mail as Record<string, unknown> | undefined),
-    oauth: normalizeOAuthConfig(source.oauth as Record<string, unknown> | undefined),
+    mail: normalizeMailConfig(readObject(source.mail)),
+    oauth: normalizeOAuthConfig(readObject(source.oauth)),
     sub2apiEnabled: Boolean(source.sub2apiEnabled ?? false),
     sub2apiApiUrl: String(source.sub2apiApiUrl ?? "").trim(),
     sub2apiApiKey: String(source.sub2apiApiKey ?? "").trim(),
@@ -112,7 +112,7 @@ export function applyRuntimeOverrides(
     for (const key of DB_BACKED_MAIL_FIELDS) {
       const next = overrides.mail[key];
       if (next !== undefined) {
-        (config.mail as unknown as Record<string, unknown>)[key] = next;
+        applyMailOverride(config.mail, key, next);
       }
     }
   }
@@ -135,6 +135,14 @@ export function applyRuntimeOverrides(
   }
 
   return config;
+}
+
+function applyMailOverride<K extends DbBackedMailField>(
+  mail: MailConfig,
+  key: K,
+  value: RuntimeMailOverrides[K],
+): void {
+  mail[key] = value as MailConfig[K];
 }
 
 function resolveFromAppRoot(value: unknown): string {
@@ -220,6 +228,31 @@ function resolvePositiveNumber(value: unknown, fallback: number): number {
     return fallback;
   }
   return parsed;
+}
+
+function resolveNonNegativeNumber(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function resolveOptionalPositiveInteger(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+  const parsed = Math.round(Number(value));
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return undefined;
+  }
+  return parsed;
+}
+
+function readObject(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 }
 
 function buildRawConfigFromEnv(source: Record<string, string | undefined>): Record<string, unknown> {

@@ -7,7 +7,16 @@ import path from "path";
 import { promisify } from "util";
 
 import { createRuntimeTimestamp, nowIso } from "../common/datetime";
-import type { AutomationConfig, RunLogger } from "./automation.types";
+import type {
+  AutomationBrowser,
+  AutomationBrowserContext,
+  AutomationConfig,
+  AutomationPage,
+  AutomationPageScope,
+  BrowserInfo,
+  BrowserLaunchResult,
+  RunLogger,
+} from "./automation.types";
 
 const reservedDebugPorts = new Set<number>();
 const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
@@ -22,30 +31,60 @@ type BrowserLaunchSessionOptions = {
   launchAttempt?: number;
 };
 
-export function setPageFlowDelay(source: any, flowDelayMs: number): void {
-  if (!source || typeof source !== "object") {
+type FlowDelayCarrier = {
+  __flowDelayMs?: unknown;
+  flowDelayMs?: unknown;
+};
+
+type CloakBrowserModule = {
+  binaryInfo(): { binaryPath?: string } | null;
+  launchPersistentContext(options: Record<string, unknown>): Promise<AutomationBrowserContext>;
+};
+
+export function setPageFlowDelay(source: (FlowDelayCarrier & object) | null | undefined, flowDelayMs: number): void {
+  const carrier = readFlowDelayCarrier(source);
+  if (!carrier) {
     return;
   }
-  source[FLOW_DELAY_PROPERTY] = flowDelayMs;
+  carrier.__flowDelayMs = flowDelayMs;
 }
 
-export function resolveFlowDelayMs(source: any, fallback = 120): number {
-  const raw = Number(source?.[FLOW_DELAY_PROPERTY] ?? source?.flowDelayMs ?? fallback);
+export function resolveFlowDelayMs(source: (FlowDelayCarrier & object) | object | null | undefined, fallback = 120): number {
+  const carrier = readFlowDelayCarrier(source);
+  const raw = Number(carrier?.__flowDelayMs ?? carrier?.flowDelayMs ?? fallback);
   if (!Number.isFinite(raw) || raw <= 0) {
     return fallback;
   }
   return Math.max(40, Math.round(raw));
 }
 
+function readFlowDelayCarrier(value: unknown): FlowDelayCarrier | null {
+  return value && typeof value === "object"
+    ? value as FlowDelayCarrier
+    : null;
+}
+
 export async function launchBrowser(
   config: AutomationConfig & { fingerprintSeedUsed?: string | number },
   sessionOptions: BrowserLaunchSessionOptions = {},
-): Promise<any> {
+): Promise<BrowserLaunchResult> {
   const { runId, artifactsDir, userDataDir } = buildBrowserSessionPaths(config, sessionOptions);
+  const attachedDebugPort = await resolveAttachableDebugPort(config);
+
+  fs.mkdirSync(artifactsDir, { recursive: true });
+  if (attachedDebugPort) {
+    return attachToRunningBrowser({
+      config,
+      runId,
+      artifactsDir,
+      userDataDir,
+      debugPort: attachedDebugPort,
+    });
+  }
+
   const debugPort = await resolveDebugPort(config);
   const launchArgs = buildLaunchArgs(config, debugPort);
 
-  fs.mkdirSync(artifactsDir, { recursive: true });
   fs.mkdirSync(userDataDir, { recursive: true });
 
   try {
@@ -83,11 +122,57 @@ export async function launchBrowser(
       runId,
       userDataDir,
       browserInfo,
+      ownsBrowserContext: true,
+      ownsPage: true,
+      ownsDebugPort: true,
     };
   } catch (error) {
     releaseDebugPort(debugPort);
     throw error;
   }
+}
+
+async function attachToRunningBrowser(params: {
+  config: AutomationConfig & { fingerprintSeedUsed?: string | number };
+  runId: string;
+  artifactsDir: string;
+  userDataDir: string;
+  debugPort: number;
+}): Promise<BrowserLaunchResult> {
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${params.debugPort}`);
+  const existingContext = browser.contexts()[0] ?? null;
+  const browserContext = existingContext || await browser.newContext({
+    locale: params.config.browser.locale,
+  });
+  const page = await browserContext.newPage();
+
+  browserContext.setDefaultTimeout(params.config.package.navigationTimeoutMs);
+  browserContext.setDefaultNavigationTimeout(params.config.package.navigationTimeoutMs);
+  page.setDefaultTimeout(params.config.package.navigationTimeoutMs);
+  page.setDefaultNavigationTimeout(params.config.package.navigationTimeoutMs);
+
+  const browserInfo = await resolveBrowserInfo({
+    browserHandle: browser,
+    browserProfile: params.config.browser.profile,
+    browserPath: params.config.browser.path,
+    provider: "attached",
+    fingerprintSeedUsed: params.config.fingerprintSeedUsed ?? "",
+    debugPort: params.debugPort,
+  });
+
+  return {
+    browser,
+    browserContext,
+    page,
+    artifactsDir: params.artifactsDir,
+    runId: params.runId,
+    userDataDir: params.userDataDir,
+    browserInfo,
+    ownsBrowserContext: !existingContext,
+    ownsPage: true,
+    ownsDebugPort: false,
+  };
 }
 
 export function buildBrowserSessionPaths(
@@ -117,7 +202,7 @@ async function launchCloakBrowserContext({
   config: AutomationConfig;
   userDataDir: string;
   launchArgs: string[];
-}): Promise<any> {
+}): Promise<AutomationBrowserContext> {
   const configuredBrowserPath = resolveConfiguredBrowserPath(config.browser.path);
   const initialWindowWidth = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
   const initialWindowHeight = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
@@ -192,13 +277,13 @@ async function resolveBrowserInfo({
   fingerprintSeedUsed,
   debugPort,
 }: {
-  browserHandle: any;
+  browserHandle: AutomationBrowser;
   browserProfile: string;
   browserPath: string;
   provider: string;
   fingerprintSeedUsed: string | number;
   debugPort: number;
-}): Promise<Record<string, unknown>> {
+}): Promise<BrowserInfo> {
   let actualExecutablePath = String(browserPath || "").trim();
   let browserVersion = "";
 
@@ -232,7 +317,7 @@ async function resolveBrowserInfo({
   };
 }
 
-async function configureContext(browserContext: any, config: AutomationConfig): Promise<void> {
+async function configureContext(browserContext: AutomationBrowserContext, config: AutomationConfig): Promise<void> {
   const languages = buildNavigatorLanguages(config.browser.locale);
   const acceptLanguage = String(config.browser.acceptLanguage || config.browser.locale || "").trim();
 
@@ -244,7 +329,7 @@ async function configureContext(browserContext: any, config: AutomationConfig): 
 
   await browserContext.addInitScript(
     ({ locale, languages: nextLanguages }: { locale: string; languages: string[] }) => {
-      const defineGetter = (target: any, key: string, value: unknown) => {
+      const defineGetter = (target: object, key: string, value: unknown) => {
         Object.defineProperty(target, key, {
           configurable: true,
           get: () => value,
@@ -267,15 +352,15 @@ async function configureContext(browserContext: any, config: AutomationConfig): 
   );
 }
 
-export async function saveScreenshot(page: any, artifactsDir: string, name: string): Promise<string | null> {
+export async function saveScreenshot(page: AutomationPage, artifactsDir: string, name: string): Promise<string | null> {
   const filePath = path.join(artifactsDir, `${name}.png`);
   try {
     await page.screenshot({
       path: filePath,
       fullPage: true,
     });
-  } catch (error: any) {
-    const message = String(error?.message || error || "");
+  } catch (error) {
+    const message = errorMessage(error);
     if (
       message.includes("0 width")
       || message.includes("Target crashed")
@@ -303,7 +388,7 @@ export async function saveScreenshot(page: any, artifactsDir: string, name: stri
 }
 
 export async function recordPageSnapshot(
-  page: any,
+  page: AutomationPage,
   params: {
     label: string;
     level?: string;
@@ -333,8 +418,8 @@ export async function recordPageSnapshot(
 }
 
 export async function saveActiveScreenshot(
-  browserContext: any,
-  fallbackPage: any,
+  browserContext: AutomationBrowserContext,
+  fallbackPage: AutomationPage,
   artifactsDir: string,
   name: string,
 ): Promise<string | null> {
@@ -345,27 +430,27 @@ export async function saveActiveScreenshot(
   return saveScreenshot(targetPage, artifactsDir, name);
 }
 
-export function createManagedPage<T extends object>(
-  page: T,
-  options: { onReplace?: (page: any) => void } = {},
-): T {
-  let currentPage: any = page;
+export function createManagedPage(
+  page: AutomationPage,
+  options: { onReplace?: (page: AutomationPage) => void } = {},
+): AutomationPage {
+  let currentPage = page;
   const assignedProps = new Map<PropertyKey, unknown>();
 
-  const applyAssignedProps = (targetPage: any) => {
+  const applyAssignedProps = (targetPage: AutomationPage) => {
     for (const [key, value] of assignedProps.entries()) {
       try {
-        targetPage[key] = value;
+        Reflect.set(targetPage, key, value);
       } catch (error) {
         // Ignore target mutation failures.
       }
     }
   };
 
-  return new Proxy({} as T, {
+  return new Proxy({} as AutomationPage, {
     get(_target, prop) {
       if (prop === "__replaceTargetPage") {
-        return async (nextPage: any) => {
+        return async (nextPage: AutomationPage) => {
           currentPage = nextPage;
           applyAssignedProps(currentPage);
           options.onReplace?.(currentPage);
@@ -380,13 +465,13 @@ export function createManagedPage<T extends object>(
         return assignedProps.get(prop);
       }
 
-      const value = currentPage?.[prop];
+      const value = currentPage ? Reflect.get(currentPage as object, prop) : undefined;
       return typeof value === "function" ? value.bind(currentPage) : value;
     },
     set(_target, prop, value) {
       assignedProps.set(prop, value);
       try {
-        currentPage[prop] = value;
+        Reflect.set(currentPage, prop, value);
       } catch (error) {
         // Ignore target mutation failures.
       }
@@ -402,12 +487,12 @@ export function createManagedPage<T extends object>(
 }
 
 export async function recoverNavigationWithFreshPage(
-  page: any,
+  page: AutomationPage,
   error: unknown,
   logger?: RunLogger,
   label = "Navigation",
 ): Promise<boolean> {
-  const message = String((error as any)?.message || error || "");
+  const message = errorMessage(error);
   const currentUrl = safePageUrl(page);
   if (!isTransientNavigationFailure(page, error)) {
     return false;
@@ -438,17 +523,17 @@ export async function recoverNavigationWithFreshPage(
       url: currentUrl,
     });
     return true;
-  } catch (replacementError: any) {
+  } catch (replacementError) {
     logger?.warn("页面切换新标签页失败，继续沿用当前页面重试", {
       step: label,
-      message: replacementError?.message || String(replacementError),
+      message: errorMessage(replacementError),
       url: currentUrl,
     });
     return false;
   }
 }
 
-async function resizeBrowserWindow(page: any, width: number, height: number): Promise<boolean> {
+async function resizeBrowserWindow(page: AutomationPage, width: number, height: number): Promise<boolean> {
   try {
     const windowId = await resolveVisibleBrowserWindowId();
     if (windowId) {
@@ -522,7 +607,7 @@ async function resizeBrowserWindowWithXdotool(
   return false;
 }
 
-async function applyInitialBrowserWindowBounds(page: any): Promise<void> {
+async function applyInitialBrowserWindowBounds(page: AutomationPage): Promise<void> {
   const width = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
   const height = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
   for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -590,8 +675,8 @@ function waitMs(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-export function isTransientNavigationFailure(page: any, error: unknown): boolean {
-  const message = String((error as any)?.message || error || "");
+export function isTransientNavigationFailure(page: AutomationPage, error: unknown): boolean {
+  const message = errorMessage(error);
   const currentUrl = safePageUrl(page);
   return message.includes("ERR_CONNECTION_CLOSED")
     || currentUrl.startsWith("chrome-error://chromewebdata/")
@@ -599,7 +684,7 @@ export function isTransientNavigationFailure(page: any, error: unknown): boolean
 }
 
 export function isRetryableBrowserLaunchError(error: unknown): boolean {
-  const message = String((error as any)?.message || error || "");
+  const message = errorMessage(error);
   if (!message) {
     return false;
   }
@@ -637,7 +722,10 @@ export function isRetryableBrowserLaunchError(error: unknown): boolean {
   return retryableMarkers.some((marker) => normalized.includes(marker));
 }
 
-async function resolveActivePage(browserContext: any, fallbackPage: any): Promise<any> {
+async function resolveActivePage(
+  browserContext: AutomationBrowserContext,
+  fallbackPage: AutomationPage,
+): Promise<AutomationPage> {
   if (fallbackPage && typeof fallbackPage.isClosed === "function" && !fallbackPage.isClosed()) {
     return fallbackPage;
   }
@@ -675,7 +763,7 @@ async function resolveActivePage(browserContext: any, fallbackPage: any): Promis
 }
 
 export async function waitForPageSettled(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   options: { timeoutMs?: number; postIdleDelayMs?: number } = {},
 ): Promise<void> {
@@ -709,7 +797,7 @@ export async function waitForPageSettled(
 }
 
 export async function waitForCloudflareClear(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   logger?: RunLogger,
   label = "Cloudflare",
@@ -750,7 +838,7 @@ export async function waitForCloudflareClear(
 }
 
 export async function runGuardedPageAction(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   execute: () => Promise<void>,
   options: {
@@ -791,7 +879,7 @@ export async function runGuardedPageAction(
   }
 }
 
-async function clickCloudflareCheckbox(page: any, logger?: RunLogger, label = "Cloudflare"): Promise<boolean> {
+async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger, label = "Cloudflare"): Promise<boolean> {
   const scopes = getCloudflareScopes(page);
   const selectors = [
     "input[type='checkbox']",
@@ -883,9 +971,9 @@ async function clickCloudflareCheckbox(page: any, logger?: RunLogger, label = "C
 }
 
 async function clickCloudflareTextTarget(
-  scope: any,
+  scope: AutomationPageScope,
   selector: string,
-  page: any,
+  page: AutomationPage,
   logger?: RunLogger,
   label = "Cloudflare",
 ): Promise<boolean> {
@@ -914,8 +1002,13 @@ async function clickCloudflareTextTarget(
   return true;
 }
 
-export async function isOpenAiErrorPage(page: any): Promise<boolean> {
-  const title = String(await page.title().catch(() => "")).toLowerCase();
+export async function isOpenAiErrorPage(
+  page: {
+    title?: () => Promise<string>;
+    evaluate?: AutomationPage["evaluate"];
+  },
+): Promise<boolean> {
+  const title = String(await page.title?.().catch(() => "") || "").toLowerCase();
   if (!title) {
     return false;
   }
@@ -928,14 +1021,14 @@ export async function isOpenAiErrorPage(page: any): Promise<boolean> {
     return true;
   }
 
-  const bodyText = String(await page.evaluate(() => document.body?.innerText || "").catch(() => "")).toLowerCase();
+  const bodyText = String(await page.evaluate?.(() => document.body?.innerText || "").catch(() => "") || "").toLowerCase();
   return bodyText.includes("糟糕，出错了")
     || bodyText.includes("something went wrong")
     || bodyText.includes("try again")
     || bodyText.includes("重试");
 }
 
-function getCloudflareScopes(page: any): any[] {
+function getCloudflareScopes(page: AutomationPage): AutomationPageScope[] {
   try {
     const frames = typeof page.frames === "function" ? page.frames() : [];
     if (Array.isArray(frames) && frames.length > 0) {
@@ -948,7 +1041,7 @@ function getCloudflareScopes(page: any): any[] {
   return [page];
 }
 
-async function collectCloudflareIframeBoxes(page: any): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
+async function collectCloudflareIframeBoxes(page: AutomationPage): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
   const handles = await page.$$("iframe").catch(() => []);
   const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
 
@@ -959,7 +1052,7 @@ async function collectCloudflareIframeBoxes(page: any): Promise<Array<{ x: numbe
         continue;
       }
 
-      const meta = await handle.evaluate((element: any) => ({
+      const meta = await handle.evaluate((element: Element) => ({
         src: String(element.getAttribute("src") || ""),
         title: String(element.getAttribute("title") || ""),
         ariaLabel: String(element.getAttribute("aria-label") || ""),
@@ -982,7 +1075,7 @@ async function collectCloudflareIframeBoxes(page: any): Promise<Array<{ x: numbe
 }
 
 export async function typeLikeHuman(
-  page: any,
+  page: AutomationPage,
   selector: string | string[],
   value: unknown,
   timeoutMs: number,
@@ -1011,7 +1104,7 @@ export async function typeLikeHuman(
 }
 
 export async function waitForUrlIncludes(
-  page: any,
+  page: AutomationPage,
   fragment: string | string[],
   timeoutMs: number,
 ): Promise<void> {
@@ -1023,7 +1116,7 @@ export async function waitForUrlIncludes(
   );
 }
 
-export async function closeBrowser(target: any): Promise<void> {
+export async function closeBrowser(target: { close?: () => Promise<void> } | null | undefined): Promise<void> {
   if (target && typeof target.close === "function") {
     await target.close();
   }
@@ -1034,10 +1127,10 @@ export function createRunId(): string {
   return `${createRuntimeTimestamp()}-${suffix}`;
 }
 
-function normalizeCloakLaunchError(error: any): Error {
-  const message = String(error?.message || "");
+function normalizeCloakLaunchError(error: unknown): Error {
+  const message = errorMessage(error);
   if (!message.includes("error while loading shared libraries")) {
-    return error;
+    return error instanceof Error ? error : new Error(message || "unknown browser launch error");
   }
 
   const detail = message.split("stderr:").pop()?.trim() || message;
@@ -1144,6 +1237,14 @@ export async function resolveDebugPort(config: AutomationConfig): Promise<number
   }
 
   return pickFreePort();
+}
+
+async function resolveAttachableDebugPort(config: AutomationConfig): Promise<number | null> {
+  const explicit = Number(config.package.debugPort);
+  if (!Number.isFinite(explicit) || explicit <= 0) {
+    return null;
+  }
+  return await isDebugPortListening(explicit) ? explicit : null;
 }
 
 function pickFreePort(): Promise<number> {
@@ -1268,9 +1369,9 @@ function buildNavigatorLanguages(locale: string): string[] {
   return Array.from(new Set([locale, baseLanguage, "en-US", "en"]));
 }
 
-async function importCloakBrowser(): Promise<any> {
-  const importer = new Function("modulePath", "return import(modulePath)") as (modulePath: string) => Promise<any>;
-  return importer("cloakbrowser");
+async function importCloakBrowser(): Promise<CloakBrowserModule> {
+  const importer = new Function("modulePath", "return import(modulePath)") as (modulePath: string) => Promise<unknown>;
+  return await importer("cloakbrowser") as CloakBrowserModule;
 }
 
 function toSelectorQuery(selectors: string | string[]): string {
@@ -1287,7 +1388,9 @@ function delay(timeoutMs: number): Promise<void> {
   });
 }
 
-export async function isCloudflareChallengePage(page: any): Promise<boolean> {
+export async function isCloudflareChallengePage(
+  page: Pick<AutomationPage, "evaluate"> & { url?: () => string },
+): Promise<boolean> {
   const url = safePageUrl(page).toLowerCase();
   if (
     url.includes("challenges.cloudflare.com")
@@ -1325,9 +1428,9 @@ export async function isCloudflareChallengePage(page: any): Promise<boolean> {
   }).catch(() => false);
 }
 
-function safePageUrl(page: any): string {
+function safePageUrl(page: { url?: () => string } | null | undefined): string {
   try {
-    return String(page.url() || "");
+    return page ? String(page.url?.() || "") : "";
   } catch (error) {
     return "";
   }
@@ -1344,7 +1447,7 @@ function summarizePageText(value: string, maxLength: number): string {
   return `${normalized.slice(0, maxLength - 1)}…`;
 }
 
-function safeFrameUrl(scope: any): string {
+function safeFrameUrl(scope: AutomationPageScope): string {
   try {
     return String(scope?.url?.() || "");
   } catch (error) {
@@ -1356,8 +1459,8 @@ function selectAllShortcut(): string {
   return process.platform === "darwin" ? "Meta+A" : "Control+A";
 }
 
-async function focusInput(page: any, selector: string): Promise<void> {
-  const focused = await page.$eval(selector, (element: any) => {
+async function focusInput(page: AutomationPage, selector: string): Promise<void> {
+  const focused = await page.$eval(selector, (element: HTMLElement & { select?: () => void }) => {
     if (typeof element.focus === "function") {
       element.focus();
     }
@@ -1373,8 +1476,8 @@ async function focusInput(page: any, selector: string): Promise<void> {
   }
 }
 
-async function readElementValue(page: any, selector: string): Promise<string> {
-  return page.$eval(selector, (element: any) => {
+async function readElementValue(page: AutomationPage, selector: string): Promise<string> {
+  return page.$eval(selector, (element: HTMLElement & { value?: string | number }) => {
     if ("value" in element) {
       return String(element.value ?? "");
     }
@@ -1389,9 +1492,11 @@ async function readElementValue(page: any, selector: string): Promise<string> {
   }).catch(() => "");
 }
 
-async function setNativeValue(page: any, selector: string, value: string): Promise<void> {
+async function setNativeValue(page: AutomationPage, selector: string, value: string): Promise<void> {
   await page.evaluate(({ selector: targetSelector, value: nextValue }: { selector: string; value: string }) => {
-    const element = document.querySelector(targetSelector) as any;
+    const element = document.querySelector(targetSelector) as
+      | (HTMLElement & { value?: string; focus?: () => void })
+      | null;
     if (!element) {
       return;
     }
@@ -1417,7 +1522,7 @@ async function setNativeValue(page: any, selector: string, value: string): Promi
       element.textContent = text;
       element.setAttribute("aria-valuenow", text);
       element.setAttribute("aria-valuetext", text);
-    } else if (["textbox", "combobox"].includes(element.getAttribute("role"))) {
+    } else if (["textbox", "combobox"].includes(String(element.getAttribute("role") || ""))) {
       element.textContent = text;
       element.setAttribute("aria-valuetext", text);
     }
@@ -1432,4 +1537,10 @@ async function setNativeValue(page: any, selector: string, value: string): Promi
     selector,
     value,
   });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
 }

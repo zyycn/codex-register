@@ -13,6 +13,20 @@ const createDb = () => {
   return createInMemoryDb();
 };
 
+const createJobsService = (params: {
+  drizzle?: object;
+  automation?: object;
+  sub2api?: object;
+  settings?: object;
+} = {}) => {
+  return new JobsService(
+    (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
+    (params.automation ?? {}) as ConstructorParameters<typeof JobsService>[1],
+    (params.sub2api ?? {}) as ConstructorParameters<typeof JobsService>[2],
+    (params.settings ?? {}) as ConstructorParameters<typeof JobsService>[3],
+  );
+};
+
 describe("JobsService.claimNextJob", () => {
   it("lists only matching jobs when a status filter is provided", async () => {
     const { sqlite, db } = createDb();
@@ -51,7 +65,7 @@ describe("JobsService.claimNextJob", () => {
       },
     ]);
 
-    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const service = createJobsService({ drizzle: { db } });
     const runningJobs = await service.listJobs({ status: "running" });
     const allJobs = await service.listJobs();
 
@@ -111,7 +125,7 @@ describe("JobsService.claimNextJob", () => {
       },
     ]);
 
-    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const service = createJobsService({ drizzle: { db } });
     const first = await service.claimNextJob();
     expect(first?.id).toBe("j1");
 
@@ -146,7 +160,7 @@ describe("JobsService.claimNextJob", () => {
       errorText: null,
     });
 
-    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const service = createJobsService({ drizzle: { db } });
     const claimed = await service.claimNextJob();
 
     expect(claimed?.status).toBe("starting");
@@ -156,11 +170,11 @@ describe("JobsService.claimNextJob", () => {
   });
 
   it("starts runtime from the backend and waits until a job becomes active", async () => {
-    const service = new JobsService({ db: {} } as any, {} as any, {} as any, {} as any);
-    jest.spyOn(service, "createBatch").mockResolvedValue({ id: "b-start" } as any);
+    const service = createJobsService();
+    jest.spyOn(service, "createBatch").mockResolvedValue({ id: "b-start" } as Awaited<ReturnType<JobsService["createBatch"]>>);
     jest.spyOn(service, "listActiveJobs")
-      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as any)
-      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as any);
+      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as Awaited<ReturnType<JobsService["listActiveJobs"]>>)
+      .mockResolvedValueOnce([{ id: "job-1", status: "starting" }] as Awaited<ReturnType<JobsService["listActiveJobs"]>>);
 
     const result = await service.startRuntime({
       count: 1,
@@ -229,7 +243,7 @@ describe("JobsService.claimNextJob", () => {
       },
     ]);
 
-    const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
+    const service = createJobsService({ drizzle: { db } });
     const first = await service.claimNextJob();
     const second = await service.claimNextJob();
 
@@ -303,7 +317,7 @@ describe("JobsService.claimNextJob", () => {
     });
 
     const automation = { stopAllActiveRuns: jest.fn().mockResolvedValue(1) };
-    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+    const service = createJobsService({ drizzle: { db }, automation });
 
     const result = await service.stopActiveJobs();
     const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.id));
@@ -322,10 +336,12 @@ describe("JobsService.claimNextJob", () => {
   });
 
   it("stops runtime from the backend and waits until no active jobs remain", async () => {
-    const service = new JobsService({ db: {} } as any, {} as any, {} as any, {} as any);
+    const service = createJobsService();
     jest.spyOn(service, "stopActiveJobs").mockResolvedValue({ stoppedRuns: 1, stoppedJobs: 2 });
     jest.spyOn(service, "getWorkerSnapshot").mockResolvedValue({ concurrency: 3, intervalMs: 1000 });
-    jest.spyOn(service, "listActiveJobs").mockResolvedValueOnce([] as any).mockResolvedValueOnce([] as any);
+    jest.spyOn(service, "listActiveJobs")
+      .mockResolvedValueOnce([] as Awaited<ReturnType<JobsService["listActiveJobs"]>>)
+      .mockResolvedValueOnce([] as Awaited<ReturnType<JobsService["listActiveJobs"]>>);
 
     const result = await service.stopRuntime();
 

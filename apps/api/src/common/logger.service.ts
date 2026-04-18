@@ -17,6 +17,28 @@ type DirectLogPresentation = {
   displayDetail?: string;
 };
 
+const STEP_LABELS: Record<string, string> = {
+  "open-signup-modal": "打开注册入口",
+  "fill-email": "填写邮箱",
+  "submit-email": "提交邮箱",
+  "fill-password": "填写密码",
+  "submit-password-step": "提交密码",
+  "fill-verification-code": "填写验证码",
+  "submit-verification-code": "提交验证码",
+  "about-you": "完善资料",
+};
+
+const OAUTH_STATE_LABELS: Record<string, string> = {
+  email: "OAuth 邮箱页",
+  password: "OAuth 密码页",
+  email_otp: "OAuth 邮箱验证码页",
+  consent: "OAuth 授权确认页",
+  callback: "OAuth 回调页",
+  about_you: "OAuth 资料页",
+  add_phone: "OAuth 手机号页",
+  error: "OAuth 错误页",
+};
+
 const FRONTEND_HIDDEN_LOG_MESSAGES = new Set([
   "网络请求失败",
   "网络响应异常",
@@ -209,7 +231,7 @@ export class AppLoggerService {
       const timestamp = nowIso();
       const normalizedMeta = normalizeMeta(meta);
       const presentation = buildLogPresentation(level, emoji, message, normalizedMeta);
-      const entry: LoggerEntry = {
+      const entry = {
         timestamp,
         level,
         emoji,
@@ -391,10 +413,8 @@ function shouldHideLogFromFrontend(entry: LoggerEntry | null | undefined): boole
     return true;
   }
   const stepName = extractStepNameFromLifecycleLog(rawMessage);
-  if (stepName && FRONTEND_HIDDEN_STEP_NAMES.has(stepName)) {
-    return true;
-  }
-  return FRONTEND_HIDDEN_LOG_MESSAGES.has(rawMessage);
+  return FRONTEND_HIDDEN_LOG_MESSAGES.has(rawMessage)
+    || Boolean(stepName && FRONTEND_HIDDEN_STEP_NAMES.has(stepName));
 }
 
 function extractStepNameFromLifecycleLog(rawMessage: string): string | null {
@@ -463,32 +483,12 @@ function summarizeUrl(raw: string): string {
 
 function humanizeStepName(raw: string): string {
   const key = String(raw || "").trim();
-  const stepMap: Record<string, string> = {
-    "open-signup-modal": "打开注册入口",
-    "fill-email": "填写邮箱",
-    "submit-email": "提交邮箱",
-    "fill-password": "填写密码",
-    "submit-password-step": "提交密码",
-    "fill-verification-code": "填写验证码",
-    "submit-verification-code": "提交验证码",
-    "about-you": "完善资料",
-  };
-  return stepMap[key] ? `「${stepMap[key]}」` : key ? `「${key}」` : "";
+  return STEP_LABELS[key] ? `「${STEP_LABELS[key]}」` : key ? `「${key}」` : "";
 }
 
 function humanizeOAuthState(raw: string): string {
   const key = String(raw || "").trim();
-  const stateMap: Record<string, string> = {
-    email: "OAuth 邮箱页",
-    password: "OAuth 密码页",
-    email_otp: "OAuth 邮箱验证码页",
-    consent: "OAuth 授权确认页",
-    callback: "OAuth 回调页",
-    about_you: "OAuth 资料页",
-    add_phone: "OAuth 手机号页",
-    error: "OAuth 错误页",
-  };
-  return stateMap[key] || `OAuth ${key}`;
+  return OAUTH_STATE_LABELS[key] || `OAuth ${key}`;
 }
 
 function normalizeMeta(meta: Record<string, unknown>): Record<string, unknown> {

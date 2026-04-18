@@ -1,7 +1,18 @@
+import type {
+  Browser,
+  BrowserContext,
+  Frame,
+  Page,
+  Request,
+  Response,
+} from "playwright-core";
+
 export type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt";
 export type HumanPreset = "default" | "careful";
+
+export type JsonObject = Record<string, unknown>;
 
 export interface CloakBrowserConfig {
   humanize: boolean;
@@ -102,6 +113,30 @@ export interface LoggerObserverPayload {
   entry: LoggerEntry;
 }
 
+export interface RunEventPayload {
+  eventType: string;
+  timestamp?: string;
+  level?: string;
+  emoji?: string;
+  message: string;
+  meta?: JsonObject;
+}
+
+export interface AutomationPage extends Page {
+  __assertNotStopped?: () => Promise<void>;
+  __recordRunEvent?: (event: RunEventPayload) => Promise<void> | void;
+  __replaceTargetPage?: (nextPage: AutomationPage) => Promise<AutomationPage>;
+  __getTargetPage?: () => AutomationPage;
+  __flowDelayMs?: number;
+  flowDelayMs?: number;
+}
+
+export type AutomationPageScope = AutomationPage | Frame;
+export type AutomationBrowser = Browser | null;
+export type AutomationBrowserContext = BrowserContext;
+export type AutomationRequest = Request;
+export type AutomationResponse = Response;
+
 export interface AutomationIdentity {
   email: string;
   password: string;
@@ -110,11 +145,34 @@ export interface AutomationIdentity {
   name: string;
   birthdate: string;
   age: string;
-  mailboxAccount?: any;
-  mailProvider?: any;
+  mailboxAccount?: MailboxAccount;
+  mailProvider?: MailProvider | null;
   mailOtpTimeoutMs?: number;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;
+}
+
+export interface MailboxAccount {
+  email: string;
+  accountId?: string;
+  beforeIds?: string[];
+  forwardAccount?: MailboxAccount;
+}
+
+export interface MailProvider {
+  createInbox(): Promise<MailboxAccount>;
+  getVerificationCode(options: {
+    account: MailboxAccount;
+    timeoutMs?: number;
+    senderHint?: string;
+    codePattern?: string;
+    emailHint?: string;
+    notBeforeMs?: number | (() => number);
+    subjectAllowPatterns?: Array<string | RegExp>;
+    subjectIgnorePatterns?: Array<string | RegExp>;
+    assertNotStopped?: () => Promise<void>;
+  }): Promise<string>;
+  releaseInbox(account: MailboxAccount): Promise<void>;
 }
 
 export interface BrowserInfo {
@@ -130,6 +188,29 @@ export interface BrowserInfo {
   openedAt?: string;
   closedAt?: string;
   closeReason?: string;
+}
+
+export interface BrowserLaunchResult {
+  browser: AutomationBrowser;
+  browserContext: AutomationBrowserContext;
+  page: AutomationPage;
+  artifactsDir: string;
+  runId: string;
+  userDataDir: string;
+  browserInfo: BrowserInfo;
+  ownsBrowserContext: boolean;
+  ownsPage: boolean;
+  ownsDebugPort: boolean;
+}
+
+export interface OAuthTokenPayload {
+  accessToken: string;
+  refreshToken: string;
+  idToken: string;
+  expiresIn: number;
+  email: string;
+  accountId: string;
+  raw: JsonObject;
 }
 
 export interface TokenSnapshot {

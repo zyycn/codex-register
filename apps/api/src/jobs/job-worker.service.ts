@@ -8,7 +8,7 @@ import {
   RuntimeScheduleCursor,
   SettingsService,
 } from "../settings/settings.service";
-import { JobsService } from "./jobs.service";
+import { ApiJobRecord, JobsService } from "./jobs.service";
 
 const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
 
@@ -147,7 +147,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async execute(job: any): Promise<void> {
+  private async execute(job: ApiJobRecord): Promise<void> {
     const result = await this.jobs.executeJob(job);
     try {
       if (result.status === "completed") {

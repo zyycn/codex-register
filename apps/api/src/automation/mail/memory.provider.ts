@@ -1,4 +1,4 @@
-import type { RunLogger } from "../automation.types";
+import type { MailConfig, MailboxAccount, RunLogger } from "../automation.types";
 
 import { generateLocalPart, maskSecret } from "./utils";
 
@@ -7,13 +7,13 @@ export class MemoryMailProvider {
   private codes: string[];
   private logger?: RunLogger;
 
-  constructor(config: any, logger?: RunLogger) {
+  constructor(config: Pick<MailConfig, "email" | "codes">, logger?: RunLogger) {
     this.email = String(config.email || "").trim() || `${generateLocalPart()}@example.test`;
     this.codes = Array.isArray(config.codes) ? [...config.codes] : [];
     this.logger = logger;
   }
 
-  async createInbox(): Promise<any> {
+  async createInbox(): Promise<MailboxAccount> {
     this.logger?.mail("测试邮箱已就绪", {
       provider: "memory",
       email: this.email,
@@ -25,6 +25,8 @@ export class MemoryMailProvider {
       beforeIds: [],
     };
   }
+
+  async releaseInbox(_account: MailboxAccount): Promise<void> {}
 
   async getVerificationCode(): Promise<string> {
     if (!this.codes.length) {

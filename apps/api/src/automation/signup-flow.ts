@@ -9,7 +9,7 @@ import {
   waitForCloudflareClear,
   waitForPageSettled,
 } from "./browser.utils";
-import type { AutomationConfig, AutomationIdentity, RunLogger } from "./automation.types";
+import type { AutomationConfig, AutomationIdentity, AutomationPage, AutomationResponse, RunLogger } from "./automation.types";
 import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
@@ -31,6 +31,14 @@ const CHATGPT_PASSWORD_SELECTORS = [
 const CHATGPT_OTP_INPUT = "input[name='code']";
 const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
 export const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
+const SWITCH_TO_OTP_LOGIN_TEXTS = [
+  "使用一次性验证码登录",
+  "一次性验证码登录",
+  "one-time passcode",
+  "one time passcode",
+  "email code",
+  "验证码登录",
+];
 const SIGNUP_ENTRY_CLICK_TIMING = {
   preSettleMs: 600,
   postSettleMs: 1200,
@@ -42,12 +50,12 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
 const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
 const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
 
-interface SignupStepResult {
+type SignupStepResult = {
   name: string;
   action: string;
   url: string;
   skipped: boolean;
-}
+};
 
 type SignupPageState =
   | "entry"
@@ -58,6 +66,13 @@ type SignupPageState =
   | "oauth_handoff"
   | "unknown";
 
+type StartupNavigationReplayableError = Error & {
+  code?: string;
+  startUrl?: string;
+  detail?: string;
+  currentUrl?: string;
+};
+
 export async function runSignupFlow({
   page,
   config,
@@ -66,7 +81,7 @@ export async function runSignupFlow({
   timeoutMs,
   logger,
 }: {
-  page: any;
+  page: AutomationPage;
   config: AutomationConfig;
   context: AutomationIdentity;
   artifactsDir: string;
@@ -120,7 +135,7 @@ async function runChatgptSignup({
   logger,
   stepResults,
 }: {
-  page: any;
+  page: AutomationPage;
   context: AutomationIdentity;
   artifactsDir: string;
   timeoutMs: number;
@@ -177,7 +192,7 @@ type SignupStepDefinition = {
 };
 
 function buildChatgptSignupSteps(params: {
-  page: any;
+  page: AutomationPage;
   context: AutomationIdentity;
   artifactsDir: string;
   timeoutMs: number;
@@ -321,7 +336,7 @@ async function runNamedStep({
   reloadOnRetry = true,
   artifactsDir,
 }: {
-  page: any;
+  page: AutomationPage;
   logger: RunLogger;
   timeoutMs: number;
   stepResults: SignupStepResult[];
@@ -354,12 +369,7 @@ async function runNamedStep({
   const screenshotName = `${String(index + 2).padStart(2, "0")}-${slugify(name)}`;
   await saveScreenshot(page, artifactsDir, screenshotName);
 
-  const stepResult: SignupStepResult = {
-    name,
-    action,
-    url: page.url(),
-    skipped: false,
-  };
+  const stepResult = createStepResult(page, { name, action }, false);
 
   if (after) {
     await after(stepResult);
@@ -389,7 +399,7 @@ async function runOptionalNamedStep({
   action: string;
   selector?: string | string[];
   text?: string;
-  page: any;
+  page: AutomationPage;
   timeoutMs: number;
   index: number;
   total: number;
@@ -398,12 +408,7 @@ async function runOptionalNamedStep({
 }): Promise<void> {
   const allowed = await shouldRun();
   if (!allowed) {
-    stepResults.push({
-      name,
-      action,
-      url: page.url(),
-      skipped: true,
-    });
+    stepResults.push(createStepResult(page, { name, action }, true));
     logger?.success(`步骤跳过: ${name}`, {
       url: page.url(),
       reason: "run-condition-not-met",
@@ -424,7 +429,7 @@ async function runOptionalNamedStep({
   });
 }
 
-async function shouldRunSignupOtpStep(page: any, hasPassword: boolean): Promise<boolean> {
+async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: boolean): Promise<boolean> {
   const state = await detectSignupPageState(page);
   if (state === "otp") {
     return true;
@@ -433,7 +438,7 @@ async function shouldRunSignupOtpStep(page: any, hasPassword: boolean): Promise<
 }
 
 async function ensureSignupOtpStepReady(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   logger: RunLogger,
   hasPassword: boolean,
@@ -460,7 +465,7 @@ async function ensureSignupOtpStepReady(
 }
 
 async function retryStep(params: {
-  page: any;
+  page: AutomationPage;
   timeoutMs: number;
   logger: RunLogger;
   name: string;
@@ -469,14 +474,14 @@ async function retryStep(params: {
 }): Promise<void> {
   const { page, timeoutMs, logger, name, execute, reloadOnRetry = true } = params;
   const attempts = 3;
-  let lastError: any = null;
+  let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await assertPageNotStopped(page);
     try {
       await execute();
       return;
-    } catch (error: any) {
+    } catch (error) {
       lastError = error;
       if (isNonRetryableSignupStepError(error)) {
         throw error;
@@ -488,7 +493,7 @@ async function retryStep(params: {
       logger?.warn("步骤执行失败，准备重试", {
         step: name,
         attempt,
-        message: error?.message || String(error),
+        message: errorMessage(error),
       });
       if (attempt < attempts && reloadOnRetry) {
         await safeReload(page, timeoutMs, logger);
@@ -500,19 +505,19 @@ async function retryStep(params: {
 }
 
 function isNonRetryableSignupStepError(error: unknown): boolean {
-  const detail = String((error as any)?.message || error || "");
+  const detail = errorMessage(error);
   return detail.includes("signup_register_429");
 }
 
 async function navigateWithRetry(
-  page: any,
+  page: AutomationPage,
   url: string,
   timeoutMs: number,
   logger: RunLogger,
   options: { allowBrowserRestartReplay?: boolean } = {},
 ): Promise<void> {
   const attempts = 3;
-  let lastError: any = null;
+  let lastError: unknown = null;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await assertPageNotStopped(page);
     try {
@@ -525,12 +530,12 @@ async function navigateWithRetry(
         postIdleDelayMs: resolveFlowDelayMs(page),
       });
       return;
-    } catch (error: any) {
+    } catch (error) {
       lastError = error;
       logger?.warn("页面打开失败，准备重试", {
         url,
         attempt,
-        message: error?.message || String(error),
+        message: errorMessage(error),
       });
       if (attempt < attempts) {
         if (await recoverNavigationWithFreshPage(page, error, logger, "Signup")) {
@@ -546,29 +551,30 @@ async function navigateWithRetry(
   throw lastError ?? new Error(`页面打开失败: ${url}`);
 }
 
-export function createStartupNavigationReplayableError(url: string, error: unknown, page?: any): Error {
-  const detail = String((error as any)?.message || error || "");
-  const replayError = new Error(`起始页面打开失败，可重启浏览器后重放: ${url}. ${detail}`);
-  (replayError as any).code = STARTUP_NAVIGATION_REPLAYABLE_CODE;
-  (replayError as any).startUrl = url;
-  (replayError as any).detail = detail;
-  (replayError as any).currentUrl = String(page?.url?.() || "");
-  return replayError;
+export function createStartupNavigationReplayableError(url: string, error: unknown, page?: AutomationPage): Error {
+  const detail = errorMessage(error);
+  return Object.assign(new Error(`起始页面打开失败，可重启浏览器后重放: ${url}. ${detail}`), {
+    code: STARTUP_NAVIGATION_REPLAYABLE_CODE,
+    startUrl: url,
+    detail,
+    currentUrl: String(page?.url?.() || ""),
+  });
 }
 
 export function isStartupNavigationReplayableError(error: unknown): boolean {
-  return (error as any)?.code === STARTUP_NAVIGATION_REPLAYABLE_CODE;
+  return Boolean((error as StartupNavigationReplayableError | null | undefined)?.code === STARTUP_NAVIGATION_REPLAYABLE_CODE);
 }
 
 export function normalizeStartupNavigationReplayError(error: unknown): Error {
-  const startUrl = String((error as any)?.startUrl || "");
-  const detail = String((error as any)?.detail || (error as any)?.message || error || "");
-  const currentUrl = String((error as any)?.currentUrl || "");
+  const replayError = error as StartupNavigationReplayableError | null | undefined;
+  const startUrl = String(replayError?.startUrl || "");
+  const detail = String(replayError?.detail || replayError?.message || error || "");
+  const currentUrl = String(replayError?.currentUrl || "");
   const suffix = currentUrl ? `，当前页面: ${currentUrl}` : "";
   return new Error(`起始页面打开失败，浏览器重启后仍未恢复: ${startUrl}. ${detail}${suffix}`);
 }
 
-async function safeReload(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+async function safeReload(page: AutomationPage, timeoutMs: number, logger?: RunLogger): Promise<void> {
   await assertPageNotStopped(page);
   try {
     await page.reload({
@@ -579,9 +585,9 @@ async function safeReload(page: any, timeoutMs: number, logger?: RunLogger): Pro
       timeoutMs: 5000,
       postIdleDelayMs: resolveFlowDelayMs(page),
     });
-  } catch (error: any) {
+  } catch (error) {
     logger?.warn("页面刷新失败，继续重试", {
-      message: error?.message || String(error),
+      message: errorMessage(error),
     });
   }
 }
@@ -600,7 +606,7 @@ type InteractionTimingOptions = {
 };
 
 async function clickSelector(
-  page: any,
+  page: AutomationPage,
   selector: string | string[],
   timeoutMs: number,
   timing: InteractionTimingOptions = {},
@@ -628,7 +634,7 @@ async function clickSelector(
   );
 }
 
-async function clickByText(page: any, text: string | string[], timeoutMs: number): Promise<void> {
+async function clickByText(page: AutomationPage, text: string | string[], timeoutMs: number): Promise<void> {
   const candidates = Array.isArray(text) ? text : [text];
   const patterns = candidates
     .map((value) => String(value || "").trim())
@@ -669,7 +675,7 @@ async function clickByText(page: any, text: string | string[], timeoutMs: number
 }
 
 async function typeIntoSelector(
-  page: any,
+  page: AutomationPage,
   selector: string | string[],
   value: unknown,
   timeoutMs: number,
@@ -707,7 +713,7 @@ export async function waitForAnySuccess({
   logger,
   abortWhen,
 }: {
-  page: any;
+  page: AutomationPage;
   timeoutMs: number;
   selectors?: string[];
   urls?: string[];
@@ -766,7 +772,7 @@ export async function waitForAnySuccess({
   }
 }
 
-async function recoverSignupTransitionErrorPage(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+async function recoverSignupTransitionErrorPage(page: AutomationPage, timeoutMs: number, logger?: RunLogger): Promise<void> {
   if (await clickSignupErrorRetryButton(page, timeoutMs)) {
     logger?.warn("错误页已点击重试按钮，继续等待页面恢复", {
       url: String(page.url?.() || ""),
@@ -784,7 +790,7 @@ async function recoverSignupTransitionErrorPage(page: any, timeoutMs: number, lo
   await safeReload(page, timeoutMs, logger);
 }
 
-async function clickSignupErrorRetryButton(page: any, timeoutMs: number): Promise<boolean> {
+async function clickSignupErrorRetryButton(page: AutomationPage, timeoutMs: number): Promise<boolean> {
   const selectors = [
     "text=/重试/i",
     "text=/再试一次/i",
@@ -810,14 +816,14 @@ async function clickSignupErrorRetryButton(page: any, timeoutMs: number): Promis
   return false;
 }
 
-async function waitForAnySelector(page: any, selectors: string[], timeoutMs: number): Promise<void> {
+async function waitForAnySelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<void> {
   const targetSelector = await findFirstVisibleSelector(page, toArray(selectors), timeoutMs);
   if (!targetSelector) {
     throw new Error(`未找到目标元素: ${formatForLog(selectors)}`);
   }
 }
 
-export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger?: RunLogger): Promise<void> {
+export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: number, logger?: RunLogger): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastEntryOpenAttemptAt = 0;
 
@@ -859,7 +865,7 @@ export async function ensureSignupEmailForm(page: any, timeoutMs: number, logger
 }
 
 export async function ensureSignupPasswordStepReady(
-  page: any,
+  page: AutomationPage,
   timeoutMs: number,
   logger: RunLogger,
 ): Promise<void> {
@@ -867,22 +873,15 @@ export async function ensureSignupPasswordStepReady(
   await waitForAnySelector(page, [...CHATGPT_PASSWORD_SELECTORS, CHATGPT_OTP_INPUT], timeoutMs);
 }
 
-type SignupRegisterResponseState = {
-  status: number;
-  url: string;
-  body: string;
-  dispose: () => void;
-};
-
-function observeSignupRegisterResponse(page: any): SignupRegisterResponseState {
-  const state: SignupRegisterResponseState = {
+function observeSignupRegisterResponse(page: AutomationPage) {
+  const state = {
     status: 0,
     url: "",
     body: "",
     dispose: () => undefined,
   };
 
-  const responseHandler = (response: any) => {
+  const responseHandler = (response: AutomationResponse) => {
     try {
       const url = String(response?.url?.() || "");
       if (!url.includes("/api/accounts/user/register")) {
@@ -910,7 +909,7 @@ function observeSignupRegisterResponse(page: any): SignupRegisterResponseState {
   return state;
 }
 
-function buildSignupRegisterAbortError(state: SignupRegisterResponseState): Error | null {
+function buildSignupRegisterAbortError(state: ReturnType<typeof observeSignupRegisterResponse>): Error | null {
   if (state.status !== 429) {
     return null;
   }
@@ -920,7 +919,7 @@ function buildSignupRegisterAbortError(state: SignupRegisterResponseState): Erro
 }
 
 export async function ensureSignupPasswordEntered(
-  page: any,
+  page: AutomationPage,
   password: string,
   timeoutMs: number,
 ): Promise<void> {
@@ -941,7 +940,7 @@ export async function ensureSignupPasswordEntered(
 }
 
 export async function ensureSignupEmailEntered(
-  page: any,
+  page: AutomationPage,
   email: string,
   timeoutMs: number,
 ): Promise<void> {
@@ -962,18 +961,10 @@ export async function ensureSignupEmailEntered(
   await typeIntoSelector(page, emailSelector, normalizedEmail, timeoutMs, SIGNUP_ENTRY_TYPE_TIMING);
 }
 
-export async function switchToSignupEmailOtpLogin(page: any, timeoutMs: number): Promise<void> {
-  const switched = await page.evaluate(() => {
-    const patterns = [
-      "使用一次性验证码登录",
-      "一次性验证码登录",
-      "one-time passcode",
-      "one time passcode",
-      "email code",
-      "验证码登录",
-    ];
+export async function switchToSignupEmailOtpLogin(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const switched = await page.evaluate((patterns: string[]) => {
     const candidates = Array.from(document.querySelectorAll("button, a"));
-    const target = candidates.find((element: any) => {
+    const target = candidates.find((element: Element) => {
       const text = String((element.textContent || element.getAttribute("aria-label") || "")).toLowerCase();
       if (!text) {
         return false;
@@ -985,7 +976,7 @@ export async function switchToSignupEmailOtpLogin(page: any, timeoutMs: number):
     }
     target.click();
     return true;
-  }).catch(() => false);
+  }, SWITCH_TO_OTP_LOGIN_TEXTS).catch(() => false);
 
   if (switched) {
     await waitForPageSettled(page, timeoutMs, {
@@ -996,8 +987,7 @@ export async function switchToSignupEmailOtpLogin(page: any, timeoutMs: number):
   }
 
   await clickByText(page, [
-    "使用一次性验证码登录",
-    "一次性验证码登录",
+    ...SWITCH_TO_OTP_LOGIN_TEXTS,
   ], timeoutMs).catch(() => {});
 
   if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
@@ -1012,7 +1002,7 @@ export async function switchToSignupEmailOtpLogin(page: any, timeoutMs: number):
   throw new Error("未提供密码，且当前页面无法切到一次性验证码登录");
 }
 
-async function hasAnySelector(page: any, selectors: string[]): Promise<boolean> {
+async function hasAnySelector(page: AutomationPage, selectors: string[]): Promise<boolean> {
   for (const selector of toArray(selectors)) {
     if (await isSelectorVisible(page, selector)) {
       return true;
@@ -1021,20 +1011,20 @@ async function hasAnySelector(page: any, selectors: string[]): Promise<boolean> 
   return false;
 }
 
-export async function shouldRunSignupPasswordStep(page: any): Promise<boolean> {
+export async function shouldRunSignupPasswordStep(page: AutomationPage): Promise<boolean> {
   return (await detectSignupPageState(page)) === "password";
 }
 
-export async function isSignupEmailStepAlreadyComplete(page: any): Promise<boolean> {
+export async function isSignupEmailStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
   return state === "password" || state === "otp" || state === "about_you" || state === "oauth_handoff";
 }
 
-export async function isSignupEntryAlreadyVisible(page: any): Promise<boolean> {
+export async function isSignupEntryAlreadyVisible(page: AutomationPage): Promise<boolean> {
   return (await detectSignupPageState(page)) !== "unknown";
 }
 
-export async function isSignupPasswordStepAlreadyComplete(page: any): Promise<boolean> {
+export async function isSignupPasswordStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
   return state === "otp" || state === "about_you" || state === "oauth_handoff";
 }
@@ -1051,7 +1041,7 @@ export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
   );
 }
 
-async function detectSignupPageState(page: any): Promise<SignupPageState> {
+async function detectSignupPageState(page: AutomationPage): Promise<SignupPageState> {
   const url = String(page.url?.() || "");
   if (url.includes("/about-you")) {
     return "about_you";
@@ -1083,7 +1073,7 @@ async function detectSignupPageState(page: any): Promise<SignupPageState> {
   return "unknown";
 }
 
-async function isSelectorVisible(page: any, selector: string): Promise<boolean> {
+async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {
   const handle = await page.$(selector).catch(() => null);
   if (!handle) {
     return false;
@@ -1102,8 +1092,8 @@ async function isSelectorVisible(page: any, selector: string): Promise<boolean> 
   }
 }
 
-async function readInputValue(page: any, selector: string): Promise<string> {
-  return page.$eval(selector, (element: any) => {
+async function readInputValue(page: AutomationPage, selector: string): Promise<string> {
+  return page.$eval(selector, (element: HTMLElement & { value?: string | number }) => {
     if ("value" in element) {
       return String(element.value ?? "");
     }
@@ -1114,7 +1104,7 @@ async function readInputValue(page: any, selector: string): Promise<string> {
   }).catch(() => "");
 }
 
-async function findFirstVisibleSelector(page: any, selectors: string[], timeoutMs: number): Promise<string> {
+async function findFirstVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1128,14 +1118,14 @@ async function findFirstVisibleSelector(page: any, selectors: string[], timeoutM
   return "";
 }
 
-async function assertPageNotStopped(page: any): Promise<void> {
+async function assertPageNotStopped(page: AutomationPage): Promise<void> {
   const assertNotStopped = page?.__assertNotStopped;
   if (typeof assertNotStopped === "function") {
     await assertNotStopped();
   }
 }
 
-async function delayWithPageStopCheck(page: any, timeoutMs: number): Promise<void> {
+async function delayWithPageStopCheck(page: AutomationPage, timeoutMs: number): Promise<void> {
   const totalMs = Math.max(0, Number(timeoutMs) || 0);
   const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
   let remainingMs = totalMs;
@@ -1173,6 +1163,15 @@ function formatForLog(value: string | string[]): string {
   return items.join(" | ");
 }
 
+function createStepResult(page: AutomationPage, step: Pick<SignupStepResult, "name" | "action">, skipped: boolean): SignupStepResult {
+  return {
+    name: step.name,
+    action: step.action,
+    url: page.url(),
+    skipped,
+  };
+}
+
 function escapeRegExp(value: string): string {
   return String(value || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -1185,4 +1184,10 @@ async function delay(timeoutMs: number): Promise<void> {
   await new Promise((resolve) => {
     setTimeout(resolve, timeoutMs);
   });
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
 }

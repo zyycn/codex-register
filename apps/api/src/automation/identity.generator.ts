@@ -2,7 +2,10 @@ import { randomUUID } from "crypto";
 
 import type { AutomationIdentity } from "./automation.types";
 
-let fakerModulePromise: Promise<any> | null = null;
+type FakerModule = Awaited<ReturnType<typeof importFakerModule>>;
+type FakerLike = InstanceType<FakerModule["Faker"]>;
+
+let fakerModulePromise: ReturnType<typeof importFakerModule> | null = null;
 
 export async function generateIdentity(): Promise<AutomationIdentity> {
   const seed = `${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`;
@@ -33,12 +36,16 @@ export async function generateIdentityFromSeed(seed: string): Promise<Automation
   };
 }
 
-async function loadFakerModule(): Promise<any> {
-  fakerModulePromise ??= import("@faker-js/faker");
+async function loadFakerModule(): Promise<FakerModule> {
+  fakerModulePromise ??= importFakerModule();
   return fakerModulePromise;
 }
 
-function generateHumanPassword(faker: any): string {
+async function importFakerModule() {
+  return import("@faker-js/faker");
+}
+
+function generateHumanPassword(faker: FakerLike): string {
   const left = fitWord(capitalizeWord(faker.word.adjective()), 4, 5);
   const right = fitWord(capitalizeWord(faker.word.noun()), 4, 5);
   const digits = String(faker.number.int({ min: 10, max: 999 })).padStart(2, "0");
@@ -74,7 +81,7 @@ function fitWord(value: string, minLength: number, maxLength: number): string {
   return `${sliced}${"x".repeat(minLength - sliced.length)}`;
 }
 
-function normalizePasswordLength(password: string, faker: any): string {
+function normalizePasswordLength(password: string, faker: FakerLike): string {
   const minLength = 13;
   const maxLength = 15;
   let next = String(password || "");

@@ -7,7 +7,15 @@ import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 import { AutomationService } from "../automation/automation.service";
 import { isDebugBrowserAlive } from "../automation/browser.utils";
 import { SettingsService } from "../settings/settings.service";
-import type { AutomationConfig, AutomationRunResult, BrowserInfo, JobPayload, LoggerEntry } from "../automation/automation.types";
+import type {
+  AccountSnapshot,
+  AutomationConfig,
+  AutomationRunResult,
+  BrowserInfo,
+  JobPayload,
+  LoggerEntry,
+  TokenSnapshot,
+} from "../automation/automation.types";
 import {
   applyRuntimeOverrides,
   loadConfigFromEnv,
@@ -42,6 +50,22 @@ export type WorkerRuntimeSnapshot = {
   intervalMs: number;
 };
 
+type JobRow = typeof jobs.$inferSelect;
+type JobBatchRow = typeof jobBatches.$inferSelect;
+type JobsDb = DrizzleService["db"];
+type JobsTransaction = Parameters<Parameters<JobsDb["transaction"]>[0]>[0];
+type PersistDb = JobsDb | JobsTransaction;
+
+export type ApiJobRecord = JobRow & {
+  errorCode: string | null;
+  errorCategory: string | null;
+  retryable: boolean | null;
+};
+
+type JobPayloadWithConfig = JobPayload & {
+  __config?: { worker?: WorkerRuntimeSnapshot };
+};
+
 @Injectable()
 export class JobsService {
   constructor(
@@ -51,7 +75,7 @@ export class JobsService {
     private readonly settings: SettingsService,
   ) {}
 
-  async listJobs(options: { limit?: number; status?: string } = {}): Promise<any[]> {
+  async listJobs(options: { limit?: number; status?: string } = {}): Promise<ApiJobRecord[]> {
     const limit = Math.max(1, Number(options.limit || 50) || 50);
     const statuses = String(options.status || "")
       .split(",")
@@ -72,11 +96,11 @@ export class JobsService {
     return rows.map((job) => hydrateJobForApi(job));
   }
 
-  async listBatches(limit = 50): Promise<any[]> {
+  async listBatches(limit = 50): Promise<JobBatchRow[]> {
     return this.drizzle.db.select().from(jobBatches).orderBy(desc(jobBatches.createdAt)).limit(limit);
   }
 
-  async listActiveJobs(limit = 50): Promise<any[]> {
+  async listActiveJobs(limit = 50): Promise<ApiJobRecord[]> {
     const rows = await this.drizzle.db
       .select()
       .from(jobs)
@@ -86,17 +110,43 @@ export class JobsService {
     return rows.map((job) => hydrateJobForApi(job));
   }
 
-  async getJob(id: string): Promise<any | null> {
+  async listDashboardActiveJobs(limit = 20): Promise<Array<{
+    id: string;
+    status: string;
+    runId: string | null;
+    createdAt: string;
+  }>> {
+    const rows = await this.drizzle.db
+      .select({
+        id: jobs.id,
+        status: jobs.status,
+        runId: jobs.runId,
+        createdAt: jobs.createdAt,
+      })
+      .from(jobs)
+      .where(inArray(jobs.status, ACTIVE_JOB_STATUS_VALUES))
+      .orderBy(desc(jobs.createdAt))
+      .limit(limit);
+
+    return rows.map((job) => ({
+      id: String(job.id),
+      status: String(job.status),
+      runId: job.runId ? String(job.runId) : null,
+      createdAt: String(job.createdAt),
+    }));
+  }
+
+  async getJob(id: string): Promise<ApiJobRecord | null> {
     const [job] = await this.drizzle.db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
     return job ? hydrateJobForApi(job) : null;
   }
 
-  async getBatch(id: string): Promise<any | null> {
+  async getBatch(id: string): Promise<JobBatchRow | null> {
     const [batch] = await this.drizzle.db.select().from(jobBatches).where(eq(jobBatches.id, id)).limit(1);
     return batch ?? null;
   }
 
-  async createJob(payload: JobPayload): Promise<any> {
+  async createJob(payload: JobPayload): Promise<ApiJobRecord | null> {
     const now = nowIso();
     const id = randomUUID();
     await this.drizzle.db.insert(jobs).values({
@@ -123,7 +173,7 @@ export class JobsService {
     count: number;
     payload?: JobPayload;
     worker?: WorkerRuntimeSnapshot;
-  }): Promise<any> {
+  }): Promise<JobBatchRow | null> {
     const payload = params.payload ?? {};
     const now = nowIso();
     const id = randomUUID();
@@ -171,9 +221,9 @@ export class JobsService {
     intervalMs?: number;
   }): Promise<{
     ok: boolean;
-    batch: any;
+    batch: JobBatchRow | null;
     worker: { concurrency: number; intervalMs: number };
-    activeJobs: any[];
+    activeJobs: ApiJobRecord[];
     reachedActive: boolean;
   }> {
     const worker = normalizeWorkerRuntimeSnapshot({
@@ -244,7 +294,7 @@ export class JobsService {
     return { ...DEFAULT_WORKER_RUNTIME_SNAPSHOT };
   }
 
-  async requeueJob(id: string): Promise<any | null> {
+  async requeueJob(id: string): Promise<ApiJobRecord | null> {
     const job = await this.getJob(id);
     if (!job) {
       return null;
@@ -266,7 +316,7 @@ export class JobsService {
     return this.getJob(id);
   }
 
-  async claimNextJob(): Promise<any | null> {
+  async claimNextJob(): Promise<ApiJobRecord | null> {
     const pendingJobs = await this.drizzle.db
       .select()
       .from(jobs)
@@ -331,7 +381,7 @@ export class JobsService {
     return null;
   }
 
-  async executeJob(job: any): Promise<AutomationRunResult> {
+  async executeJob(job: Pick<JobRow, "id" | "mode" | "payloadJson">): Promise<AutomationRunResult> {
     const payload = parsePayload(job.payloadJson);
     const config = await this.resolveAutomationConfig();
     let activeRunId = "";
@@ -424,48 +474,19 @@ export class JobsService {
       });
       await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
       return result;
-    } catch (error: any) {
-      return this.buildFailedResult(job, error, payload, config);
+    } catch (error) {
+      return this.buildFailedResult(job, error, config);
     }
   }
 
   async stopActiveJobs(): Promise<{ stoppedRuns: number; stoppedJobs: number }> {
     const stoppedRuns = await this.automation.stopAllActiveRuns("manual-stop");
     const now = nowIso();
-    const runningRunRows = await this.drizzle.db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(eq(runs.status, "running"));
-    const stoppedJobs = await this.drizzle.db
-      .update(jobs)
-      .set({
-        status: "failed",
-        finishedAt: now,
-        errorText: "任务已停止",
-      })
-      .where(sql`${jobs.status} in ('pending', 'starting', 'running')`)
-      .run();
-    await this.drizzle.db
-      .update(runs)
-      .set({
-        status: "failed",
-        finishedAt: now,
-        errorText: "任务已停止",
-      })
-      .where(eq(runs.status, "running"))
-      .run();
-    await this.drizzle.db
-      .update(jobBatches)
-      .set({
-        status: "failed",
-        updatedAt: now,
-      })
-      .where(sql`${jobBatches.status} in ('pending', 'running')`)
-      .run();
+    const { runningRunIds, stoppedJobs } = await this.failOpenRuntimeRecords("任务已停止", now);
 
-    for (const run of runningRunRows) {
+    for (const runId of runningRunIds) {
       await appendSequencedRunEvent(this.drizzle.db, {
-        runId: run.id,
+        runId,
         eventType: "status",
         timestamp: now,
         level: "warn",
@@ -476,14 +497,14 @@ export class JobsService {
         },
       });
     }
-    return { stoppedRuns, stoppedJobs: stoppedJobs.changes ?? 0 };
+    return { stoppedRuns, stoppedJobs };
   }
 
   async stopRuntime(): Promise<{
     ok: boolean;
     stoppedRuns: number;
     stoppedJobs: number;
-    activeJobs: any[];
+    activeJobs: ApiJobRecord[];
     worker: { concurrency: number; intervalMs: number };
     reachedIdle: boolean;
   }> {
@@ -503,7 +524,7 @@ export class JobsService {
     };
   }
 
-  async completeJob(job: any, result: AutomationRunResult): Promise<void> {
+  async completeJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
     this.drizzle.db.transaction((tx) => {
       tx
         .update(jobs)
@@ -553,7 +574,7 @@ export class JobsService {
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
   }
 
-  async failJob(job: any, result: AutomationRunResult): Promise<void> {
+  async failJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
     this.drizzle.db.transaction((tx) => {
       tx
         .update(jobs)
@@ -603,12 +624,12 @@ export class JobsService {
     await this.pauseRuntimeForMailboxPoolExhausted(result.error);
   }
 
-  async failJobPersistence(job: any, result: AutomationRunResult, error: unknown): Promise<void> {
+  async failJobPersistence(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult, error: unknown): Promise<void> {
     const finishedAt = nowIso();
     const message = `${PERSISTENCE_ERROR_PREFIX}: ${formatError(error)}`;
-    const failedResult: AutomationRunResult = {
+    const failedResult = {
       ...result,
-      status: "failed",
+      status: "failed" as const,
       finishedAt,
       result: mergeErrorInfoIntoResult(result.result, message) ?? undefined,
       error: message,
@@ -670,43 +691,11 @@ export class JobsService {
     await this.automation.stopAllActiveRuns("mailpool-exhausted");
 
     const now = nowIso();
-    const runningRunRows = await this.drizzle.db
-      .select({ id: runs.id })
-      .from(runs)
-      .where(eq(runs.status, "running"));
+    const { runningRunIds } = await this.failOpenRuntimeRecords(detail, now);
 
-    await this.drizzle.db
-      .update(jobs)
-      .set({
-        status: "failed",
-        finishedAt: now,
-        errorText: detail,
-      })
-      .where(sql`${jobs.status} in ('pending', 'starting', 'running')`)
-      .run();
-
-    await this.drizzle.db
-      .update(runs)
-      .set({
-        status: "failed",
-        finishedAt: now,
-        errorText: detail,
-      })
-      .where(eq(runs.status, "running"))
-      .run();
-
-    await this.drizzle.db
-      .update(jobBatches)
-      .set({
-        status: "failed",
-        updatedAt: now,
-      })
-      .where(sql`${jobBatches.status} in ('pending', 'running')`)
-      .run();
-
-    for (const run of runningRunRows) {
+    for (const runId of runningRunIds) {
       await appendSequencedRunEvent(this.drizzle.db, {
-        runId: run.id,
+        runId,
         eventType: "status",
         timestamp: now,
         level: "warn",
@@ -720,39 +709,74 @@ export class JobsService {
     }
   }
 
-  private upsertRun(jobId: string, result: AutomationRunResult, db: any = this.drizzle.db): void {
+  private async failOpenRuntimeRecords(
+    errorText: string,
+    finishedAt: string,
+  ): Promise<{ runningRunIds: string[]; stoppedJobs: number }> {
+    const runningRunRows = await this.drizzle.db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(eq(runs.status, "running"));
+
+    const stoppedJobs = await this.drizzle.db
+      .update(jobs)
+      .set({
+        status: "failed",
+        finishedAt,
+        errorText,
+      })
+      .where(sql`${jobs.status} in ('pending', 'starting', 'running')`)
+      .run();
+
+    await this.drizzle.db
+      .update(runs)
+      .set({
+        status: "failed",
+        finishedAt,
+        errorText,
+      })
+      .where(eq(runs.status, "running"))
+      .run();
+
+    await this.drizzle.db
+      .update(jobBatches)
+      .set({
+        status: "failed",
+        updatedAt: finishedAt,
+      })
+      .where(sql`${jobBatches.status} in ('pending', 'running')`)
+      .run();
+
+    return {
+      runningRunIds: runningRunRows.map(run => run.id),
+      stoppedJobs: extractAffectedRows(stoppedJobs),
+    };
+  }
+
+  private upsertRun(jobId: string, result: AutomationRunResult, db: PersistDb = this.drizzle.db): void {
     const mergedBrowser = this.getMergedBrowserInfo(result.runId, result.browser);
+    const runValues = {
+      jobId,
+      status: result.status,
+      startedAt: result.startedAt,
+      finishedAt: result.finishedAt,
+      email: result.email,
+      finalUrl: result.finalUrl ?? null,
+      artifactsDir: result.artifactsDir,
+      browserJson: serializeBrowserSummary(mergedBrowser),
+      resultJson: serializeResultSummary(result.result),
+      errorText: result.error ?? null,
+      logsJson: serializeLogSummary(result.logs),
+    };
     db
       .insert(runs)
       .values({
         id: result.runId,
-        jobId,
-        status: result.status,
-        startedAt: result.startedAt,
-        finishedAt: result.finishedAt,
-        email: result.email,
-        finalUrl: result.finalUrl ?? null,
-        artifactsDir: result.artifactsDir,
-        browserJson: serializeBrowserSummary(mergedBrowser),
-        resultJson: serializeResultSummary(result.result),
-        errorText: result.error ?? null,
-        logsJson: serializeLogSummary(result.logs),
+        ...runValues,
       })
       .onConflictDoUpdate({
         target: runs.id,
-        set: {
-          jobId,
-          status: result.status,
-          startedAt: result.startedAt,
-          finishedAt: result.finishedAt,
-          email: result.email,
-          finalUrl: result.finalUrl ?? null,
-          artifactsDir: result.artifactsDir,
-          browserJson: serializeBrowserSummary(mergedBrowser),
-          resultJson: serializeResultSummary(result.result),
-          errorText: result.error ?? null,
-          logsJson: serializeLogSummary(result.logs),
-        },
+        set: runValues,
       })
       .run();
 
@@ -777,37 +801,28 @@ export class JobsService {
     },
   ): Promise<void> {
     const mergedBrowser = this.getMergedBrowserInfo(meta.runId, meta.browser);
+    const runValues = {
+      jobId,
+      status: "running" as const,
+      startedAt: meta.startedAt,
+      finishedAt: meta.startedAt,
+      email: meta.email,
+      finalUrl: meta.finalUrl ?? null,
+      artifactsDir: meta.artifactsDir,
+      browserJson: serializeBrowserSummary(mergedBrowser),
+      resultJson: null,
+      errorText: null,
+      logsJson: serializeLogSummary(meta.logs),
+    };
     await this.drizzle.db
       .insert(runs)
       .values({
         id: meta.runId,
-        jobId,
-        status: "running",
-        startedAt: meta.startedAt,
-        finishedAt: meta.startedAt,
-        email: meta.email,
-        finalUrl: meta.finalUrl ?? null,
-        artifactsDir: meta.artifactsDir,
-        browserJson: serializeBrowserSummary(mergedBrowser),
-        resultJson: null,
-        errorText: null,
-        logsJson: serializeLogSummary(meta.logs),
+        ...runValues,
       })
       .onConflictDoUpdate({
         target: runs.id,
-        set: {
-          jobId,
-          status: "running",
-          startedAt: meta.startedAt,
-          finishedAt: meta.startedAt,
-          email: meta.email,
-          finalUrl: meta.finalUrl ?? null,
-          artifactsDir: meta.artifactsDir,
-          browserJson: serializeBrowserSummary(mergedBrowser),
-          resultJson: null,
-          errorText: null,
-          logsJson: serializeLogSummary(meta.logs),
-        },
+        set: runValues,
       });
 
     await this.drizzle.db
@@ -907,7 +922,7 @@ export class JobsService {
     return expectedActive ? activeJobs.length > 0 : activeJobs.length === 0;
   }
 
-  private async failStaleRun(run: any, browser: Partial<BrowserInfo>): Promise<void> {
+  private async failStaleRun(run: typeof runs.$inferSelect, browser: Partial<BrowserInfo>): Promise<void> {
     const now = nowIso();
     const mergedBrowser = mergeBrowserInfo(browser, {
       lifecycleState: "closed",
@@ -959,7 +974,7 @@ export class JobsService {
     await this.failStaleJob(job, STALE_BROWSER_ERROR, now);
   }
 
-  private async failStaleJob(job: any, errorText: string, finishedAt = nowIso()): Promise<void> {
+  private async failStaleJob(job: JobRow, errorText: string, finishedAt = nowIso()): Promise<void> {
     await this.drizzle.db
       .update(jobs)
       .set({
@@ -1002,9 +1017,9 @@ export class JobsService {
   }
 
   private upsertAccount(
-    record: any,
+    record: AccountSnapshot,
     result: AutomationRunResult,
-    db: any = this.drizzle.db,
+    db: PersistDb = this.drizzle.db,
   ): void {
     const now = nowIso();
     const baseValues = {
@@ -1038,7 +1053,7 @@ export class JobsService {
       .run();
   }
 
-  private upsertToken(record: any, db: any = this.drizzle.db): void {
+  private upsertToken(record: TokenSnapshot, db: PersistDb = this.drizzle.db): void {
     const now = nowIso();
     db
       .insert(tokens)
@@ -1075,17 +1090,12 @@ export class JobsService {
       return null;
     }
 
-    let rawConfig: AutomationConfig | null = null;
-    try {
-      rawConfig = await this.resolveAutomationConfig();
-    } catch (error) {
-      rawConfig = null;
-    }
+    const rawConfig = await this.resolveAutomationConfig().catch(() => null);
     if (!rawConfig) {
       return null;
     }
 
-    const sub2apiConfig = this.sub2api.resolveConfig(rawConfig as unknown as Record<string, unknown>);
+    const sub2apiConfig = this.sub2api.resolveConfig({ ...rawConfig });
     const uploadResult = await this.sub2api.uploadAccount({
       token: {
         accessToken: result.tokenSnapshot.accessToken,
@@ -1115,7 +1125,7 @@ export class JobsService {
   }
 
   private appendRunLog(result: AutomationRunResult, entry: Omit<LoggerEntry, "timestamp">): void {
-    const next: LoggerEntry = {
+    const logEntry = {
       timestamp: nowIso(),
       level: entry.level,
       emoji: entry.emoji,
@@ -1125,10 +1135,10 @@ export class JobsService {
     if (!Array.isArray(result.logs)) {
       result.logs = [];
     }
-    result.logs.push(next);
+    result.logs.push(logEntry);
   }
 
-  private updateBatchProgress(batchId: string, db: any = this.drizzle.db): void {
+  private updateBatchProgress(batchId: string, db: PersistDb = this.drizzle.db): void {
     const totalRow = db.select({ count: sql<number>`count(*)` }).from(jobs).where(eq(jobs.batchId, batchId)).get();
     const completedRows = db
       .select({ count: sql<number>`count(*)` })
@@ -1221,13 +1231,12 @@ export class JobsService {
   }
 
   private buildFailedResult(
-    job: any,
-    error: any,
-    payload: JobPayload,
+    job: Pick<JobRow, "id">,
+    error: unknown,
     config: AutomationConfig,
   ): AutomationRunResult {
     const now = nowIso();
-    const message = error?.message ? String(error.message) : "unknown error";
+    const message = formatError(error);
     return {
       runId: job.id,
       status: "failed",
@@ -1294,73 +1303,48 @@ function serializeResultSummary(result: Record<string, unknown> | undefined): st
     return null;
   }
 
-  const source = result as Record<string, unknown>;
-  const summary: Record<string, unknown> = {};
-
-  if (typeof source.finalUrl === "string") {
-    summary.finalUrl = source.finalUrl;
-  }
-
-  const errorInfo = readObject(source.errorInfo);
-  if (errorInfo) {
-    summary.errorInfo = errorInfo;
-  }
-
-  const steps = Array.isArray(source.steps)
-    ? source.steps
+  const errorInfo = readObject(result.errorInfo);
+  const steps = Array.isArray(result.steps)
+    ? result.steps
         .map((step) => summarizeStepResult(step))
         .filter((step): step is Record<string, unknown> => step !== null)
     : [];
-  if (steps.length) {
-    summary.steps = steps;
-  }
-
-  const accountCompletion = summarizeAccountCompletionResult(source.accountCompletion);
-  if (accountCompletion) {
-    summary.accountCompletion = accountCompletion;
-  }
+  const accountCompletion = summarizeAccountCompletionResult(result.accountCompletion);
+  const summary = {
+    ...(typeof result.finalUrl === "string" ? { finalUrl: result.finalUrl } : {}),
+    ...(errorInfo ? { errorInfo } : {}),
+    ...(steps.length ? { steps } : {}),
+    ...(accountCompletion ? { accountCompletion } : {}),
+  };
 
   return Object.keys(summary).length ? JSON.stringify(summary) : null;
 }
 
 function serializeBrowserSummary(browser: BrowserInfo | Partial<BrowserInfo> | null | undefined): string {
   const source = browser && typeof browser === "object" ? browser : {};
-  const summary: Record<string, unknown> = {};
-
-  if (typeof source.provider === "string") {
-    summary.provider = source.provider;
-  }
-  if (typeof source.debugPort === "number" && Number.isFinite(source.debugPort)) {
-    summary.debugPort = source.debugPort;
-  }
-  if (typeof source.lifecycleState === "string") {
-    summary.lifecycleState = source.lifecycleState;
-  }
-  if (typeof source.openedAt === "string") {
-    summary.openedAt = source.openedAt;
-  }
-  if (typeof source.closedAt === "string") {
-    summary.closedAt = source.closedAt;
-  }
-  if (typeof source.closeReason === "string") {
-    summary.closeReason = source.closeReason;
-  }
+  const summary = {
+    ...(typeof source.provider === "string" ? { provider: source.provider } : {}),
+    ...(typeof source.debugPort === "number" && Number.isFinite(source.debugPort)
+      ? { debugPort: source.debugPort }
+      : {}),
+    ...(typeof source.lifecycleState === "string" ? { lifecycleState: source.lifecycleState } : {}),
+    ...(typeof source.openedAt === "string" ? { openedAt: source.openedAt } : {}),
+    ...(typeof source.closedAt === "string" ? { closedAt: source.closedAt } : {}),
+    ...(typeof source.closeReason === "string" ? { closeReason: source.closeReason } : {}),
+  };
 
   return JSON.stringify(summary);
 }
 
 function summarizeStepResult(step: unknown): Record<string, unknown> | null {
-  if (!step || typeof step !== "object" || Array.isArray(step)) {
+  const source = readObject(step);
+  if (!source) {
     return null;
   }
-  const source = step as Record<string, unknown>;
-  const summary: Record<string, unknown> = {};
-  if (typeof source.name === "string") {
-    summary.name = source.name;
-  }
-  if (typeof source.skipped === "boolean") {
-    summary.skipped = source.skipped;
-  }
+  const summary = {
+    ...(typeof source.name === "string" ? { name: source.name } : {}),
+    ...(typeof source.skipped === "boolean" ? { skipped: source.skipped } : {}),
+  };
   return Object.keys(summary).length ? summary : null;
 }
 
@@ -1370,34 +1354,38 @@ function summarizeAccountCompletionResult(value: unknown): Record<string, unknow
     return null;
   }
 
-  const summary: Record<string, unknown> = {};
   const aboutYou = readObject(source.aboutYou);
-  if (aboutYou) {
-    summary.aboutYou = {
-      skipped: Boolean(aboutYou.skipped ?? false),
-      reason: typeof aboutYou.reason === "string" ? aboutYou.reason : undefined,
-      url: typeof aboutYou.url === "string" ? aboutYou.url : undefined,
-      continueUrl: typeof aboutYou.continueUrl === "string" ? aboutYou.continueUrl : undefined,
-    };
-  }
-
   const oauth = readObject(source.oauth);
-  if (oauth) {
-    summary.oauth = {
-      callbackUrl: typeof oauth.callbackUrl === "string" ? oauth.callbackUrl : undefined,
-    };
-  }
+  const summary = {
+    ...(aboutYou
+      ? {
+          aboutYou: {
+            skipped: Boolean(aboutYou.skipped ?? false),
+            reason: typeof aboutYou.reason === "string" ? aboutYou.reason : undefined,
+            url: typeof aboutYou.url === "string" ? aboutYou.url : undefined,
+            continueUrl: typeof aboutYou.continueUrl === "string" ? aboutYou.continueUrl : undefined,
+          },
+        }
+      : {}),
+    ...(oauth
+      ? {
+          oauth: {
+            callbackUrl: typeof oauth.callbackUrl === "string" ? oauth.callbackUrl : undefined,
+          },
+        }
+      : {}),
+  };
 
   return Object.keys(summary).length ? summary : null;
 }
 
-function readObject(value: unknown): Record<string, unknown> | null {
+function readObject<T extends Record<string, unknown> = Record<string, unknown>>(value: unknown): T | null {
   return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? value as T
     : null;
 }
 
-function hydrateJobForApi(job: any): any {
+function hydrateJobForApi(job: JobRow): ApiJobRecord {
   const errorInfo = classifyAutomationError(job?.errorText ?? null);
   return {
     ...job,
@@ -1489,9 +1477,7 @@ function normalizeRunEventType(value: string): "log" | "browser" | "status" | "s
   return "log";
 }
 
-function attachPayloadConfig(payload: JobPayload, config: { worker?: WorkerRuntimeSnapshot }): JobPayload & {
-  __config?: { worker?: WorkerRuntimeSnapshot };
-} {
+function attachPayloadConfig(payload: JobPayload, config: { worker?: WorkerRuntimeSnapshot }): JobPayloadWithConfig {
   if (!config.worker) {
     return payload;
   }
@@ -1505,17 +1491,12 @@ function attachPayloadConfig(payload: JobPayload, config: { worker?: WorkerRunti
 
 function parseWorkerRuntimeSnapshot(raw: string | null | undefined): WorkerRuntimeSnapshot | null {
   const payload = parsePayload(String(raw || ""));
-  const config = payload.__config;
-  if (!config || typeof config !== "object") {
-    return null;
-  }
-
-  const worker = (config as { worker?: unknown }).worker;
+  const worker = readObject(payload.__config)?.worker;
   if (!worker || typeof worker !== "object") {
     return null;
   }
 
-  return normalizeWorkerRuntimeSnapshot(worker as Partial<WorkerRuntimeSnapshot>);
+  return normalizeWorkerRuntimeSnapshot(readObject<Partial<WorkerRuntimeSnapshot>>(worker) ?? {});
 }
 
 function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): WorkerRuntimeSnapshot {
@@ -1531,7 +1512,7 @@ function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): 
   };
 }
 
-function parsePayload(raw: string): JobPayload & { __config?: any } {
+function parsePayload(raw: string): JobPayloadWithConfig {
   try {
     const parsed = JSON.parse(raw);
     return typeof parsed === "object" && parsed ? parsed : {};
@@ -1545,8 +1526,7 @@ function parseBrowserInfo(raw: string | null | undefined): Partial<BrowserInfo> 
     return {};
   }
   try {
-    const parsed = JSON.parse(raw);
-    return typeof parsed === "object" && parsed ? parsed as Partial<BrowserInfo> : {};
+    return readObject<Partial<BrowserInfo>>(JSON.parse(raw)) ?? {};
   } catch (error) {
     return {};
   }
@@ -1589,4 +1569,14 @@ function delay(timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, timeoutMs);
   });
+}
+
+function extractAffectedRows(result: { changes?: number } | number | null | undefined): number {
+  if (typeof result === "number") {
+    return result;
+  }
+  if (result && typeof result.changes === "number") {
+    return result.changes;
+  }
+  return 0;
 }

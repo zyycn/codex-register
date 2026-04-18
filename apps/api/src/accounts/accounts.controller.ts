@@ -7,13 +7,8 @@ import {
 import type { AutomationConfig } from "../automation/automation.types";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { SettingsService } from "../settings/settings.service";
+import type { AccountListPage } from "./accounts.service";
 import { AccountsService } from "./accounts.service";
-
-type UploadSub2ApiBody = {
-  apiUrl?: string;
-  apiKey?: string;
-  groupIds?: string;
-};
 
 @Controller("accounts")
 export class AccountsController {
@@ -28,7 +23,7 @@ export class AccountsController {
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
     @Query("search") search?: string,
-  ): Promise<any> {
+  ): Promise<AccountListPage> {
     return this.accounts.list({
       page: page ? Number.parseInt(page, 10) : undefined,
       pageSize: pageSize ? Number.parseInt(pageSize, 10) : undefined,
@@ -39,7 +34,7 @@ export class AccountsController {
   @Post(":id/upload-sub2api")
   async uploadSub2Api(
     @Param("id") id: string,
-    @Body() body: UploadSub2ApiBody,
+    @Body() body: { apiUrl?: string; apiKey?: string; groupIds?: string },
   ): Promise<{ ok: boolean; message: string }> {
     const account = await this.accounts.findById(id);
     if (!account) {
@@ -51,13 +46,9 @@ export class AccountsController {
       throw new NotFoundException("Token not found");
     }
 
-    let rawConfig: AutomationConfig | null = null;
-    try {
-      rawConfig = await this.resolveAutomationConfig();
-    } catch (error) {
-      rawConfig = null;
-    }
-    const baseConfig = this.sub2api.resolveConfig((rawConfig ?? {}) as Record<string, unknown>);
+    const baseConfig = this.sub2api.resolveConfig(
+      ((await this.resolveAutomationConfig().catch(() => null)) ?? {}) as Record<string, unknown>,
+    );
     const mergedConfig = {
       ...baseConfig,
       enabled: true,

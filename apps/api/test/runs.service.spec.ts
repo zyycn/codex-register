@@ -65,6 +65,40 @@ describe("RunsService", () => {
     });
   });
 
+  it("returns dashboard summaries without a duplicate createdAt field", async () => {
+    const { db } = createInMemoryDb();
+    await db.insert(schema.runs).values({
+      id: "run-dashboard-1",
+      jobId: "job-dashboard-1",
+      status: "running",
+      startedAt: "2026-04-15T03:38:24.338Z",
+      finishedAt: "2026-04-15T03:38:24.338Z",
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-dashboard-1",
+      browserJson: "{}",
+      resultJson: "{}",
+      errorText: "",
+      logsJson: "[]",
+    });
+
+    const service = new RunsService({ db } as any);
+    const [summary] = await service.listDashboardRuns(1);
+
+    expect(summary).toEqual({
+      id: "run-dashboard-1",
+      status: "running",
+      email: "user@example.com",
+      startedAt: "2026-04-15T03:38:24.338Z",
+      finishedAt: null,
+      finalUrl: null,
+      errorText: null,
+      errorCategory: null,
+      retryable: null,
+      startUrl: null,
+    });
+  });
+
   it("hydrates running runs with event-backed live logs and a null finishedAt", async () => {
     const { db } = createInMemoryDb();
     const startedAt = "2026-04-15T03:34:24.338Z";

@@ -6,28 +6,40 @@ import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
 import { accounts, runSyncRecords, tokens } from "../database/schema";
 
-type AccountListOptions = {
-  page?: number;
-  pageSize?: number;
-  search?: string;
+type AccountRow = typeof accounts.$inferSelect;
+type RunSyncRecordRow = typeof runSyncRecords.$inferSelect;
+type TokenRow = typeof tokens.$inferSelect;
+
+export type AccountListItem = {
+  id: string;
+  email: string;
+  password: string;
+  status: string;
+  updatedAt: string;
+  refreshToken: string | null;
+  sub2apiStatus: string | null;
+  sub2apiMessage: string | null;
+  sub2apiUpdatedAt: string | null;
+};
+
+export type AccountListPage = {
+  items: AccountListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 };
 
 @Injectable()
 export class AccountsService {
   constructor(private readonly drizzle: DrizzleService) {}
 
-  async findById(id: string): Promise<any | null> {
+  async findById(id: string): Promise<AccountRow | null> {
     const [account] = await this.drizzle.db.select().from(accounts).where(eq(accounts.id, id)).limit(1);
     return account ?? null;
   }
 
-  async list(options: AccountListOptions = {}): Promise<{
-    items: any[];
-    total: number;
-    page: number;
-    pageSize: number;
-    totalPages: number;
-  }> {
+  async list(options: { page?: number; pageSize?: number; search?: string } = {}): Promise<AccountListPage> {
     const pageSize = Number.isFinite(options.pageSize)
       ? Math.max(1, Math.min(Math.round(options.pageSize || 0), 100))
       : 20;
@@ -40,12 +52,15 @@ export class AccountsService {
     const completedClause = eq(accounts.status, "completed");
     const filterClause = searchClause ? and(completedClause, searchClause) : completedClause;
 
-    const countQuery = this.drizzle.db.select({ count: sql<number>`count(*)` }).from(accounts);
-    const totalResult = await countQuery.where(filterClause);
+    const totalResult = await this.drizzle.db
+      .select({ count: sql<number>`count(*)` })
+      .from(accounts)
+      .where(filterClause);
     const total = Number(totalResult[0]?.count || 0);
 
-    const query = this.drizzle.db.select().from(accounts);
-    const rows = await query
+    const rows = await this.drizzle.db
+      .select()
+      .from(accounts)
       .where(filterClause)
       .orderBy(desc(accounts.createdAt), desc(accounts.id))
       .limit(pageSize)
@@ -58,7 +73,7 @@ export class AccountsService {
         .from(runSyncRecords)
         .where(inArray(runSyncRecords.accountId, accountIds))
       : [];
-    const syncByAccountId = new Map<string, any>();
+    const syncByAccountId = new Map<string, RunSyncRecordRow>();
     for (const row of syncRows) {
       const existing = syncByAccountId.get(row.accountId);
       if (!existing || String(row.updatedAt || "") > String(existing.updatedAt || "")) {
@@ -103,7 +118,7 @@ export class AccountsService {
     };
   }
 
-  async findTokenByRunId(runId: string): Promise<any | null> {
+  async findTokenByRunId(runId: string): Promise<TokenRow | null> {
     const [token] = await this.drizzle.db.select().from(tokens).where(eq(tokens.runId, runId)).limit(1);
     return token ?? null;
   }

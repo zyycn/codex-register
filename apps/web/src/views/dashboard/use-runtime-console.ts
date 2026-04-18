@@ -44,7 +44,7 @@ export function useRuntimeConsole() {
   const activeRuns = computed<RuntimeRun[]>(() =>
     runs.value
       .filter(run => String(run?.status || "") === "running")
-      .sort((a, b) => String(b.startedAt || b.createdAt || b.id).localeCompare(String(a.startedAt || a.createdAt || a.id))),
+      .sort((a, b) => runtimeRunSortKey(b).localeCompare(runtimeRunSortKey(a))),
   );
 
   const activeRuntimeCount = computed<number>(() => {
@@ -75,17 +75,13 @@ export function useRuntimeConsole() {
   const latestRun = computed<RuntimeRun | null>(() =>
     runs.value
       .slice()
-      .sort((a, b) =>
-        String(b.finishedAt || b.startedAt || b.createdAt || b.id).localeCompare(
-          String(a.finishedAt || a.startedAt || a.createdAt || a.id),
-        ),
-      )[0] || null,
+      .sort((a, b) => runtimeRunFinishedKey(b).localeCompare(runtimeRunFinishedKey(a)))[0] || null,
   );
 
   const previews = computed<RuntimeRun[]>(() =>
     activeRuns.value
       .filter(run => isPreviewEligible(run))
-      .sort((a, b) => String(b.startedAt || b.createdAt || b.id).localeCompare(String(a.startedAt || a.createdAt || a.id)))
+      .sort((a, b) => runtimeRunSortKey(b).localeCompare(runtimeRunSortKey(a)))
       .slice(0, 4),
   );
 
@@ -296,4 +292,12 @@ function isPreviewEligible(run: RuntimeRun): boolean {
   if (lowered.includes("localhost:5173") || lowered.includes("localhost:1455"))
     return false;
   return true;
+}
+
+function runtimeRunSortKey(run: RuntimeRun): string {
+  return String(run.startedAt || run.id);
+}
+
+function runtimeRunFinishedKey(run: RuntimeRun): string {
+  return String(run.finishedAt || run.startedAt || run.id);
 }

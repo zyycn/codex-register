@@ -16,6 +16,26 @@ const VERIFICATION_SUBJECT_ALLOW_PATTERNS = [
 const VERIFICATION_SUBJECT_IGNORE_PATTERNS = [
   "several accounts created for openai",
 ];
+const RESEND_BUTTON_PATTERNS = [
+  "重新发送",
+  "重新寄送",
+  "重发",
+  "再次发送",
+  "发送新代码",
+  "send again",
+  "resend",
+  "send new code",
+];
+const RESEND_SUCCESS_PATTERNS = [
+  "已发送",
+  "send in",
+  "resend in",
+  "seconds",
+  "秒后",
+  "验证码已发送",
+  "code sent",
+  "new code",
+];
 
 type ResendActionResult = void | {
   clicked?: boolean;
@@ -31,6 +51,40 @@ type NormalizedResendActionResult = {
   confirmation: string;
   status: number;
   url: string;
+};
+
+type VerificationElementHandle = {
+  boundingBox?: () => Promise<{ width: number; height: number } | null>;
+  isVisible?: () => Promise<boolean>;
+  dispose?: () => Promise<void>;
+};
+
+type VerificationResponse = {
+  url?: () => string;
+  status?: () => number;
+  request?: () => {
+    method?: () => string;
+    resourceType?: () => string;
+  };
+};
+
+type VerificationPage = {
+  url?: () => string;
+  reload?: (options: { waitUntil: "domcontentloaded"; timeout: number }) => Promise<unknown>;
+  evaluate?: <T, TArgs extends unknown[]>(
+    pageFunction: (...args: TArgs) => T | Promise<T>,
+    ...args: TArgs
+  ) => Promise<T>;
+  waitForResponse?: (
+    predicate: (response: VerificationResponse) => boolean,
+    options: { timeout: number },
+  ) => Promise<VerificationResponse | null>;
+  waitForFunction?: <TArg>(
+    pageFunction: (arg: TArg) => boolean,
+    arg: TArg,
+    options: { timeout: number },
+  ) => Promise<unknown>;
+  $?: (selector: string) => Promise<VerificationElementHandle | null>;
 };
 
 export async function waitForVerificationCodeWithResend({
@@ -54,8 +108,8 @@ export async function waitForVerificationCodeWithResend({
   senderHint?: string;
   codePattern?: string;
   resendAction?: () => Promise<ResendActionResult>;
-  page?: any;
-  recoverPage?: (page: any) => Promise<void>;
+  page?: VerificationPage;
+  recoverPage?: (page: VerificationPage) => Promise<void>;
   maxConsecutiveErrorPageRecoveries?: number;
   now?: () => number;
   sleep?: (timeoutMs: number) => Promise<void>;
@@ -109,40 +163,44 @@ export async function waitForVerificationCodeWithResend({
 
     const onErrorPage = page ? await isOpenAiErrorPage(page) : false;
     if (onErrorPage) {
+      const activePage = page;
+      if (!activePage) {
+        continue;
+      }
       const current = now();
       if (current - lastErrorRecoveryAt >= ERROR_PAGE_RECOVERY_COOLDOWN_MS) {
         lastErrorRecoveryAt = current;
         consecutiveErrorPageRecoveries += 1;
         logger?.warn("验证码等待期间页面出现错误页，尝试恢复", {
           email: context.email,
-          url: typeof page.url === "function" ? page.url() : "",
+          url: typeof activePage.url === "function" ? activePage.url() : "",
           attempt: consecutiveErrorPageRecoveries,
         });
-        if (typeof page.reload === "function") {
+        if (typeof activePage.reload === "function") {
           logger?.info("验证码错误页已触发刷新", {
             email: context.email,
             attempt: consecutiveErrorPageRecoveries,
           });
-          await Promise.resolve(page.reload({
+          await Promise.resolve(activePage.reload({
             waitUntil: "domcontentloaded",
             timeout: Math.min(15000, timeoutMs),
-          })).catch((error: any) => {
+          })).catch((error) => {
             logger?.warn("验证码错误页刷新失败", {
               email: context.email,
-              message: error?.message || String(error),
+              message: formatError(error),
               attempt: consecutiveErrorPageRecoveries,
             });
           });
         }
         if (recoverPage) {
-          await recoverPage(page).catch((error: any) => {
+          await recoverPage(activePage).catch((error) => {
             logger?.warn("验证码错误页恢复失败", {
               email: context.email,
-              message: error?.message || String(error),
+              message: formatError(error),
               attempt: consecutiveErrorPageRecoveries,
             });
           });
-        } else if (typeof page.reload === "function") {
+        } else if (typeof activePage.reload === "function") {
           // already reloaded above
         } else {
           logger?.warn("验证码错误页无法恢复，当前页面不支持刷新", {
@@ -150,13 +208,13 @@ export async function waitForVerificationCodeWithResend({
             attempt: consecutiveErrorPageRecoveries,
           });
         }
-        const otpInputVisible = page ? await isVerificationCodeInputVisible(page) : false;
+        const otpInputVisible = await isVerificationCodeInputVisible(activePage);
         let resendConfirmedAfterRecovery = false;
         if (!otpInputVisible && resendAction) {
-          const resendResult = normalizeResendActionResult(await resendAction().catch((error: any) => {
+          const resendResult = normalizeResendActionResult(await resendAction().catch((error) => {
             logger?.warn("验证码错误页恢复后重发失败", {
               email: context.email,
-              message: error?.message || String(error),
+              message: formatError(error),
               attempt: consecutiveErrorPageRecoveries,
             });
             return undefined;
@@ -202,7 +260,7 @@ export async function waitForVerificationCodeWithResend({
         if (consecutiveErrorPageRecoveries >= maxConsecutiveErrorPageRecoveries) {
           logger?.error("验证码页连续进入错误页，终止当前任务", {
             email: context.email,
-            url: typeof page.url === "function" ? page.url() : "",
+            url: typeof activePage.url === "function" ? activePage.url() : "",
             attempt: consecutiveErrorPageRecoveries,
           });
           throw new Error(`验证码页连续 ${consecutiveErrorPageRecoveries} 次进入错误页: ${context.email}`);
@@ -232,10 +290,10 @@ export async function waitForVerificationCodeWithResend({
         attempt: resendAttempt,
       });
       if (resendAction) {
-        const resendResult = normalizeResendActionResult(await resendAction().catch((error: any) => {
+        const resendResult = normalizeResendActionResult(await resendAction().catch((error) => {
           logger?.warn("验证码重发按钮点击失败，继续等待", {
             email: context.email,
-            message: error?.message || String(error),
+            message: formatError(error),
             attempt: resendAttempt,
           });
           return undefined;
@@ -282,23 +340,22 @@ export async function waitForVerificationCodeWithResend({
   throw new Error(`等待邮箱验证码超时: ${context.email}`);
 }
 
-export async function clickVerificationResendButton(page: any, timeoutMs: number): Promise<NormalizedResendActionResult> {
-  const patterns = [
-    "重新发送",
-    "重新寄送",
-    "重发",
-    "再次发送",
-    "发送新代码",
-    "send again",
-    "resend",
-    "send new code",
-  ];
+export async function clickVerificationResendButton(page: VerificationPage, timeoutMs: number): Promise<NormalizedResendActionResult> {
   const deadline = Date.now() + timeoutMs;
   const clickTimeoutMs = Math.min(timeoutMs, 5000);
 
   while (Date.now() < deadline) {
     const preClickButtonText = await readResendButtonText(page).catch(() => "");
-    const clicked = await page.evaluate((nextPatterns: string[]) => {
+    if (typeof page.evaluate !== "function") {
+      return {
+        clicked: false,
+        confirmed: false,
+        confirmation: "evaluate_api_unavailable",
+        status: 0,
+        url: "",
+      };
+    }
+    const clicked = await page.evaluate((patterns: string[]) => {
       const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
       const candidates = Array.from(document.querySelectorAll("button, a, [role='button']"));
       for (const element of candidates) {
@@ -308,7 +365,7 @@ export async function clickVerificationResendButton(page: any, timeoutMs: number
         if (!text) {
           continue;
         }
-        if (nextPatterns.some((pattern) => text.includes(normalize(pattern)))) {
+        if (patterns.some((pattern) => text.includes(normalize(pattern)))) {
           const htmlElement = element as HTMLElement;
           const isButton = element instanceof HTMLButtonElement;
           const originalType = isButton ? element.getAttribute("type") : null;
@@ -333,7 +390,7 @@ export async function clickVerificationResendButton(page: any, timeoutMs: number
         }
       }
       return false;
-    }, patterns).catch(() => false);
+    }, RESEND_BUTTON_PATTERNS).catch(() => false);
 
     if (clicked) {
       return await waitForVerificationResendConfirmation(page, preClickButtonText, clickTimeoutMs);
@@ -362,7 +419,7 @@ function maskSecret(value: string): string {
   return `${text.slice(0, 2)}****${text.slice(-2)}`;
 }
 
-async function isVerificationCodeInputVisible(page: any): Promise<boolean> {
+async function isVerificationCodeInputVisible(page: VerificationPage): Promise<boolean> {
   if (!page || typeof page.$ !== "function") {
     return false;
   }
@@ -410,7 +467,7 @@ function normalizeResendActionResult(result: ResendActionResult): NormalizedRese
 }
 
 async function waitForVerificationResendConfirmation(
-  page: any,
+  page: VerificationPage,
   preClickButtonText: string,
   timeoutMs: number,
 ): Promise<NormalizedResendActionResult> {
@@ -433,7 +490,7 @@ async function waitForVerificationResendConfirmation(
   };
 }
 
-async function waitForResendResponse(page: any, timeoutMs: number): Promise<NormalizedResendActionResult> {
+async function waitForResendResponse(page: VerificationPage, timeoutMs: number): Promise<NormalizedResendActionResult> {
   if (!page || typeof page.waitForResponse !== "function") {
     return {
       clicked: true,
@@ -444,7 +501,7 @@ async function waitForResendResponse(page: any, timeoutMs: number): Promise<Norm
     };
   }
 
-  const match = await page.waitForResponse((response: any) => {
+  const match = await page.waitForResponse((response) => {
     try {
       const url = String(response?.url?.() || "").toLowerCase();
       const method = String(response?.request?.()?.method?.() || "").toUpperCase();
@@ -489,7 +546,7 @@ async function waitForResendResponse(page: any, timeoutMs: number): Promise<Norm
 }
 
 async function waitForResendUiConfirmation(
-  page: any,
+  page: VerificationPage,
   preClickButtonText: string,
   timeoutMs: number,
 ): Promise<NormalizedResendActionResult> {
@@ -503,30 +560,14 @@ async function waitForResendUiConfirmation(
     };
   }
 
-  const matched = await page.waitForFunction((previousText: string) => {
+  const matched = await page.waitForFunction((args: {
+    previousText: string;
+    resendPatterns: string[];
+    successPatterns: string[];
+  }) => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
-    const resendPatterns = [
-      "重新发送",
-      "重新寄送",
-      "重发",
-      "再次发送",
-      "发送新代码",
-      "send again",
-      "resend",
-      "send new code",
-    ];
-    const successPatterns = [
-      "已发送",
-      "send in",
-      "resend in",
-      "seconds",
-      "秒后",
-      "验证码已发送",
-      "code sent",
-      "new code",
-    ];
     const pageText = normalize(document.body?.innerText || "");
-    if (successPatterns.some((pattern) => pageText.includes(normalize(pattern)))) {
+    if (args.successPatterns.some((pattern) => pageText.includes(normalize(pattern)))) {
       return true;
     }
     const candidates = Array.from(document.querySelectorAll("button, a, [role='button']"));
@@ -537,19 +578,23 @@ async function waitForResendUiConfirmation(
       if (!text) {
         continue;
       }
-      if (!resendPatterns.some((pattern) => text.includes(normalize(pattern)))) {
+      if (!args.resendPatterns.some((pattern) => text.includes(normalize(pattern)))) {
         continue;
       }
       const disabled = element.hasAttribute("disabled") || element.getAttribute("aria-disabled") === "true";
       if (disabled) {
         return true;
       }
-      if (previousText && text !== previousText) {
+      if (args.previousText && text !== args.previousText) {
         return true;
       }
     }
     return false;
-  }, preClickButtonText, { timeout: Math.max(1000, timeoutMs) }).catch(() => null);
+  }, {
+    previousText: preClickButtonText,
+    resendPatterns: RESEND_BUTTON_PATTERNS,
+    successPatterns: RESEND_SUCCESS_PATTERNS,
+  }, { timeout: Math.max(1000, timeoutMs) }).catch(() => null);
 
   return {
     clicked: true,
@@ -560,23 +605,13 @@ async function waitForResendUiConfirmation(
   };
 }
 
-async function readResendButtonText(page: any): Promise<string> {
+async function readResendButtonText(page: VerificationPage): Promise<string> {
   if (!page || typeof page.evaluate !== "function") {
     return "";
   }
 
-  return page.evaluate(() => {
+  return page.evaluate((patterns: string[]) => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
-    const resendPatterns = [
-      "重新发送",
-      "重新寄送",
-      "重发",
-      "再次发送",
-      "发送新代码",
-      "send again",
-      "resend",
-      "send new code",
-    ];
     const candidates = Array.from(document.querySelectorAll("button, a, [role='button']"));
     for (const element of candidates) {
       const text = normalize(
@@ -585,10 +620,17 @@ async function readResendButtonText(page: any): Promise<string> {
       if (!text) {
         continue;
       }
-      if (resendPatterns.some((pattern) => text.includes(normalize(pattern)))) {
+      if (patterns.some((pattern) => text.includes(normalize(pattern)))) {
         return text;
       }
     }
     return "";
-  }).catch(() => "");
+  }, RESEND_BUTTON_PATTERNS).catch(() => "");
+}
+
+function formatError(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error || "");
 }

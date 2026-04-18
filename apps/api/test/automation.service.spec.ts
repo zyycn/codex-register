@@ -7,10 +7,11 @@ import { nowIso } from "../src/common/datetime";
 import { MailboxTerminalError } from "../src/automation/mail/utils";
 import * as oauthFlow from "../src/automation/oauth-flow";
 import * as signupFlow from "../src/automation/signup-flow";
+import * as browserUtils from "../src/automation/browser.utils";
 import type { AutomationConfig, AutomationIdentity, RunLogger } from "../src/automation/automation.types";
 
 const buildLogger = (): RunLogger => {
-  const entries: any[] = [];
+  const entries: RunLogger["entries"] = [];
   const push = (level: string, message: string) => {
     entries.push({ timestamp: nowIso(), level, emoji: "", message, meta: {} });
   };
@@ -99,11 +100,31 @@ function createService(params: {
   identityService?: Record<string, unknown>;
   loggerService?: Record<string, unknown>;
 }): AutomationService {
+  jest.spyOn(browserUtils, "launchBrowser").mockImplementation(
+    (async (...args) => {
+      const result = await (params.browserService.launch as typeof browserUtils.launchBrowser)(...args);
+      return {
+        ...result,
+        ownsBrowserContext: result.ownsBrowserContext ?? true,
+        ownsPage: result.ownsPage ?? true,
+        ownsDebugPort: result.ownsDebugPort ?? true,
+      };
+    }) as typeof browserUtils.launchBrowser,
+  );
+  jest.spyOn(browserUtils, "saveScreenshot").mockImplementation(
+    (params.browserService.saveScreenshot ?? jest.fn().mockResolvedValue(null)) as typeof browserUtils.saveScreenshot,
+  );
+  jest.spyOn(browserUtils, "saveActiveScreenshot").mockImplementation(
+    (params.browserService.saveActiveScreenshot ?? jest.fn().mockResolvedValue(null)) as typeof browserUtils.saveActiveScreenshot,
+  );
+  jest.spyOn(browserUtils, "waitForPageSettled").mockImplementation(
+    (params.browserService.waitForPageSettled ?? jest.fn().mockResolvedValue(undefined)) as typeof browserUtils.waitForPageSettled,
+  );
+
   return new AutomationService(
-    params.browserService as any,
-    (params.mailProviderService ?? { create: jest.fn().mockReturnValue(null) }) as any,
-    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as any,
-    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as any,
+    (params.mailProviderService ?? { create: jest.fn().mockReturnValue(null) }) as unknown as ConstructorParameters<typeof AutomationService>[0],
+    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationService>[1],
+    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationService>[2],
   );
 }
 
@@ -747,6 +768,53 @@ describe("AutomationService.runOnce", () => {
     expect(stopped).toBe(1);
     expect(browserContext.close).toHaveBeenCalledTimes(1);
     expect(page.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an attached browser context alive and only closes the attached page", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = {
+      url: () => "about:blank",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const releaseDebugPortSpy = jest.spyOn(browserUtils, "releaseDebugPort");
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-attached"),
+        runId: "run-attached",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+        ownsBrowserContext: false,
+        ownsPage: true,
+        ownsDebugPort: false,
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("completed");
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browserContext.close).not.toHaveBeenCalled();
+    expect(releaseDebugPortSpy).not.toHaveBeenCalled();
   });
 
   it("emits a page snapshot event when the run fails", async () => {

@@ -1,15 +1,23 @@
-import type { RunLogEntry, RunRecord } from "../runs/type";
+import type { RunLogEntry } from "../runs/type";
 
 export interface JobRecord {
   id: string;
   status: string;
-  mode?: string;
-  runId?: string;
-  createdAt?: string;
-  errorCode?: string;
-  errorCategory?: string;
-  errorText?: string;
-  retryable?: boolean;
+  runId: string | null;
+  createdAt: string;
+}
+
+export interface DashboardRunRecord {
+  id: string;
+  status: string;
+  email: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  finalUrl: string | null;
+  errorText: string | null;
+  errorCategory: string | null;
+  retryable: boolean | null;
+  startUrl: string | null;
 }
 
 export interface WorkerSettings {
@@ -39,7 +47,7 @@ export interface RuntimeCommandResponse {
 export interface DashboardSnapshot {
   worker: WorkerSettings;
   jobs: JobRecord[];
-  runs: RunRecord[];
+  runs: DashboardRunRecord[];
   stats: RuntimeStatsResponse;
   logs: RunLogEntry[];
 }

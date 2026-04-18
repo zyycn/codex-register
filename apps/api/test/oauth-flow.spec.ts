@@ -1,5 +1,5 @@
 jest.mock("../src/automation/browser.utils", () => ({
-  isCloudflareChallengePage: jest.fn(async (page: any) => {
+  isCloudflareChallengePage: jest.fn(async (page: { evaluate: (fn: () => boolean) => Promise<unknown> }) => {
     try {
       return Boolean(await page.evaluate(() => true));
     } catch (error) {
@@ -8,7 +8,7 @@ jest.mock("../src/automation/browser.utils", () => ({
   }),
   recordPageSnapshot: jest.fn(async () => undefined),
   resolveFlowDelayMs: jest.fn(() => 1),
-  runGuardedPageAction: jest.fn(async (_page: any, _timeoutMs: number, execute: () => Promise<void>) => execute()),
+  runGuardedPageAction: jest.fn(async (_page: unknown, _timeoutMs: number, execute: () => Promise<void>) => execute()),
   saveScreenshot: jest.fn(async () => undefined),
   typeLikeHuman: jest.fn(async () => undefined),
   waitForCloudflareClear: jest.fn(async () => false),
@@ -25,6 +25,12 @@ import {
   waitForOAuthPasswordOtpSwitchReady,
   waitForOAuthOtpSubmissionTransition,
 } from "../src/automation/oauth-flow";
+
+const asOAuthPage = <T extends object>(page: T) => {
+  return page as Parameters<typeof detectOAuthPageState>[0];
+};
+
+const testGlobals = globalThis as Record<string, unknown>;
 
 function buildPage(
   url: string,
@@ -139,28 +145,28 @@ describe("detectOAuthPageState", () => {
     const page = buildPage("https://auth.openai.com/log-in/password", ["input[name='code']"]);
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "email_otp" });
+    ).resolves.toBe("email_otp");
   });
 
   it("still reports password when no code input is visible", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password");
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "password" });
+    ).resolves.toBe("password");
   });
 
   it("detects Cloudflare challenge pages", async () => {
@@ -169,63 +175,63 @@ describe("detectOAuthPageState", () => {
     });
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "cloudflare" });
+    ).resolves.toBe("cloudflare");
   });
 
   it("detects about-you pages", async () => {
     const page = buildPage("https://auth.openai.com/about-you", ["input[name='name']"]);
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "about_you" });
+    ).resolves.toBe("about_you");
   });
 
   it("detects add-phone pages", async () => {
     const page = buildPage("https://auth.openai.com/add-phone");
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "add_phone" });
+    ).resolves.toBe("add_phone");
   });
 
   it("detects authorize transition pages before consent or callback settles", async () => {
     const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar");
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "authorize" });
+    ).resolves.toBe("authorize");
   });
 
   it("detects blocked authorize pages from a recorded 403 response", async () => {
     const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar");
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
@@ -235,14 +241,14 @@ describe("detectOAuthPageState", () => {
         url: "https://auth.openai.com/api/accounts/authorize?foo=bar",
         status: 403,
       }),
-    ).resolves.toEqual({ type: "authorize_blocked" });
+    ).resolves.toBe("authorize_blocked");
   });
 
   it("prefers the current login page over a stale authorize observation", async () => {
     const page = buildPage("https://auth.openai.com/log-in", ["input[name='email']"]);
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
@@ -252,21 +258,21 @@ describe("detectOAuthPageState", () => {
         url: "https://auth.openai.com/api/accounts/authorize?foo=bar",
         status: 200,
       }),
-    ).resolves.toEqual({ type: "email" });
+    ).resolves.toBe("email");
   });
 
   it("prefers a visible password field over the generic log-in url", async () => {
     const page = buildPage("https://auth.openai.com/log-in", ["input[name='password']"]);
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "password" });
+    ).resolves.toBe("password");
   });
 
   it("detects unsupported-country OAuth pages", async () => {
@@ -275,14 +281,14 @@ describe("detectOAuthPageState", () => {
     });
 
     await expect(
-      detectOAuthPageState(page as any, {
+      detectOAuthPageState(asOAuthPage(page), {
         issuer: "https://auth.openai.com",
         clientId: "test",
         redirectUri: "http://localhost:1455/auth/callback",
         scope: "openid",
         consentPathFragment: "/consent",
       }),
-    ).resolves.toEqual({ type: "unsupported_country" });
+    ).resolves.toBe("unsupported_country");
   });
 });
 
@@ -313,15 +319,15 @@ describe("generateOAuthStart", () => {
 
 describe("setHiddenBirthdayInput", () => {
   it("uses the native input setter before dispatching events", async () => {
-    const originalDocument = (globalThis as any).document;
-    const originalInput = (globalThis as any).HTMLInputElement;
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
 
     const dispatchEvent = jest.fn();
     let storedValue = "0919-09-01";
     let setterCalls = 0;
-    const input = {
+    const input: Record<string, unknown> & { dispatchEvent: typeof dispatchEvent } = {
       dispatchEvent,
-    } as any;
+    };
 
     class FakeInputElement {}
     Object.defineProperty(FakeInputElement.prototype, "value", {
@@ -336,8 +342,8 @@ describe("setHiddenBirthdayInput", () => {
     });
 
     Object.setPrototypeOf(input, FakeInputElement.prototype);
-    (globalThis as any).HTMLInputElement = FakeInputElement as any;
-    (globalThis as any).document = {
+    testGlobals.HTMLInputElement = FakeInputElement as unknown as typeof HTMLInputElement;
+    testGlobals.document = {
       querySelector: (selector: string) => selector === "input[name='birthday']" ? input : null,
     };
 
@@ -346,31 +352,31 @@ describe("setHiddenBirthdayInput", () => {
     };
 
     try {
-      await expect(setHiddenBirthdayInput(page as any, "1991-07-17")).resolves.toBe(true);
+      await expect(setHiddenBirthdayInput(asOAuthPage(page), "1991-07-17")).resolves.toBe(true);
       expect(storedValue).toBe("1991-07-17");
       expect(setterCalls).toBe(1);
       expect(dispatchEvent).toHaveBeenCalledTimes(2);
     } finally {
-      (globalThis as any).document = originalDocument;
-      (globalThis as any).HTMLInputElement = originalInput;
+      testGlobals.document = originalDocument;
+      testGlobals.HTMLInputElement = originalInput;
     }
   });
 });
 
 describe("submitHiddenBirthdayInput", () => {
   it("writes the hidden birthday field and submits the enclosing form immediately", async () => {
-    const originalDocument = (globalThis as any).document;
-    const originalInput = (globalThis as any).HTMLInputElement;
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
 
     const dispatchEvent = jest.fn();
     const requestSubmit = jest.fn();
     let storedValue = "";
-    const input = {
+    const input: Record<string, unknown> & { dispatchEvent: typeof dispatchEvent } = {
       dispatchEvent,
-    } as any;
-    const form = {
+    };
+    const form: Record<string, unknown> & { requestSubmit: typeof requestSubmit } = {
       requestSubmit,
-    } as any;
+    };
 
     class FakeInputElement {}
     Object.defineProperty(FakeInputElement.prototype, "value", {
@@ -384,8 +390,8 @@ describe("submitHiddenBirthdayInput", () => {
     });
 
     Object.setPrototypeOf(input, FakeInputElement.prototype);
-    (globalThis as any).HTMLInputElement = FakeInputElement as any;
-    (globalThis as any).document = {
+    testGlobals.HTMLInputElement = FakeInputElement as unknown as typeof HTMLInputElement;
+    testGlobals.document = {
       querySelector: (selector: string) => {
         if (selector === "input[name='birthday']") {
           return input;
@@ -402,13 +408,13 @@ describe("submitHiddenBirthdayInput", () => {
     };
 
     try {
-      await expect(submitHiddenBirthdayInput(page as any, "1991-07-17", 1000)).resolves.toBe(true);
+      await expect(submitHiddenBirthdayInput(asOAuthPage(page), "1991-07-17", 1000)).resolves.toBe(true);
       expect(storedValue).toBe("1991-07-17");
       expect(dispatchEvent).toHaveBeenCalledTimes(2);
       expect(requestSubmit).toHaveBeenCalledTimes(1);
     } finally {
-      (globalThis as any).document = originalDocument;
-      (globalThis as any).HTMLInputElement = originalInput;
+      testGlobals.document = originalDocument;
+      testGlobals.HTMLInputElement = originalInput;
     }
   });
 });
@@ -418,7 +424,7 @@ describe("waitForOAuthOtpSubmissionTransition", () => {
     const page = buildOtpTransitionPage();
 
     await expect(
-      waitForOAuthOtpSubmissionTransition(page as any, "/sign-in-with-chatgpt/codex/consent", 500),
+      waitForOAuthOtpSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 500),
     ).resolves.toBeUndefined();
   });
 });
@@ -428,7 +434,7 @@ describe("waitForOAuthEmailSubmissionTransition", () => {
     const page = buildEmailSubmissionTransitionPage();
 
     await expect(
-      waitForOAuthEmailSubmissionTransition(page as any, "/sign-in-with-chatgpt/codex/consent", 1200),
+      waitForOAuthEmailSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 1200),
     ).resolves.toBe("password");
   });
 });
@@ -440,7 +446,7 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
     });
 
     await expect(
-      waitForOAuthPasswordOtpSwitchReady(page as any, 1200),
+      waitForOAuthPasswordOtpSwitchReady(asOAuthPage(page), 1200),
     ).resolves.toBe("switch_ready");
   });
 
@@ -448,7 +454,7 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
     const page = buildPasswordOtpSwitchReadyPage({ codeVisible: true });
 
     await expect(
-      waitForOAuthPasswordOtpSwitchReady(page as any, 1200),
+      waitForOAuthPasswordOtpSwitchReady(asOAuthPage(page), 1200),
     ).resolves.toBe("email_otp");
   });
 });
@@ -470,7 +476,7 @@ describe("submitPrimaryAction", () => {
       click: jest.fn(async () => undefined),
     };
 
-    await submitPrimaryAction(page as any, 500);
+    await submitPrimaryAction(asOAuthPage(page), 500);
 
     expect(page.click).toHaveBeenCalledWith("form button");
   });
