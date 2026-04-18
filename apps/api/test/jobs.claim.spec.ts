@@ -782,7 +782,7 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("disables accounts when a run fails after account data has been captured", async () => {
+  it("does not persist accounts when a run fails after account data has been captured", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
     const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
@@ -835,8 +835,7 @@ describe("JobsService.claimNextJob", () => {
     );
 
     const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, "r-failed-account"));
-    expect(account?.status).toBe("disabled");
-    expect(account?.errorText).toBe("流程执行失败");
+    expect(account).toBeUndefined();
 
     sqlite.close();
   });

@@ -49,6 +49,14 @@ describe("AccountsService.list", () => {
         createdAt: "2024-01-01T00:00:00Z",
         updatedAt: "2024-01-01T00:00:00Z",
       }),
+      createAccount({
+        id: "account-4",
+        runId: "run-4",
+        email: "disabled@example.com",
+        status: "disabled",
+        createdAt: "2024-01-04T00:00:00Z",
+        updatedAt: "2024-01-04T00:00:00Z",
+      }),
     ]);
     await db.insert(schema.runSyncRecords).values({
       id: "sync-1",
@@ -84,6 +92,7 @@ describe("AccountsService.list", () => {
     expect(searchResult.total).toBe(1);
     expect(searchResult.totalPages).toBe(1);
     expect(searchResult.items.map((account) => account.id)).toEqual(["account-2"]);
+    expect(firstPage.items.some((account) => account.id === "account-4")).toBe(false);
     expect(firstPage.items[0]?.sub2apiStatus).toBe("success");
     expect(firstPage.items[0]?.sub2apiMessage).toBe("uploaded");
     expect(firstPage.items[0]?.password).toBe("secret");

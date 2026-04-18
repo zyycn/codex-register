@@ -54,4 +54,32 @@ describe("MailProviderService", () => {
 
     expect(resources.markMailboxPoolEntryCooldownByEmail).not.toHaveBeenCalled();
   });
+
+  it("disables a mailpool mailbox on add-phone failures", async () => {
+    const resources = {
+      applyMailInventory: jest.fn(),
+      markMailboxPoolEntryUsedByEmail: jest.fn(),
+      markMailboxPoolEntryCooldownByEmail: jest.fn(),
+      markMailboxPoolEntryDisabledByEmail: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new MailProviderService(resources);
+    const logger = {
+      warn: jest.fn(),
+    } as any;
+
+    await expect(service.markMailboxDisabledOnPhoneRequired(
+      config,
+      { email: "alias@example.com" },
+      new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
+      logger,
+    )).resolves.toBe(true);
+
+    expect(resources.markMailboxPoolEntryDisabledByEmail).toHaveBeenCalledWith("alias@example.com", {
+      reason: "phone_required",
+    });
+    expect(logger.warn).toHaveBeenCalledWith("邮箱命中 add-phone，已停用邮箱池条目", expect.objectContaining({
+      email: "alias@example.com",
+      reason: "phone_required",
+    }));
+  });
 });

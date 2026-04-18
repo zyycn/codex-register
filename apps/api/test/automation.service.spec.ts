@@ -790,9 +790,10 @@ describe("AutomationService.runOnce", () => {
     }));
   });
 
-  it("captures a disabled account snapshot when registration fails at add-phone after signup completion", async () => {
+  it("disables a mailpool mailbox on add-phone without persisting a failed account snapshot", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
 
     const page = {
       url: () => "https://auth.openai.com/add-phone",
@@ -830,22 +831,28 @@ describe("AutomationService.runOnce", () => {
     jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
       new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
     );
+    const markMailboxDisabledOnPhoneRequired = jest.fn().mockResolvedValue(true);
 
-    const service = createService({ browserService });
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue({ email: "pool@example.com" }),
+          releaseInbox: jest.fn().mockResolvedValue(undefined),
+        }),
+        markMailboxDisabledOnPhoneRequired,
+      },
+    });
     const result = await service.runOnce({ config });
 
     expect(result.status).toBe("failed");
-    expect(result.accountSnapshot).toEqual(expect.objectContaining({
-      input: expect.objectContaining({
-        email: expect.any(String),
-        password: expect.any(String),
-      }),
-      result: expect.objectContaining({
-        finalUrl: "https://auth.openai.com/add-phone",
-        refreshTokenPresent: false,
-      }),
-      error: "OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证",
-    }));
+    expect(result.accountSnapshot).toBeNull();
+    expect(markMailboxDisabledOnPhoneRequired).toHaveBeenCalledWith(
+      config,
+      expect.objectContaining({ email: "pool@example.com" }),
+      expect.any(Error),
+      expect.any(Object),
+    );
   });
 
   it("emits network events for failed requests and abnormal responses", async () => {

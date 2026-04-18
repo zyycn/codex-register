@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import type { AutomationConfig, RunLogger } from "./automation.types";
 import { createMailProvider } from "./mail";
 import { MailboxTerminalError, resolveMailboxTerminalDisposition } from "./mail/utils";
+import { classifyAutomationError } from "../common/automation-error-info";
 import { ResourcesService } from "../resources/resources.service";
 
 @Injectable()
@@ -56,6 +57,36 @@ export class MailProviderService {
       reason: error.reason,
       cooldownMinutes: Math.round(disposition.cooldownMs / 60000),
       summary: error.summary,
+    });
+    return true;
+  }
+
+  async markMailboxDisabledOnPhoneRequired(
+    config: AutomationConfig,
+    mailboxAccount: any,
+    error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    if (config.mail.provider !== "mailpool") {
+      return false;
+    }
+
+    const errorInfo = classifyAutomationError(error);
+    if (errorInfo?.code !== "phone_required") {
+      return false;
+    }
+
+    const email = String(mailboxAccount?.email || "").trim().toLowerCase();
+    if (!email) {
+      return false;
+    }
+
+    await this.resources.markMailboxPoolEntryDisabledByEmail(email, {
+      reason: errorInfo.code,
+    });
+    logger?.warn("邮箱命中 add-phone，已停用邮箱池条目", {
+      email,
+      reason: errorInfo.code,
     });
     return true;
   }

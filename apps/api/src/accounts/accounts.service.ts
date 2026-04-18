@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { Injectable } from "@nestjs/common";
-import { desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
@@ -37,15 +37,19 @@ export class AccountsService {
     const search = String(options.search || "").trim().toLowerCase();
     const offset = (page - 1) * pageSize;
     const searchClause = search ? sql`lower(${accounts.email}) like ${`%${search}%`}` : undefined;
+    const completedClause = eq(accounts.status, "completed");
+    const filterClause = searchClause ? and(completedClause, searchClause) : completedClause;
 
     const countQuery = this.drizzle.db.select({ count: sql<number>`count(*)` }).from(accounts);
-    const totalResult = searchClause ? await countQuery.where(searchClause) : await countQuery;
+    const totalResult = await countQuery.where(filterClause);
     const total = Number(totalResult[0]?.count || 0);
 
     const query = this.drizzle.db.select().from(accounts);
-    const rows = searchClause
-      ? await query.where(searchClause).orderBy(desc(accounts.createdAt), desc(accounts.id)).limit(pageSize).offset(offset)
-      : await query.orderBy(desc(accounts.createdAt), desc(accounts.id)).limit(pageSize).offset(offset);
+    const rows = await query
+      .where(filterClause)
+      .orderBy(desc(accounts.createdAt), desc(accounts.id))
+      .limit(pageSize)
+      .offset(offset);
     const accountIds = rows.map((item) => item.id).filter(Boolean);
     const runIds = rows.map((item) => item.runId).filter(Boolean);
     const syncRows = accountIds.length

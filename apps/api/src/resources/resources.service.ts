@@ -170,6 +170,27 @@ export class ResourcesService {
     return this.findMailboxPoolEntryByEmail(email);
   }
 
+  async markMailboxPoolEntryDisabledByEmail(
+    emailInput: string,
+    options?: { reason?: string },
+  ): Promise<any | null> {
+    const email = normalizeEmail(emailInput);
+    const now = nowIso();
+    const reason = String(options?.reason || "").trim();
+    const nextNote = reason ? `disabled:${reason}` : "disabled";
+    await this.drizzle.db
+      .update(mailboxPoolEntries)
+      .set({
+        status: "disabled",
+        note: nextNote,
+        cooldownUntil: null,
+        updatedAt: now,
+      })
+      .where(eq(mailboxPoolEntries.email, email));
+
+    return this.findMailboxPoolEntryByEmail(email);
+  }
+
   async deleteMailboxPoolEntry(id: string): Promise<boolean> {
     const [existing] = await this.drizzle.db
       .select({ id: mailboxPoolEntries.id })

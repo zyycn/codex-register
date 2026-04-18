@@ -580,10 +580,6 @@ export class JobsService {
           .run();
       }
 
-      if (result.accountSnapshot) {
-        this.upsertAccount(result.accountSnapshot, result, tx);
-      }
-
       this.upsertRun(job.id, result, tx);
 
       if (job.batchId) {
@@ -642,10 +638,6 @@ export class JobsService {
           })
           .where(and(eq(jobs.batchId, job.batchId), eq(jobs.status, "pending")))
           .run();
-      }
-
-      if (failedResult.accountSnapshot) {
-        this.upsertAccount(failedResult.accountSnapshot, failedResult, tx);
       }
 
       this.upsertRun(job.id, failedResult, tx);
@@ -1015,7 +1007,6 @@ export class JobsService {
     db: any = this.drizzle.db,
   ): void {
     const now = nowIso();
-    const accountStatus = result.status === "failed" ? "disabled" : result.status;
     const baseValues = {
       runId: result.runId,
       email: record.input.email,
@@ -1024,7 +1015,7 @@ export class JobsService {
       birthdate: record.input.birthdate,
       finalUrl: record.result.finalUrl,
       refreshTokenPresent: Boolean(record.result.refreshTokenPresent),
-      status: accountStatus,
+      status: result.status,
       logsJson: serializeLogSummary(result.logs),
       errorText: result.error ?? null,
     };

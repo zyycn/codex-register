@@ -482,6 +482,19 @@ export class AutomationService {
                 message: cooldownError?.message ?? String(cooldownError),
               });
             }
+            try {
+              await this.mailProviderService.markMailboxDisabledOnPhoneRequired?.(
+                config,
+                identity.mailboxAccount,
+                error,
+                logger,
+              );
+            } catch (disableError: any) {
+              logger.warn("邮箱停用标记失败", {
+                email: identity.mailboxAccount?.email || "",
+                message: disableError?.message ?? String(disableError),
+              });
+            }
           }
 
           if (isStartupNavigationReplayableError(error) && browserRestartReplayCount < maxBrowserRestartReplays) {
@@ -535,21 +548,6 @@ export class AutomationService {
               message: error.message,
             });
 
-            if (!accountSnapshot && shouldPersistFailedAccountSnapshot({
-              oauthOnly,
-              finalUrl: safeCurrentUrl(page),
-              logs: logger.entries,
-            })) {
-              accountSnapshot = buildAccountSnapshot({
-                runId,
-                identity,
-                finalUrl: safeCurrentUrl(page),
-                artifactsDir,
-                refreshTokenPresent: false,
-                error: error.message,
-              });
-            }
-
             return {
               runId,
               status: "failed",
@@ -563,7 +561,7 @@ export class AutomationService {
               result: (artifactState.result ?? undefined) as Record<string, unknown> | undefined,
               error: error.message,
               tokenSnapshot,
-              accountSnapshot,
+              accountSnapshot: null,
             };
           }
         } finally {
@@ -767,26 +765,6 @@ function buildAccountSnapshot(params: {
       directory: params.artifactsDir,
     },
   };
-}
-
-function shouldPersistFailedAccountSnapshot(params: {
-  oauthOnly: boolean;
-  finalUrl: string;
-  logs: LoggerEntry[];
-}): boolean {
-  if (params.oauthOnly) {
-    return false;
-  }
-
-  const finalUrl = String(params.finalUrl || "");
-  if (/(?:\/add-phone|\/about-you)(?:[/?#]|$)/.test(finalUrl)) {
-    return true;
-  }
-
-  return params.logs.some((entry) => {
-    const message = String(entry.message || "");
-    return message === "步骤完成: submit-password-step";
-  });
 }
 
 function writeRunRecord(artifactsDir: string, record: Record<string, unknown>): void {

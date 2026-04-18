@@ -33,12 +33,12 @@
       <tr v-for="account in accounts" :key="account.id">
         <td class="py-3">{{ account.email }}</td>
         <td class="py-3">
-          <span :class="statusPillClass(account.status)">
-            {{ accountStatusText(account.status) }}
+          <span :class="accountStatusPillClass()">
+            {{ accountStatusText() }}
           </span>
         </td>
         <td class="py-3">
-          <span :class="statusPillClass(account.sub2apiStatus || 'pending')">
+          <span :class="sub2apiStatusPillClass(account.sub2apiStatus || 'pending')">
             {{ sub2apiStatusText(account.sub2apiStatus || "pending") }}
           </span>
           <div v-if="account.sub2apiStatus !== 'success' && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
@@ -78,7 +78,7 @@
     <BaseDialog
       :open="accountDialogOpen"
       :title="selectedAccount?.email || '账号信息'"
-      :description="selectedAccount ? `${accountStatusText(selectedAccount.status)} · ${formatAccountTime(selectedAccount.updatedAt)}` : ''"
+      :description="selectedAccount ? `${accountStatusText()} · ${formatAccountTime(selectedAccount.updatedAt)}` : ''"
       max-width-class="max-w-4xl"
       @close="closeAccountDialog"
     >
@@ -184,30 +184,19 @@ const closeAccountDialog = () => {
   selectedAccount.value = null;
 };
 
-const statusPillClass = (status?: string) => {
-  if (status === "completed") {
+const accountStatusPillClass = () =>
+  "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+
+const accountStatusText = () => "已完成";
+
+const sub2apiStatusPillClass = (status?: string) => {
+  if (status === "success") {
     return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
-  }
-  if (status === "disabled") {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-text-faint) 18%, transparent)] px-2.5 py-1 text-xs text-(--ui-text-muted) shadow-(--ui-shadow-soft)";
   }
   if (status === "failed") {
     return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-danger) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
   }
   return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-warning) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
-};
-
-const accountStatusText = (status?: string) => {
-  if (status === "completed") {
-    return "已完成";
-  }
-  if (status === "disabled") {
-    return "停用";
-  }
-  if (status === "failed") {
-    return "失败";
-  }
-  return "待处理";
 };
 
 const sub2apiStatusText = (status?: string) => {
@@ -223,8 +212,7 @@ const sub2apiStatusText = (status?: string) => {
 const formatAccountTime = (value?: string) => value ? formatChinaTime(value) || "-" : "-";
 
 const canUpload = (account: AccountRecord) =>
-  account?.status === "completed"
-  && account?.sub2apiStatus !== "success";
+  account.sub2apiStatus !== "success";
 
 onMounted(load);
 </script>
