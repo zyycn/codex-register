@@ -85,9 +85,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   libxshmfence1 \
   libxss1 \
   libxtst6 \
-  xauth \
-  xdg-utils \
-  xvfb \
+    novnc \
+    openbox \
+    websockify \
+    xauth \
+    xdotool \
+    x11vnc \
+    xdg-utils \
+    xvfb \
   && rm -rf /var/lib/apt/lists/*
 
 FROM builder-base AS web-build
@@ -113,15 +118,17 @@ WORKDIR /app
 COPY --from=api-build /tmp/api-runtime /app/apps/api
 COPY --from=web-build /app/apps/web/dist /app/apps/web/dist
 COPY --from=builder-base /root/.cloakbrowser /root/.cloakbrowser
+COPY docker/display-stack.sh /app/docker/display-stack.sh
 COPY docker/start.sh /usr/local/bin/start-codex-register
+COPY docker/novnc/codex-takeover.html /usr/share/novnc/codex-takeover.html
 
-RUN chmod +x /usr/local/bin/start-codex-register
+RUN chmod +x /usr/local/bin/start-codex-register /app/docker/display-stack.sh
 
 ARG APP_BUILD_TIME=""
 
 ENV NODE_ENV=production
 ENV APP_BUILD_TIME=$APP_BUILD_TIME
 
-EXPOSE 1455 9222 9223
+EXPOSE 1455 6080 9222 9223
 
 CMD ["start-codex-register"]

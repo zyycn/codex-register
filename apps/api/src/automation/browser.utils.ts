@@ -1,8 +1,10 @@
 import crypto from "crypto";
+import { execFile } from "child_process";
 import fs from "fs";
 import http from "http";
 import net from "net";
 import path from "path";
+import { promisify } from "util";
 
 import { createRuntimeTimestamp, nowIso } from "../common/datetime";
 import type { AutomationConfig, RunLogger } from "./automation.types";
@@ -11,6 +13,7 @@ const reservedDebugPorts = new Set<number>();
 const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
 const FLOW_DELAY_PROPERTY = "__flowDelayMs";
 const ACTION_CHALLENGE_TIMEOUT_MS = 15000;
+const execFileAsync = promisify(execFile);
 
 type BrowserLaunchSessionOptions = {
   runId?: string;
@@ -58,6 +61,7 @@ export async function launchBrowser(
     browserContext.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
     page.setDefaultTimeout(config.package.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
+    await applyInitialBrowserWindowBounds(page).catch(() => {});
 
     const browserHandle = typeof browserContext.browser === "function"
       ? browserContext.browser()
@@ -115,6 +119,8 @@ async function launchCloakBrowserContext({
   launchArgs: string[];
 }): Promise<any> {
   const configuredBrowserPath = resolveConfiguredBrowserPath(config.browser.path);
+  const initialWindowWidth = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
+  const initialWindowHeight = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
   const previousBinaryPath = process.env.CLOAKBROWSER_BINARY_PATH;
   try {
     if (configuredBrowserPath) {
@@ -126,6 +132,17 @@ async function launchCloakBrowserContext({
       headless: false,
       args: launchArgs,
       locale: config.browser.locale,
+      viewport: {
+        width: initialWindowWidth,
+        height: initialWindowHeight,
+      },
+      contextOptions: {
+        deviceScaleFactor: 1,
+        screen: {
+          width: initialWindowWidth,
+          height: initialWindowHeight,
+        },
+      },
       humanize: Boolean(config.package.cloakbrowser.humanize),
       humanPreset: config.package.cloakbrowser.humanPreset,
       stealthArgs: config.package.cloakbrowser.stealthArgs !== false,
@@ -429,6 +446,148 @@ export async function recoverNavigationWithFreshPage(
     });
     return false;
   }
+}
+
+async function resizeBrowserWindow(page: any, width: number, height: number): Promise<boolean> {
+  try {
+    const windowId = await resolveVisibleBrowserWindowId();
+    if (windowId) {
+      const resized = await resizeBrowserWindowWithXdotool(windowId, width, height);
+      if (resized) {
+        return true;
+      }
+    }
+  } catch {
+    // Fall through to browser CDP below.
+  }
+
+  try {
+    const context = typeof page?.context === "function" ? page.context() : null;
+    const browser = context && typeof context.browser === "function" ? context.browser() : null;
+    if (browser && typeof browser.newBrowserCDPSession === "function" && context && typeof context.newCDPSession === "function") {
+      const browserSession = await browser.newBrowserCDPSession();
+      const pageSession = await context.newCDPSession(page);
+      const targetInfo = await pageSession.send("Target.getTargetInfo").catch(() => null);
+      const targetId = String(targetInfo?.targetInfo?.targetId || "").trim();
+      const { windowId } = await browserSession.send(
+        "Browser.getWindowForTarget",
+        targetId ? { targetId } : {},
+      );
+      await browserSession.send("Browser.setWindowBounds", {
+        windowId,
+        bounds: {
+          left: 0,
+          top: 0,
+          width,
+          height,
+          windowState: "normal",
+        },
+      });
+      await page.bringToFront?.().catch(() => {});
+      return true;
+    }
+  } catch {
+    // Fall through to viewport resize below.
+  }
+
+  try {
+    if (typeof page?.setViewportSize === "function") {
+      await page.setViewportSize({ width, height });
+      return true;
+    }
+  } catch {
+    // Ignore viewport resize failures.
+  }
+
+  return false;
+}
+
+async function resizeBrowserWindowWithXdotool(
+  windowId: string,
+  width: number,
+  height: number,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await execFileAsync("xdotool", ["windowactivate", "--sync", windowId]).catch(() => {});
+    await execFileAsync("xdotool", ["windowmove", windowId, "0", "0"]).catch(() => {});
+    await execFileAsync("xdotool", ["windowsize", windowId, String(width), String(height)]).catch(() => {});
+    await waitMs(120);
+
+    const geometry = await resolveBrowserWindowGeometry(windowId).catch(() => null);
+    if (geometry && isGeometryCloseToTarget(geometry, width, height)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function applyInitialBrowserWindowBounds(page: any): Promise<void> {
+  const width = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
+  const height = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const resized = await resizeBrowserWindow(page, width, height).catch(() => false);
+    if (resized) {
+      return;
+    }
+    await waitMs(150);
+  }
+}
+
+async function resolveVisibleBrowserWindowId(): Promise<string> {
+  const { stdout } = await execFileAsync("xdotool", ["search", "--onlyvisible", "--class", "chromium"]);
+  const candidates = String(stdout || "")
+    .split(/\s+/)
+    .map(value => value.trim())
+    .filter(Boolean);
+  return candidates[candidates.length - 1] || "";
+}
+
+async function resolveBrowserWindowGeometry(windowId: string): Promise<{
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}> {
+  if (!windowId) {
+    throw new Error("missing browser window");
+  }
+
+  const { stdout } = await execFileAsync("xdotool", ["getwindowgeometry", "--shell", windowId]);
+  const lines = String(stdout || "")
+    .split("\n")
+    .map(line => line.trim())
+    .filter(Boolean);
+  const values = new Map(
+    lines
+      .map((line) => {
+        const [key, value] = line.split("=", 2);
+        return [String(key || ""), String(value || "")] as const;
+      })
+      .filter(([key]) => key),
+  );
+
+  return {
+    x: Number.parseInt(values.get("X") || "0", 10) || 0,
+    y: Number.parseInt(values.get("Y") || "0", 10) || 0,
+    width: Number.parseInt(values.get("WIDTH") || "0", 10) || 0,
+    height: Number.parseInt(values.get("HEIGHT") || "0", 10) || 0,
+  };
+}
+
+function isGeometryCloseToTarget(
+  geometry: { x: number; y: number; width: number; height: number },
+  width: number,
+  height: number,
+): boolean {
+  return Math.abs(geometry.x) <= 2
+    && Math.abs(geometry.y) <= 2
+    && Math.abs(geometry.width - width) <= 4
+    && Math.abs(geometry.height - height) <= 4;
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 export function isTransientNavigationFailure(page: any, error: unknown): boolean {
@@ -892,6 +1051,8 @@ function buildLaunchArgs(
   config: AutomationConfig & { fingerprintSeedUsed?: string | number },
   debugPort: number,
 ): string[] {
+  const initialWindowWidth = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
+  const initialWindowHeight = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
   const args = [
     "--no-first-run",
     "--no-default-browser-check",
@@ -899,6 +1060,8 @@ function buildLaunchArgs(
     "--disable-features=Translate,OptimizationHints",
     "--remote-debugging-address=127.0.0.1",
     `--remote-debugging-port=${debugPort}`,
+    "--window-position=0,0",
+    `--window-size=${initialWindowWidth},${initialWindowHeight}`,
   ];
 
   const fingerprintSeed = resolveFingerprintSeed(config);
@@ -931,6 +1094,14 @@ function buildLaunchArgs(
   }
 
   return args;
+}
+
+function resolveInitialWindowDimension(value: string | undefined, fallback: number): number {
+  const raw = Number.parseInt(String(value || "").trim(), 10);
+  if (!Number.isFinite(raw) || raw < 320) {
+    return fallback;
+  }
+  return raw;
 }
 
 export function buildInvisibleBrowserEnv(

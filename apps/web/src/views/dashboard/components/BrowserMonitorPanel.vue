@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { shallowRef, watch } from "vue";
 import AppIcon from "@/components/AppIcon.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import type { RuntimeRun } from "../types";
 
-defineProps<{
+const props = defineProps<{
   previews: RuntimeRun[];
   previewOpen: boolean;
   activePreview: RuntimeRun | null;
@@ -14,6 +16,35 @@ const emit = defineEmits<{
   openPreview: [RuntimeRun];
   closePreview: [];
 }>();
+
+const controlMode = shallowRef(false);
+const takeoverUrl = typeof window === "undefined"
+  ? ""
+  : `${window.location.protocol === "https:" ? "https:" : "http:"}//${window.location.hostname}:6080/codex-takeover.html?path=websockify`;
+
+function openMonitor(preview: RuntimeRun): void {
+  controlMode.value = false;
+  emit("openPreview", preview);
+}
+
+function openTakeover(preview: RuntimeRun): void {
+  controlMode.value = true;
+  emit("openPreview", preview);
+}
+
+function closeDialog(): void {
+  controlMode.value = false;
+  emit("closePreview");
+}
+
+watch(
+  () => props.previewOpen,
+  (open) => {
+    if (!open) {
+      controlMode.value = false;
+    }
+  },
+);
 </script>
 
 <template>
@@ -47,10 +78,20 @@ const emit = defineEmits<{
               :src="previewStreamUrl(preview)"
               class="block h-full w-full cursor-pointer rounded-[calc(var(--ui-radius-md)-2px)] object-cover object-[center_10%]"
               alt="preview"
-              @click="emit('openPreview', preview)"
+              @click="openMonitor(preview)"
             />
             <div class="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/50 via-black/20 to-transparent px-2 py-1">
-              <div class="truncate text-[11px] leading-none text-(--ui-text-soft)">账号/邮箱: {{ preview.email }}</div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="truncate text-[11px] leading-none text-(--ui-text-soft)">账号/邮箱: {{ preview.email }}</div>
+                <BaseButton
+                  variant="outline"
+                  size="sm"
+                  class="h-6 min-h-0 w-auto whitespace-nowrap px-2 text-[10px]"
+                  @click.stop="openTakeover(preview)"
+                >
+                  接管
+                </BaseButton>
+              </div>
             </div>
           </div>
         </div>
@@ -63,13 +104,41 @@ const emit = defineEmits<{
       </div>
     </div>
     <BaseDialog
-      :open="previewOpen && Boolean(activePreview)"
+      :open="previewOpen && Boolean(activePreview) && !controlMode"
       title="浏览器画面监控"
       :description="activePreview ? `账号/邮箱: ${activePreview.email || '-'}` : ''"
       max-width-class="max-w-6xl"
-      @close="emit('closePreview')"
+      @close="closeDialog"
     >
-      <div v-if="activePreview" class="h-[70vh] w-full rounded-(--ui-radius-md) bg-(--ui-control)">
+      <template #actions>
+        <div class="flex items-center gap-2">
+          <BaseButton
+            variant="primary"
+            size="sm"
+            class="w-auto whitespace-nowrap"
+            :disabled="!activePreview || !takeoverUrl"
+            @click="controlMode = true"
+          >
+            接管
+          </BaseButton>
+          <BaseButton
+            v-if="takeoverUrl"
+            as="a"
+            variant="outline"
+            size="sm"
+            class="w-auto whitespace-nowrap"
+            :href="takeoverUrl"
+            target="_blank"
+            rel="noreferrer"
+          >
+            新窗口打开
+          </BaseButton>
+        </div>
+      </template>
+      <div
+        v-if="activePreview"
+        class="h-[70vh] w-full overflow-hidden rounded-(--ui-radius-md) bg-(--ui-control)"
+      >
         <img
           :src="previewStreamUrl(activePreview)"
           class="h-full w-full rounded-[inherit] object-contain"
@@ -77,5 +146,62 @@ const emit = defineEmits<{
         />
       </div>
     </BaseDialog>
+
+    <Teleport to="body">
+      <div
+        v-if="previewOpen && activePreview && controlMode"
+        class="fixed inset-0 z-70 bg-black/72 backdrop-blur-[2px]"
+      >
+        <div class="relative h-full overflow-hidden bg-black">
+          <div class="pointer-events-none absolute right-3 top-3 z-10">
+            <div class="pointer-events-auto flex items-center gap-2 rounded-[18px] bg-white/92 px-2 py-2 shadow-[0_10px_30px_rgba(15,23,42,0.18)]">
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                class="w-auto whitespace-nowrap"
+                @click="controlMode = false"
+              >
+                返回监看
+              </BaseButton>
+              <BaseButton
+                v-if="takeoverUrl"
+                as="a"
+                variant="outline"
+                size="sm"
+                class="w-auto whitespace-nowrap"
+                :href="takeoverUrl"
+                target="_blank"
+                rel="noreferrer"
+              >
+                新窗口打开
+              </BaseButton>
+              <button
+                class="inline-flex h-9 w-9 items-center justify-center rounded-[14px] bg-(--ui-control) text-(--ui-text-soft) shadow-(--ui-shadow-soft) transition hover:bg-(--ui-control-hover)"
+                type="button"
+                aria-label="关闭"
+                @click="closeDialog"
+              >
+                <AppIcon name="icon-[mdi--close]" :size="16" />
+              </button>
+            </div>
+          </div>
+
+          <div class="h-full w-full overflow-hidden bg-black">
+            <iframe
+              v-if="takeoverUrl"
+              :src="takeoverUrl"
+              class="block h-full w-full border-0"
+              title="browser-takeover"
+            />
+            <div
+              v-else
+              class="flex h-full w-full items-center justify-center text-sm text-white/70"
+            >
+              正在接管浏览器...
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
