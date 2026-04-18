@@ -10,47 +10,144 @@
     <style>
       html,
       body {
+        margin: 0;
         width: 100%;
         height: 100%;
-        margin: 0;
         overflow: hidden;
-        background: #0b0f14;
+        background: #202124;
       }
 
       body {
-        display: flex;
+        position: relative;
       }
 
-      #screen {
-        flex: 1;
-        min-width: 0;
-        min-height: 0;
+      #viewport {
+        position: absolute;
+        inset: 0;
         overflow: hidden;
       }
 
+      #screen {
+        position: absolute;
+        inset: 0;
+      }
+
       #screen canvas {
-        display: block;
+        position: absolute;
+        transform-origin: top left;
       }
     </style>
-  </head>
-  <body>
-    <div id="screen"></div>
     <script type="module">
       import RFB from "./core/rfb.js";
 
-      const query = new URLSearchParams(window.location.search);
-      const path = query.get("path") || "websockify";
-      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
-      const screen = document.getElementById("screen");
-      const rfb = new RFB(screen, `${protocol}://${window.location.host}/${path}`);
+      function readQueryVariable(name, fallback) {
+        const pattern = new RegExp(`.*[?&]${name}=([^&#]*)`);
+        const match = `${document.location.href}${window.location.hash}`.match(pattern);
+        return match ? decodeURIComponent(match[1]) : fallback;
+      }
 
-      rfb.scaleViewport = true;
+      const host = readQueryVariable("host", window.location.hostname);
+      const port = readQueryVariable("port", window.location.port);
+      const path = readQueryVariable("path", "websockify");
+      const protocol = window.location.protocol === "https:" ? "wss" : "ws";
+      const target = `${protocol}://${host}${port ? `:${port}` : ""}/${path}`;
+      const viewport = document.getElementById("viewport");
+      const screen = document.getElementById("screen");
+      const rfb = new RFB(screen, target);
+      let activeCanvas = null;
+      let browserGeometry = null;
+
+      rfb.scaleViewport = false;
+      rfb.clipViewport = false;
       rfb.resizeSession = false;
       rfb.viewOnly = false;
       rfb.showDotCursor = true;
       rfb.focusOnClick = true;
 
-      window.rfb = rfb;
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+
+      function readCanvas() {
+        const canvas = screen.querySelector("canvas");
+        if (canvas && canvas !== activeCanvas) {
+          activeCanvas = canvas;
+        }
+        return activeCanvas;
+      }
+
+      async function refreshGeometry() {
+        try {
+          const response = await fetch("./codex-window.json", { cache: "no-store" });
+          if (!response.ok) {
+            return;
+          }
+          const nextGeometry = await response.json();
+          if (!nextGeometry || typeof nextGeometry !== "object") {
+            return;
+          }
+          browserGeometry = nextGeometry;
+          applyLayout();
+        } catch {
+          // Ignore transient geometry read failures.
+        }
+      }
+
+      function applyLayout() {
+        const canvas = readCanvas();
+        if (!canvas) {
+          return;
+        }
+
+        const remoteWidth = Number(canvas.width || browserGeometry?.screenWidth || 0);
+        const remoteHeight = Number(canvas.height || browserGeometry?.screenHeight || 0);
+        if (!remoteWidth || !remoteHeight) {
+          return;
+        }
+
+        const geometry = browserGeometry || {
+          x: 0,
+          y: 0,
+          width: remoteWidth,
+          height: remoteHeight,
+          screenWidth: remoteWidth,
+          screenHeight: remoteHeight,
+        };
+
+        const windowWidth = clamp(Number(geometry.width || remoteWidth), 1, remoteWidth);
+        const windowHeight = clamp(Number(geometry.height || remoteHeight), 1, remoteHeight);
+        const windowLeft = clamp(Number(geometry.x || 0), 0, remoteWidth - windowWidth);
+        const windowTop = clamp(Number(geometry.y || 0), 0, remoteHeight - windowHeight);
+        const viewportWidth = viewport.clientWidth || windowWidth;
+        const viewportHeight = viewport.clientHeight || windowHeight;
+        const scale = Math.min(viewportWidth / windowWidth, viewportHeight / windowHeight);
+        const scaledRemoteWidth = remoteWidth * scale;
+        const scaledRemoteHeight = remoteHeight * scale;
+        const scaledWindowWidth = windowWidth * scale;
+        const scaledWindowHeight = windowHeight * scale;
+        const offsetX = (viewportWidth - scaledWindowWidth) / 2 - (windowLeft * scale);
+        const offsetY = (viewportHeight - scaledWindowHeight) / 2 - (windowTop * scale);
+
+        canvas.style.width = `${scaledRemoteWidth}px`;
+        canvas.style.height = `${scaledRemoteHeight}px`;
+        canvas.style.left = `${offsetX}px`;
+        canvas.style.top = `${offsetY}px`;
+      }
+
+      const canvasObserver = new MutationObserver(() => {
+        applyLayout();
+      });
+      canvasObserver.observe(screen, { childList: true, subtree: true });
+
+      window.addEventListener("resize", applyLayout, { passive: true });
+      setInterval(refreshGeometry, 500);
+      setInterval(applyLayout, 250);
+      refreshGeometry();
     </script>
+  </head>
+  <body>
+    <div id="viewport">
+      <div id="screen"></div>
+    </div>
   </body>
 </html>

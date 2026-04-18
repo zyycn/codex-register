@@ -15,6 +15,7 @@ const {
   browserStatus,
   closePreview,
   configNotice,
+  ensureTakeoverReady,
   hasControllableJobs,
   hideConfigNotice,
   latestRun,
@@ -30,6 +31,7 @@ const {
   startRun,
   stopWorker,
   successCount,
+  takeoverPending,
   updatingWorker,
   workerConcurrency,
   workerIntervalSec,
@@ -76,6 +78,8 @@ const {
           :preview-open="previewOpen"
           :active-preview="activePreview"
           :preview-stream-url="previewStreamUrl"
+          :ensure-takeover-ready="ensureTakeoverReady"
+          :takeover-pending="takeoverPending"
           @open-preview="openPreview"
           @close-preview="closePreview"
         />

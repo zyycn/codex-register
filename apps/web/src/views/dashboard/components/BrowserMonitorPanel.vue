@@ -10,6 +10,8 @@ const props = defineProps<{
   previewOpen: boolean;
   activePreview: RuntimeRun | null;
   previewStreamUrl: (run: RuntimeRun) => string;
+  ensureTakeoverReady: () => Promise<boolean>;
+  takeoverPending: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -25,9 +27,17 @@ function openMonitor(preview: RuntimeRun): void {
   emit("openPreview", preview);
 }
 
-function openTakeover(preview: RuntimeRun): void {
+async function openTakeover(preview: RuntimeRun): Promise<void> {
+  if (!(await props.ensureTakeoverReady())) {
+    return;
+  }
   controlMode.value = true;
   emit("openPreview", preview);
+}
+
+async function openTakeoverWindow(): Promise<void> {
+  await props.ensureTakeoverReady();
+  window.open(takeoverUrl, "_blank", "noopener,noreferrer");
 }
 
 function closeDialog(): void {
@@ -85,9 +95,10 @@ watch(
                   variant="outline"
                   size="sm"
                   class="h-6 min-h-0 w-auto whitespace-nowrap px-2 text-[10px]"
+                  :disabled="takeoverPending"
                   @click.stop="openTakeover(preview)"
                 >
-                  接管
+                  {{ takeoverPending ? "接管启动中" : "接管" }}
                 </BaseButton>
               </div>
             </div>
@@ -114,19 +125,17 @@ watch(
             variant="primary"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="!activePreview"
-            @click="controlMode = true"
+            :disabled="!activePreview || takeoverPending"
+            @click="activePreview && openTakeover(activePreview)"
           >
-            接管
+            {{ takeoverPending ? "接管启动中" : "接管" }}
           </BaseButton>
           <BaseButton
-            as="a"
             variant="outline"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :href="takeoverUrl"
-            target="_blank"
-            rel="noreferrer"
+            :disabled="takeoverPending"
+            @click="openTakeoverWindow"
           >
             新窗口打开
           </BaseButton>
@@ -161,13 +170,11 @@ watch(
                 返回监看
               </BaseButton>
               <BaseButton
-                as="a"
                 variant="outline"
                 size="sm"
                 class="w-auto whitespace-nowrap"
-                :href="takeoverUrl"
-                target="_blank"
-                rel="noreferrer"
+                :disabled="takeoverPending"
+                @click="openTakeoverWindow"
               >
                 新窗口打开
               </BaseButton>

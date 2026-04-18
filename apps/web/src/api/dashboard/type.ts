@@ -44,6 +44,10 @@ export interface RuntimeCommandResponse {
   worker?: WorkerSettings;
 }
 
+export interface TakeoverStartResponse {
+  status: "running" | "started";
+}
+
 export interface DashboardSnapshot {
   worker: WorkerSettings;
   jobs: JobRecord[];

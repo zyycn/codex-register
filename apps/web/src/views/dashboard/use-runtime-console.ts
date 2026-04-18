@@ -4,6 +4,7 @@ import {
   createDashboardStream,
   getDashboardSnapshot,
   isActiveJobStatus,
+  startTakeover,
   startRuntime,
   stopRuntime,
 } from "@/api/dashboard";
@@ -37,9 +38,11 @@ export function useRuntimeConsole() {
   const pendingRunAction = ref<"start" | "stop" | null>(null);
   const previewOpen = ref(false);
   const activePreview = ref<RuntimeRun | null>(null);
+  const takeoverPending = ref(false);
 
   let configNoticeTimer: ReturnType<typeof setTimeout> | null = null;
   let dashboardStream: EventSource | null = null;
+  let takeoverStartPromise: Promise<boolean> | null = null;
 
   const activeRuns = computed<RuntimeRun[]>(() =>
     runs.value
@@ -244,6 +247,26 @@ export function useRuntimeConsole() {
     activePreview.value = null;
   }
 
+  async function ensureTakeoverReady(): Promise<boolean> {
+    if (takeoverStartPromise) {
+      return takeoverStartPromise;
+    }
+
+    takeoverPending.value = true;
+    takeoverStartPromise = startTakeover()
+      .then(() => true)
+      .catch(() => {
+        showConfigNotice("error", "接管不可用", "接管服务还没就绪，启动失败或端口不可达，请稍后重试。");
+        return false;
+      })
+      .finally(() => {
+        takeoverPending.value = false;
+        takeoverStartPromise = null;
+      });
+
+    return takeoverStartPromise;
+  }
+
   onMounted(async () => {
     await loadRuntimeSnapshot();
     connectDashboardStream();
@@ -261,6 +284,7 @@ export function useRuntimeConsole() {
     browserStatus,
     closePreview,
     configNotice,
+    ensureTakeoverReady,
     hideConfigNotice,
     hasControllableJobs,
     latestRun,
@@ -276,6 +300,7 @@ export function useRuntimeConsole() {
     startRun,
     stopWorker,
     successCount,
+    takeoverPending,
     updatingWorker,
     workerConcurrency,
     workerIntervalSec,

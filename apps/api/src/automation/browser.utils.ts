@@ -613,9 +613,31 @@ async function applyInitialBrowserWindowBounds(page: AutomationPage): Promise<vo
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const resized = await resizeBrowserWindow(page, width, height).catch(() => false);
     if (resized) {
+      await ensureBrowserFullscreen().catch(() => {});
       return;
     }
     await waitMs(150);
+  }
+  await ensureBrowserFullscreen().catch(() => {});
+}
+
+async function ensureBrowserFullscreen(): Promise<void> {
+  const screenWidth = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
+  const screenHeight = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
+  const windowId = await resolveVisibleBrowserWindowId().catch(() => "");
+  if (!windowId) {
+    return;
+  }
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const geometry = await resolveBrowserWindowGeometry(windowId).catch(() => null);
+    if (geometry && isGeometryCloseToTarget(geometry, screenWidth, screenHeight)) {
+      return;
+    }
+
+    await execFileAsync("xdotool", ["windowactivate", "--sync", windowId]).catch(() => {});
+    await execFileAsync("xdotool", ["key", "--window", windowId, "F11"]).catch(() => {});
+    await waitMs(250);
   }
 }
 
@@ -1150,7 +1172,6 @@ function buildLaunchArgs(
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
-    "--disable-features=Translate,OptimizationHints",
     "--remote-debugging-address=127.0.0.1",
     `--remote-debugging-port=${debugPort}`,
     "--window-position=0,0",

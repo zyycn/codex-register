@@ -4,6 +4,7 @@ import type {
   DashboardSnapshot,
   RuntimeCommandResponse,
   RuntimeStartInput,
+  TakeoverStartResponse,
 } from "./type";
 
 export function isActiveJobStatus(status: unknown): boolean {
@@ -35,5 +36,12 @@ export async function stopRuntime(): Promise<RuntimeCommandResponse> {
   return request<RuntimeCommandResponse>({
     method: "post",
     url: "/runtime/stop",
+  });
+}
+
+export async function startTakeover(): Promise<TakeoverStartResponse> {
+  return request<TakeoverStartResponse>({
+    method: "post",
+    url: "/dashboard/takeover/start",
   });
 }

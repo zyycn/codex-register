@@ -1,4 +1,9 @@
-import { Controller, Get, MessageEvent, Req, Sse } from "@nestjs/common";
+import { spawn } from "child_process";
+import fs from "fs";
+import net from "net";
+import path from "path";
+
+import { Controller, Get, InternalServerErrorException, MessageEvent, Post, Req, ServiceUnavailableException, Sse } from "@nestjs/common";
 import type { Request } from "express";
 import { Observable } from "rxjs";
 
@@ -7,6 +12,9 @@ import { RunsService } from "../runs/runs.service";
 
 const DASHBOARD_STREAM_POLL_MS = 1000;
 const DASHBOARD_HEARTBEAT_MS = 15000;
+const TAKEOVER_PORT = 6080;
+const TAKEOVER_READY_TIMEOUT_MS = 5000;
+const TAKEOVER_POLL_MS = 200;
 
 @Controller("dashboard")
 export class DashboardController {
@@ -51,6 +59,34 @@ export class DashboardController {
       stats,
       logs: Array.isArray(logs) ? logs : [],
     };
+  }
+
+  @Post("takeover/start")
+  async startTakeover() {
+    if (await this.isTakeoverReady()) {
+      return { status: "running" as const };
+    }
+
+    const command = this.resolveTakeoverScriptPath();
+    if (!command) {
+      throw new ServiceUnavailableException("Takeover debug script is unavailable");
+    }
+
+    try {
+      this.spawnTakeover(command);
+    }
+    catch (error) {
+      throw new InternalServerErrorException(
+        `Failed to start takeover debug: ${error instanceof Error ? error.message : "unknown error"}`,
+      );
+    }
+
+    const ready = await this.waitForTakeoverReady();
+    if (!ready) {
+      throw new ServiceUnavailableException("Takeover debug did not become ready in time");
+    }
+
+    return { status: "started" as const };
   }
 
   @Sse("stream")
@@ -111,4 +147,77 @@ export class DashboardController {
       return cleanup;
     });
   }
+
+  protected resolveTakeoverScriptPath(): string | null {
+    for (const candidate of [
+      process.env.MCP_DEBUG_SCRIPT,
+      "/usr/local/bin/start-codex-mcp-debug",
+      "/app/docker/mcp-debug.sh",
+      path.resolve(process.cwd(), "docker/mcp-debug.sh"),
+      path.resolve(process.cwd(), "../docker/mcp-debug.sh"),
+      path.resolve(process.cwd(), "../../docker/mcp-debug.sh"),
+    ]) {
+      if (candidate && fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  protected spawnTakeover(command: string): void {
+    const child = spawn("sh", [command, "takeover"], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+  }
+
+  protected async isTakeoverReady(): Promise<boolean> {
+    return isLocalPortListening(TAKEOVER_PORT);
+  }
+
+  protected async waitForTakeoverReady(): Promise<boolean> {
+    return waitForLocalPort(TAKEOVER_PORT, TAKEOVER_READY_TIMEOUT_MS);
+  }
+}
+
+function waitForLocalPort(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+
+  return new Promise((resolve) => {
+    const check = async () => {
+      if (await isLocalPortListening(port)) {
+        resolve(true);
+        return;
+      }
+
+      if (Date.now() >= deadline) {
+        resolve(false);
+        return;
+      }
+
+      setTimeout(() => {
+        void check();
+      }, TAKEOVER_POLL_MS);
+    };
+
+    void check();
+  });
+}
+
+function isLocalPortListening(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    const finish = (value: boolean) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(value);
+    };
+
+    socket.setTimeout(300);
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    socket.once("timeout", () => finish(false));
+  });
 }
