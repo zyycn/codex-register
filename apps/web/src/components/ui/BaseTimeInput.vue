@@ -21,7 +21,7 @@ const sizeClass = computed(() =>
 );
 
 const inputClass = computed(() => [
-  "base-time-input w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input text-(--ui-text) outline-none",
+  "base-time-input w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input text-(--ui-text) outline-hidden",
   sizeClass.value,
   props.disabled ? "cursor-not-allowed opacity-60" : "",
 ]);

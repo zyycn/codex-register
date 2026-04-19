@@ -22,7 +22,7 @@ const toggle = () => {
   <button
     type="button"
     :class="[
-      'inline-flex h-9 w-9 items-center justify-center rounded-[12px] bg-(--ui-control) text-(--ui-text) shadow-(--ui-shadow-soft) transition duration-200 hover:bg-(--ui-control-hover) hover:text-(--ui-text) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--ui-control-active)',
+      'inline-flex h-9 w-9 items-center justify-center rounded-xl bg-(--ui-control) text-(--ui-text) shadow-(--ui-shadow-soft) transition duration-200 hover:bg-(--ui-control-hover) hover:text-(--ui-text) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ui-control-active)',
       theme.mode === 'dark' ? 'ui-control-pressed' : '',
     ]"
     :title="title"

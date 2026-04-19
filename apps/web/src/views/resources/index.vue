@@ -86,15 +86,15 @@ const mailboxStatusLabel = (item: MailboxEntryRecord) => {
 
 const statusPillClass = (item: MailboxEntryRecord) => {
   if (isCoolingDown(item)) {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-info) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-info) shadow-(--ui-shadow-soft)";
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-info)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-info) shadow-(--ui-shadow-soft)";
   }
   if (item.status === "active") {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
   }
   if (item.status === "used") {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-warning) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
   }
-  return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-danger) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
+  return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
 };
 
 onMounted(() => {

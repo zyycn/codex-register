@@ -161,7 +161,7 @@ beta.two@example.com</div>
           <div
             v-for="item in parsedItems"
             :key="item.email"
-            class="rounded-(--ui-radius-sm) bg-(--ui-control-hover) px-3 py-2 font-mono text-[12px] leading-5 text-(--ui-text) shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            class="rounded-(--ui-radius-sm) bg-(--ui-control-hover) px-3 py-2 font-mono text-xs leading-5 text-(--ui-text) shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
           >
             {{ item.email }}
           </div>

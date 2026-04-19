@@ -38,11 +38,11 @@
         </td>
         <td class="py-3 whitespace-nowrap">{{ run.email }}</td>
         <td class="py-3">
-          <div v-if="run.errorCode" class="max-w-[28rem] min-w-[16rem] space-y-1">
+          <div v-if="run.errorCode" class="max-w-md min-w-64 space-y-1">
             <span :class="errorPillClass(run.errorCategory)">
               {{ errorCodeLabel(run.errorCode) }}
             </span>
-            <div class="break-words text-xs leading-5 text-(--ui-text-muted)">
+            <div class="wrap-break-word text-xs leading-5 text-(--ui-text-muted)">
               {{ summarizeRuntimeError(run) }}
             </div>
           </div>
@@ -88,13 +88,13 @@
 
       <div
         v-if="loadingLogs"
-        class="flex min-h-[18rem] items-center justify-center text-center text-sm text-(--ui-text-faint)"
+        class="flex min-h-72 items-center justify-center text-center text-sm text-(--ui-text-faint)"
       >
         正在加载运行日志...
       </div>
       <div
         v-else-if="selectedLogs.length === 0"
-        class="flex min-h-[18rem] items-center justify-center text-center text-sm text-(--ui-text-faint)"
+        class="flex min-h-72 items-center justify-center text-center text-sm text-(--ui-text-faint)"
       >
         这次运行还没有可展示的日志。
       </div>

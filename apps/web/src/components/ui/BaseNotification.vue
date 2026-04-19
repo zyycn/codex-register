@@ -63,15 +63,15 @@ const accentClass = computed(() => {
 
 const badgeClass = computed(() => {
   if (props.variant === "error") {
-    return "bg-[color:color-mix(in_srgb,var(--ui-danger)_12%,transparent)]";
+    return "bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)]";
   }
   if (props.variant === "warning") {
-    return "bg-[color:color-mix(in_srgb,var(--ui-warning)_12%,transparent)]";
+    return "bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)]";
   }
   if (props.variant === "info") {
-    return "bg-[color:color-mix(in_srgb,var(--ui-info)_12%,transparent)]";
+    return "bg-[color-mix(in_srgb,var(--ui-info)_12%,transparent)]";
   }
-  return "bg-[color:color-mix(in_srgb,var(--ui-success)_12%,transparent)]";
+  return "bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)]";
 });
 
 const iconName = computed(() => {

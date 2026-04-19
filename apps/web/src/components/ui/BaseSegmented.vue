@@ -56,7 +56,7 @@ const isActive = (item: SegmentedItem) => {
       :active="isActive(item)"
       :aria-current="isActive(item) ? 'page' : undefined"
       :aria-pressed="isActive(item) ? 'true' : undefined"
-      class="min-w-0 rounded-[12px] font-medium"
+      class="min-w-0 rounded-xl font-medium"
     >
       <span class="relative z-10">{{ item.label }}</span>
     </BaseButton>

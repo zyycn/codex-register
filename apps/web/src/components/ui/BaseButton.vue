@@ -26,7 +26,7 @@ const props = withDefaults(
 );
 
 const base =
-  "inline-flex items-center justify-center gap-1.5 rounded-(--ui-radius-sm) border border-transparent cursor-pointer transition duration-200 ui-control-hoverable focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--ui-control-active)";
+  "inline-flex items-center justify-center gap-1.5 rounded-(--ui-radius-sm) border border-transparent cursor-pointer transition duration-200 ui-control-hoverable focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ui-control-active)";
 const sizeClass = computed(() =>
   props.size === "sm"
     ? "px-3 py-1.5 text-xs"

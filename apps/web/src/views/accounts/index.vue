@@ -185,18 +185,18 @@ const closeAccountDialog = () => {
 };
 
 const accountStatusPillClass = () =>
-  "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+  "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
 
 const accountStatusText = () => "已完成";
 
 const sub2apiStatusPillClass = (status?: string) => {
   if (status === "success") {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-success) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
   }
   if (status === "failed") {
-    return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-danger) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
   }
-  return "inline-flex items-center rounded-full bg-[color:color-mix(in srgb, var(--ui-warning) 12%, transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
+  return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
 };
 
 const sub2apiStatusText = (status?: string) => {

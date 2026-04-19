@@ -26,7 +26,7 @@ const sizeClass = computed(() =>
 
 const shellClass = computed(
   () =>
-    `flex min-h-9 w-full items-center justify-between gap-3 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-none`,
+    `flex min-h-9 w-full items-center justify-between gap-3 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden`,
 );
 
 const selectedLabel = computed(() => {
@@ -111,7 +111,7 @@ watch(open, (value) => {
       v-if="open"
       :class="[
         'absolute left-0 right-0 z-50 overflow-auto rounded-(--ui-radius-sm) bg-(--ui-surface-soft) p-1 shadow-(--ui-shadow-soft)',
-        placement === 'bottom' ? 'top-[calc(100%+0.5rem)]' : 'bottom-[calc(100%+0.5rem)]',
+        placement === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2',
       ]"
       :style="{ maxHeight: maxMenuHeight }"
     >

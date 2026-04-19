@@ -30,7 +30,7 @@ const sizeClass = computed(() =>
 
 const baseClass = computed(
   () =>
-    `w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-none placeholder:text-(--ui-text-faint)`,
+    `w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden placeholder:text-(--ui-text-faint)`,
 );
 
 const resize = () => {
