@@ -1,5 +1,7 @@
+import { eq } from "drizzle-orm";
+
 import { createInMemoryDb } from "../src/database/sqlite";
-import { accounts } from "../src/database/schema";
+import { accounts, mailboxPoolEntries } from "../src/database/schema";
 import { ResourcesService } from "../src/resources/resources.service";
 
 describe("ResourcesService", () => {
@@ -70,6 +72,45 @@ describe("ResourcesService", () => {
     });
 
     expect(mail.mailPoolEmail).toBe("pool-a@example.com");
+  });
+
+  it("orders runtime inventory by mailbox entry created time instead of email", async () => {
+    const { handle, resources } = createService();
+    await resources.createMailboxPoolEntries([
+      { email: "z-last@example.com" },
+      { email: "a-first@example.com" },
+    ]);
+    await handle.db
+      .update(mailboxPoolEntries)
+      .set({
+        createdAt: "2026-04-16T05:22:21.000Z",
+        updatedAt: "2026-04-16T05:22:21.000Z",
+      })
+      .where(eq(mailboxPoolEntries.email, "z-last@example.com"));
+    await handle.db
+      .update(mailboxPoolEntries)
+      .set({
+        createdAt: "2026-04-16T05:22:22.000Z",
+        updatedAt: "2026-04-16T05:22:22.000Z",
+      })
+      .where(eq(mailboxPoolEntries.email, "a-first@example.com"));
+
+    const mail = await resources.applyMailInventory({
+      provider: "mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    });
+
+    expect(mail.mailPoolEmail).toBe("z-last@example.com\na-first@example.com");
   });
 
   it("reuses an existing mailbox entry when the email already exists", async () => {
@@ -199,33 +240,38 @@ describe("ResourcesService", () => {
   });
 
   it("paginates mailbox pool entries", async () => {
-    const { resources } = createService();
-    await resources.createMailboxPoolEntries([
-      { email: "a@example.com" },
-      { email: "b@example.com" },
-      { email: "c@example.com" },
-    ]);
+    jest.useFakeTimers().setSystemTime(new Date("2026-04-16T05:22:20.000Z"));
+    try {
+      const { resources } = createService();
+      await resources.createMailboxPoolEntry({ email: "a@example.com" });
+      jest.setSystemTime(new Date("2026-04-16T05:22:21.000Z"));
+      await resources.createMailboxPoolEntry({ email: "b@example.com" });
+      jest.setSystemTime(new Date("2026-04-16T05:22:22.000Z"));
+      await resources.createMailboxPoolEntry({ email: "c@example.com" });
 
-    await expect(resources.listMailboxPoolEntries({ page: 1, pageSize: 2 })).resolves.toEqual({
-      items: [
-        expect.objectContaining({ email: "c@example.com" }),
-        expect.objectContaining({ email: "b@example.com" }),
-      ],
-      total: 3,
-      page: 1,
-      pageSize: 2,
-      totalPages: 2,
-    });
+      await expect(resources.listMailboxPoolEntries({ page: 1, pageSize: 2 })).resolves.toEqual({
+        items: [
+          expect.objectContaining({ email: "c@example.com" }),
+          expect.objectContaining({ email: "b@example.com" }),
+        ],
+        total: 3,
+        page: 1,
+        pageSize: 2,
+        totalPages: 2,
+      });
 
-    await expect(resources.listMailboxPoolEntries({ page: 2, pageSize: 2 })).resolves.toEqual({
-      items: [
-        expect.objectContaining({ email: "a@example.com" }),
-      ],
-      total: 3,
-      page: 2,
-      pageSize: 2,
-      totalPages: 2,
-    });
+      await expect(resources.listMailboxPoolEntries({ page: 2, pageSize: 2 })).resolves.toEqual({
+        items: [
+          expect.objectContaining({ email: "a@example.com" }),
+        ],
+        total: 3,
+        page: 2,
+        pageSize: 2,
+        totalPages: 2,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("searches mailbox entries by email and note with pagination", async () => {

@@ -229,7 +229,7 @@ export class ResourcesService {
           lte(mailboxPoolEntries.cooldownUntil, now),
         ),
       ))
-      .orderBy(asc(mailboxPoolEntries.email));
+      .orderBy(asc(mailboxPoolEntries.createdAt), asc(mailboxPoolEntries.email));
 
     return {
       ...baseMail,
