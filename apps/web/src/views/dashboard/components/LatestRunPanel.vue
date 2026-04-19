@@ -55,9 +55,9 @@ defineProps<{
           </div>
           <div class="rounded-(--ui-radius-md) py-1.5">
             <div class="text-[10px] uppercase tracking-[0.14em] text-(--ui-text-faint)">下一步</div>
-            <div class="mt-0.5 flex items-center gap-1.5 text-[13px] font-medium text-(--ui-text-soft)">
-              <AppIcon :name="runtimeRecommendationIcon(latestRun)" :size="13" />
-              {{ runtimeRecommendationLabel(latestRun) }}
+            <div class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-(--ui-text-soft)">
+              <AppIcon :name="runtimeRecommendationIcon(latestRun)" :size="13" class="shrink-0" />
+              <span class="truncate">{{ runtimeRecommendationLabel(latestRun) }}</span>
             </div>
           </div>
         </div>

@@ -66,8 +66,8 @@ watch(
       :class="
         previews.length
           ? previews.length === 1
-            ? 'grid gap-2 justify-items-start content-start'
-            : 'grid gap-2 sm:grid-cols-2 xl:grid-cols-4 content-start'
+            ? 'flex min-h-0'
+            : 'grid min-h-0 auto-rows-fr gap-2 sm:grid-cols-2 xl:grid-cols-4'
           : 'relative flex flex-col'
       "
     >
@@ -77,11 +77,11 @@ watch(
           :key="preview.id"
           :class="
             previews.length === 1
-              ? 'flex h-full w-[min(100%,26rem)] flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
-              : 'flex h-full flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
+              ? 'flex h-full min-h-0 w-[min(100%,26rem)] flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
+              : 'flex h-full min-h-0 flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
           "
         >
-          <div class="relative h-full overflow-hidden rounded-[inherit] p-1">
+          <div class="relative flex-1 overflow-hidden rounded-[inherit] p-1">
             <img
               :src="previewStreamUrl(preview)"
               class="block h-full w-full cursor-pointer rounded-[calc(var(--ui-radius-md)-2px)] object-cover object-[center_10%]"

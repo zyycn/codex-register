@@ -205,7 +205,7 @@ onUnmounted(() => {
         <AppIcon name="icon-[mdi--chevron-right]" :size="16" />
       </BaseButton>
 
-      <div class="w-24 sm:w-28">
+      <div class="hidden w-28 sm:block">
         <BaseSelect
           :model-value="pageSize"
           :options="props.pageSizeOptions"
