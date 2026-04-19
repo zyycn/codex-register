@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS base
+FROM hub.rat.dev/node:24-bookworm-slim AS base
 
 ARG APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
 ARG NPM_REGISTRY=https://registry.npmmirror.com
