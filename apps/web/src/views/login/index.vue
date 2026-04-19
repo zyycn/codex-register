@@ -1,6 +1,6 @@
 <template>
-  <main class="min-h-screen px-4 py-4 md:px-8 lg:px-12">
-    <section class="flex min-h-[calc(100vh-2rem)] flex-col gap-8">
+  <main class="min-h-svh px-4 py-4 md:px-8 lg:px-12">
+    <section class="flex min-h-[calc(100svh-2rem)] flex-col gap-8">
       <header class="flex flex-wrap items-center justify-between gap-4 px-1 py-1">
         <div class="inline-flex items-center gap-2 rounded-full bg-(--ui-surface) px-4 py-2 text-xs tracking-[0.2em] text-(--ui-text-muted) shadow-(--ui-shadow-soft)">
           <AppIcon name="icon-[simple-icons--openai]" :size="12" class="text-(--ui-primary-end)" />

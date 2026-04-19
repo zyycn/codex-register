@@ -7,7 +7,7 @@ const props = withDefaults(
     maxHeightClass?: string;
   }>(),
   {
-    maxHeightClass: "max-h-[calc(100vh-13rem)]",
+    maxHeightClass: "max-h-[calc(100dvh-13rem)]",
   },
 );
 
