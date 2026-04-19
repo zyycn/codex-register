@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full flex-col overflow-hidden text-(--ui-text)">
+  <div class="flex w-full flex-col text-(--ui-text) xl:h-full xl:overflow-hidden">
     <div class="mb-4 w-full">
       <AppPageHeader
         eyebrow="控制台"
@@ -22,7 +22,7 @@
         </BaseButton>
       </AppPageHeader>
     </div>
-    <BaseTable class="flex-1 min-h-0" maxHeightClass="flex-1">
+    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
       <template #head>
         <th class="py-3">邮箱</th>
         <th class="py-3">状态</th>

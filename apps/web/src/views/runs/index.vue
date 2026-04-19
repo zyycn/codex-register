@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-full min-h-0 flex-col gap-4 overflow-hidden text-(--ui-text)">
+  <div class="flex w-full flex-col gap-4 text-(--ui-text) xl:h-full xl:min-h-0 xl:overflow-hidden">
     <AppPageHeader
       title="运行记录"
       eyebrow="控制台"
@@ -20,7 +20,7 @@
         重置
       </BaseButton>
     </AppPageHeader>
-    <BaseTable class="min-h-0 flex-1" maxHeightClass="flex-1">
+    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
       <template #head>
         <th class="py-3">Run ID</th>
         <th class="py-3">状态</th>

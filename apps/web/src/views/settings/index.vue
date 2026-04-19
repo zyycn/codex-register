@@ -108,7 +108,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col items-start gap-4 text-(--ui-text)">
+  <div class="flex w-full flex-col items-start gap-4 pb-4 text-(--ui-text)">
     <AppPageHeader
       eyebrow="系统设置"
       title="集成与定时任务"

@@ -103,7 +103,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col gap-4 text-(--ui-text)">
+  <div class="flex w-full flex-col gap-4 text-(--ui-text) xl:h-full">
     <AppPageHeader
       eyebrow="资源库存"
       title="邮箱池"
@@ -129,7 +129,7 @@ onMounted(() => {
       </div>
     </AppPageHeader>
 
-    <div class="flex min-h-0 flex-1 flex-col gap-4">
+    <div class="flex flex-col gap-4 xl:min-h-0 xl:flex-1">
       <div class="flex flex-wrap items-center justify-end gap-2">
         <div class="w-72 flex-none">
           <BaseInput
@@ -147,7 +147,7 @@ onMounted(() => {
         </BaseButton>
       </div>
 
-      <BaseTable class="min-h-0 flex-1" maxHeightClass="flex-1">
+      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
