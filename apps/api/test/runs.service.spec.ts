@@ -145,6 +145,7 @@ describe("RunsService", () => {
       displayEmoji: "ℹ️",
       displayMessage: "event log entry",
       displayLevel: "info",
+      displayDetail: "当前节点还在推进，日志有新动静会继续往下刷。",
       meta: {},
     }]));
     expect(listed.startUrl).toBe("https://chatgpt.com");
@@ -158,6 +159,7 @@ describe("RunsService", () => {
       displayEmoji: "ℹ️",
       displayMessage: "event log entry",
       displayLevel: "info",
+      displayDetail: "当前节点还在推进，日志有新动静会继续往下刷。",
       meta: {},
     }]));
   });
@@ -213,14 +215,14 @@ describe("RunsService", () => {
       expect.objectContaining({
         message: "流程执行完成",
         displayMessage: "这一轮顺利跑完了",
-        displayDetail: "主流程已经执行结束",
+        displayDetail: "主流程已经稳稳收尾，关键结果也已经拿到手。",
       }),
     ]);
     expect(parsedLogs).toEqual([
       expect.objectContaining({
         message: "流程执行完成",
         displayMessage: "这一轮顺利跑完了",
-        displayDetail: "主流程已经执行结束",
+        displayDetail: "主流程已经稳稳收尾，关键结果也已经拿到手。",
       }),
     ]);
   });

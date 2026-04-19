@@ -13,7 +13,7 @@ describe("AppLoggerService", () => {
     expect(logger.entries[0].displayMessage).toBe("开始处理「填写邮箱」，先把这一步走稳");
     expect(logger.entries[0].displayEmoji).toBe("🧩");
     expect(logger.entries[0].displayLevel).toBe("step");
-    expect(logger.entries[0].displayDetail).toBe("「填写邮箱」正在执行，完成后会自动继续下一步");
+    expect(logger.entries[0].displayDetail).toBe("「填写邮箱」已经开工，先稳稳做完，再接下一棒。");
   });
 
   it("marks skipped steps as success-style human logs", () => {
@@ -28,7 +28,7 @@ describe("AppLoggerService", () => {
     expect(logger.entries[0].displayMessage).toBe("「填写密码」这一步不用做，直接略过");
     expect(logger.entries[0].displayEmoji).toBe("🌿");
     expect(logger.entries[0].displayLevel).toBe("success");
-    expect(logger.entries[0].displayDetail).toBe("「填写密码」当前不需要执行，流程直接往下推进");
+    expect(logger.entries[0].displayDetail).toBe("「填写密码」今天不用出场，流程直接抄近路往下走。");
   });
 
   it("makes resend logs readable without losing resend attempts", () => {
@@ -42,7 +42,7 @@ describe("AppLoggerService", () => {
     expect(logger.entries[0].message).toBe("30 秒未收到验证码，尝试重发");
     expect(logger.entries[0].displayMessage).toBe("验证码还没到，已发起第 2 次重发");
     expect(logger.entries[0].displayEmoji).toBe("📮");
-    expect(logger.entries[0].displayDetail).toBe("已经等满 30 秒，这次是第 2 次重发");
+    expect(logger.entries[0].displayDetail).toBe("30 秒已经等满了，这会儿是第 2 次去敲邮箱的门。");
     expect(logger.entries[0].meta).toEqual({ attempt: 2 });
   });
 
@@ -61,7 +61,7 @@ describe("AppLoggerService", () => {
       expect.objectContaining({
         message: "验证码重发已点击，但尚未确认发送",
         displayMessage: "重发已经点下去了，先等系统确认发送",
-        displayDetail: "这轮先不继续连点，等下一轮正常窗口再判断",
+        displayDetail: "先别连点，等系统喘口气，再看下一轮要不要补一脚。",
       }),
     ]);
   });
@@ -95,7 +95,7 @@ describe("AppLoggerService", () => {
       expect.objectContaining({
         message: "OAuth 密码页已进入，直接切换一次性验证码登录",
         displayMessage: "OAuth 直接走邮箱验证码登录",
-        displayDetail: "这轮不再尝试密码，直接切到验证码这条主路径",
+        displayDetail: "这轮不跟密码纠缠了，直接换到验证码这条更顺的路。",
       }),
     ]);
   });
@@ -122,12 +122,12 @@ describe("AppLoggerService", () => {
       expect.objectContaining({
         message: "开始填写 about-you",
         displayMessage: "开始完善资料，先把基本信息填好",
-        displayDetail: "当前正在填写姓名等基础资料",
+        displayDetail: "先把名字这些基础项填稳，后面再看页面会不会临时加题。",
       }),
       expect.objectContaining({
         message: "about-you 出现年龄/生日字段，开始补填",
         displayMessage: "资料页还要补生日信息，继续补齐",
-        displayDetail: "页面追加了年龄或生日字段，继续完成资料",
+        displayDetail: "页面临时又加了一问，把生日这栏也顺手补完整。",
       }),
     ]);
   });
@@ -163,7 +163,7 @@ describe("AppLoggerService", () => {
       expect.objectContaining({
         message: "流程执行完成",
         displayMessage: "这一轮顺利跑完了",
-        displayDetail: "主流程已经执行结束",
+        displayDetail: "主流程已经稳稳收尾，关键结果也已经拿到手。",
       }),
     ]);
   });

@@ -54,169 +54,169 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
   "起始页面已打开": {
     displayEmoji: "🚪",
     displayMessage: "入口页已经打开，准备进入注册流程",
-    displayDetail: "接下来会自动进入注册或授权页面",
+    displayDetail: "门已经推开了，接下来就看页面把我们带去注册还是授权。",
   },
   "开始拉取邮箱验证码": {
     displayEmoji: "📬",
     displayMessage: "去收件箱看看验证码到了没",
     displayLevel: "info",
-    displayDetail: "只会继续识别这一轮的新验证码",
+    displayDetail: "这轮只盯新邮件，旧信不算数，免得把节奏带偏。",
   },
   "验证码已写入运行上下文": {
     displayEmoji: "🎟️",
     displayMessage: "验证码拿到了，继续往下走",
     displayLevel: "success",
-    displayDetail: "这轮流程已经拿到可用验证码",
+    displayDetail: "六码已经塞进流程里了，后面就等页面顺势往前滑。",
   },
   "验证码等待期间页面出现错误页，尝试恢复": {
     displayEmoji: "🧯",
     displayMessage: "页面走岔了，正在拉回正常流程",
     displayLevel: "warn",
-    displayDetail: "先恢复当前页面，再继续等验证码",
+    displayDetail: "先把路掰正，再回头继续等这一轮验证码。",
   },
   "验证码错误页恢复失败": {
     displayEmoji: "🫠",
     displayMessage: "页面还没拉回来，下一轮继续试",
     displayLevel: "warn",
-    displayDetail: "这次恢复没成功，流程还会再试一次",
+    displayDetail: "这次没拽回来，先别慌，下一轮还会继续补救。",
   },
   "验证码错误页刷新失败": {
     displayEmoji: "🫠",
     displayMessage: "页面刷新没成功，先继续撑住",
     displayLevel: "warn",
-    displayDetail: "刷新没拉回页面，暂时继续观察",
+    displayDetail: "刷新这一招没奏效，先盯着现场，别急着乱点。",
   },
   "验证码重发按钮已点击": {
     displayEmoji: "📨",
     displayMessage: "已经帮你点了重发，再等一会",
     displayLevel: "success",
-    displayDetail: "系统已发起下一轮验证码请求",
+    displayDetail: "新的请求已经送出去了，接下来就等邮箱回信。",
   },
   "验证码重发已点击，但尚未确认发送": {
     displayEmoji: "📨",
     displayMessage: "重发已经点下去了，先等系统确认发送",
     displayLevel: "warn",
-    displayDetail: "这轮先不继续连点，等下一轮正常窗口再判断",
+    displayDetail: "先别连点，等系统喘口气，再看下一轮要不要补一脚。",
   },
   "验证码重发按钮未找到，继续等待": {
     displayEmoji: "🔎",
     displayMessage: "这页没看到重发入口，先继续等码",
     displayLevel: "warn",
-    displayDetail: "暂时找不到重发按钮，先不乱点页面",
+    displayDetail: "按钮暂时躲起来了，先稳住页面，别把流程搅乱。",
   },
   "5 分钟内仍未收到验证码，任务结束": {
     displayEmoji: "⌛",
     displayMessage: "等了 5 分钟还是没收到验证码，这轮先停下",
     displayLevel: "warn",
-    displayDetail: "这轮等待已经超时，后面需要重新发起",
+    displayDetail: "这一轮已经拖到超时了，只能收手，后面再重新起跑。",
   },
   "浏览器已启动": {
     displayEmoji: "🚀",
     displayMessage: "浏览器已经就位，准备开跑",
     displayLevel: "success",
-    displayDetail: "运行环境已经拉起成功",
+    displayDetail: "环境已经热好身了，接下来就正式进正片。",
   },
   "浏览器已连接": {
     displayEmoji: "🧭",
     displayMessage: "浏览器调试连接已经接通",
     displayLevel: "success",
-    displayDetail: "当前流程已经能接管浏览器页面",
+    displayDetail: "控制权已经接过来了，后面的页面动作都会自动推进。",
   },
   "流程执行完成": {
     displayEmoji: "🎉",
     displayMessage: "这一轮顺利跑完了",
     displayLevel: "success",
-    displayDetail: "主流程已经执行结束",
+    displayDetail: "主流程已经稳稳收尾，关键结果也已经拿到手。",
   },
   "运行开始": {
     displayEmoji: "▶️",
     displayMessage: "这一轮已经开始跑了",
     displayLevel: "info",
-    displayDetail: "任务已进入执行状态",
+    displayDetail: "刚刚起跑，后面的画面和日志会继续往前刷。",
   },
   "运行完成": {
     displayEmoji: "🏁",
     displayMessage: "这一轮已经结束，结果已落库",
     displayLevel: "success",
-    displayDetail: "运行结果已经保存到本地记录",
+    displayDetail: "结果已经写进本地记录，这轮可以先翻篇了。",
   },
   "运行失败": {
     displayEmoji: "💥",
     displayMessage: "这一轮没跑通，已经停在出错点",
     displayLevel: "error",
-    displayDetail: "可以直接在运行记录里看这次停下的位置",
+    displayDetail: "现场已经留住了，去运行记录里翻这次停下的位置会最准。",
   },
   "运行已手动停止": {
     displayEmoji: "🛑",
     displayMessage: "已经按你的要求停下",
     displayLevel: "warn",
-    displayDetail: "当前运行已被手动终止",
+    displayDetail: "这一轮已经踩住刹车，不会再自己往前窜。",
   },
   "任务已停止，终止当前流程": {
     displayEmoji: "🛑",
     displayMessage: "已经按你的要求停下",
     displayLevel: "warn",
-    displayDetail: "当前流程已停止，不会再继续推进",
+    displayDetail: "流程已经收住手了，后面不会再偷偷往下跑。",
   },
   "Sub2API 上传成功": {
     displayEmoji: "🔗",
     displayMessage: "结果已经同步出去",
     displayLevel: "success",
-    displayDetail: "本轮结果已推送到外部接口",
+    displayDetail: "这轮产物已经顺利送到外部接口那边了。",
   },
   "Sub2API 上传失败": {
     displayEmoji: "🪫",
     displayMessage: "结果同步没成功，后面可以单独补",
     displayLevel: "warn",
-    displayDetail: "外部同步失败，但本地结果仍然保留",
+    displayDetail: "外部那边没接住，但本地结果还在，之后补同步就行。",
   },
   "Sub2API 同步成功": {
     displayEmoji: "🔗",
     displayMessage: "外部同步已经完成",
     displayLevel: "success",
-    displayDetail: "本轮记录已经写到外部系统",
+    displayDetail: "外部系统已经记下这轮记录，链路算是闭环了。",
   },
   "Sub2API 同步失败": {
     displayEmoji: "🪫",
     displayMessage: "外部同步没成功，但本地结果还在",
     displayLevel: "warn",
-    displayDetail: "不影响本地结果，后面可以单独补同步",
+    displayDetail: "本地结果没丢，只是外部漏了一拍，后面单独补就行。",
   },
   "OAuth callback 已捕获": {
     displayEmoji: "🎯",
     displayMessage: "授权回调已经拿到，快收尾了",
     displayLevel: "success",
-    displayDetail: "当前已经拿到最终授权返回",
+    displayDetail: "最终回调已经到手，离收工就差最后几步。",
   },
   "OAuth 密码页已进入，直接切换一次性验证码登录": {
     displayEmoji: "🔐",
     displayMessage: "OAuth 直接走邮箱验证码登录",
     displayLevel: "info",
-    displayDetail: "这轮不再尝试密码，直接切到验证码这条主路径",
+    displayDetail: "这轮不跟密码纠缠了，直接换到验证码这条更顺的路。",
   },
   "未检测到 about-you 页面，跳过资料填写": {
     displayEmoji: "🌿",
     displayMessage: "这轮没有资料页，直接往下走",
     displayLevel: "success",
-    displayDetail: "当前流程不需要补资料，直接继续下一步",
+    displayDetail: "这一站没要求补资料，算是一路绿灯，直接通过。",
   },
   "开始填写 about-you": {
     displayEmoji: "🪪",
     displayMessage: "开始完善资料，先把基本信息填好",
     displayLevel: "info",
-    displayDetail: "当前正在填写姓名等基础资料",
+    displayDetail: "先把名字这些基础项填稳，后面再看页面会不会临时加题。",
   },
   "about-you 出现年龄/生日字段，开始补填": {
     displayEmoji: "🗂️",
     displayMessage: "资料页还要补生日信息，继续补齐",
     displayLevel: "info",
-    displayDetail: "页面追加了年龄或生日字段，继续完成资料",
+    displayDetail: "页面临时又加了一问，把生日这栏也顺手补完整。",
   },
   "about-you 提交后页面仍未跳转": {
     displayEmoji: "⏳",
     displayMessage: "资料已经提交，正在等页面进入下一步",
     displayLevel: "warn",
-    displayDetail: "当前还在等待资料页跳转结果",
+    displayDetail: "表单已经交上去了，先盯着页面，看它什么时候肯松口放行。",
   },
 };
 
@@ -331,18 +331,19 @@ function buildLogPresentation(
         : "这一步没站稳，马上再试一次",
       displayLevel,
       displayDetail: stepName
-        ? `系统会马上重试${stepName}`
-        : "系统会马上重试当前这一步",
+        ? `先把${stepName}重新扶稳，再继续把流程往前推。`
+        : "先把当前这一步扶稳，再继续往前赶进度。",
     };
   }
 
   const oauthState = extractOauthState(rawMessage);
   if (oauthState) {
+    const stateLabel = humanizeOAuthState(oauthState);
     return {
       displayEmoji: "🧭",
-      displayMessage: `已进入${humanizeOAuthState(oauthState)}`,
+      displayMessage: `已进入${stateLabel}`,
       displayLevel: "info",
-      displayDetail: `当前页面状态是${humanizeOAuthState(oauthState)}`,
+      displayDetail: `页面现在停在${stateLabel}，先按这条线继续往下走。`,
     };
   }
 
@@ -352,7 +353,7 @@ function buildLogPresentation(
       displayEmoji: "📮",
       displayMessage: `验证码还没到，已发起第 ${attempt} 次重发`,
       displayLevel: "warn",
-      displayDetail: `已经等满 30 秒，这次是第 ${attempt} 次重发`,
+      displayDetail: `30 秒已经等满了，这会儿是第 ${attempt} 次去敲邮箱的门。`,
     };
   }
 
@@ -386,16 +387,16 @@ function buildLifecyclePresentation(rawMessage: string, displayLevel: string): L
       displayEmoji: "🧩",
       displayMessage: `开始处理${stepName}，先把这一步走稳`,
       displayLevel,
-      displayDetail: `${stepName}正在执行，完成后会自动继续下一步`,
+      displayDetail: `${stepName}已经开工，先稳稳做完，再接下一棒。`,
     };
   }
 
   if (lifecycleStep.type === "complete") {
     return {
       displayEmoji: "✅",
-      displayMessage: `${stepName}已完成，继续往下走`,
+      displayMessage: `${stepName}已经搞定，继续往下走`,
       displayLevel: "success",
-      displayDetail: `${stepName}已经满足继续执行条件`,
+      displayDetail: `${stepName}这一关已经过了，流程马上接着往前推。`,
     };
   }
 
@@ -403,7 +404,7 @@ function buildLifecyclePresentation(rawMessage: string, displayLevel: string): L
     displayEmoji: "🌿",
     displayMessage: `${stepName}这一步不用做，直接略过`,
     displayLevel: "success",
-    displayDetail: `${stepName}当前不需要执行，流程直接往下推进`,
+    displayDetail: `${stepName}今天不用出场，流程直接抄近路往下走。`,
   };
 }
 
@@ -469,7 +470,32 @@ function buildFallbackDisplayDetail(rawMessage: string, meta: Record<string, unk
     return "页面没有进入预期状态，当前步骤无法继续";
   }
 
+  if (rawMessage) {
+    if (levelLooksLikeSuccess(rawMessage)) {
+      return "这一段已经落稳了，后面的流程会继续自己往前推。";
+    }
+    if (levelLooksLikeWarn(rawMessage)) {
+      return "这里冒了点小波动，先盯着下一步反馈，不急着乱动。";
+    }
+    if (levelLooksLikeError(rawMessage)) {
+      return "这一步已经停住了，去看现场记录会比猜更准。";
+    }
+    return "当前节点还在推进，日志有新动静会继续往下刷。";
+  }
+
   return undefined;
+}
+
+function levelLooksLikeSuccess(rawMessage: string): boolean {
+  return rawMessage.includes("完成") || rawMessage.includes("成功");
+}
+
+function levelLooksLikeWarn(rawMessage: string): boolean {
+  return rawMessage.includes("等待") || rawMessage.includes("重发") || rawMessage.includes("未找到");
+}
+
+function levelLooksLikeError(rawMessage: string): boolean {
+  return rawMessage.includes("失败") || rawMessage.includes("错误");
 }
 
 function summarizeUrl(raw: string): string {
