@@ -1,15 +1,105 @@
 # codex-register
 
-一个基于 NestJS + Vue + CloakBrowser 的真实站点自动化项目，当前用于 ChatGPT 注册、OAuth 后半段联调、运行可观测与结果持久化。仓库为 `pnpm` monorepo。
+一个基于 NestJS + Vue 3 + CloakBrowser 的真实站点自动化项目，当前用于 ChatGPT 注册、OAuth 回调联调、运行可观测和结果持久化。仓库为 `pnpm` monorepo。
 
 ## 工程概览
 
 - API：NestJS，固定端口 `1455`
-- Web：Vue 3 + Vite + Axios，开发端口 `5173`
+- Web：Vue 3 + Vite，开发端口 `5173`
 - 数据层：Drizzle ORM + SQLite
 - 自动化执行：CloakBrowser + Playwright wrapper
-- 控制台：登录页 + 运行控制台 + 设置 + 资源库存 + 运行记录
-- 调试与联调：MCP + 按需暴露的双调试端口
+- 控制台：登录页、运行总览、设置、资源库存、账号列表、运行记录
+- 调试与联调：MCP + 按需暴露的 `9222` / `9223` 调试入口
+
+## 快速开始
+
+1. 复制后端配置：
+
+```bash
+cp apps/api/.env.example apps/api/.env
+```
+
+2. 确认 `apps/api/.env` 里的 `BROWSER_PATH` 指向一个真实存在的浏览器二进制；默认值依赖仓库根目录下的 `runtime/browser/...` 文件。
+
+3. 安装依赖：
+
+```bash
+pnpm install
+```
+
+4. 启动本地开发：
+
+```bash
+pnpm dev
+pnpm web:dev
+```
+
+说明：
+
+- `pnpm dev` 和 `pnpm start` 默认走 `xvfb-run`，更适合 Linux 或带有 Xvfb 的环境。
+- 如果你需要直接看到浏览器窗口，可使用 `pnpm dev:visible` 或 `pnpm start:visible`。
+- 本地开发时前端入口是 `http://127.0.0.1:5173`，API 在 `http://127.0.0.1:1455`。
+- `http://127.0.0.1:1455/` 只有在执行过 `pnpm web:build` 或使用 Docker 镜像后，才会由 API 托管构建后的控制台页面；未构建时会返回 `UI build not found`。
+
+5. 如果你希望直接跑整套容器环境：
+
+```bash
+pnpm docker:up
+```
+
+## 常用命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | 使用 `xvfb-run` 启动 API 开发服务 |
+| `pnpm dev:visible` | 可见窗口模式启动 API 开发服务 |
+| `pnpm web:dev` | 启动 Vite 前端开发服务器 |
+| `pnpm build` | 构建 API |
+| `pnpm web:build` | 构建前端静态资源 |
+| `pnpm start` | 使用 `xvfb-run` 启动构建后的 API |
+| `pnpm start:visible` | 可见窗口模式启动构建后的 API |
+| `pnpm typecheck` | 后端 TypeScript 检查 |
+| `pnpm --filter web exec vue-tsc --noEmit` | 前端 TypeScript 检查 |
+| `pnpm test` | API 单元测试 |
+| `pnpm test:e2e` | API 端到端测试 |
+| `pnpm docker:up` | 构建并启动默认 Docker 环境 |
+| `pnpm docker:up:dev` | 构建并启动带开发覆盖层的 Docker 环境 |
+
+## 主要入口
+
+本地开发模式：
+
+- `http://127.0.0.1:5173`：前端控制台
+- `http://127.0.0.1:1455/health`：健康检查
+- `http://127.0.0.1:1455/api/meta`：构建元数据
+
+构建产物或 Docker 模式：
+
+- `http://127.0.0.1:1455`：API 托管的前端控制台
+- `http://127.0.0.1:1455/health`：健康检查
+- `http://127.0.0.1:1455/api/meta`：构建元数据
+
+前端页面路由：
+
+- `/login`
+- `/`
+- `/settings`
+- `/resources`
+- `/accounts`
+- `/runs`
+
+常用 API：
+
+- `GET /health`
+- `GET /api/dashboard/snapshot`
+- `GET /api/dashboard/stream`
+- `POST /api/runtime/start`
+- `POST /api/runtime/stop`
+- `GET /api/settings/integrations`
+- `GET /api/settings/schedule`
+- `GET /api/resources/mailboxes`
+- `GET /api/accounts`
+- `GET /api/runs`
 
 ## 目录
 
@@ -20,40 +110,51 @@
 │   │   ├── .env                 # 本地启动配置
 │   │   ├── .env.example         # 启动配置示例
 │   │   └── src/
+│   │       ├── accounts/        # 账号列表与 Sub2API 上传
+│   │       ├── auth/            # OAuth 回调页
 │   │       ├── automation/      # 注册 + OAuth 自动化
+│   │       ├── dashboard/       # 运行总览与 SSE
 │   │       ├── integrations/    # Sub2API 等外部集成
 │   │       ├── jobs/            # 批次与任务执行
+│   │       ├── resources/       # 邮箱库存
 │   │       ├── runs/            # 运行记录与预览流
 │   │       ├── settings/        # 控制台配置写回
 │   │       └── database/        # Drizzle schema / service
 │   └── web/
 │       └── src/
+│           ├── api/             # 前端 API 封装
 │           ├── components/      # 基础组件与图标
-│           ├── router/          # / 与 /console 路由
+│           ├── router/          # /login、/、/settings、/resources、/accounts、/runs
+│           ├── stores/          # Pinia 状态
 │           └── views/           # 控制台页面
 ├── runtime/
+│   ├── artifacts/               # 运行截图、现场证据、run.json
+│   ├── browser/                 # 外挂浏览器目录
 │   ├── data/                    # SQLite 数据
-│   ├── artifacts/               # 运行截图、现场证据
 │   └── profiles/                # 浏览器配置与运行目录
 └── docs/
 ```
 
+## 运行时目录
+
+- `runtime/data/data.db`：SQLite 数据库
+- `runtime/artifacts/<runId>/`：运行截图、日志、`run.json`
+- `runtime/profiles/`：浏览器用户目录
+- `runtime/browser/`：外挂浏览器目录，`BROWSER_PATH` 默认从这里取值
+
+## 鉴权说明
+
+- 前端登录页当前只是把输入的 token 存在浏览器本地，并在请求时带上 `Authorization: Bearer ...`。
+- 后端 `AuthTokenGuard` 目前没有启用服务端强校验，因此这套“管理令牌登录”更接近 UI 占位而不是完整鉴权。
+- 如果要对外暴露此系统，先补齐服务端鉴权、令牌签发与权限控制，再开放网络入口。
+
 ## 文档索引
 
-- [快速开始](docs/getting-started.md)
-  本地开发、基础启动顺序、常用入口。
-
-- [Docker 运行](docs/docker.md)
-  镜像构建、Compose 启动、容器约定与缓存策略。
-
-- [运行配置](docs/configuration.md)
-  `.env`、运行时配置、资源库存、配置收口与兼容清理计划。
-
-- [测试与校验](docs/testing.md)
-  测试命令、构建命令和验证边界。
-
-- [docs/mcp-debugging.md](docs/mcp-debugging.md)
-  真实站点联调与启动手册。看 selector、MCP 端口、容器内外端口映射、按需调试入口、浏览器职责、启动顺序、排障原则时先看这份。
+- [快速开始](docs/getting-started.md)：本地开发、基础启动顺序、常用入口。
+- [Docker 运行](docs/docker.md)：镜像构建、Compose 启动、容器约定与缓存策略。
+- [运行配置](docs/configuration.md)：`.env`、运行时配置、资源库存和配置入口。
+- [测试与校验](docs/testing.md)：测试命令、构建命令和验证边界。
+- [MCP 调试与启动手册](docs/mcp-debugging.md)：真实站点联调、MCP 端口、按需调试入口和排障原则。
 
 ## 约束
 

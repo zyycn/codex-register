@@ -25,7 +25,13 @@
 
 ## 启动配置
 
-启动配置文件示例见 [apps/api/.env.example](/home/zyy/Codes/codex-register/apps/api/.env.example)。
+启动配置文件示例见 [apps/api/.env.example](../apps/api/.env.example)。
+
+路径补充说明：
+
+- 文档里形如 `./runtime/...` 的默认值，最终都会按仓库根目录解析
+- `BROWSER_PATH`、`ARTIFACTS_DIR`、`USER_DATA_DIR_BASE`、`DATABASE_PATH` 都支持相对路径和绝对路径
+- 如果 `BROWSER_PATH` 指向的文件不存在，服务会在启动或首次读取配置时直接报错
 
 ### 底层浏览器选择
 
@@ -98,7 +104,7 @@
 | `OAUTH_ISSUER` | `https://auth.openai.com` | OAuth 发行方地址。 |
 | `OAUTH_CLIENT_ID` | `app_EMoamEEZ73f0CkXaXp7hrann` | OAuth 客户端 ID。 |
 | `OAUTH_REDIRECT_URI` | `http://localhost:1455/auth/callback` | OAuth 回调地址。 |
-| `OAUTH_SCOPE` | `openid email profile offline_access` | OAuth scope。 |
+| `OAUTH_SCOPE` | `openid profile email offline_access` | OAuth scope。 |
 | `OAUTH_CONSENT_PATH_FRAGMENT` | `/sign-in-with-chatgpt/codex/consent` | 同意页路径片段。 |
 
 ## 运行时配置
@@ -131,8 +137,9 @@
 行为说明：
 
 - `mailProvider` 当前支持 `cfworker`、`mailpool`、`memory`
-- `Sub2API` 没有单独开关
-- `sub2apiApiUrl` 或 `sub2apiApiKey` 任一为空时，运行时会自动视为关闭
+- `Sub2API` 没有独立的可编辑开关，启用状态由 `sub2apiApiUrl` 和 `sub2apiApiKey` 是否同时非空推导
+- `GET /api/settings/integrations` 会额外返回 `sub2apiEnabled`，它是服务端推导值，不是当前前端表单的独立字段
+- 运行时 mail override 还有 `adminToken`、`otpTimeoutMs`、`pollIntervalMs` 三个内部字段，但当前设置页没有暴露对应表单
 
 ### 定时任务设置
 
@@ -174,10 +181,20 @@
 - 维护邮箱状态、冷却时间、最近使用时间
 - 运行时把有效库存按入库时间顺序注入 `mailPoolEmail`
 
+接口：
+
+- `GET /api/resources/mailboxes`
+- `POST /api/resources/mailboxes`
+- `POST /api/resources/mailboxes/import`
+- `PATCH /api/resources/mailboxes/:id`
+- `DELETE /api/resources/mailboxes/:id`
+
 说明：
 
 - `mailPoolEmail` 是内部运行字段，不建议手工写入 `.env`
 - 如果使用 `mailpool`，邮箱来源应以资源页库存为准
+- 资源状态当前支持 `active`、`used`、`disabled`
+- 列表默认按 `createdAt desc`、`updatedAt desc`、`email asc` 排序展示；真正注入运行时会按 `createdAt asc` 顺序组装邮箱池
 
 ## 固定值
 
@@ -199,6 +216,8 @@
 - 改邮件集成和 Sub2API：控制台 `/settings`
 - 改定时任务：控制台 `/settings`
 - 改邮箱库存：控制台 `/resources`
+- 看 Docker 构建时间：`GET /api/meta`
+- 看 OAuth 回调落点：`GET /auth/callback`
 
 ## 验证
 
