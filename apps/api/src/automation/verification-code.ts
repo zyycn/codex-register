@@ -70,6 +70,13 @@ type VerificationResponse = {
 
 type VerificationPage = {
   url?: () => string;
+  click?: (
+    selector: string,
+    options?: {
+      timeout?: number;
+      force?: boolean;
+    },
+  ) => Promise<unknown>;
   reload?: (options: { waitUntil: "domcontentloaded"; timeout: number }) => Promise<unknown>;
   evaluate?: <T, TArgs extends unknown[]>(
     pageFunction: (...args: TArgs) => T | Promise<T>,
@@ -346,51 +353,7 @@ export async function clickVerificationResendButton(page: VerificationPage, time
 
   while (Date.now() < deadline) {
     const preClickButtonText = await readResendButtonText(page).catch(() => "");
-    if (typeof page.evaluate !== "function") {
-      return {
-        clicked: false,
-        confirmed: false,
-        confirmation: "evaluate_api_unavailable",
-        status: 0,
-        url: "",
-      };
-    }
-    const clicked = await page.evaluate((patterns: string[]) => {
-      const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
-      const candidates = Array.from(document.querySelectorAll("button, a, [role='button']"));
-      for (const element of candidates) {
-        const text = normalize(
-          `${(element.textContent || "")} ${(element.getAttribute("aria-label") || "")} ${(element.getAttribute("title") || "")}`,
-        );
-        if (!text) {
-          continue;
-        }
-        if (patterns.some((pattern) => text.includes(normalize(pattern)))) {
-          const htmlElement = element as HTMLElement;
-          const isButton = element instanceof HTMLButtonElement;
-          const originalType = isButton ? element.getAttribute("type") : null;
-          const implicitSubmit = isButton && (!originalType || originalType.toLowerCase() === "submit");
-          if (implicitSubmit) {
-            element.setAttribute("type", "button");
-          }
-          htmlElement.dispatchEvent(new MouseEvent("click", {
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-            view: window,
-          }));
-          if (implicitSubmit) {
-            if (originalType) {
-              element.setAttribute("type", originalType);
-            } else {
-              element.removeAttribute("type");
-            }
-          }
-          return true;
-        }
-      }
-      return false;
-    }, RESEND_BUTTON_PATTERNS).catch(() => false);
+    const clicked = await clickResendButtonForReal(page, clickTimeoutMs);
 
     if (clicked) {
       return await waitForVerificationResendConfirmation(page, preClickButtonText, clickTimeoutMs);
@@ -406,6 +369,71 @@ export async function clickVerificationResendButton(page: VerificationPage, time
     status: 0,
     url: "",
   };
+}
+
+async function clickResendButtonForReal(page: VerificationPage, timeoutMs: number): Promise<boolean> {
+  if (typeof page.click === "function") {
+    for (const selector of buildResendClickSelectors()) {
+      const clicked = await page.click(selector, {
+        timeout: Math.max(200, Math.min(timeoutMs, 600)),
+      }).then(() => true).catch(() => false);
+      if (clicked) {
+        return true;
+      }
+    }
+  }
+
+  if (typeof page.evaluate !== "function") {
+    return false;
+  }
+
+  return page.evaluate((patterns: string[]) => {
+    const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button']"));
+    for (const element of candidates) {
+      const text = normalize(
+        `${(element.textContent || "")} ${(element.getAttribute("aria-label") || "")} ${(element.getAttribute("title") || "")}`,
+      );
+      if (!text || !patterns.some((pattern) => text.includes(normalize(pattern)))) {
+        continue;
+      }
+
+      const htmlElement = element as HTMLElement;
+      const ariaDisabled = normalize(element.getAttribute("aria-disabled") || "");
+      const disabled = "disabled" in element && Boolean((element as HTMLButtonElement).disabled);
+      const style = window.getComputedStyle(htmlElement);
+      const box = htmlElement.getBoundingClientRect();
+      if (
+        disabled
+        || ariaDisabled === "true"
+        || style.visibility === "hidden"
+        || style.display === "none"
+        || box.width <= 0
+        || box.height <= 0
+      ) {
+        continue;
+      }
+
+      htmlElement.click();
+      return true;
+    }
+    return false;
+  }, RESEND_BUTTON_PATTERNS).catch(() => false);
+}
+
+function buildResendClickSelectors(): string[] {
+  const selectors: string[] = [];
+  for (const pattern of RESEND_BUTTON_PATTERNS) {
+    const escaped = escapeHasText(pattern);
+    selectors.push(`button:has-text("${escaped}")`);
+    selectors.push(`a:has-text("${escaped}")`);
+    selectors.push(`[role="button"]:has-text("${escaped}")`);
+  }
+  return [...new Set(selectors)];
+}
+
+function escapeHasText(value: string): string {
+  return String(value || "").replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
 }
 
 function maskSecret(value: string): string {

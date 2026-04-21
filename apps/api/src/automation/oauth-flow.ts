@@ -662,6 +662,7 @@ export async function detectOAuthPageState(
 ): Promise<OAuthPageState> {
   const url = page.url();
   const pageText = await readOAuthPageText(page);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   if (containsCallbackCode(url)) {
     return "callback";
@@ -702,7 +703,7 @@ export async function detectOAuthPageState(
     return "authorize";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
+  if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
     return "email_otp";
   }
 
@@ -710,11 +711,11 @@ export async function detectOAuthPageState(
     return "password";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_EMAIL_SELECTORS, 200)) {
+  if (await hasVisibleSelector(page, OAUTH_EMAIL_SELECTORS, probeTimeoutMs)) {
     return "email";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200)) {
+  if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs)) {
     return "password";
   }
 
@@ -722,7 +723,7 @@ export async function detectOAuthPageState(
     return "email";
   }
 
-  if (await hasVisibleSelector(page, SUBMIT_SELECTORS, 200)) {
+  if (await hasVisibleSelector(page, SUBMIT_SELECTORS, probeTimeoutMs)) {
     if (pageText.includes("codex") || pageText.includes("继续") || pageText.includes("continue")) {
       return "consent";
     }
@@ -737,6 +738,7 @@ export async function waitForOAuthOtpSubmissionTransition(
   timeoutMs: number,
 ): Promise<void> {
   const deadline = Date.now() + Math.min(timeoutMs, 20000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -752,7 +754,7 @@ export async function waitForOAuthOtpSubmissionTransition(
       return;
     }
 
-    if (!(await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200))) {
+    if (!(await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs))) {
       return;
     }
 
@@ -776,6 +778,7 @@ export async function waitForOAuthEmailSubmissionTransition(
   timeoutMs: number,
 ): Promise<OAuthEmailSubmissionState> {
   const deadline = Date.now() + Math.min(timeoutMs, 20000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -799,10 +802,10 @@ export async function waitForOAuthEmailSubmissionTransition(
     if (currentUrl.includes("/email-verification") || currentUrl.includes("/email-otp")) {
       return "email_otp";
     }
-    if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200)) {
+    if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs)) {
       return "password";
     }
-    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
+    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
       return "email_otp";
     }
 
@@ -818,6 +821,7 @@ export async function waitForOAuthPasswordOtpSwitchReady(
 ): Promise<"switch_ready" | "email_otp"> {
   const deadline = Date.now() + Math.min(timeoutMs, 10000);
   let stablePasses = 0;
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   await waitForPageSettled(page, timeoutMs, {
     timeoutMs: 1200,
@@ -827,12 +831,12 @@ export async function waitForOAuthPasswordOtpSwitchReady(
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
 
-    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, 200)) {
+    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
       return "email_otp";
     }
 
     const passwordVisible = page.url().includes("/log-in/password")
-      || await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, 200);
+      || await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs);
     const switchReady = await hasReadyEmailOtpSwitch(page);
 
     if (passwordVisible && switchReady) {
@@ -1329,12 +1333,13 @@ async function hasVisibleSelector(page: AutomationPage, selectors: string[], tim
 
 async function waitForAboutYouPresence(page: AutomationPage, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + Math.min(timeoutMs, 15000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     if (page.url().includes("/about-you")) {
       return true;
     }
-    if (await hasVisibleSelector(page, NAME_SELECTORS, 200)) {
+    if (await hasVisibleSelector(page, NAME_SELECTORS, probeTimeoutMs)) {
       return true;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
@@ -1346,7 +1351,11 @@ async function isStillOnAboutYou(page: AutomationPage): Promise<boolean> {
   if (page.url().includes("/about-you")) {
     return true;
   }
-  return hasVisibleSelector(page, NAME_SELECTORS, 200);
+  return hasVisibleSelector(page, NAME_SELECTORS, resolveStateProbeTimeoutMs(page));
+}
+
+function resolveStateProbeTimeoutMs(page: AutomationPage): number {
+  return Math.min(1500, Math.max(200, resolveFlowDelayMs(page) * 6));
 }
 
 async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {

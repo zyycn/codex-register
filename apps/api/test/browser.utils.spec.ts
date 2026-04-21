@@ -4,6 +4,7 @@ import {
   createManagedPage,
   createRunId,
   buildInvisibleBrowserEnv,
+  isOpenAiErrorPage,
   isRetryableBrowserLaunchError,
   recoverNavigationWithFreshPage,
   releaseDebugPort,
@@ -381,6 +382,17 @@ describe("waitForCloudflareClear", () => {
 
     expect(closedPage.close).toHaveBeenCalledTimes(1);
     expect(testManagedPage.url()).toBe("about:blank");
+  });
+});
+
+describe("isOpenAiErrorPage", () => {
+  it("recognizes gateway timeout pages even when the document title is empty", async () => {
+    const page = {
+      title: async () => "",
+      evaluate: async () => "Gateway time-out The web server reported a gateway time-out error.",
+    };
+
+    await expect(isOpenAiErrorPage(asBrowserPage(page))).resolves.toBe(true);
   });
 });
 

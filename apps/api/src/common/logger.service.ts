@@ -94,9 +94,9 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
   },
   "验证码重发已点击，但尚未确认发送": {
     displayEmoji: "📨",
-    displayMessage: "重发已经点下去了，先等系统确认发送",
+    displayMessage: "已尝试点击重发，但还没确认真的发出去",
     displayLevel: "warn",
-    displayDetail: "先别连点，等系统喘口气，再看下一轮要不要补一脚。",
+    displayDetail: "这一步还不能算成功重发，得等接口响应或页面状态变化来坐实。",
   },
   "验证码重发按钮未找到，继续等待": {
     displayEmoji: "🔎",

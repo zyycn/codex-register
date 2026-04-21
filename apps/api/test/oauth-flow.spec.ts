@@ -25,10 +25,13 @@ import {
   waitForOAuthPasswordOtpSwitchReady,
   waitForOAuthOtpSubmissionTransition,
 } from "../src/automation/oauth-flow";
+import { resolveFlowDelayMs } from "../src/automation/browser.utils";
 
 const asOAuthPage = <T extends object>(page: T) => {
   return page as Parameters<typeof detectOAuthPageState>[0];
 };
+
+const mockedResolveFlowDelayMs = jest.mocked(resolveFlowDelayMs);
 
 const testGlobals = globalThis as Record<string, unknown>;
 
@@ -141,6 +144,10 @@ function buildPasswordOtpSwitchReadyPage(options: { codeVisible?: boolean; switc
 }
 
 describe("detectOAuthPageState", () => {
+  beforeEach(() => {
+    mockedResolveFlowDelayMs.mockReturnValue(1);
+  });
+
   it("prefers email_otp when the code input is visible on the password page", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password", ["input[name='code']"]);
 
@@ -157,6 +164,39 @@ describe("detectOAuthPageState", () => {
 
   it("still reports password when no code input is visible", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password");
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("password");
+  });
+
+  it("waits longer for delayed password selectors when flow delay is high", async () => {
+    mockedResolveFlowDelayMs.mockReturnValue(80);
+    let checks = 0;
+    const page = {
+      url: () => "https://auth.openai.com/log-in",
+      evaluate: jest.fn(async () => false),
+      $: jest.fn(async (selector: string) => {
+        if (!["input[name='password']", "input[name='new-password']", "input[type='password']"].includes(selector)) {
+          return null;
+        }
+        checks += 1;
+        if (checks < 4) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
 
     await expect(
       detectOAuthPageState(asOAuthPage(page), {

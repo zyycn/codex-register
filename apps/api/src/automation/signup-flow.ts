@@ -390,6 +390,7 @@ async function runOptionalNamedStep({
   selector = "",
   text = "",
   page,
+  timeoutMs,
   ...rest
 }: {
   shouldRun: () => Promise<boolean>;
@@ -406,7 +407,13 @@ async function runOptionalNamedStep({
   execute: () => Promise<void>;
   artifactsDir: string;
 }): Promise<void> {
-  const allowed = await shouldRun();
+  const allowed = await shouldRunOptionalStep({
+    page,
+    timeoutMs,
+    logger,
+    name,
+    shouldRun,
+  });
   if (!allowed) {
     stepResults.push(createStepResult(page, { name, action }, true));
     logger?.success(`步骤跳过: ${name}`, {
@@ -420,6 +427,7 @@ async function runOptionalNamedStep({
   await runNamedStep({
     page,
     logger,
+    timeoutMs,
     stepResults,
     name,
     action,
@@ -427,6 +435,33 @@ async function runOptionalNamedStep({
     text,
     ...rest,
   });
+}
+
+async function shouldRunOptionalStep(params: {
+  page: AutomationPage;
+  timeoutMs: number;
+  logger: RunLogger;
+  name: string;
+  shouldRun: () => Promise<boolean>;
+}): Promise<boolean> {
+  const { page, timeoutMs, logger, name, shouldRun } = params;
+  if (await shouldRun()) {
+    return true;
+  }
+
+  try {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(1500, timeoutMs),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    });
+  } catch {
+    logger?.warn("步骤跳过前的页面稳定等待失败，按当前页面状态继续判定", {
+      step: name,
+      url: page.url(),
+    });
+  }
+
+  return shouldRun();
 }
 
 async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: boolean): Promise<boolean> {

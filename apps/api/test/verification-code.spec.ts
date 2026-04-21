@@ -69,16 +69,57 @@ const attachMailProvider = (
 };
 
 describe("verification code wait helper", () => {
-  it("clicks resend safely and ignores document-level email verification posts", async () => {
+  it("prefers a real Playwright click for resend and ignores document-level email verification posts", async () => {
+    const buildResponse = (url: string, resourceType: string, status: number) => ({
+      url: () => url,
+      status: () => status,
+      request: () => ({
+        method: () => "POST",
+        resourceType: () => resourceType,
+      }),
+    });
+
+    const page = {
+      click: jest.fn(async () => undefined),
+      waitForResponse: jest.fn(async (predicate: (response: ReturnType<typeof buildResponse>) => boolean) => {
+        const documentPost = buildResponse("https://auth.openai.com/email-verification", "document", 405);
+        if (predicate(documentPost)) {
+          return documentPost;
+        }
+        const resendApi = buildResponse("https://auth.openai.com/api/accounts/email-otp/resend", "fetch", 200);
+        if (predicate(resendApi)) {
+          return resendApi;
+        }
+        return null;
+      }),
+      waitForFunction: jest.fn(),
+      evaluate: jest.fn(async () => ""),
+    };
+
+    const result = await clickVerificationResendButton(asVerificationPage(page), 5000);
+
+    expect(result).toEqual({
+      clicked: true,
+      confirmed: true,
+      confirmation: "response_ok",
+      status: 200,
+      url: "https://auth.openai.com/api/accounts/email-otp/resend",
+    });
+    expect(page.click).toHaveBeenCalled();
+    expect(page.waitForFunction).not.toHaveBeenCalled();
+  });
+
+  it("falls back to native element.click without mutating submit semantics", async () => {
     const originalDocument = testGlobals.document;
     const originalWindow = testGlobals.window;
-    const originalMouseEvent = testGlobals.MouseEvent;
     const originalHtmlButtonElement = testGlobals.HTMLButtonElement;
+    const originalGetComputedStyle = testGlobals.getComputedStyle;
 
     class FakeButton {
       textContent = "重新发送";
       private attrs = new Map<string, string>();
-      dispatchTypeHistory: string[] = [];
+      clickTypeHistory: string[] = [];
+      disabled = false;
 
       getAttribute(name: string) {
         return this.attrs.has(name) ? this.attrs.get(name)! : null;
@@ -96,8 +137,12 @@ describe("verification code wait helper", () => {
         return this.attrs.has(name);
       }
 
-      dispatchEvent() {
-        this.dispatchTypeHistory.push(this.getAttribute("type") || "");
+      getBoundingClientRect() {
+        return { width: 120, height: 32 };
+      }
+
+      click() {
+        this.clickTypeHistory.push(this.getAttribute("type") || "");
         return true;
       }
     }
@@ -107,11 +152,11 @@ describe("verification code wait helper", () => {
       body: { innerText: "" },
       querySelectorAll: () => [resendButton],
     };
-    testGlobals.window = {};
-    testGlobals.MouseEvent = class FakeMouseEvent {
-      constructor(public type: string, public init: unknown) {}
+    testGlobals.window = {
+      getComputedStyle: () => ({ visibility: "visible", display: "block" }),
     };
     testGlobals.HTMLButtonElement = FakeButton;
+    testGlobals.getComputedStyle = () => ({ visibility: "visible", display: "block" });
 
     const buildResponse = (url: string, resourceType: string, status: number) => ({
       url: () => url,
@@ -148,14 +193,14 @@ describe("verification code wait helper", () => {
         status: 200,
         url: "https://auth.openai.com/api/accounts/email-otp/resend",
       });
-      expect(resendButton.dispatchTypeHistory).toEqual(["button"]);
+      expect(resendButton.clickTypeHistory).toEqual([""]);
       expect(resendButton.getAttribute("type")).toBeNull();
       expect(page.waitForFunction).not.toHaveBeenCalled();
     } finally {
       testGlobals.document = originalDocument;
       testGlobals.window = originalWindow;
-      testGlobals.MouseEvent = originalMouseEvent;
       testGlobals.HTMLButtonElement = originalHtmlButtonElement;
+      testGlobals.getComputedStyle = originalGetComputedStyle;
     }
   });
 
@@ -354,7 +399,7 @@ describe("verification code wait helper", () => {
     });
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
-      evaluate: jest.fn(),
+      evaluate: jest.fn().mockResolvedValue(""),
       reload: jest.fn(),
       url: jest.fn().mockReturnValue("https://auth.openai.com/email-verification"),
     };
@@ -394,7 +439,7 @@ describe("verification code wait helper", () => {
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
-      evaluate: jest.fn(),
+      evaluate: jest.fn().mockResolvedValue(""),
       reload: jest.fn(),
       url: jest.fn().mockReturnValue("https://auth.openai.com/email-verification"),
     };
@@ -435,7 +480,7 @@ describe("verification code wait helper", () => {
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const page = {
       title: jest.fn().mockResolvedValue("糟糕，出错了！ - OpenAI"),
-      evaluate: jest.fn(),
+      evaluate: jest.fn().mockResolvedValue(""),
       reload: jest.fn(),
       url: jest.fn().mockReturnValue("https://auth.openai.com/email-verification"),
     };

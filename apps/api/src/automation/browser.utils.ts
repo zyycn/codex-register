@@ -1031,23 +1031,26 @@ export async function isOpenAiErrorPage(
   },
 ): Promise<boolean> {
   const title = String(await page.title?.().catch(() => "") || "").toLowerCase();
-  if (!title) {
-    return false;
-  }
+  const bodyText = String(await page.evaluate?.(() => document.body?.innerText || "").catch(() => "") || "").toLowerCase();
+  const errorPatterns = [
+    "糟糕，出错了",
+    "something went wrong",
+    "error",
+    "gateway time-out",
+    "gateway timeout",
+    "the web server reported a gateway time-out error",
+  ];
 
-  if (
-    title.includes("糟糕，出错了")
-    || title.includes("something went wrong")
-    || title.includes("error")
-  ) {
+  if (errorPatterns.some((pattern) => title.includes(pattern) || bodyText.includes(pattern))) {
     return true;
   }
 
-  const bodyText = String(await page.evaluate?.(() => document.body?.innerText || "").catch(() => "") || "").toLowerCase();
   return bodyText.includes("糟糕，出错了")
     || bodyText.includes("something went wrong")
     || bodyText.includes("try again")
-    || bodyText.includes("重试");
+    || bodyText.includes("重试")
+    || bodyText.includes("gateway time-out")
+    || bodyText.includes("gateway timeout");
 }
 
 function getCloudflareScopes(page: AutomationPage): AutomationPageScope[] {
