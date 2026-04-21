@@ -47,6 +47,12 @@ pnpm web:dev
 pnpm docker:up
 ```
 
+补充：
+
+- Docker 镜像不内置 `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage`
+- 启动前需要先把这个浏览器文件放到宿主机 `runtime/browser/`，并赋予执行权限
+- 具体下载命令、SHA256 和 GitHub 链接见 [Docker 运行](docs/docker.md)
+
 ## 常用命令
 
 | 命令 | 说明 |
@@ -152,6 +158,7 @@ pnpm docker:up
 
 - [快速开始](docs/getting-started.md)：本地开发、基础启动顺序、常用入口。
 - [Docker 运行](docs/docker.md)：镜像构建、Compose 启动、容器约定与缓存策略。
+- [Docker Hub 镜像说明](docs/dockerhub.md)：直接基于现成镜像启动，含外挂浏览器下载、`docker run` / `docker compose` 示例。
 - [运行配置](docs/configuration.md)：`.env`、运行时配置、资源库存和配置入口。
 - [测试与校验](docs/testing.md)：测试命令、构建命令和验证边界。
 - [MCP 调试与启动手册](docs/mcp-debugging.md)：真实站点联调、MCP 端口、按需调试入口和排障原则。

@@ -9,6 +9,38 @@ cp apps/api/.env.example apps/api/.env
 pnpm docker:up
 ```
 
+但这条命令有一个前提：宿主机必须先准备好 `BROWSER_PATH` 指向的外挂浏览器文件。当前默认值是：
+
+```env
+BROWSER_PATH=./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
+```
+
+这个文件不在 Docker 镜像里，容器只会把宿主机的 `./runtime/browser` 挂载到容器内 `/app/runtime/browser`。
+
+推荐的完整启动顺序：
+
+```bash
+cp apps/api/.env.example apps/api/.env
+mkdir -p runtime/browser runtime/data runtime/artifacts runtime/profiles
+curl -L \
+  -o runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage \
+  https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/144.0.7559.132-1/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
+chmod +x runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
+pnpm docker:up
+```
+
+如果你想先校验下载结果，再启动容器：
+
+```bash
+sha256sum runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
+```
+
+当前仓库默认对应的 SHA256 应为：
+
+```text
+01632d054589af444a850816b84abba3f9269e9053ddfd9967bcf4ba2d28988f
+```
+
 ## 开发环境启动
 
 如果要继续复用宿主机 `runtime/*` 目录：
@@ -65,15 +97,29 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 
 - 宿主机目录：`./runtime/browser`
 - 容器目录：`/app/runtime/browser`
+- 默认文件名：`./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage`
 
 如果使用：
 
 ```env
 BROWSER_PROFILE=fingerprint-chromium
-BROWSER_PATH=./runtime/browser/your-browser
+BROWSER_PATH=./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
 ```
 
 则容器启动时必须能在外挂目录里看到对应浏览器文件；否则后端会直接报错，不会静默回退到 CloakBrowser 默认下载浏览器。
+
+对应下载源：
+
+- GitHub Releases 页面：
+  `https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/tag/144.0.7559.132-1`
+- 当前仓库默认使用的直链：
+  `https://github.com/ungoogled-software/ungoogled-chromium-portablelinux/releases/download/144.0.7559.132-1/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage`
+
+如果你改了 `BROWSER_PATH`，记得同时保证：
+
+- 宿主机文件路径真实存在
+- 文件具备执行权限
+- Compose 挂载后的容器内路径与 `.env` 中写法一致
 
 ## 按需调试入口
 
