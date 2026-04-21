@@ -22,8 +22,8 @@
       </header>
 
       <div class="grid flex-1 place-items-center">
-        <div class="relative w-full max-w-md rounded-[20px] bg-(--ui-surface) p-10 text-(--ui-text) shadow-(--ui-shadow-raised)">
-          <div class="mb-6 flex items-center justify-between">
+        <div class="relative w-full max-w-md rounded-[20px] bg-(--ui-surface) p-10 pb-16 text-(--ui-text) shadow-(--ui-shadow-raised)">
+          <div class="mb-6 flex items-center justify-between gap-4">
             <div>
               <div class="text-[11px] uppercase tracking-[0.22em] text-(--ui-text-faint)">Soft UI</div>
               <h2 class="mt-2 text-2xl font-semibold text-(--ui-primary-end)">管理令牌登录</h2>
@@ -43,6 +43,14 @@
             <BaseButton variant="primary" size="lg" :full="true" @click="submit">
               进入控制台
             </BaseButton>
+          </div>
+          <div
+            class="pointer-events-none absolute right-6 bottom-5 inline-flex items-center gap-2 text-[11px] text-(--ui-text-faint)"
+            title="Powered by Zyy"
+            aria-label="Powered by Zyy"
+          >
+            <AppIcon name="icon-[solar--bolt-bold-duotone]" :size="14" class="text-(--ui-primary-end)" />
+            <span class="tracking-[0.08em]">Powered by Zyy</span>
           </div>
         </div>
       </div>
