@@ -70,6 +70,7 @@ pnpm docker:up
 | `pnpm test:e2e` | API 端到端测试 |
 | `pnpm docker:up` | 构建并启动默认 Docker 环境 |
 | `pnpm docker:up:dev` | 构建并启动带开发覆盖层的 Docker 环境 |
+| `pnpm docker:publish` | 构建本地镜像并推送到 Docker Hub，默认推 `zyyzzz/codex-register:{latest,<git-sha>}` |
 
 ## 主要入口
 
