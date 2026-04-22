@@ -19,6 +19,9 @@ DISPLAY_STACK_TMP_ROOT=""
 XVFB_WIDTH="${XVFB_SCREEN%%x*}"
 XVFB_REST="${XVFB_SCREEN#*x}"
 XVFB_HEIGHT="${XVFB_REST%%x*}"
+DISPLAY_INDEX="${DISPLAY_NUMBER#:}"
+DISPLAY_LOCK_FILE="/tmp/.X${DISPLAY_INDEX}-lock"
+DISPLAY_SOCKET_FILE="/tmp/.X11-unix/X${DISPLAY_INDEX}"
 BROWSER_WINDOW_SAFE_X=0
 BROWSER_WINDOW_SAFE_Y=0
 BROWSER_WINDOW_SAFE_BOTTOM_GAP=8
@@ -28,6 +31,22 @@ stop_pid() {
   if [ -n "$TARGET_PID" ]; then
     kill "$TARGET_PID" 2>/dev/null || true
     wait "$TARGET_PID" 2>/dev/null || true
+  fi
+}
+
+cleanup_stale_display_artifacts() {
+  LOCK_PID=""
+  if [ -f "$DISPLAY_LOCK_FILE" ]; then
+    LOCK_PID="$(tr -cd '0-9' <"$DISPLAY_LOCK_FILE" 2>/dev/null || true)"
+  fi
+
+  if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null; then
+    return 0
+  fi
+
+  rm -f "$DISPLAY_LOCK_FILE"
+  if [ -S "$DISPLAY_SOCKET_FILE" ]; then
+    rm -f "$DISPLAY_SOCKET_FILE"
   fi
 }
 
@@ -163,6 +182,7 @@ start_browser_window_guard() {
 }
 
 start_display_runtime() {
+  cleanup_stale_display_artifacts
   Xvfb "$DISPLAY_NUMBER" -screen 0 "$XVFB_SCREEN" -nolisten tcp >/tmp/xvfb.log 2>&1 &
   XVFB_PID=$!
 
