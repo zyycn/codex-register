@@ -57,6 +57,10 @@ export class MailPoolProvider {
     timeoutMs?: number;
     senderHint?: string;
     codePattern?: string;
+    emailHint?: string;
+    notBeforeMs?: number | (() => number);
+    subjectAllowPatterns?: Array<string | RegExp>;
+    subjectIgnorePatterns?: Array<string | RegExp>;
     assertNotStopped?: () => Promise<void>;
   }): Promise<string> {
     const { account, timeoutMs, senderHint = "openai", codePattern = "" } = options;
@@ -70,7 +74,10 @@ export class MailPoolProvider {
       timeoutMs,
       senderHint,
       codePattern,
-      emailHint: account.email || forwardAccount.email || "",
+      emailHint: options.emailHint || account.email || forwardAccount.email || "",
+      notBeforeMs: options.notBeforeMs,
+      subjectAllowPatterns: options.subjectAllowPatterns,
+      subjectIgnorePatterns: options.subjectIgnorePatterns,
       assertNotStopped: options.assertNotStopped,
     });
   }

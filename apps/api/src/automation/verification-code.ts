@@ -7,11 +7,9 @@ const DEFAULT_POLL_MS = 700;
 const DEFAULT_RESEND_CONFIRM_RETRY_MS = 5000;
 const ERROR_PAGE_RECOVERY_COOLDOWN_MS = 5000;
 const DEFAULT_MAX_CONSECUTIVE_ERROR_PAGE_RECOVERIES = 3;
-const VERIFICATION_SUBJECT_ALLOW_PATTERNS = [
-  "你的 openai 代码为",
-  "你的 chatgpt 代码为",
-  "your openai code",
-  "your chatgpt code",
+const VERIFICATION_SUBJECT_ALLOW_PATTERNS: Array<string | RegExp> = [
+  /(openai|chatgpt).*(code|otp|one[-\s]?time|temporary|verification|verify|代码|验证码|驗證碼)/i,
+  /(code|otp|one[-\s]?time|temporary|verification|verify|代码|验证码|驗證碼).*(openai|chatgpt)/i,
 ];
 const VERIFICATION_SUBJECT_IGNORE_PATTERNS = [
   "several accounts created for openai",

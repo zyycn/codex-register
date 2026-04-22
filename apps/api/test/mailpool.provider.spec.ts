@@ -77,6 +77,40 @@ describe("MailPoolProvider", () => {
     }));
   });
 
+  it("forwards subject and time filters to the shared inbox reader", async () => {
+    const provider = new MailPoolProvider(buildConfig("alpha@example.com"));
+    const sharedReader = {
+      ensureConfigured: jest.fn(),
+      getCurrentIds: jest.fn().mockResolvedValue([]),
+      getVerificationCode: jest.fn().mockResolvedValue("905814"),
+    };
+    (provider as any).mailReader = sharedReader;
+
+    const account = await provider.createInbox();
+    const notBeforeMs = () => Date.parse("2026-04-22T05:14:19.000Z");
+    const subjectAllowPatterns = ["您的临时chatgpt验证码"];
+    const subjectIgnorePatterns = ["several accounts created for openai"];
+
+    const code = await provider.getVerificationCode({
+      account,
+      timeoutMs: 1000,
+      senderHint: "openai",
+      emailHint: "iu293k95@anonaddy.me",
+      notBeforeMs,
+      subjectAllowPatterns,
+      subjectIgnorePatterns,
+    });
+
+    expect(code).toBe("905814");
+    expect(sharedReader.getVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
+      account: expect.objectContaining({ email: "" }),
+      emailHint: "iu293k95@anonaddy.me",
+      notBeforeMs,
+      subjectAllowPatterns,
+      subjectIgnorePatterns,
+    }));
+  });
+
   it("uses the shared inbox context when reserving a pool email", async () => {
     const provider = new MailPoolProvider(buildConfig("alpha@example.com"));
     const sharedReader = {

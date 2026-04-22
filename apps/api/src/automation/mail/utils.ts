@@ -1,3 +1,8 @@
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+
+dayjs.extend(utc);
+
 export type MailMessage = {
   emailId?: unknown;
   id?: unknown;
@@ -149,19 +154,29 @@ export function inspectVerificationMessages(messages: MailMessage[], options: In
     );
     const from = String(message.sendEmail || message.fromEmail || message.from || message.address || "").trim();
     const to = String(message.toEmail || message.to || "").trim();
-    const rawContent = [
+    const visibleContent = cleanupText(
+      message.text
+      || message.content
+      || extractRawBody(message.raw)
+      || message.html
+      || "",
+    );
+    const terminalSearchable = [
       from,
       message.sendName,
       to,
       subject,
       replyTo,
-      message.content,
-      message.text,
-      message.html,
-      message.raw,
+      visibleContent,
       message.address,
     ].join(" ");
-    const searchable = rawContent.toLowerCase().replace(/\s+/g, " ").trim();
+    const searchable = buildMailRoutingSearchableText(message, {
+      from,
+      to,
+      subject,
+      replyTo,
+      visibleContent,
+    });
     const messageTimestampMs = resolveMessageTimestampMs(message);
 
     if (shouldRequireLocalPartHint && !searchable.includes(localPartHint)) {
@@ -176,7 +191,9 @@ export function inspectVerificationMessages(messages: MailMessage[], options: In
       continue;
     }
 
-    const terminalReason = detectTerminalMailReason(searchable);
+    const terminalReason = detectTerminalMailReason(
+      terminalSearchable.toLowerCase().replace(/\s+/g, " ").trim(),
+    );
     if (terminalReason) {
       return {
         code: "",
@@ -269,16 +286,27 @@ export function decodeMimeHeaderValue(value: unknown): string {
     return source.trim();
   }
 
-  return source.replace(/=\?([^?]+)\?([bqBQ])\?([^?]+)\?=/g, (_full, charset, encoding, encoded) => {
+  const normalizedSource = source.replace(/\?=\s+=\?/g, "?==?");
+
+  return normalizedSource.replace(/=\?([^?]+)\?([bqBQ])\?([^?]+)\?=/g, (_full, charset, encoding, encoded) => {
     try {
+      const normalizedCharset = normalizeMimeCharset(charset);
       if (String(encoding).toUpperCase() === "B") {
-        return Buffer.from(String(encoded), "base64").toString("utf8");
+        return decodeBufferWithCharset(Buffer.from(String(encoded), "base64"), normalizedCharset);
       }
 
-      const text = String(encoded)
-        .replace(/_/g, " ")
-        .replace(/=([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-      return text;
+      const bytes = [];
+      const text = String(encoded).replace(/_/g, " ");
+      for (let index = 0; index < text.length; index += 1) {
+        const current = text[index];
+        if (current === "=" && /^[0-9A-Fa-f]{2}$/.test(text.slice(index + 1, index + 3))) {
+          bytes.push(Number.parseInt(text.slice(index + 1, index + 3), 16));
+          index += 2;
+          continue;
+        }
+        bytes.push(current.charCodeAt(0));
+      }
+      return decodeBufferWithCharset(Buffer.from(bytes), normalizedCharset);
     } catch {
       return String(encoded);
     }
@@ -361,8 +389,14 @@ function normalizeTimestampMs(value: unknown): number {
     return normalizeTimestampMs(numeric);
   }
 
-  const parsed = Date.parse(text);
-  return Number.isFinite(parsed) ? parsed : 0;
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?$/.test(text)) {
+    const normalized = text.replace(" ", "T");
+    const parsedUtc = dayjs.utc(`${normalized}Z`);
+    return parsedUtc.isValid() ? parsedUtc.valueOf() : 0;
+  }
+
+  const parsed = dayjs(text);
+  return parsed.isValid() ? parsed.valueOf() : 0;
 }
 
 function normalizePatternList(value: unknown): Array<string | RegExp> {
@@ -401,6 +435,58 @@ function detectTerminalMailReason(searchable: string): string {
   }
 
   return "";
+}
+
+function buildMailRoutingSearchableText(
+  message: MailMessage,
+  context: {
+    from: string;
+    to: string;
+    subject: string;
+    replyTo: string;
+    visibleContent: string;
+  },
+): string {
+  return [
+    context.from,
+    context.to,
+    context.subject,
+    context.replyTo,
+    context.visibleContent,
+    message.sendName,
+    message.address,
+    message.source,
+    extractRawHeader(message.raw, "From"),
+    extractRawHeader(message.raw, "To"),
+    extractRawHeader(message.raw, "Sender"),
+    extractRawHeader(message.raw, "Return-Path"),
+    extractRawHeader(message.raw, "X-AnonAddy-Original-Sender"),
+    extractRawHeader(message.raw, "X-AnonAddy-Original-Envelope-From"),
+    extractRawHeader(message.raw, "X-AnonAddy-Original-From-Header"),
+    extractRawHeader(message.raw, "X-AnonAddy-Original-To"),
+  ]
+    .map((item) => String(item || "").trim())
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizeMimeCharset(value: unknown): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^["']|["']$/g, "")
+    || "utf-8";
+}
+
+function decodeBufferWithCharset(buffer: Buffer, charset: string): string {
+  try {
+    return new TextDecoder(charset).decode(buffer);
+  } catch {
+    return buffer.toString("utf8");
+  }
 }
 
 export function normalizeDomain(value: unknown): string {
