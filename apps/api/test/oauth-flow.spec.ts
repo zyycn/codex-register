@@ -16,6 +16,7 @@ jest.mock("../src/automation/browser.utils", () => ({
 }));
 
 import {
+  captureOAuthCallbackAfterActionError,
   detectOAuthPageState,
   generateOAuthStart,
   setHiddenBirthdayInput,
@@ -519,5 +520,25 @@ describe("submitPrimaryAction", () => {
     await submitPrimaryAction(asOAuthPage(page), 500);
 
     expect(page.click).toHaveBeenCalledWith("form button");
+  });
+});
+
+describe("captureOAuthCallbackAfterActionError", () => {
+  it("treats a consent click error as success once the page has already reached the callback url", async () => {
+    const state = {
+      callbackUrl: "",
+    };
+    const callbackUrl = "http://localhost:1455/auth/callback?code=test-code&state=test-state";
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => callbackUrl),
+      evaluate: jest.fn(async () => callbackUrl),
+    };
+
+    await expect(
+      captureOAuthCallbackAfterActionError(asOAuthPage(page), state, 500),
+    ).resolves.toBe(true);
+
+    expect(state.callbackUrl).toBe(callbackUrl);
   });
 });

@@ -545,13 +545,43 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
 }
 
 async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 授权确认", async () => {
-    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-  });
-  const nextStepIndex = params.stepIndex + 1;
-  await saveScreenshot(params.oauthPage, params.artifactsDir, `14-oauth-consent-${nextStepIndex}`);
-  await delayWithPageStopCheck(params.oauthPage, resolveFlowDelayMs(params.oauthPage));
-  return { action: "continue", stepIndex: nextStepIndex };
+  const attempts = 3;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    await assertPageNotStopped(params.oauthPage);
+    try {
+      await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+      const nextStepIndex = params.stepIndex + 1;
+      await saveScreenshot(params.oauthPage, params.artifactsDir, `14-oauth-consent-${nextStepIndex}`);
+      await delayWithPageStopCheck(params.oauthPage, resolveFlowDelayMs(params.oauthPage));
+      return { action: "continue", stepIndex: nextStepIndex };
+    } catch (error) {
+      lastError = error;
+      if (await captureOAuthCallbackAfterActionError(params.oauthPage, params.callbackState, params.oauthTimeoutMs)) {
+        return { action: "break", stepIndex: params.stepIndex + 1 };
+      }
+      const cloudflareCleared = await waitForCloudflareClear(
+        params.oauthPage,
+        params.oauthTimeoutMs,
+        params.logger,
+        "OAuth 授权确认",
+      ).catch(() => false);
+      if (cloudflareCleared) {
+        continue;
+      }
+      params.logger?.warn("OAuth 操作失败，准备重试", {
+        step: "OAuth 授权确认",
+        attempt,
+        message: errorMessage(error),
+      });
+      if (attempt < attempts) {
+        await safeReload(params.oauthPage, params.oauthTimeoutMs, params.logger);
+      }
+    }
+  }
+
+  throw lastError ?? new Error("OAuth 操作失败: OAuth 授权确认");
 }
 
 async function handleOAuthPasswordState(params: {
@@ -1181,6 +1211,42 @@ function captureCallbackCandidate(state: { callbackUrl: string }, candidate: str
   if (containsCallbackCode(value)) {
     state.callbackUrl = value;
   }
+}
+
+export async function captureOAuthCallbackAfterActionError(
+  page: AutomationPage,
+  state: { callbackUrl: string },
+  timeoutMs: number,
+): Promise<boolean> {
+  const captureFromPage = async (): Promise<boolean> => {
+    const currentUrl = (() => {
+      try {
+        return String(page.url() || "");
+      } catch (error) {
+        return "";
+      }
+    })();
+    captureCallbackCandidate(state, currentUrl);
+    const href = await page.evaluate(() => String(window.location.href || "")).catch(() => "");
+    captureCallbackCandidate(state, href);
+    return Boolean(state.callbackUrl);
+  };
+
+  if (await captureFromPage()) {
+    return true;
+  }
+
+  await waitForPageSettled(page, timeoutMs, {
+    timeoutMs: 5000,
+    postIdleDelayMs: resolveFlowDelayMs(page),
+  }).catch(() => {});
+
+  if (await captureFromPage()) {
+    return true;
+  }
+
+  await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  return captureFromPage();
 }
 
 function parseCallbackUrl(callbackUrl: string): {
