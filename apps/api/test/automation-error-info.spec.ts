@@ -45,6 +45,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies mailbox verification timeouts as mailbox errors", () => {
+    expect(classifyAutomationError("等待邮箱验证码超时: pool@example.com")).toEqual(
+      expect.objectContaining({
+        code: "mailbox_code_timeout",
+        category: "mailbox",
+        retryable: true,
+      }),
+    );
+  });
+
   it("classifies blocked OAuth authorize failures", () => {
     expect(classifyAutomationError("OAuth authorize 请求被拒绝: https://auth.openai.com/api/accounts/authorize?foo=bar")).toEqual(
       expect.objectContaining({

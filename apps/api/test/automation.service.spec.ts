@@ -121,8 +121,17 @@ function createService(params: {
     (params.browserService.waitForPageSettled ?? jest.fn().mockResolvedValue(undefined)) as typeof browserUtils.waitForPageSettled,
   );
 
+  const mailProviderService = {
+    create: jest.fn().mockReturnValue(null),
+    markMailboxUsed: jest.fn().mockResolvedValue(undefined),
+    markMailboxCooldownOnTerminalError: jest.fn().mockResolvedValue(false),
+    markMailboxDisabledOnVerificationTimeout: jest.fn().mockResolvedValue(false),
+    markMailboxDisabledOnPhoneRequired: jest.fn().mockResolvedValue(false),
+    ...(params.mailProviderService ?? {}),
+  };
+
   return new AutomationService(
-    (params.mailProviderService ?? { create: jest.fn().mockReturnValue(null) }) as unknown as ConstructorParameters<typeof AutomationService>[0],
+    mailProviderService as unknown as ConstructorParameters<typeof AutomationService>[0],
     (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationService>[1],
     (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationService>[2],
   );
@@ -439,6 +448,51 @@ describe("AutomationService.runOnce", () => {
     const result = await service.runOnce({ config, oauthOnly: true });
     expect(result.status).toBe("failed");
     expect(markMailboxCooldownOnTerminalError).toHaveBeenCalledWith(config, mailboxAccount, terminalError, expect.any(Object));
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("disables a mailpool mailbox on verification code timeout", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "https://auth.openai.com/email-verification" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "pool@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxDisabledOnVerificationTimeout = jest.fn().mockResolvedValue(true);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-mailpool-timeout"),
+        runId: "run-mailpool-timeout",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(new Error("等待邮箱验证码超时: pool@example.com"));
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxDisabledOnVerificationTimeout,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+    expect(result.status).toBe("failed");
+    expect(markMailboxDisabledOnVerificationTimeout).toHaveBeenCalledWith(
+      config,
+      mailboxAccount,
+      expect.any(Error),
+      expect.any(Object),
+    );
     expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
   });
 

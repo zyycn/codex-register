@@ -42,6 +42,7 @@ describe("MailProviderService", () => {
       applyMailInventory: jest.fn(),
       markMailboxPoolEntryUsedByEmail: jest.fn(),
       markMailboxPoolEntryCooldownByEmail: jest.fn(),
+      markMailboxPoolEntryDisabledByEmail: jest.fn(),
     } as any;
     const service = new MailProviderService(resources);
 
@@ -51,8 +52,13 @@ describe("MailProviderService", () => {
       mail: { provider: "cfworker" },
     } as any, { email: "alias@example.com" }, new MailboxTerminalError("provider_policy_block", {})))
       .resolves.toBe(false);
+    await expect(service.markMailboxDisabledOnVerificationTimeout({
+      mail: { provider: "cfworker" },
+    } as any, { email: "alias@example.com" }, new Error("等待邮箱验证码超时: alias@example.com")))
+      .resolves.toBe(false);
 
     expect(resources.markMailboxPoolEntryCooldownByEmail).not.toHaveBeenCalled();
+    expect(resources.markMailboxPoolEntryDisabledByEmail).not.toHaveBeenCalled();
   });
 
   it("disables a mailpool mailbox on add-phone failures", async () => {
@@ -80,6 +86,34 @@ describe("MailProviderService", () => {
     expect(logger.warn).toHaveBeenCalledWith("邮箱命中 add-phone，已停用邮箱池条目", expect.objectContaining({
       email: "alias@example.com",
       reason: "phone_required",
+    }));
+  });
+
+  it("disables a mailpool mailbox when verification code times out", async () => {
+    const resources = {
+      applyMailInventory: jest.fn(),
+      markMailboxPoolEntryUsedByEmail: jest.fn(),
+      markMailboxPoolEntryCooldownByEmail: jest.fn(),
+      markMailboxPoolEntryDisabledByEmail: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new MailProviderService(resources);
+    const logger = {
+      warn: jest.fn(),
+    } as any;
+
+    await expect(service.markMailboxDisabledOnVerificationTimeout(
+      config,
+      { email: "alias@example.com" },
+      new Error("等待邮箱验证码超时: alias@example.com"),
+      logger,
+    )).resolves.toBe(true);
+
+    expect(resources.markMailboxPoolEntryDisabledByEmail).toHaveBeenCalledWith("alias@example.com", {
+      reason: "mailbox_code_timeout",
+    });
+    expect(logger.warn).toHaveBeenCalledWith("邮箱验证码持续未到，已停用邮箱池条目", expect.objectContaining({
+      email: "alias@example.com",
+      reason: "mailbox_code_timeout",
     }));
   });
 });

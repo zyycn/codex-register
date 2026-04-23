@@ -120,6 +120,12 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayLevel: "warn",
     displayDetail: "这一轮已经拖到超时了，只能收手，后面再重新起跑。",
   },
+  "邮箱验证码持续未到，已停用邮箱池条目": {
+    displayEmoji: "🚫",
+    displayMessage: "验证码一直没到，这个邮箱已停用",
+    displayLevel: "warn",
+    displayDetail: "这次验证码没等到，先把这个邮箱从池子里摘掉，免得继续占着位置。",
+  },
   "浏览器已启动": {
     displayEmoji: "🚀",
     displayMessage: "浏览器已经就位，准备开跑",

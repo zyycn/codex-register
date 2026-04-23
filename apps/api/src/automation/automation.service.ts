@@ -507,6 +507,19 @@ export class AutomationService {
                 message: errorMessage(disableError),
               });
             }
+            try {
+              await this.mailProviderService.markMailboxDisabledOnVerificationTimeout(
+                config,
+                identity.mailboxAccount,
+                error,
+                logger,
+              );
+            } catch (disableTimeoutError) {
+              logger.warn("邮箱验证码超时停用标记失败", {
+                email: identity.mailboxAccount?.email || "",
+                message: errorMessage(disableTimeoutError),
+              });
+            }
           }
 
           if (isStartupNavigationReplayableError(error) && browserRestartReplayCount < maxBrowserRestartReplays) {

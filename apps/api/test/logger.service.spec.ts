@@ -46,6 +46,30 @@ describe("AppLoggerService", () => {
     expect(logger.entries[0].meta).toEqual({ attempt: 2 });
   });
 
+  it("humanizes mailbox disable logs after verification timeouts", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "warn",
+        emoji: "⚠️",
+        message: "邮箱验证码持续未到，已停用邮箱池条目",
+        meta: {
+          email: "pool@example.com",
+          reason: "mailbox_code_timeout",
+        },
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "邮箱验证码持续未到，已停用邮箱池条目",
+        displayEmoji: "🚫",
+        displayMessage: "验证码一直没到，这个邮箱已停用",
+        displayDetail: "这次验证码没等到，先把这个邮箱从池子里摘掉，免得继续占着位置。",
+      }),
+    ]);
+  });
+
   it("humanizes resend click-only logs", () => {
     const frontendLogs = buildFrontendLogEntries([
       {

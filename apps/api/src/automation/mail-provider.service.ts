@@ -61,6 +61,36 @@ export class MailProviderService {
     return true;
   }
 
+  async markMailboxDisabledOnVerificationTimeout(
+    config: AutomationConfig,
+    mailboxAccount: MailboxAccount,
+    error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    if (config.mail.provider !== "mailpool") {
+      return false;
+    }
+
+    const errorInfo = classifyAutomationError(error);
+    if (errorInfo?.code !== "mailbox_code_timeout") {
+      return false;
+    }
+
+    const email = String(mailboxAccount?.email || "").trim().toLowerCase();
+    if (!email) {
+      return false;
+    }
+
+    await this.resources.markMailboxPoolEntryDisabledByEmail(email, {
+      reason: errorInfo.code,
+    });
+    logger?.warn("邮箱验证码持续未到，已停用邮箱池条目", {
+      email,
+      reason: errorInfo.code,
+    });
+    return true;
+  }
+
   async markMailboxDisabledOnPhoneRequired(
     config: AutomationConfig,
     mailboxAccount: MailboxAccount,
