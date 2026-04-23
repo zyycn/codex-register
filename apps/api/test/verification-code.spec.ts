@@ -204,7 +204,7 @@ describe("verification code wait helper", () => {
     }
   });
 
-  it("starts resending after 30 seconds and resolves when code arrives", async () => {
+  it("starts resending after 60 seconds and resolves when code arrives", async () => {
     let currentTime = 0;
     let resolveCode: ((value: string) => void) | null = null;
     let codeResolved = false;
@@ -219,7 +219,7 @@ describe("verification code wait helper", () => {
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
-      if (!codeResolved && currentTime >= 90000) {
+      if (!codeResolved && currentTime >= 180000) {
         codeResolved = true;
         resolveCode?.("123456");
       }
@@ -229,7 +229,7 @@ describe("verification code wait helper", () => {
       context,
       logger: buildLogger(),
       timeoutMs: 300000,
-      resendAfterMs: 30000,
+      resendAfterMs: 60000,
       now: () => currentTime,
       sleep,
       resendAction,
@@ -257,7 +257,7 @@ describe("verification code wait helper", () => {
     const resendAction = jest.fn().mockResolvedValue(buildConfirmedResendResult());
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
-      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 30000) {
+      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 60000) {
         resolveCode?.("123457");
       }
     });
@@ -265,8 +265,8 @@ describe("verification code wait helper", () => {
     const code = await waitForVerificationCodeWithResend({
       context,
       logger: buildLogger(),
-      timeoutMs: 120000,
-      resendAfterMs: 30000,
+      timeoutMs: 180000,
+      resendAfterMs: 60000,
       now: () => currentTime,
       sleep,
       resendAction,
@@ -304,7 +304,7 @@ describe("verification code wait helper", () => {
     });
     const sleep = jest.fn(async (timeoutMs: number) => {
       currentTime += timeoutMs;
-      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 60000) {
+      if (typeof mailOptions?.notBeforeMs === "function" && mailOptions.notBeforeMs() >= 120000) {
         resolveCode?.("123458");
       }
     });
@@ -312,8 +312,8 @@ describe("verification code wait helper", () => {
     const code = await waitForVerificationCodeWithResend({
       context,
       logger: buildLogger(),
-      timeoutMs: 120000,
-      resendAfterMs: 30000,
+      timeoutMs: 180000,
+      resendAfterMs: 60000,
       now: () => currentTime,
       sleep,
       resendAction,
@@ -324,7 +324,7 @@ describe("verification code wait helper", () => {
     const currentMailOptions = mailOptions ?? {};
     const notBefore = Reflect.get(currentMailOptions, "notBeforeMs");
     const notBeforeMs = typeof notBefore === "function" ? Number(notBefore()) : -1;
-    expect(notBeforeMs).toBeGreaterThanOrEqual(60000);
+    expect(notBeforeMs).toBeGreaterThanOrEqual(120000);
   });
 
   it("does not rapidly re-click resend when the send is not yet confirmed", async () => {
@@ -346,8 +346,8 @@ describe("verification code wait helper", () => {
       waitForVerificationCodeWithResend({
         context,
         logger: buildLogger(),
-        timeoutMs: 95000,
-        resendAfterMs: 30000,
+        timeoutMs: 195000,
+        resendAfterMs: 60000,
         now: () => currentTime,
         sleep,
         resendAction,
@@ -373,14 +373,14 @@ describe("verification code wait helper", () => {
         context,
         logger: buildLogger(),
         timeoutMs: 300000,
-        resendAfterMs: 30000,
+        resendAfterMs: 60000,
         now: () => currentTime,
         sleep,
         resendAction,
       }),
     ).rejects.toThrow("等待邮箱验证码超时");
 
-    expect(resendAction).toHaveBeenCalledTimes(9);
+    expect(resendAction).toHaveBeenCalledTimes(4);
   });
 
   it("recovers from an OpenAI error page while waiting for verification mail", async () => {
@@ -411,7 +411,7 @@ describe("verification code wait helper", () => {
       context,
       logger: buildLogger(),
       timeoutMs: 300000,
-      resendAfterMs: 30000,
+      resendAfterMs: 60000,
       page,
       recoverPage,
       resendAction,
@@ -457,7 +457,7 @@ describe("verification code wait helper", () => {
       context,
       logger: buildLogger(),
       timeoutMs: 300000,
-      resendAfterMs: 30000,
+      resendAfterMs: 60000,
       page,
       recoverPage,
       resendAction,
@@ -493,7 +493,7 @@ describe("verification code wait helper", () => {
         context,
         logger: buildLogger(),
         timeoutMs: 300000,
-        resendAfterMs: 30000,
+        resendAfterMs: 60000,
         page,
         resendAction,
         now: () => currentTime,
@@ -528,7 +528,7 @@ describe("verification code wait helper", () => {
         context,
         logger: buildLogger(),
         timeoutMs: 300000,
-        resendAfterMs: 30000,
+        resendAfterMs: 60000,
         page,
         resendAction,
         now: () => currentTime,

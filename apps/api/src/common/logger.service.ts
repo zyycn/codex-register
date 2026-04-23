@@ -347,13 +347,15 @@ function buildLogPresentation(
     };
   }
 
-  if (rawMessage === "30 秒未收到验证码，尝试重发") {
+  const resendWaitMatch = rawMessage.match(/^(\d+)\s*秒未收到验证码，尝试重发$/);
+  if (resendWaitMatch) {
+    const waitedSeconds = Number(resendWaitMatch[1] || 0) || 0;
     const attempt = Number(meta.attempt || 1) || 1;
     return {
       displayEmoji: "📮",
       displayMessage: `验证码还没到，已发起第 ${attempt} 次重发`,
       displayLevel: "warn",
-      displayDetail: `30 秒已经等满了，这会儿是第 ${attempt} 次去敲邮箱的门。`,
+      displayDetail: `${waitedSeconds} 秒已经等满了，这会儿是第 ${attempt} 次去敲邮箱的门。`,
     };
   }
 

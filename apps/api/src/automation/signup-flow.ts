@@ -294,7 +294,7 @@ function buildChatgptSignupSteps(params: {
           logger,
           page,
           timeoutMs: 300000,
-          resendAfterMs: 30000,
+          resendAfterMs: 60000,
           resendAction: async () => {
             return clickVerificationResendButton(page, timeoutMs);
           },

@@ -525,7 +525,7 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
     logger: params.logger,
     page: params.oauthPage,
     timeoutMs: 300000,
-    resendAfterMs: 30000,
+    resendAfterMs: 60000,
     resendAction: async () => {
       return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
     },

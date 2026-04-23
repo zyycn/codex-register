@@ -34,15 +34,15 @@ describe("AppLoggerService", () => {
   it("makes resend logs readable without losing resend attempts", () => {
     const logger = new AppLoggerService().createLogger();
 
-    logger.warn("30 秒未收到验证码，尝试重发", {
+    logger.warn("60 秒未收到验证码，尝试重发", {
       attempt: 2,
     });
 
     expect(logger.entries).toHaveLength(1);
-    expect(logger.entries[0].message).toBe("30 秒未收到验证码，尝试重发");
+    expect(logger.entries[0].message).toBe("60 秒未收到验证码，尝试重发");
     expect(logger.entries[0].displayMessage).toBe("验证码还没到，已发起第 2 次重发");
     expect(logger.entries[0].displayEmoji).toBe("📮");
-    expect(logger.entries[0].displayDetail).toBe("30 秒已经等满了，这会儿是第 2 次去敲邮箱的门。");
+    expect(logger.entries[0].displayDetail).toBe("60 秒已经等满了，这会儿是第 2 次去敲邮箱的门。");
     expect(logger.entries[0].meta).toEqual({ attempt: 2 });
   });
 

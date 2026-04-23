@@ -2,7 +2,7 @@ import { isOpenAiErrorPage, resolveFlowDelayMs } from "./browser.utils";
 import type { AutomationIdentity, RunLogger } from "./automation.types";
 
 const DEFAULT_VERIFICATION_TIMEOUT_MS = 300000;
-const DEFAULT_RESEND_AFTER_MS = 30000;
+const DEFAULT_RESEND_AFTER_MS = 60000;
 const DEFAULT_POLL_MS = 700;
 const DEFAULT_RESEND_CONFIRM_RETRY_MS = 5000;
 const ERROR_PAGE_RECOVERY_COOLDOWN_MS = 5000;
@@ -290,7 +290,7 @@ export async function waitForVerificationCodeWithResend({
     const current = now();
     if (current >= nextResendAt) {
       resendAttempt += 1;
-      logger?.warn("30 秒未收到验证码，尝试重发", {
+      logger?.warn(`${Math.round(resendAfterMs / 1000)} 秒未收到验证码，尝试重发`, {
         email: context.email,
         attempt: resendAttempt,
       });
