@@ -188,6 +188,7 @@ type SignupStepDefinition = {
   text?: string;
   execute: () => Promise<void>;
   shouldRun?: () => Promise<boolean>;
+  isAlreadyComplete?: () => Promise<boolean>;
   reloadOnRetry?: boolean;
 };
 
@@ -206,6 +207,8 @@ function buildChatgptSignupSteps(params: {
       name: "open-signup-modal",
       action: "click",
       selector: CHATGPT_SIGNUP_BUTTON,
+      shouldRun: async () => shouldRunSignupEntryStep(page),
+      isAlreadyComplete: async () => isSignupEntryStepAlreadyComplete(page),
       reloadOnRetry: false,
       execute: async () => {
         await ensureSignupEmailForm(page, timeoutMs, logger);
@@ -215,6 +218,8 @@ function buildChatgptSignupSteps(params: {
       name: "fill-email",
       action: "type",
       selector: CHATGPT_EMAIL_INPUT,
+      shouldRun: async () => shouldRunSignupEmailStep(page),
+      isAlreadyComplete: async () => isSignupEmailStepAlreadyComplete(page),
       reloadOnRetry: false,
       execute: async () => {
         if (await isSignupEmailStepAlreadyComplete(page)) {
@@ -228,6 +233,8 @@ function buildChatgptSignupSteps(params: {
       name: "submit-email",
       action: "click",
       selector: CHATGPT_PRIMARY_SUBMIT,
+      shouldRun: async () => shouldRunSignupEmailStep(page),
+      isAlreadyComplete: async () => isSignupEmailStepAlreadyComplete(page),
       reloadOnRetry: false,
       execute: async () => {
         if (await isSignupEmailStepAlreadyComplete(page)) {
@@ -250,6 +257,7 @@ function buildChatgptSignupSteps(params: {
       action: "type",
       selector: CHATGPT_PASSWORD_INPUT,
       shouldRun: async () => hasPassword && await shouldRunSignupPasswordStep(page),
+      isAlreadyComplete: async () => isSignupPasswordStepAlreadyComplete(page),
       execute: async () => {
         await ensureSignupPasswordStepReady(page, timeoutMs, logger);
         await ensureSignupPasswordEntered(page, context.password, timeoutMs);
@@ -260,6 +268,7 @@ function buildChatgptSignupSteps(params: {
       action: "click",
       selector: CHATGPT_PRIMARY_SUBMIT,
       shouldRun: async () => hasPassword && await shouldRunSignupPasswordStep(page),
+      isAlreadyComplete: async () => isSignupPasswordStepAlreadyComplete(page),
       execute: async () => {
         if (await isSignupPasswordStepAlreadyComplete(page)) {
           return;
@@ -287,6 +296,7 @@ function buildChatgptSignupSteps(params: {
       action: "type",
       selector: CHATGPT_OTP_INPUT,
       shouldRun: async () => shouldRunSignupOtpStep(page, hasPassword),
+      isAlreadyComplete: async () => isSignupOtpStepAlreadyComplete(page),
       execute: async () => {
         await ensureSignupOtpStepReady(page, timeoutMs, logger, hasPassword);
         const code = await waitForVerificationCodeWithResend({
@@ -307,6 +317,7 @@ function buildChatgptSignupSteps(params: {
       action: "click",
       selector: CHATGPT_OTP_SUBMIT,
       shouldRun: async () => hasAnySelector(page, [CHATGPT_OTP_INPUT]),
+      isAlreadyComplete: async () => isSignupOtpStepAlreadyComplete(page),
       execute: async () => {
         await clickSelector(page, CHATGPT_OTP_SUBMIT, timeoutMs);
         await waitForAnySuccess({
@@ -332,6 +343,7 @@ async function runNamedStep({
   selector = "",
   text = "",
   execute,
+  isAlreadyComplete,
   after,
   reloadOnRetry = true,
   artifactsDir,
@@ -347,6 +359,7 @@ async function runNamedStep({
   selector?: string | string[];
   text?: string;
   execute: () => Promise<void>;
+  isAlreadyComplete?: () => Promise<boolean>;
   after?: (stepResult: SignupStepResult) => Promise<void>;
   reloadOnRetry?: boolean;
   artifactsDir: string;
@@ -357,14 +370,24 @@ async function runNamedStep({
     selector: selector || text || "",
   });
 
-  await retryStep({
+  const outcome = await retryStep({
     page,
     timeoutMs,
     logger,
     name,
     execute,
+    isAlreadyComplete,
     reloadOnRetry,
   });
+
+  if (outcome === "advanced") {
+    stepResults.push(createStepResult(page, { name, action }, true));
+    logger?.success(`步骤跳过: ${name}`, {
+      url: page.url(),
+      reason: "page-state-already-advanced",
+    });
+    return;
+  }
 
   const screenshotName = `${String(index + 2).padStart(2, "0")}-${slugify(name)}`;
   await saveScreenshot(page, artifactsDir, screenshotName);
@@ -405,6 +428,7 @@ async function runOptionalNamedStep({
   index: number;
   total: number;
   execute: () => Promise<void>;
+  isAlreadyComplete?: () => Promise<boolean>;
   artifactsDir: string;
 }): Promise<void> {
   const allowed = await shouldRunOptionalStep({
@@ -413,6 +437,7 @@ async function runOptionalNamedStep({
     logger,
     name,
     shouldRun,
+    isAlreadyComplete: rest.isAlreadyComplete,
   });
   if (!allowed) {
     stepResults.push(createStepResult(page, { name, action }, true));
@@ -443,8 +468,12 @@ async function shouldRunOptionalStep(params: {
   logger: RunLogger;
   name: string;
   shouldRun: () => Promise<boolean>;
+  isAlreadyComplete?: () => Promise<boolean>;
 }): Promise<boolean> {
-  const { page, timeoutMs, logger, name, shouldRun } = params;
+  const { page, timeoutMs, logger, name, shouldRun, isAlreadyComplete } = params;
+  if (isAlreadyComplete && await isAlreadyComplete()) {
+    return false;
+  }
   if (await shouldRun()) {
     return true;
   }
@@ -459,6 +488,10 @@ async function shouldRunOptionalStep(params: {
       step: name,
       url: page.url(),
     });
+  }
+
+  if (isAlreadyComplete && await isAlreadyComplete()) {
+    return false;
   }
 
   return shouldRun();
@@ -505,24 +538,35 @@ async function retryStep(params: {
   logger: RunLogger;
   name: string;
   execute: () => Promise<void>;
+  isAlreadyComplete?: () => Promise<boolean>;
   reloadOnRetry?: boolean;
-}): Promise<void> {
-  const { page, timeoutMs, logger, name, execute, reloadOnRetry = true } = params;
+}): Promise<"executed" | "advanced"> {
+  const { page, timeoutMs, logger, name, execute, isAlreadyComplete, reloadOnRetry = true } = params;
   const attempts = 3;
   let lastError: unknown = null;
+
+  if (isAlreadyComplete && await isAlreadyComplete()) {
+    return "advanced";
+  }
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await assertPageNotStopped(page);
     try {
       await execute();
-      return;
+      return "executed";
     } catch (error) {
       lastError = error;
+      if (isAlreadyComplete && await isAlreadyComplete()) {
+        return "advanced";
+      }
       if (isNonRetryableSignupStepError(error)) {
         throw error;
       }
       const cloudflareCleared = await waitForCloudflareClear(page, timeoutMs, logger, name).catch(() => false);
       if (cloudflareCleared) {
+        if (isAlreadyComplete && await isAlreadyComplete()) {
+          return "advanced";
+        }
         continue;
       }
       logger?.warn("步骤执行失败，准备重试", {
@@ -531,6 +575,9 @@ async function retryStep(params: {
         message: errorMessage(error),
       });
       if (attempt < attempts && reloadOnRetry) {
+        if (isAlreadyComplete && await isAlreadyComplete()) {
+          return "advanced";
+        }
         await safeReload(page, timeoutMs, logger);
       }
     }
@@ -757,12 +804,22 @@ export async function waitForAnySuccess({
 }): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let errorPageRecoveryCount = 0;
+  let lastSignupState = "";
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const abortError = abortWhen?.();
     if (abortError) {
       throw abortError;
     }
+
+    const signupState = await detectSignupPageState(page).catch(() => "unknown");
+    if (signupState !== "unknown" && signupState !== lastSignupState) {
+      logger?.step?.(`Signup 页面状态: ${signupState}`, {
+        url: page.url(),
+      });
+      lastSignupState = signupState;
+    }
+
     if (selectors.length && await hasAnySelector(page, selectors)) {
       return;
     }
@@ -851,19 +908,17 @@ async function clickSignupErrorRetryButton(page: AutomationPage, timeoutMs: numb
   return false;
 }
 
-async function waitForAnySelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<void> {
-  const targetSelector = await findFirstVisibleSelector(page, toArray(selectors), timeoutMs);
-  if (!targetSelector) {
-    throw new Error(`未找到目标元素: ${formatForLog(selectors)}`);
-  }
-}
-
 export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: number, logger?: RunLogger): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastEntryOpenAttemptAt = 0;
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    const state = await detectSignupPageState(page);
+    if (state !== "entry" && state !== "unknown") {
+      return;
+    }
+
     if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT)) {
       return;
     }
@@ -904,8 +959,13 @@ export async function ensureSignupPasswordStepReady(
   timeoutMs: number,
   logger: RunLogger,
 ): Promise<void> {
+  if (await isSignupPasswordStepAlreadyComplete(page)) {
+    return;
+  }
   await waitForCloudflareClear(page, timeoutMs, logger, "Signup");
-  await waitForAnySelector(page, [...CHATGPT_PASSWORD_SELECTORS, CHATGPT_OTP_INPUT], timeoutMs);
+  await waitForAnySelectorOrStepComplete(page, [...CHATGPT_PASSWORD_SELECTORS, CHATGPT_OTP_INPUT], timeoutMs, () =>
+    isSignupPasswordStepAlreadyComplete(page),
+  );
 }
 
 function observeSignupRegisterResponse(page: AutomationPage) {
@@ -961,7 +1021,12 @@ export async function ensureSignupPasswordEntered(
   if (!hasUsablePassword(password)) {
     throw new Error("未提供密码，无法填写注册密码");
   }
-  const passwordSelector = await findFirstVisibleSelector(page, CHATGPT_PASSWORD_SELECTORS, timeoutMs);
+  const passwordSelector = await findFirstVisibleSelectorOrStepComplete(page, CHATGPT_PASSWORD_SELECTORS, timeoutMs, () =>
+    isSignupPasswordStepAlreadyComplete(page),
+  );
+  if (passwordSelector === null) {
+    return;
+  }
   if (!passwordSelector) {
     throw new Error(`未找到可输入元素: ${formatForLog(CHATGPT_PASSWORD_SELECTORS)}`);
   }
@@ -983,7 +1048,12 @@ export async function ensureSignupEmailEntered(
   if (!normalizedEmail) {
     throw new Error("未提供邮箱，无法填写注册邮箱");
   }
-  const emailSelector = await findFirstVisibleSelector(page, CHATGPT_EMAIL_INPUT, timeoutMs);
+  const emailSelector = await findFirstVisibleSelectorOrStepComplete(page, CHATGPT_EMAIL_INPUT, timeoutMs, () =>
+    isSignupEmailStepAlreadyComplete(page),
+  );
+  if (emailSelector === null) {
+    return;
+  }
   if (!emailSelector) {
     throw new Error(`未找到可输入元素: ${formatForLog(CHATGPT_EMAIL_INPUT)}`);
   }
@@ -1046,6 +1116,20 @@ async function hasAnySelector(page: AutomationPage, selectors: string[]): Promis
   return false;
 }
 
+async function shouldRunSignupEntryStep(page: AutomationPage): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "entry" || state === "unknown";
+}
+
+async function isSignupEntryStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "email" || state === "password" || state === "otp" || state === "about_you" || state === "oauth_handoff";
+}
+
+async function shouldRunSignupEmailStep(page: AutomationPage): Promise<boolean> {
+  return (await detectSignupPageState(page)) === "email";
+}
+
 export async function shouldRunSignupPasswordStep(page: AutomationPage): Promise<boolean> {
   return (await detectSignupPageState(page)) === "password";
 }
@@ -1062,6 +1146,11 @@ export async function isSignupEntryAlreadyVisible(page: AutomationPage): Promise
 export async function isSignupPasswordStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
   return state === "otp" || state === "about_you" || state === "oauth_handoff";
+}
+
+async function isSignupOtpStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "about_you" || state === "oauth_handoff";
 }
 
 export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
@@ -1092,6 +1181,9 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   }
   if (url.includes("/create-account/password")) {
     return "password";
+  }
+  if (url.includes("/log-in") || url.includes("/log-in-or-create-account")) {
+    return "email";
   }
   if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
     return "otp";
@@ -1151,6 +1243,43 @@ async function findFirstVisibleSelector(page: AutomationPage, selectors: string[
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
   return "";
+}
+
+async function findFirstVisibleSelectorOrStepComplete(
+  page: AutomationPage,
+  selectors: string[],
+  timeoutMs: number,
+  isStepAlreadyComplete: () => Promise<boolean>,
+): Promise<string | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (await isStepAlreadyComplete()) {
+      return null;
+    }
+    for (const selector of selectors) {
+      if (await isSelectorVisible(page, selector)) {
+        return selector;
+      }
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return await isStepAlreadyComplete() ? null : "";
+}
+
+async function waitForAnySelectorOrStepComplete(
+  page: AutomationPage,
+  selectors: string[],
+  timeoutMs: number,
+  isStepAlreadyComplete: () => Promise<boolean>,
+): Promise<void> {
+  const targetSelector = await findFirstVisibleSelectorOrStepComplete(page, toArray(selectors), timeoutMs, isStepAlreadyComplete);
+  if (targetSelector === null) {
+    return;
+  }
+  if (!targetSelector) {
+    throw new Error(`未找到目标元素: ${formatForLog(selectors)}`);
+  }
 }
 
 async function assertPageNotStopped(page: AutomationPage): Promise<void> {

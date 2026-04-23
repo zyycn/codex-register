@@ -39,6 +39,16 @@ const OAUTH_STATE_LABELS: Record<string, string> = {
   error: "OAuth 错误页",
 };
 
+const SIGNUP_STATE_LABELS: Record<string, string> = {
+  entry: "注册入口页",
+  email: "注册邮箱页",
+  password: "注册密码页",
+  otp: "注册验证码页",
+  about_you: "注册资料页",
+  oauth_handoff: "OAuth 接力页",
+  unknown: "注册未知页",
+};
+
 const FRONTEND_HIDDEN_LOG_MESSAGES = new Set([
   "网络请求失败",
   "网络响应异常",
@@ -347,6 +357,17 @@ function buildLogPresentation(
     };
   }
 
+  const signupState = extractSignupState(rawMessage);
+  if (signupState) {
+    const stateLabel = humanizeSignupState(signupState);
+    return {
+      displayEmoji: "🧭",
+      displayMessage: `注册流程已进入${stateLabel}`,
+      displayLevel: "info",
+      displayDetail: `页面已经切到${stateLabel}，后面的动作会按当前页面状态重新对齐。`,
+    };
+  }
+
   const resendWaitMatch = rawMessage.match(/^(\d+)\s*秒未收到验证码，尝试重发$/);
   if (resendWaitMatch) {
     const waitedSeconds = Number(resendWaitMatch[1] || 0) || 0;
@@ -457,6 +478,11 @@ function extractOauthState(rawMessage: string): string | null {
   return oauthStateMatch?.[1]?.trim() || null;
 }
 
+function extractSignupState(rawMessage: string): string | null {
+  const signupStateMatch = rawMessage.match(/^Signup 页面状态:\s+(.+)$/);
+  return signupStateMatch?.[1]?.trim() || null;
+}
+
 function buildFallbackDisplayDetail(rawMessage: string, meta: Record<string, unknown>): string | undefined {
   const attempt = Number(meta.attempt || 0);
   if (attempt > 0) {
@@ -517,6 +543,11 @@ function humanizeStepName(raw: string): string {
 function humanizeOAuthState(raw: string): string {
   const key = String(raw || "").trim();
   return OAUTH_STATE_LABELS[key] || `OAuth ${key}`;
+}
+
+function humanizeSignupState(raw: string): string {
+  const key = String(raw || "").trim();
+  return SIGNUP_STATE_LABELS[key] || `注册 ${key}`;
 }
 
 function normalizeMeta(meta: Record<string, unknown>): Record<string, unknown> {

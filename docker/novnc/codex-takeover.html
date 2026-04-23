@@ -18,13 +18,8 @@
       }
 
       body {
-        position: relative;
-      }
-
-      #viewport {
-        position: absolute;
+        position: fixed;
         inset: 0;
-        overflow: hidden;
       }
 
       #screen {
@@ -34,8 +29,7 @@
       }
 
       #screen canvas {
-        position: absolute;
-        transform-origin: top left;
+        display: block;
       }
     </style>
     <script type="module">
@@ -55,51 +49,17 @@
       const screen = document.getElementById("screen");
       const rfb = new RFB(screen, target);
 
-      rfb.scaleViewport = true;
+      // Keep the remote desktop sized to the actual viewport so we avoid any CSS scaling layer.
+      rfb.scaleViewport = false;
       rfb.clipViewport = false;
-      rfb.resizeSession = false;
+      rfb.resizeSession = true;
       rfb.viewOnly = false;
       rfb.showDotCursor = true;
       rfb.focusOnClick = true;
 
-      function applyLayout() {
-        const canvas = screen.querySelector("canvas");
-        if (!canvas) {
-          return;
-        }
-
-        const remoteWidth = Number(canvas.width || 0);
-        const remoteHeight = Number(canvas.height || 0);
-        if (!remoteWidth || !remoteHeight) {
-          return;
-        }
-
-        const viewportWidth = window.innerWidth || document.documentElement.clientWidth || remoteWidth;
-        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || remoteHeight;
-        const scale = Math.min(viewportWidth / remoteWidth, viewportHeight / remoteHeight);
-        const renderWidth = Math.max(1, Math.round(remoteWidth * scale));
-        const renderHeight = Math.max(1, Math.round(remoteHeight * scale));
-        const offsetLeft = Math.max(0, Math.floor((viewportWidth - renderWidth) / 2));
-        const offsetTop = Math.max(0, Math.floor((viewportHeight - renderHeight) / 2));
-
-        canvas.style.width = `${renderWidth}px`;
-        canvas.style.height = `${renderHeight}px`;
-        canvas.style.left = `${offsetLeft}px`;
-        canvas.style.top = `${offsetTop}px`;
-      }
-
-      const canvasObserver = new MutationObserver(() => {
-        applyLayout();
-      });
-      canvasObserver.observe(screen, { childList: true, subtree: true });
-
-      window.addEventListener("resize", applyLayout, { passive: true });
-      setInterval(applyLayout, 250);
     </script>
   </head>
   <body>
-    <div id="viewport">
-      <div id="screen"></div>
-    </div>
+    <div id="screen"></div>
   </body>
 </html>

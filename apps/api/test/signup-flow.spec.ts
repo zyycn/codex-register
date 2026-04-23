@@ -97,6 +97,22 @@ describe("signup flow password step gating", () => {
     await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
   });
 
+  it("stops waiting for the signup modal when the page already advanced to password", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/create-account/password",
+    };
+
+    await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
+  });
+
+  it("does not fail filling email after the page was manually advanced", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/create-account/password",
+    };
+
+    await expect(ensureSignupEmailEntered(asSignupPage(page), "user@example.com", 1000)).resolves.toBeUndefined();
+  });
+
   it("reopens the signup form when the email input is missing", async () => {
     let opened = false;
     const page = {

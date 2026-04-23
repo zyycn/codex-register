@@ -1466,6 +1466,20 @@ function deriveStepEventFromLogEntry(entry: LoggerEntry): {
     };
   }
 
+  const signupStateMatch = message.match(/^Signup 页面状态:\s+(.+)$/);
+  if (signupStateMatch) {
+    return {
+      emoji: "🧭",
+      message: `Signup 状态: ${signupStateMatch[1]}`,
+      meta: {
+        ...meta,
+        step: signupStateMatch[1],
+        status: "state",
+        flow: "signup",
+      },
+    };
+  }
+
   return null;
 }
 

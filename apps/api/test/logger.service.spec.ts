@@ -132,6 +132,28 @@ describe("AppLoggerService", () => {
     ]);
   });
 
+  it("humanizes signup page state changes for frontend summaries", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "step",
+        emoji: "🪜",
+        message: "Signup 页面状态: otp",
+        meta: {
+          url: "https://auth.openai.com/email-verification",
+        },
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "Signup 页面状态: otp",
+        displayMessage: "注册流程已进入注册验证码页",
+        displayDetail: "页面已经切到注册验证码页，后面的动作会按当前页面状态重新对齐。",
+      }),
+    ]);
+  });
+
   it("filters debug noise out of frontend log summaries", () => {
     const frontendLogs = buildFrontendLogEntries([
       {
