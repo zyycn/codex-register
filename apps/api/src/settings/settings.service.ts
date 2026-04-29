@@ -2,13 +2,14 @@ import { Injectable } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 
-import { defaultRuntimeOverrides } from "../common/automation-config";
-import type { RuntimeConfigOverrides, RuntimeMailOverrides } from "../common/automation-config";
+import { defaultRuntimeOverridesFromEnv } from "../common/automation-config";
+import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
 import { appSettings } from "../database/schema";
 
 export const RUNTIME_MAIL_SETTINGS_KEY = "runtime_mail_config";
+export const RUNTIME_SMS_SETTINGS_KEY = "runtime_sms_config";
 export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
@@ -80,9 +81,10 @@ export class SettingsService {
     return fallback;
   }
 
-  async ensureRuntimeOverrides(fallback: RuntimeConfigOverrides = defaultRuntimeOverrides()): Promise<RuntimeConfigOverrides> {
+  async ensureRuntimeOverrides(fallback: RuntimeConfigOverrides = defaultRuntimeOverridesFromEnv()): Promise<RuntimeConfigOverrides> {
     const mail = await this.ensureJson<RuntimeMailOverrides>(RUNTIME_MAIL_SETTINGS_KEY, fallback.mail ?? {});
-    const sub2api = await this.ensureJson<Omit<RuntimeConfigOverrides, "mail">>(
+    const sms = await this.ensureJson<RuntimeSmsOverrides>(RUNTIME_SMS_SETTINGS_KEY, fallback.sms ?? {});
+    const sub2api = await this.ensureJson<Pick<RuntimeConfigOverrides, "sub2apiEnabled" | "sub2apiApiUrl" | "sub2apiApiKey" | "sub2apiGroupIds">>(
       RUNTIME_SUB2API_SETTINGS_KEY,
       {
         sub2apiEnabled: fallback.sub2apiEnabled ?? false,
@@ -94,6 +96,7 @@ export class SettingsService {
 
     return {
       mail,
+      sms,
       sub2apiEnabled: sub2api.sub2apiEnabled,
       sub2apiApiUrl: sub2api.sub2apiApiUrl,
       sub2apiApiKey: sub2api.sub2apiApiKey,

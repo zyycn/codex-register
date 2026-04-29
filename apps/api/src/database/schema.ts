@@ -113,6 +113,27 @@ export const tokens = sqliteTable("tokens", {
   createdAt: text("created_at").notNull(),
 });
 
+export const smsActivationBindings = sqliteTable("sms_activation_bindings", {
+  id: text("id").primaryKey(),
+  provider: text("provider").notNull(),
+  activationId: text("activation_id").notNull(),
+  phoneNumber: text("phone_number").notNull(),
+  email: text("email").notNull(),
+  runId: text("run_id").notNull(),
+  accountId: text("account_id"),
+  tokenPresent: integer("token_present", { mode: "boolean" }).notNull(),
+  status: text("status").notNull(),
+  round: integer("round").notNull(),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  smsBindingRunKey: uniqueIndex("sms_activation_bindings_run_key").on(table.runId),
+  smsBindingActivationEmailKey: uniqueIndex("sms_activation_bindings_activation_email_key").on(
+    table.activationId,
+    table.email,
+  ),
+}));
+
 export const mailboxPoolEntries = sqliteTable("mailbox_pool_entries", {
   id: text("id").primaryKey(),
   email: text("email").notNull(),

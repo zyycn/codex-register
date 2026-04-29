@@ -30,6 +30,8 @@ describe("Auth callback (e2e)", () => {
     expect(response.text).toContain("回调成功");
     expect(response.text).toContain("test-code");
     expect(response.text).toContain("test-state");
+    expect(response.text).toContain("token_exchange_error");
+    expect(response.text).toContain("未找到当前 state 对应的 PKCE 会话");
     expect(response.text).not.toContain("<div id=\"app\"></div>");
   });
 });

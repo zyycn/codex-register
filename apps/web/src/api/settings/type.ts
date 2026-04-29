@@ -4,6 +4,15 @@ export interface IntegrationSettings {
   mailAdminEmail: string;
   mailAdminPassword: string;
   mailDomain: string;
+  smsProvider: string;
+  heroSmsApiKey: string;
+  heroSmsBaseUrl: string;
+  heroSmsProxyUrl: string;
+  heroSmsService: string;
+  heroSmsCountry: number;
+  heroSmsMaxPrice: number;
+  heroSmsPollAttempts: number;
+  heroSmsPollIntervalMs: number;
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;

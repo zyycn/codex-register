@@ -65,6 +65,28 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (
+    detail.includes("NO_BALANCE")
+    || detail.includes("Payment Required")
+    || detail.includes("余额不足")
+  ) {
+    return {
+      code: "sms_provider_no_balance",
+      category: "provider",
+      retryable: false,
+      detail,
+    };
+  }
+
+  if (detail.includes("HeroSMS") && detail.includes("网络请求失败")) {
+    return {
+      code: "sms_provider_transport_error",
+      category: "provider",
+      retryable: true,
+      detail,
+    };
+  }
+
   if (detail.includes("add-phone") || detail.includes("手机号验证") || detail.includes("电话号码必填")) {
     return {
       code: "phone_required",

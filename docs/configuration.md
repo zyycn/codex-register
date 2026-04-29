@@ -107,6 +107,22 @@
 | `OAUTH_SCOPE` | `openid profile email offline_access` | OAuth scope。 |
 | `OAUTH_CONSENT_PATH_FRAGMENT` | `/sign-in-with-chatgpt/codex/consent` | 同意页路径片段。 |
 
+### SMS 接码
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
+| `HERO_SMS_API_KEY` | 空 | HeroSMS API key；`SMS_PROVIDER=herosms` 时必填。 |
+| `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
+| `HERO_SMS_PROXY_URL` | 空 | HeroSMS 请求代理地址；留空表示直连。未单独配置时会回退读取 `DEFAULT_PROXY_URL`。 |
+| `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
+| `HERO_SMS_COUNTRY` | `182` | HeroSMS 国家代码；`182` 是日本。 |
+| `HERO_SMS_MAX_PRICE` | `0.3` | HeroSMS 单号最高价格。 |
+| `HERO_SMS_POLL_ATTEMPTS` | `48` | 等待短信验证码的轮询次数。默认 5 秒轮询一次，覆盖 3 次 60 秒重发窗口。 |
+| `HERO_SMS_POLL_INTERVAL_MS` | `5000` | 等待短信验证码的轮询间隔，单位毫秒。 |
+
+HeroSMS broker 会按相同配置在服务进程内复用当前 activation；同一个手机号最多成功使用 3 次。第 2、3 次使用前会先调用 HeroSMS `setStatus=3` 请求下一条短信，单次等待验证码时每 60 秒最多重发 3 次，达到三次成功后调用 `setStatus=6` 完成并释放。
+
 ## 运行时配置
 
 运行时配置由后端写入 SQLite `app_settings`，主要通过控制台设置页维护。

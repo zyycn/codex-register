@@ -15,6 +15,26 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies HeroSMS no-balance failures as provider errors", () => {
+    expect(classifyAutomationError("HeroSMS getNumberV2 请求失败: NO_BALANCE: Payment Required")).toEqual(
+      expect.objectContaining({
+        code: "sms_provider_no_balance",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies HeroSMS network failures as retryable provider errors", () => {
+    expect(classifyAutomationError("HeroSMS getNumberV2 网络请求失败: fetch failed; url=https://hero-sms.com/stubs/handler_api.php?action=getNumberV2")).toEqual(
+      expect.objectContaining({
+        code: "sms_provider_transport_error",
+        category: "provider",
+        retryable: true,
+      }),
+    );
+  });
+
   it("classifies mailbox terminal policy warnings", () => {
     expect(classifyAutomationError("邮箱出现终态邮件(provider_policy_block): Several accounts created")).toEqual(
       expect.objectContaining({

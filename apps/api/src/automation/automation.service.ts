@@ -4,6 +4,7 @@ import path from "path";
 import { Injectable } from "@nestjs/common";
 
 import { MailProviderService } from "./mail-provider.service";
+import { SmsProviderService } from "./sms-provider.service";
 import { IdentityService } from "./identity.service";
 import { completeAboutYou, runOAuthFlow } from "./oauth-flow";
 import {
@@ -67,6 +68,7 @@ export class AutomationService {
 
   constructor(
     private readonly mailProviderService: MailProviderService,
+    private readonly smsProviderService: SmsProviderService,
     private readonly identityService: IdentityService,
     private readonly loggerService: AppLoggerService,
   ) {}
@@ -116,6 +118,7 @@ export class AutomationService {
     });
     const identity = await this.identityService.generate();
     const mailProvider = await this.mailProviderService.create(config, logger);
+    const smsActivationBroker = this.smsProviderService.create(config, logger);
     const stopState = { stopped: false, reason: "" };
 
     const ensureNotStopped = async () => {
@@ -127,6 +130,7 @@ export class AutomationService {
       }
     };
     identity.assertNotStopped = ensureNotStopped;
+    identity.smsActivationBroker = smsActivationBroker;
 
     if (mailProvider) {
       if (config.mail.provider !== "mailpool") {
@@ -141,6 +145,7 @@ export class AutomationService {
     }
 
     const { runId, artifactsDir } = buildBrowserSessionPaths(config);
+    identity.runId = runId;
     const startedAt = nowIso();
     let keepBrowserOpenForDebug = Boolean(keepBrowserOpenRequested || keepBrowserOpenFromConfig);
     const artifactState: Record<string, unknown> = {
@@ -177,6 +182,10 @@ export class AutomationService {
         const browserSession = await launchBrowser(
           {
             ...config,
+            package: {
+              ...config.package,
+              debugKeepBrowserOpen: keepBrowserOpenForDebug,
+            },
           },
           buildBrowserSessionPaths(config, {
             runId,
@@ -474,6 +483,7 @@ export class AutomationService {
             result: resultData,
             tokenSnapshot,
             accountSnapshot,
+            identity,
           };
         } catch (rawError) {
           let error = rawError instanceof Error ? rawError : new Error(String(rawError || "automation failed"));
@@ -522,7 +532,13 @@ export class AutomationService {
             }
           }
 
-          if (isStartupNavigationReplayableError(error) && browserRestartReplayCount < maxBrowserRestartReplays) {
+          const shouldReplayStartupFlow = isStartupNavigationReplayableError(error)
+            && browserRestartReplayCount < maxBrowserRestartReplays
+            && !keepBrowserOpenRequested
+            && !keepBrowserOpenFromConfig
+            && !waitForDebugOnErrorEnabled;
+
+          if (shouldReplayStartupFlow) {
             browserRestartReplayCount += 1;
             replayStartupFlow = true;
             keepBrowserOpenForDebug = false;
@@ -831,7 +847,13 @@ function safeCurrentUrl(page: AutomationPage): string {
 
 function shouldKeepBrowserOpenOnError(error: Error): boolean {
   const message = String(error.message || "");
-  return message.includes("MCP") || message.includes("selector") || message.includes("cloudflare");
+  return message.includes("MCP")
+    || message.includes("selector")
+    || message.includes("cloudflare")
+    || message.includes("HeroSMS")
+    || message.includes("add-phone")
+    || message.includes("手机号")
+    || message.includes("电话号码");
 }
 
 function attachNetworkObservers(page: AutomationPage, state: { observedPages: WeakSet<object> }): void {

@@ -17,6 +17,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
   private running = false;
   private timer: NodeJS.Timeout | null = null;
   private inFlight = 0;
+  private ticking = false;
   private lastTickAt = 0;
 
   constructor(
@@ -44,33 +45,42 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    await this.jobs.reconcileRuntimeState();
-    await this.processScheduledRuntime(new Date());
-
-    const { concurrency, intervalMs } = await this.jobs.getWorkerSnapshot();
-    if (intervalMs > 0) {
-      const now = Date.now();
-      if (now - this.lastTickAt < intervalMs) {
-        return;
-      }
-      this.lastTickAt = now;
+    if (this.ticking) {
+      return;
     }
-    while (this.inFlight < concurrency) {
-      const job = await this.jobs.claimNextJob();
-      if (!job) {
-        break;
+
+    this.ticking = true;
+    try {
+      await this.jobs.reconcileRuntimeState();
+      await this.processScheduledRuntime(new Date());
+
+      const { concurrency, intervalMs } = await this.jobs.getWorkerSnapshot();
+      if (intervalMs > 0) {
+        const now = Date.now();
+        if (now - this.lastTickAt < intervalMs) {
+          return;
+        }
+        this.lastTickAt = now;
       }
-      this.inFlight += 1;
-      this.execute(job)
-        .catch((error) => {
-          console.error("job execution failed", {
-            jobId: job?.id,
-            error,
+      while (this.inFlight < concurrency) {
+        const job = await this.jobs.claimNextJob();
+        if (!job) {
+          break;
+        }
+        this.inFlight += 1;
+        this.execute(job)
+          .catch((error) => {
+            console.error("job execution failed", {
+              jobId: job?.id,
+              error,
+            });
+          })
+          .finally(() => {
+            this.inFlight -= 1;
           });
-        })
-        .finally(() => {
-          this.inFlight -= 1;
-        });
+      }
+    } finally {
+      this.ticking = false;
     }
   }
 

@@ -30,6 +30,7 @@ describe("SettingsController", () => {
     const controller = new SettingsController({
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
         mail: { provider: "mailpool" },
+        sms: { provider: "none" },
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
@@ -48,11 +49,54 @@ describe("SettingsController", () => {
     expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
       provider: "mailpool",
     });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sub2api_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "none",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiEnabled: true,
+    });
+  });
+
+  it("persists HeroSMS runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "herosms",
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsProxyUrl: "http://proxy.example:8080",
+      heroSmsService: "dr",
+      heroSmsCountry: "52",
+      heroSmsMaxPrice: "0.08",
+      heroSmsPollAttempts: "9",
+      heroSmsPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "herosms",
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsProxyUrl: "http://proxy.example:8080",
+      heroSmsService: "dr",
+      heroSmsCountry: 52,
+      heroSmsMaxPrice: 0.08,
+      heroSmsPollAttempts: 9,
+      heroSmsPollIntervalMs: 1500,
     });
   });
 

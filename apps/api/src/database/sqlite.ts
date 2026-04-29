@@ -164,6 +164,24 @@ function ensureSchema(sqlite: Database.Database): void {
       account_id TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sms_activation_bindings (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      activation_id TEXT NOT NULL,
+      phone_number TEXT NOT NULL,
+      email TEXT NOT NULL,
+      run_id TEXT NOT NULL,
+      account_id TEXT,
+      token_present INTEGER NOT NULL,
+      status TEXT NOT NULL,
+      round INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS sms_activation_bindings_run_key
+      ON sms_activation_bindings(run_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS sms_activation_bindings_activation_email_key
+      ON sms_activation_bindings(activation_id, email);
     CREATE TABLE IF NOT EXISTS mailbox_pool_entries (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,

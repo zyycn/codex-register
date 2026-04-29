@@ -82,6 +82,16 @@ OAUTH_CLIENT_ID=app_EMoamEEZ73f0CkXaXp7hrann
 OAUTH_REDIRECT_URI=http://localhost:1455/auth/callback
 OAUTH_SCOPE=openid profile email offline_access
 OAUTH_CONSENT_PATH_FRAGMENT=/sign-in-with-chatgpt/codex/consent
+
+SMS_PROVIDER=none
+HERO_SMS_API_KEY=
+HERO_SMS_BASE_URL=https://hero-sms.com/stubs/handler_api.php
+HERO_SMS_PROXY_URL=
+HERO_SMS_SERVICE=dr
+HERO_SMS_COUNTRY=182
+HERO_SMS_MAX_PRICE=0.3
+HERO_SMS_POLL_ATTEMPTS=48
+HERO_SMS_POLL_INTERVAL_MS=5000
 ```
 
 说明：
@@ -89,6 +99,7 @@ OAUTH_CONSENT_PATH_FRAGMENT=/sign-in-with-chatgpt/codex/consent
 - 上面的相对路径是按容器内 `/app` 解析的
 - 因为下面会把宿主机 `./runtime/...` 挂到容器内 `/app/runtime/...`
 - 这份最小 `env` 只保证服务本身能启动，不会自动补齐邮箱资源和集成设置
+- 如果需要自动处理 OAuth `add-phone`，把 `SMS_PROVIDER` 设为 `herosms` 并补齐 `HERO_SMS_API_KEY`；否则遇到手机号验证会按终态失败记录
 
 首次启动后，还需要补两类运行时配置，注册链路才真的可用：
 

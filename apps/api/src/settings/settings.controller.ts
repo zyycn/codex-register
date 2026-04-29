@@ -2,13 +2,16 @@ import { Body, Controller, Get, Put } from "@nestjs/common";
 
 import {
   DB_BACKED_MAIL_FIELDS,
+  DB_BACKED_SMS_FIELDS,
   normalizeMailProvider,
+  normalizeSmsProvider,
 } from "../common/automation-config";
-import type { RuntimeConfigOverrides, RuntimeMailOverrides } from "../common/automation-config";
+import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import {
   defaultRuntimeScheduleConfig,
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RUNTIME_SMS_SETTINGS_KEY,
   RUNTIME_SUB2API_SETTINGS_KEY,
   RuntimeScheduleConfig,
   SettingsService,
@@ -24,12 +27,22 @@ export class SettingsController {
   async getIntegrations(): Promise<Record<string, unknown>> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
     const runtimeMail = runtimeOverrides.mail ?? {};
+    const runtimeSms = runtimeOverrides.sms ?? {};
     return {
       mailProvider: normalizeMailProvider(runtimeMail.provider),
       mailApiBase: String(runtimeMail.apiBase ?? ""),
       mailAdminEmail: String(runtimeMail.adminEmail ?? ""),
       mailAdminPassword: String(runtimeMail.adminPassword ?? ""),
       mailDomain: String(runtimeMail.domain ?? ""),
+      smsProvider: normalizeSmsProvider(runtimeSms.provider),
+      heroSmsApiKey: String(runtimeSms.heroSmsApiKey ?? ""),
+      heroSmsBaseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
+      heroSmsProxyUrl: String(runtimeSms.heroSmsProxyUrl ?? ""),
+      heroSmsService: String(runtimeSms.heroSmsService ?? "dr"),
+      heroSmsCountry: Number(runtimeSms.heroSmsCountry ?? 182),
+      heroSmsMaxPrice: Number(runtimeSms.heroSmsMaxPrice ?? 0.3),
+      heroSmsPollAttempts: Number(runtimeSms.heroSmsPollAttempts ?? 48),
+      heroSmsPollIntervalMs: Number(runtimeSms.heroSmsPollIntervalMs ?? 5000),
       sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
       sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
@@ -41,6 +54,7 @@ export class SettingsController {
   async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
     const runtimeMail = { ...(runtimeOverrides.mail ?? {}) };
+    const runtimeSms = { ...(runtimeOverrides.sms ?? {}) };
 
     if (body.mailProvider !== undefined) {
       runtimeMail.provider = normalizeMailProvider(body.mailProvider);
@@ -57,6 +71,33 @@ export class SettingsController {
     if (body.mailDomain !== undefined) {
       runtimeMail.domain = body.mailDomain;
     }
+    if (body.smsProvider !== undefined) {
+      runtimeSms.provider = normalizeSmsProvider(body.smsProvider);
+    }
+    if (body.heroSmsApiKey !== undefined) {
+      runtimeSms.heroSmsApiKey = body.heroSmsApiKey;
+    }
+    if (body.heroSmsBaseUrl !== undefined) {
+      runtimeSms.heroSmsBaseUrl = body.heroSmsBaseUrl;
+    }
+    if (body.heroSmsProxyUrl !== undefined) {
+      runtimeSms.heroSmsProxyUrl = body.heroSmsProxyUrl;
+    }
+    if (body.heroSmsService !== undefined) {
+      runtimeSms.heroSmsService = String(body.heroSmsService || "dr").trim() || "dr";
+    }
+    if (body.heroSmsCountry !== undefined) {
+      runtimeSms.heroSmsCountry = normalizePositiveNumber(body.heroSmsCountry, Number(runtimeSms.heroSmsCountry ?? 182));
+    }
+    if (body.heroSmsMaxPrice !== undefined) {
+      runtimeSms.heroSmsMaxPrice = normalizeNonNegativeNumber(body.heroSmsMaxPrice, Number(runtimeSms.heroSmsMaxPrice ?? 0.3));
+    }
+    if (body.heroSmsPollAttempts !== undefined) {
+      runtimeSms.heroSmsPollAttempts = Math.round(normalizePositiveNumber(body.heroSmsPollAttempts, Number(runtimeSms.heroSmsPollAttempts ?? 48)));
+    }
+    if (body.heroSmsPollIntervalMs !== undefined) {
+      runtimeSms.heroSmsPollIntervalMs = Math.round(normalizePositiveNumber(body.heroSmsPollIntervalMs, Number(runtimeSms.heroSmsPollIntervalMs ?? 5000)));
+    }
     const nextSub2ApiUrl = body.sub2apiApiUrl !== undefined
       ? body.sub2apiApiUrl
       : runtimeOverrides.sub2apiApiUrl;
@@ -68,6 +109,7 @@ export class SettingsController {
       : runtimeOverrides.sub2apiGroupIds;
 
     await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
+    await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
     await this.settings.setJson(RUNTIME_SUB2API_SETTINGS_KEY, {
       sub2apiApiUrl: String(nextSub2ApiUrl ?? "").trim(),
       sub2apiApiKey: String(nextSub2ApiKey ?? "").trim(),
@@ -105,6 +147,7 @@ export class SettingsController {
     return {
       ...overrides,
       mail: pickKnownMailOverrides(overrides.mail),
+      sms: pickKnownSmsOverrides(overrides.sms),
     };
   }
 }
@@ -123,4 +166,31 @@ function pickKnownMailOverrides(value: RuntimeMailOverrides | undefined): Runtim
     }
   }
   return result;
+}
+
+function pickKnownSmsOverrides(value: RuntimeSmsOverrides | undefined): RuntimeSmsOverrides {
+  const result: RuntimeSmsOverrides = {};
+  for (const key of DB_BACKED_SMS_FIELDS) {
+    const nextValue = value?.[key];
+    if (nextValue !== undefined) {
+      (result as Record<string, unknown>)[key] = nextValue;
+    }
+  }
+  return result;
+}
+
+function normalizePositiveNumber(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function normalizeNonNegativeNumber(value: unknown, fallback: number): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback;
+  }
+  return parsed;
 }

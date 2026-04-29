@@ -1,25 +1,144 @@
 import { Controller, Get, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
 
+import type { JsonObject, OAuthConfig, OAuthTokenPayload } from "../automation/automation.types";
+import {
+  getOAuthPkceSession,
+  setOAuthPkceSessionTokenError,
+  setOAuthPkceSessionTokens,
+} from "../common/oauth-pkce-store";
+
 @Controller("auth")
 export class AuthController {
   @Get("callback")
-  handleCallback(
+  async handleCallback(
     @Query("code") code?: string,
     @Query("state") state?: string,
     @Query("error") error?: string,
     @Query("error_description") errorDescription?: string,
     @Res() res?: Response,
-  ): void {
+  ): Promise<void> {
+    const tokenResult = await exchangeCallbackToken({
+      code: String(code || ""),
+      state: String(state || ""),
+      error: String(error || ""),
+    });
     const body = renderCallbackHtml({
       code: String(code || ""),
       state: String(state || ""),
       error: String(error || ""),
       errorDescription: String(errorDescription || ""),
+      refreshToken: tokenResult.refreshToken,
+      tokenExchangeError: tokenResult.error,
     });
 
     res?.status(200).type("html").send(body);
   }
+}
+
+async function exchangeCallbackToken(params: {
+  code: string;
+  state: string;
+  error: string;
+}): Promise<{ refreshToken: string; error: string }> {
+  if (params.error || !params.code || !params.state) {
+    return { refreshToken: "", error: "" };
+  }
+
+  const session = getOAuthPkceSession(params.state);
+  if (!session) {
+    return { refreshToken: "", error: "未找到当前 state 对应的 PKCE 会话，无法交换 refresh_token" };
+  }
+  if (session.tokens) {
+    return { refreshToken: session.tokens.refreshToken, error: session.tokenError || "" };
+  }
+
+  try {
+    const tokens = await exchangeCodeForTokens({
+      code: params.code,
+      codeVerifier: session.codeVerifier,
+      oauth: session.oauth,
+    });
+    setOAuthPkceSessionTokens(params.state, tokens);
+    return { refreshToken: tokens.refreshToken, error: "" };
+  } catch (error) {
+    const message = errorMessage(error);
+    setOAuthPkceSessionTokenError(params.state, message);
+    return { refreshToken: "", error: message };
+  }
+}
+
+async function exchangeCodeForTokens(params: {
+  code: string;
+  codeVerifier: string;
+  oauth: OAuthConfig;
+}): Promise<OAuthTokenPayload> {
+  const payload = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: params.oauth.clientId,
+    code: params.code,
+    redirect_uri: params.oauth.redirectUri,
+    code_verifier: params.codeVerifier,
+  });
+
+  const response = await fetch(`${params.oauth.issuer}/oauth/token`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+      Origin: params.oauth.issuer,
+      Referer: `${params.oauth.issuer}${params.oauth.consentPathFragment}`,
+    },
+    body: payload.toString(),
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status} ${text.slice(0, 300)}`);
+  }
+
+  return normalizeTokenPayload(asObject(JSON.parse(text)));
+}
+
+function normalizeTokenPayload(payload: JsonObject): OAuthTokenPayload {
+  const idToken = String(payload.id_token || "").trim();
+  const claims = parseJwtPayload(idToken);
+  const authClaims = asObject(claims["https://api.openai.com/auth"]);
+
+  return {
+    accessToken: String(payload.access_token || "").trim(),
+    refreshToken: String(payload.refresh_token || "").trim(),
+    idToken,
+    expiresIn: Number(payload.expires_in || 0) || 0,
+    email: String(claims.email || "").trim(),
+    accountId: String(authClaims.chatgpt_account_id || "").trim(),
+    raw: payload,
+  };
+}
+
+function parseJwtPayload(token: string): JsonObject {
+  const parts = String(token || "").split(".");
+  if (parts.length < 2) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+  } catch (error) {
+    return {};
+  }
+}
+
+function asObject(value: unknown): JsonObject {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as JsonObject
+    : {};
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
 }
 
 function renderCallbackHtml(params: {
@@ -27,6 +146,8 @@ function renderCallbackHtml(params: {
   state: string;
   error: string;
   errorDescription: string;
+  refreshToken: string;
+  tokenExchangeError: string;
 }): string {
   const hasError = Boolean(params.error);
   const title = hasError ? "回调失败" : "回调成功";
@@ -38,6 +159,8 @@ function renderCallbackHtml(params: {
     : [
         renderRow("code", params.code),
         renderRow("state", params.state),
+        renderRow("refresh_token", params.refreshToken),
+        renderRow("token_exchange_error", params.tokenExchangeError),
       ].filter(Boolean);
 
   return `<!doctype html>

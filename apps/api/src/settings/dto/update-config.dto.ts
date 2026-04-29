@@ -23,6 +23,38 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  smsProvider?: string;
+
+  @IsOptional()
+  @IsString()
+  heroSmsApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  heroSmsBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  heroSmsProxyUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  heroSmsService?: string;
+
+  @IsOptional()
+  heroSmsCountry?: number | string;
+
+  @IsOptional()
+  heroSmsMaxPrice?: number | string;
+
+  @IsOptional()
+  heroSmsPollAttempts?: number | string;
+
+  @IsOptional()
+  heroSmsPollIntervalMs?: number | string;
+
+  @IsOptional()
+  @IsString()
   sub2apiApiUrl?: string;
 
   @IsOptional()

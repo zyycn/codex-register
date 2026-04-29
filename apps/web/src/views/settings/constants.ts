@@ -3,6 +3,11 @@ export const mailOptions = [
   { label: "邮箱池+自建", value: "mailpool" },
 ];
 
+export const smsOptions = [
+  { label: "不启用", value: "none" },
+  { label: "HeroSMS", value: "herosms" },
+];
+
 export const scheduleUnitOptions = [
   { label: "分钟", value: "minutes" },
   { label: "小时", value: "hours" },

@@ -1,0 +1,58 @@
+export interface SmsActivation {
+  activationId: string;
+  phoneNumber: string;
+  expiresAt?: Date;
+  canRequestAnotherSms?: boolean;
+  reusedExisting?: boolean;
+}
+
+export interface SmsVerificationCode {
+  code: string;
+  source: string;
+  text?: string;
+  receivedAt?: Date;
+  rawStatus?: unknown;
+}
+
+export interface SmsWaitForCodeOptions {
+  resendAction?: () => Promise<unknown>;
+  resendIntervalMs?: number;
+  maxResendAttempts?: number;
+}
+
+export interface SmsProvider<
+  Activation extends SmsActivation = SmsActivation,
+  Verification extends SmsVerificationCode = SmsVerificationCode,
+> {
+  requestActivation(): Promise<Activation>;
+  requestAnotherSms(activationId: string): Promise<string>;
+  waitForVerificationCode(activationId: string, options?: SmsWaitForCodeOptions): Promise<Verification>;
+  completeActivation(activationId: string): Promise<string>;
+  cancelAndWithdraw(activationId: string): Promise<string>;
+  cancelActivation(activationId: string): Promise<string>;
+}
+
+export interface ActivationLease extends SmsActivation {
+  isNewActivation: boolean;
+  requestedAnotherSms: boolean;
+  reusedExisting?: boolean;
+  round: number;
+  waitForVerificationCode(options?: SmsWaitForCodeOptions): Promise<SmsVerificationCode>;
+}
+
+export interface SmsActivationBroker {
+  getActivation(): Promise<ActivationLease>;
+  recordAttempt(context: {
+    runId: string;
+    email: string;
+    activationId: string;
+    phoneNumber: string;
+    round: number;
+  }): Promise<void>;
+  markAsSucceed(context?: { runId?: string; email?: string; accountId?: string; tokenPresent?: boolean }): Promise<void>;
+  markAsFailed(rotate?: boolean): Promise<void>;
+  confirmAccountSuccess(context: { runId: string; email: string; accountId: string; tokenPresent: boolean }): Promise<void>;
+  completeCurrentActivation(): Promise<string>;
+  cancelCurrentActivation(): Promise<string>;
+  discardCurrentActivation(): void;
+}

@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { AutomationService } from "./automation.service";
 import { MailProviderService } from "./mail-provider.service";
+import { SmsProviderService } from "./sms-provider.service";
 import { IdentityService } from "./identity.service";
 import { ResourcesModule } from "../resources/resources.module";
 
@@ -10,6 +11,7 @@ import { ResourcesModule } from "../resources/resources.module";
   providers: [
     AutomationService,
     MailProviderService,
+    SmsProviderService,
     IdentityService,
   ],
   exports: [AutomationService],

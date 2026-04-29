@@ -14,6 +14,12 @@ import { clickVerificationResendButton, waitForVerificationCodeWithResend } from
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
 const CHATGPT_EMAIL_LOGIN_BUTTON = ["text=/继续使用电子邮件地址登录/i"];
+const CHATGPT_COOKIE_BANNER_BUTTON_TEXTS = [
+  "拒绝非必需",
+  "全部接受",
+  "Reject non-essential",
+  "Accept all",
+];
 const CHATGPT_EMAIL_INPUT = [
   "input[name='email']",
   "input[type='email']",
@@ -908,6 +914,30 @@ async function clickSignupErrorRetryButton(page: AutomationPage, timeoutMs: numb
   return false;
 }
 
+async function dismissChatgptCookieBanner(page: AutomationPage): Promise<boolean> {
+  return Boolean(await page.evaluate((labels: string[]) => {
+    const candidates = Array.from(document.querySelectorAll("button"));
+    const target = candidates.find((node) => {
+      const element = node as HTMLButtonElement;
+      const text = String(element.innerText || element.textContent || "").trim().toLowerCase();
+      if (!text || !labels.some((label) => text.includes(label.toLowerCase()))) {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      return !element.disabled
+        && style.visibility !== "hidden"
+        && style.display !== "none"
+        && element.getBoundingClientRect().width > 0
+        && element.getBoundingClientRect().height > 0;
+    });
+    if (!target) {
+      return false;
+    }
+    (target as HTMLButtonElement).click();
+    return true;
+  }, CHATGPT_COOKIE_BANNER_BUTTON_TEXTS).catch(() => false));
+}
+
 export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: number, logger?: RunLogger): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let lastEntryOpenAttemptAt = 0;
@@ -922,6 +952,8 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
     if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT)) {
       return;
     }
+
+    await dismissChatgptCookieBanner(page).catch(() => undefined);
 
     if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
       await clickSelector(page, CHATGPT_EMAIL_LOGIN_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);

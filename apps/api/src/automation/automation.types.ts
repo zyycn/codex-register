@@ -7,6 +7,8 @@ import type {
   Response,
 } from "playwright-core";
 
+import type { SmsActivationBroker } from "./sms/provider";
+
 export type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt";
@@ -63,6 +65,18 @@ export interface MailConfig {
   codes: string[];
 }
 
+export interface SmsConfig {
+  provider: string;
+  heroSmsApiKey: string;
+  heroSmsBaseUrl: string;
+  heroSmsProxyUrl: string;
+  heroSmsService: string;
+  heroSmsCountry: number;
+  heroSmsMaxPrice: number;
+  heroSmsPollAttempts: number;
+  heroSmsPollIntervalMs: number;
+}
+
 export interface OAuthConfig {
   issuer: string;
   clientId: string;
@@ -77,6 +91,7 @@ export interface AutomationConfig {
   signupScenario: SignupScenario;
   startUrl: string;
   mail: MailConfig;
+  sms: SmsConfig;
   oauth: OAuthConfig;
   sub2apiEnabled: boolean;
   sub2apiApiUrl: string;
@@ -148,6 +163,8 @@ export interface AutomationIdentity {
   mailboxAccount?: MailboxAccount;
   mailProvider?: MailProvider | null;
   mailOtpTimeoutMs?: number;
+  smsActivationBroker?: SmsActivationBroker | null;
+  runId?: string;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;
 }
@@ -258,6 +275,7 @@ export interface AutomationRunResult {
   error?: string;
   tokenSnapshot?: TokenSnapshot | null;
   accountSnapshot?: AccountSnapshot | null;
+  identity?: AutomationIdentity;
 }
 
 export interface JobPayload {

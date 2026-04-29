@@ -25,6 +25,7 @@ import {
   waitForOAuthEmailSubmissionTransition,
   waitForOAuthPasswordOtpSwitchReady,
   waitForOAuthOtpSubmissionTransition,
+  waitForOAuthPhoneCodeReady,
 } from "../src/automation/oauth-flow";
 import { resolveFlowDelayMs } from "../src/automation/browser.utils";
 
@@ -144,6 +145,23 @@ function buildPasswordOtpSwitchReadyPage(options: { codeVisible?: boolean; switc
   };
 }
 
+function buildPhoneCodeReadyPage() {
+  return {
+    __flowDelayMs: 1,
+    url: jest.fn(() => "https://auth.openai.com/add-phone"),
+    $: jest.fn(async (selector: string) => {
+      if (["input[name='phone_number']", "input[name='code']"].includes(selector)) {
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }
+      return null;
+    }),
+  };
+}
+
 describe("detectOAuthPageState", () => {
   beforeEach(() => {
     mockedResolveFlowDelayMs.mockReturnValue(1);
@@ -252,6 +270,20 @@ describe("detectOAuthPageState", () => {
         consentPathFragment: "/consent",
       }),
     ).resolves.toBe("add_phone");
+  });
+
+  it("detects phone verification pages before generic code inputs", async () => {
+    const page = buildPage("https://auth.openai.com/phone-verification", ["input[name='code']"]);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("phone_verification");
   });
 
   it("detects authorize transition pages before consent or callback settles", async () => {
@@ -497,6 +529,14 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
     await expect(
       waitForOAuthPasswordOtpSwitchReady(asOAuthPage(page), 1200),
     ).resolves.toBe("email_otp");
+  });
+});
+
+describe("waitForOAuthPhoneCodeReady", () => {
+  it("accepts a visible phone OTP input even when the phone input remains mounted", async () => {
+    const page = buildPhoneCodeReadyPage();
+
+    await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).resolves.toBeUndefined();
   });
 });
 

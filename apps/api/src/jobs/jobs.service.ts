@@ -571,6 +571,7 @@ export class JobsService {
     if (sub2apiStatus) {
       await this.persistUploadOutcome(result, sub2apiStatus);
     }
+    await this.confirmSmsBindingSuccess(result);
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
   }
 
@@ -1122,6 +1123,31 @@ export class JobsService {
     });
 
     return { status, message };
+  }
+
+  private async confirmSmsBindingSuccess(result: AutomationRunResult): Promise<void> {
+    const broker = result.identity?.smsActivationBroker;
+    if (!broker || !result.tokenSnapshot || !result.accountSnapshot) {
+      return;
+    }
+
+    try {
+      await broker.confirmAccountSuccess({
+        runId: result.runId,
+        email: result.email,
+        accountId: result.tokenSnapshot.accountId || result.accountSnapshot.id,
+        tokenPresent: Boolean(result.tokenSnapshot.refreshToken),
+      });
+    } catch (error) {
+      this.appendRunLog(result, {
+        level: "warn",
+        emoji: "⚠️",
+        message: "SMS activation 绑定确认失败",
+        meta: {
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
   }
 
   private appendRunLog(result: AutomationRunResult, entry: Omit<LoggerEntry, "timestamp">): void {

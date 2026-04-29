@@ -1,6 +1,7 @@
 import {
   applyRuntimeOverrides,
   defaultRuntimeOverrides,
+  defaultRuntimeOverridesFromEnv,
   loadConfigFromEnv,
 } from "../src/common/automation-config";
 
@@ -32,6 +33,15 @@ describe("automation config env loading", () => {
       OAUTH_SCOPE: "openid email profile offline_access",
       OAUTH_CONSENT_PATH_FRAGMENT: "/sign-in-with-chatgpt/codex/consent",
       MAIL_PROVIDER: "mailpool",
+      SMS_PROVIDER: "herosms",
+      HERO_SMS_API_KEY: "hero-key",
+      HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
+      HERO_SMS_PROXY_URL: "http://proxy.example:8080",
+      HERO_SMS_SERVICE: "dr",
+      HERO_SMS_COUNTRY: "52",
+      HERO_SMS_MAX_PRICE: "0.08",
+      HERO_SMS_POLL_ATTEMPTS: "9",
+      HERO_SMS_POLL_INTERVAL_MS: "1500",
       SUB2API_API_URL: "https://relay.example.com",
     });
 
@@ -51,7 +61,55 @@ describe("automation config env loading", () => {
     expect(resolved.package.debugPort).toBe(9222);
     expect(resolved.oauth.clientId).toBe("client-id");
     expect(resolved.mail.provider).toBe("mailpool");
+    expect(resolved.sms).toEqual({
+      provider: "herosms",
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsProxyUrl: "http://proxy.example:8080",
+      heroSmsService: "dr",
+      heroSmsCountry: 52,
+      heroSmsMaxPrice: 0.08,
+      heroSmsPollAttempts: 9,
+      heroSmsPollIntervalMs: 1500,
+    });
     expect(resolved.sub2apiApiUrl).toBe("");
+  });
+
+  it("uses SMS env values as runtime defaults for database-backed settings", () => {
+    const defaults = defaultRuntimeOverridesFromEnv({
+      SMS_PROVIDER: "herosms",
+      HERO_SMS_API_KEY: "hero-key",
+      HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
+      HERO_SMS_PROXY_URL: "http://proxy.example:8080",
+      HERO_SMS_SERVICE: "ot",
+      HERO_SMS_COUNTRY: "6",
+      HERO_SMS_MAX_PRICE: "0.12",
+      HERO_SMS_POLL_ATTEMPTS: "17",
+      HERO_SMS_POLL_INTERVAL_MS: "2500",
+    });
+
+    expect(defaults.sms).toEqual({
+      provider: "herosms",
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsProxyUrl: "http://proxy.example:8080",
+      heroSmsService: "ot",
+      heroSmsCountry: 6,
+      heroSmsMaxPrice: 0.12,
+      heroSmsPollAttempts: 17,
+      heroSmsPollIntervalMs: 2500,
+    });
+  });
+
+  it("defaults HeroSMS to Japan with a three-resend polling window", () => {
+    const defaults = defaultRuntimeOverrides();
+
+    expect(defaults.sms).toEqual(expect.objectContaining({
+      heroSmsCountry: 182,
+      heroSmsMaxPrice: 0.3,
+      heroSmsPollAttempts: 48,
+      heroSmsPollIntervalMs: 5000,
+    }));
   });
 
   it("applies runtime overrides from db over env boot config", () => {

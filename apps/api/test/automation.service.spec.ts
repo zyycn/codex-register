@@ -71,6 +71,17 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     email: "",
     codes: [],
   },
+  sms: {
+    provider: "none",
+    heroSmsApiKey: "",
+    heroSmsBaseUrl: "",
+    heroSmsProxyUrl: "",
+    heroSmsService: "dr",
+    heroSmsCountry: 52,
+    heroSmsMaxPrice: 0.05,
+    heroSmsPollAttempts: 24,
+    heroSmsPollIntervalMs: 5000,
+  },
   oauth: {
     issuer: "https://auth.openai.com",
     clientId: "test",
@@ -97,6 +108,7 @@ const buildIdentity = (): AutomationIdentity => ({
 function createService(params: {
   browserService: Record<string, unknown>;
   mailProviderService?: Record<string, unknown>;
+  smsProviderService?: Record<string, unknown>;
   identityService?: Record<string, unknown>;
   loggerService?: Record<string, unknown>;
 }): AutomationService {
@@ -130,10 +142,16 @@ function createService(params: {
     ...(params.mailProviderService ?? {}),
   };
 
+  const smsProviderService = {
+    create: jest.fn().mockReturnValue(null),
+    ...(params.smsProviderService ?? {}),
+  };
+
   return new AutomationService(
     mailProviderService as unknown as ConstructorParameters<typeof AutomationService>[0],
-    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationService>[1],
-    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationService>[2],
+    smsProviderService as unknown as ConstructorParameters<typeof AutomationService>[1],
+    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationService>[2],
+    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationService>[3],
   );
 }
 
@@ -716,6 +734,48 @@ describe("AutomationService.runOnce", () => {
     expect(firstPage.close).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the browser open on replayable startup failure when debug preservation is enabled", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.package.debugKeepBrowserOpen = true;
+
+    const firstPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const firstContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+        browserContext: firstContext,
+        page: firstPage,
+        artifactsDir: session.artifactsDir,
+        runId: session.runId,
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      })),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockRejectedValueOnce(signupFlow.createStartupNavigationReplayableError(
+      "https://chatgpt.com",
+      new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
+      firstPage as any,
+    ));
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("起始页面打开失败");
+    expect(browserService.launch).toHaveBeenCalledTimes(1);
+    expect(firstContext.close).not.toHaveBeenCalled();
+    expect(firstPage.close).not.toHaveBeenCalled();
+
+    await service.stopAllActiveRuns("test-cleanup");
+    expect(firstContext.close).toHaveBeenCalledTimes(1);
+    expect(firstPage.close).toHaveBeenCalledTimes(1);
+  });
+
   it("fails after browser replay still cannot recover the startup page", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
@@ -771,6 +831,47 @@ describe("AutomationService.runOnce", () => {
     expect(browserService.launch).toHaveBeenCalledTimes(2);
     expect(firstContext.close).toHaveBeenCalledTimes(1);
     expect(secondContext.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the browser open for HeroSMS phone-provider failures until manually stopped", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-herosms-failed"),
+        runId: "run-herosms-failed",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new Error("HeroSMS getNumberV2 请求失败: NO_BALANCE: Payment Required"),
+    );
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("HeroSMS getNumberV2 请求失败: NO_BALANCE: Payment Required");
+    expect(browserContext.close).not.toHaveBeenCalled();
+    expect(page.close).not.toHaveBeenCalled();
+
+    const stopped = await service.stopAllActiveRuns("test-cleanup");
+    expect(stopped).toBe(1);
+    expect(browserContext.close).toHaveBeenCalledTimes(1);
+    expect(page.close).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the browser open in debug mode until manually stopped", async () => {

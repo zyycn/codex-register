@@ -1,6 +1,12 @@
 import crypto from "crypto";
 
 import {
+  getOAuthPkceSession,
+  registerOAuthPkceSession,
+  setOAuthPkceSessionTokenError,
+  setOAuthPkceSessionTokens,
+} from "../common/oauth-pkce-store";
+import {
   createManagedPage,
   isCloudflareChallengePage,
   recordPageSnapshot,
@@ -22,6 +28,7 @@ import type {
   OAuthTokenPayload,
   RunLogger,
 } from "./automation.types";
+import { maskSecret } from "./mail/utils";
 import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
 
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
@@ -70,6 +77,18 @@ const SUBMIT_SELECTORS = [
 const OAUTH_EMAIL_SELECTORS = ["#email", "input[name='email']"];
 const OAUTH_PASSWORD_SELECTORS = ["input[name='password']", "input[name='new-password']", "input[type='password']"];
 const OAUTH_CODE_SELECTORS = ["input[name='code']"];
+const OAUTH_PHONE_SELECTORS = [
+  "input[name='phone_number']",
+  "input[name='phone']",
+  "input[type='tel']",
+  "input[autocomplete='tel']",
+  "input#phone",
+];
+const OAUTH_PHONE_CODE_SELECTORS = [
+  "input[name='code']",
+  "input[autocomplete='one-time-code']",
+  "input[inputmode='numeric']",
+];
 const OAUTH_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
   "一次性验证码登录",
@@ -250,7 +269,7 @@ export async function runOAuthFlow({
     await waitForCloudflareClear(oauthPage, oauthTimeoutMs, logger, "OAuth");
     await saveScreenshot(oauthPage, artifactsDir, "11-oauth-opened");
 
-    const deadline = Date.now() + oauthTimeoutMs;
+    let deadline = Date.now() + oauthTimeoutMs;
     while (Date.now() < deadline) {
       await assertPageNotStopped(oauthPage);
       if (callbackState.callbackUrl) {
@@ -268,6 +287,7 @@ export async function runOAuthFlow({
           url: oauthPage.url(),
         });
         lastState = state;
+        deadline = Date.now() + oauthTimeoutMs;
       }
 
       const next = await handleOAuthState({
@@ -286,6 +306,7 @@ export async function runOAuthFlow({
         break;
       }
       if (next.action === "continue") {
+        deadline = Date.now() + oauthTimeoutMs;
         continue;
       }
 
@@ -330,6 +351,7 @@ type OAuthPageState =
   | "authorize"
   | "authorize_blocked"
   | "add_phone"
+  | "phone_verification"
   | "unsupported_country"
   | "about_you"
   | "cloudflare"
@@ -374,6 +396,8 @@ async function handleOAuthState(params: OAuthStateHandlerParams & {
       return handleOAuthAuthorizeBlockedState(shared);
     case "add_phone":
       return handleOAuthAddPhoneState(shared);
+    case "phone_verification":
+      return handleOAuthPhoneVerificationState(shared);
     case "unsupported_country":
       return handleOAuthUnsupportedCountryState(shared);
     case "about_you":
@@ -421,24 +445,94 @@ async function handleOAuthAuthorizeBlockedState(params: OAuthStateHandlerParams)
 }
 
 async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  const title = await params.oauthPage.title().catch(() => "");
-  const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
-  await recordPageSnapshot(params.oauthPage, {
-    label: "oauth-add-phone",
-    level: "warn",
-    emoji: "📵",
-    message: "OAuth 进入 add-phone",
-    meta: {
-      title,
+  const broker = params.context.smsActivationBroker;
+  if (!broker) {
+    const title = await params.oauthPage.title().catch(() => "");
+    const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
+    await recordPageSnapshot(params.oauthPage, {
+      label: "oauth-add-phone",
+      level: "warn",
+      emoji: "📵",
+      message: "OAuth 进入 add-phone",
+      meta: {
+        url: params.oauthPage.url(),
+        title,
+        body: summarizeDiagnosticText(body),
+      },
+    });
+    await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-add-phone-${params.stepIndex + 1}`).catch(() => {});
+    throw new Error("OAuth 流程进入 add-phone（电话号码必填），但未配置 SMS provider");
+  }
+
+  const lease = await broker.getActivation();
+  const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+  if (params.context.runId && params.context.email) {
+    await broker.recordAttempt?.({
+      runId: params.context.runId,
+      email: params.context.email,
+      activationId: lease.activationId,
+      phoneNumber: lease.phoneNumber,
+      round: lease.round,
+    });
+  }
+  params.logger?.action("OAuth 进入手机号验证，开始发送短信验证码", {
+    activationId: lease.activationId,
+    phoneNumber: maskPhoneNumber(phoneNumber),
+    isNewActivation: lease.isNewActivation,
+    requestedAnotherSms: lease.requestedAnotherSms,
+    round: lease.round,
+  });
+
+  try {
+    await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_SELECTORS, phoneNumber, params.oauthTimeoutMs);
+    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+    await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
+  } catch (error) {
+    await broker.markAsFailed(true).catch(() => undefined);
+    throw error;
+  }
+
+  const verification = await lease.waitForVerificationCode({
+    resendAction: async () => {
+      return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
     },
   });
-  params.logger?.warn("OAuth 进入 add-phone，当前实现未接入手机号验证", {
-    url: params.oauthPage.url(),
-    title,
-    body: summarizeDiagnosticText(body),
+  params.context.verificationCode = verification.code;
+  params.logger?.mail("短信验证码已获取", {
+    activationId: lease.activationId,
+    phoneNumber: maskPhoneNumber(phoneNumber),
+    source: verification.source,
+    code: maskSecret(verification.code),
   });
-  await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-add-phone-${params.stepIndex + 1}`).catch(() => {});
-  throw new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证");
+
+  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 手机验证码输入", async () => {
+    await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_CODE_SELECTORS, verification.code, params.oauthTimeoutMs);
+    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+  });
+  try {
+    await waitForOAuthPhoneOtpSubmissionTransition(
+      params.oauthPage,
+      params.consentPathFragment,
+      params.oauthTimeoutMs,
+    );
+    await broker.markAsSucceed();
+  } catch (error) {
+    await broker.markAsFailed().catch(() => undefined);
+    throw error;
+  }
+
+  const nextStepIndex = params.stepIndex + 1;
+  await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-phone-${nextStepIndex}`).catch(() => {});
+  return { action: "continue", stepIndex: nextStepIndex };
+}
+
+async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  await waitForOAuthPhoneOtpSubmissionTransition(
+    params.oauthPage,
+    params.consentPathFragment,
+    params.oauthTimeoutMs,
+  );
+  return { action: "continue", stepIndex: params.stepIndex };
 }
 
 async function handleOAuthUnsupportedCountryState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -678,6 +772,12 @@ export function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl:
     codex_cli_simplified_flow: "true",
   });
 
+  registerOAuthPkceSession({
+    state,
+    codeVerifier,
+    oauth,
+  });
+
   return {
     authUrl: `${oauth.issuer}/oauth/authorize?${params.toString()}`,
     state,
@@ -700,6 +800,10 @@ export async function detectOAuthPageState(
 
   if (url.includes("/add-phone")) {
     return "add_phone";
+  }
+
+  if (url.includes("/phone-verification")) {
+    return "phone_verification";
   }
 
   if (url.includes("/about-you")) {
@@ -785,6 +889,56 @@ export async function waitForOAuthOtpSubmissionTransition(
     }
 
     if (!(await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs))) {
+      return;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+}
+
+export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = String(page.url?.() || "").trim();
+    if (!currentUrl.includes("/add-phone")) {
+      return;
+    }
+
+    if (await hasVisibleSelector(page, OAUTH_PHONE_CODE_SELECTORS, probeTimeoutMs)) {
+      return;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error(`手机号验证码输入框未出现: ${page.url()}`);
+}
+
+async function waitForOAuthPhoneOtpSubmissionTransition(
+  page: AutomationPage,
+  consentPathFragment: string,
+  timeoutMs: number,
+): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = String(page.url?.() || "").trim();
+
+    if (
+      containsCallbackCode(currentUrl)
+      || currentUrl.includes(consentPathFragment)
+      || currentUrl.includes("/about-you")
+      || (!currentUrl.includes("/add-phone") && !currentUrl.includes("/phone-verification"))
+    ) {
+      return;
+    }
+
+    if (!(await hasVisibleSelector(page, OAUTH_PHONE_CODE_SELECTORS, probeTimeoutMs))) {
       return;
     }
 
@@ -1004,7 +1158,12 @@ async function waitForAboutYouCompletion(
     }
 
     if (currentUrl.includes("/add-phone")) {
-      throw new Error("about-you 提交后进入 add-phone，当前实现未接入手机号验证");
+      return {
+        success: true,
+        currentUrl,
+        continueUrl: currentUrl,
+        pageType: "add_phone",
+      };
     }
 
     if (!(await isStillOnAboutYou(page))) {
@@ -1062,6 +1221,11 @@ async function exchangeCodeForTokens({
     throw new Error("OAuth callback state 不匹配");
   }
 
+  const existingSession = getOAuthPkceSession(parsed.state);
+  if (existingSession?.tokens) {
+    return existingSession.tokens;
+  }
+
   const payload = new URLSearchParams({
     grant_type: "authorization_code",
     client_id: oauth.clientId,
@@ -1087,7 +1251,9 @@ async function exchangeCodeForTokens({
       throw new Error(`HTTP ${response.status} ${text.slice(0, 200)}`);
     }
 
-    return normalizeTokenPayload(asObject(JSON.parse(text)));
+    const tokens = normalizeTokenPayload(asObject(JSON.parse(text)));
+    setOAuthPkceSessionTokens(parsed.state, tokens);
+    return tokens;
   } catch (error) {
     logger?.warn("Node 侧 token 交换失败，改用浏览器上下文重试", {
       message: errorMessage(error),
@@ -1102,10 +1268,14 @@ async function exchangeCodeForTokens({
   });
 
   if (!browserResult.ok) {
-    throw new Error(browserResult.error || "浏览器上下文 token 交换失败");
+    const error = browserResult.error || "浏览器上下文 token 交换失败";
+    setOAuthPkceSessionTokenError(parsed.state, error);
+    throw new Error(error);
   }
 
-  return normalizeTokenPayload(browserResult.data ?? {});
+  const tokens = normalizeTokenPayload(browserResult.data ?? {});
+  setOAuthPkceSessionTokens(parsed.state, tokens);
+  return tokens;
 }
 
 async function exchangeCodeForTokensViaBrowser({
@@ -1655,4 +1825,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error
     ? String(error.message || "")
     : String(error || "");
+}
+
+function maskPhoneNumber(value: string): string {
+  const text = String(value || "").trim();
+  if (!text) {
+    return "";
+  }
+
+  const digits = text.replace(/\D/g, "");
+  if (digits.length <= 4) {
+    return `${text.slice(0, 1)}***`;
+  }
+
+  const prefix = text.startsWith("+") ? "+" : "";
+  return `${prefix}${digits.slice(0, 2)}****${digits.slice(-2)}`;
 }

@@ -14,6 +14,7 @@
     "web:dev": "pnpm --filter web dev",
     "web:build": "pnpm --filter web build",
     "db:check": "pnpm --filter api typecheck",
+    "cdp": "node ./scripts/cdp-browser.mjs",
     "docker:up": "node ./docker/up.mjs",
     "docker:up:dev": "node ./docker/up.mjs --dev",
     "docker:publish": "node ./docker/publish.mjs"

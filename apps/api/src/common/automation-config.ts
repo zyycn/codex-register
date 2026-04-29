@@ -8,6 +8,7 @@ import type {
   HumanPreset,
   MailConfig,
   OAuthConfig,
+  SmsConfig,
 } from "../automation/automation.types";
 
 export const DB_BACKED_MAIL_FIELDS = [
@@ -21,11 +22,26 @@ export const DB_BACKED_MAIL_FIELDS = [
   "pollIntervalMs",
 ] as const;
 
+export const DB_BACKED_SMS_FIELDS = [
+  "provider",
+  "heroSmsApiKey",
+  "heroSmsBaseUrl",
+  "heroSmsProxyUrl",
+  "heroSmsService",
+  "heroSmsCountry",
+  "heroSmsMaxPrice",
+  "heroSmsPollAttempts",
+  "heroSmsPollIntervalMs",
+] as const;
+
 export type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
+export type DbBackedSmsField = (typeof DB_BACKED_SMS_FIELDS)[number];
 export type RuntimeMailOverrides = Partial<Pick<MailConfig, DbBackedMailField>>;
+export type RuntimeSmsOverrides = Partial<Pick<SmsConfig, DbBackedSmsField>>;
 
 export type RuntimeConfigOverrides = {
   mail?: RuntimeMailOverrides;
+  sms?: RuntimeSmsOverrides;
   sub2apiEnabled?: boolean;
   sub2apiApiUrl?: string;
   sub2apiApiKey?: string;
@@ -48,10 +64,52 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       otpTimeoutMs: 1800000,
       pollIntervalMs: 3000,
     },
+    sms: {
+      provider: "none",
+      heroSmsApiKey: "",
+      heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
+      heroSmsProxyUrl: "",
+      heroSmsService: "dr",
+      heroSmsCountry: 182,
+      heroSmsMaxPrice: 0.3,
+      heroSmsPollAttempts: 48,
+      heroSmsPollIntervalMs: 5000,
+    },
     sub2apiEnabled: false,
     sub2apiApiUrl: "",
     sub2apiApiKey: "",
     sub2apiGroupIds: "",
+  };
+}
+
+export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | undefined>): RuntimeConfigOverrides {
+  const fallback = defaultRuntimeOverrides();
+  const raw = buildRawConfigFromEnv(source ?? readMergedEnvSource());
+  return {
+    ...fallback,
+    sms: pickRuntimeSmsOverrides(normalizeSmsConfig(readObject(raw.sms))),
+  };
+}
+
+export function defaultRuntimeOverridesFromConfig(config: AutomationConfig): RuntimeConfigOverrides {
+  const fallback = defaultRuntimeOverrides();
+  return {
+    ...fallback,
+    sms: pickRuntimeSmsOverrides(config.sms),
+  };
+}
+
+function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
+  return {
+    provider: config.provider,
+    heroSmsApiKey: config.heroSmsApiKey,
+    heroSmsBaseUrl: config.heroSmsBaseUrl,
+    heroSmsProxyUrl: config.heroSmsProxyUrl,
+    heroSmsService: config.heroSmsService,
+    heroSmsCountry: config.heroSmsCountry,
+    heroSmsMaxPrice: config.heroSmsMaxPrice,
+    heroSmsPollAttempts: config.heroSmsPollAttempts,
+    heroSmsPollIntervalMs: config.heroSmsPollIntervalMs,
   };
 }
 
@@ -82,6 +140,7 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
     signupScenario: "chatgpt" as const,
     startUrl: String(source.startUrl ?? "").trim(),
     mail: normalizeMailConfig(readObject(source.mail)),
+    sms: normalizeSmsConfig(readObject(source.sms)),
     oauth: normalizeOAuthConfig(readObject(source.oauth)),
     sub2apiEnabled: Boolean(source.sub2apiEnabled ?? false),
     sub2apiApiUrl: String(source.sub2apiApiUrl ?? "").trim(),
@@ -117,6 +176,15 @@ export function applyRuntimeOverrides(
     }
   }
 
+  if (overrides.sms) {
+    for (const key of DB_BACKED_SMS_FIELDS) {
+      const next = overrides.sms[key];
+      if (next !== undefined) {
+        applySmsOverride(config.sms, key, next);
+      }
+    }
+  }
+
   if (overrides.sub2apiEnabled !== undefined) {
     config.sub2apiEnabled = Boolean(overrides.sub2apiEnabled);
   }
@@ -143,6 +211,14 @@ function applyMailOverride<K extends DbBackedMailField>(
   value: RuntimeMailOverrides[K],
 ): void {
   mail[key] = value as MailConfig[K];
+}
+
+function applySmsOverride<K extends DbBackedSmsField>(
+  sms: SmsConfig,
+  key: K,
+  value: RuntimeSmsOverrides[K],
+): void {
+  sms[key] = value as SmsConfig[K];
 }
 
 function resolveFromAppRoot(value: unknown): string {
@@ -188,6 +264,29 @@ export function normalizeMailProvider(value: unknown): string {
     return provider;
   }
   throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / memory。`);
+}
+
+function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig {
+  const source = sms ?? {};
+  return {
+    provider: normalizeSmsProvider(source.provider),
+    heroSmsApiKey: String(source.heroSmsApiKey ?? "").trim(),
+    heroSmsBaseUrl: String(source.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php").trim(),
+    heroSmsProxyUrl: String(source.heroSmsProxyUrl ?? "").trim(),
+    heroSmsService: String(source.heroSmsService ?? "dr").trim() || "dr",
+    heroSmsCountry: resolvePositiveNumber(source.heroSmsCountry, 182),
+    heroSmsMaxPrice: resolveNonNegativeNumber(source.heroSmsMaxPrice, 0.3),
+    heroSmsPollAttempts: Math.round(resolvePositiveNumber(source.heroSmsPollAttempts, 48)),
+    heroSmsPollIntervalMs: Math.round(resolvePositiveNumber(source.heroSmsPollIntervalMs, 5000)),
+  };
+}
+
+export function normalizeSmsProvider(value: unknown): string {
+  const provider = String(value || "none").trim().toLowerCase();
+  if (provider === "none" || provider === "herosms") {
+    return provider;
+  }
+  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms。`);
 }
 
 function normalizeOAuthConfig(oauth: Record<string, unknown> | undefined): OAuthConfig {
@@ -283,6 +382,17 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     artifactsDir: source.ARTIFACTS_DIR ?? "./runtime/artifacts",
     userDataDirBase: source.USER_DATA_DIR_BASE ?? "./runtime/profiles",
     databasePath: source.DATABASE_PATH ?? "./runtime/data/data.db",
+    sms: {
+      provider: source.SMS_PROVIDER ?? "none",
+      heroSmsApiKey: source.HERO_SMS_API_KEY ?? "",
+      heroSmsBaseUrl: source.HERO_SMS_BASE_URL ?? "https://hero-sms.com/stubs/handler_api.php",
+      heroSmsProxyUrl: source.HERO_SMS_PROXY_URL ?? source.DEFAULT_PROXY_URL ?? "",
+      heroSmsService: source.HERO_SMS_SERVICE ?? "dr",
+      heroSmsCountry: resolveNumberEnv(source.HERO_SMS_COUNTRY, 182),
+      heroSmsMaxPrice: resolveNumberEnv(source.HERO_SMS_MAX_PRICE, 0.3),
+      heroSmsPollAttempts: resolveNumberEnv(source.HERO_SMS_POLL_ATTEMPTS, 48),
+      heroSmsPollIntervalMs: resolveNumberEnv(source.HERO_SMS_POLL_INTERVAL_MS, 5000),
+    },
     oauth: {
       issuer: source.OAUTH_ISSUER ?? "https://auth.openai.com",
       clientId: source.OAUTH_CLIENT_ID ?? "app_EMoamEEZ73f0CkXaXp7hrann",

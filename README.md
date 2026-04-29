@@ -39,6 +39,7 @@ pnpm web:dev
 - `pnpm dev` 和 `pnpm start` 默认走 `xvfb-run`，更适合 Linux 或带有 Xvfb 的环境。
 - 如果你需要直接看到浏览器窗口，可使用 `pnpm dev:visible` 或 `pnpm start:visible`。
 - 本地开发时前端入口是 `http://127.0.0.1:5173`，API 在 `http://127.0.0.1:1455`。
+- SMS 接码相关环境变量见 `apps/api/.env.example` 和 [运行配置](docs/configuration.md) 的 `SMS 接码` 小节；默认 `SMS_PROVIDER=none`。
 - `http://127.0.0.1:1455/` 只有在执行过 `pnpm web:build` 或使用 Docker 镜像后，才会由 API 托管构建后的控制台页面；未构建时会返回 `UI build not found`。
 
 5. 如果你希望直接跑整套容器环境：

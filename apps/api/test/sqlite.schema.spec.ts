@@ -17,6 +17,7 @@ describe("sqlite schema", () => {
       "run_events",
       "run_sync_records",
       "runs",
+      "sms_activation_bindings",
       "tokens",
     ]);
 

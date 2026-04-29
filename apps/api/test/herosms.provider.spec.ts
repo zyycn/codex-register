@@ -1,0 +1,472 @@
+jest.mock("undici", () => ({
+  Agent: jest.fn().mockImplementation(() => ({})),
+  ProxyAgent: jest.fn().mockImplementation(() => ({})),
+  fetch: jest.fn(),
+}));
+
+import { fetch as undiciFetch } from "undici";
+
+import { createHeroSmsProvider } from "../src/automation/sms/heroSMS";
+
+const mockedFetch = jest.mocked(undiciFetch);
+
+function jsonResponse(payload: unknown, ok = true, status = ok ? 200 : 500) {
+  return {
+    ok,
+    status,
+    text: jest.fn(async () => JSON.stringify(payload)),
+  } as any;
+}
+
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let index = 0; index < turns; index += 1) {
+    await Promise.resolve();
+  }
+}
+
+describe("createHeroSmsProvider", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("requests phone numbers with HeroSMS getNumberV2 parameters when no active purchase can be reused", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "15551234567",
+        activationEndTime: "2026-04-29 12:00:00",
+        canGetAnotherSms: "1",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      maxPrice: 0.05,
+      fixedPrice: true,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getActiveActivations", "getNumberV2"]);
+    const requestedUrl = new URL(String(mockedFetch.mock.calls[1]?.[0]));
+    expect(requestedUrl.searchParams.get("api_key")).toBe("key-1");
+    expect(requestedUrl.searchParams.get("service")).toBe("dr");
+    expect(requestedUrl.searchParams.get("country")).toBe("52");
+    expect(requestedUrl.searchParams.get("maxPrice")).toBe("0.05");
+    expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+      canRequestAnotherSms: true,
+    }));
+  });
+
+  it("reuses an active HeroSMS purchase before requesting a new number", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse({
+      status: "success",
+      data: [{
+        activationId: "act-existing",
+        phoneNumber: "+15557654321",
+        serviceCode: "dr",
+        countryCode: 52,
+        activationStatus: "1",
+        activationEndTime: "2099-04-29 12:00:00",
+        canGetAnotherSms: "1",
+      }],
+    }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      maxPrice: 0.05,
+      fixedPrice: true,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getActiveActivations"]);
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-existing",
+      phoneNumber: "15557654321",
+      reusedExisting: true,
+      canRequestAnotherSms: true,
+    }));
+  });
+
+  it("reads verification codes from delivered active activations before status fallbacks", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          activationStatus: "4",
+          smsCode: "654321",
+          smsText: "Your code is 654321",
+          repeated: "1",
+        }],
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const verification = await provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    });
+
+    expect(verification).toEqual(expect.objectContaining({
+      code: "654321",
+      source: "sms",
+      text: "Your code is 654321",
+    }));
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads the newest unseen SMS from getAllSms before status fallbacks", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "old", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "new", code: "222222", text: "Your code is 222222", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "old", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "111111" }));
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "222222" }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getAllSms", "getAllSms"]);
+  });
+
+  it("does not walk backward to older getAllSms codes while waiting for the next SMS", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "20", code: "222222", text: "Your code is 222222", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "20", code: "222222", text: "Your code is 222222", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          activationStatus: "2",
+          smsCode: "222222",
+          smsText: "Your code is 222222",
+          receiveSmsDate: "2026-02-16T12:38:59+03:00",
+          last_sms_id: "20",
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({ sms: { code: "222222", text: "Your code is 222222" } }))
+      .mockResolvedValueOnce(jsonResponse("STATUS_OK:222222"))
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "30", code: "333333", text: "Your code is 333333", date: "2026-02-16T12:40:59+03:00", type: "sms" },
+          { id: "20", code: "222222", text: "Your code is 222222", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "222222" }));
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 2,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "333333" }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual([
+      "getAllSms",
+      "getAllSms",
+      "getActiveActivations",
+      "getStatusV2",
+      "getStatus",
+      "getAllSms",
+    ]);
+  });
+
+  it("does not treat repeated active activation metadata as a fresh SMS when code text is unchanged", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          activationStatus: "2",
+          smsCode: "111111",
+          smsText: "Your code is 111111",
+          repeated: "1",
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          activationStatus: "2",
+          smsCode: "111111",
+          smsText: "Your code is 111111",
+          repeated: "2",
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse("STATUS_WAIT_CODE"))
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          activationStatus: "2",
+          smsCode: "222222",
+          smsText: "Your code is 222222",
+          repeated: "3",
+        }],
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "111111" }));
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 2,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "222222" }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual([
+      "getAllSms",
+      "getActiveActivations",
+      "getAllSms",
+      "getActiveActivations",
+      "getStatusV2",
+      "getStatus",
+      "getAllSms",
+      "getActiveActivations",
+    ]);
+  });
+
+  it("falls back to getStatusV2 when active activations have not delivered SMS", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({ sms: { code: "112233", text: "112233" } }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const verification = await provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getAllSms", "getActiveActivations", "getStatusV2"]);
+    expect(verification.code).toBe("112233");
+  });
+
+  it("continues waiting when SMS status polling hits a transport failure", async () => {
+    jest.useFakeTimers();
+    const logger = { warn: jest.fn() } as any;
+    mockedFetch
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse("STATUS_WAIT_CODE"))
+      .mockResolvedValueOnce(jsonResponse({ data: [] }))
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({ sms: { code: "445566", text: "445566" } }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1", logger });
+    const verificationPromise = provider.waitForVerificationCode("act-1", {
+      pollAttempts: 2,
+      pollIntervalMs: 1000,
+    });
+
+    await flushMicrotasks();
+    expect(mockedFetch.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "HeroSMS getAllSms 轮询失败，回退状态接口",
+      expect.objectContaining({
+        activationId: "act-1",
+        attempt: 1,
+        pollAttempts: 2,
+      }),
+    );
+
+    await jest.advanceTimersByTimeAsync(999);
+    expect(mockedFetch.mock.calls.length).toBeGreaterThanOrEqual(1);
+
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(verificationPromise).resolves.toEqual(expect.objectContaining({
+      code: "445566",
+      source: "sms",
+    }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getAllSms", "getActiveActivations", "getStatusV2", "getStatus", "getAllSms", "getActiveActivations", "getStatusV2"]);
+  });
+
+  it("requests another SMS every 60 seconds and stops after three resend attempts", async () => {
+    jest.useFakeTimers();
+    mockedFetch.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      const action = url.searchParams.get("action");
+      if (action === "getAllSms") {
+        return jsonResponse({ data: [] });
+      }
+      if (action === "getActiveActivations") {
+        return jsonResponse({ status: "success", data: [] });
+      }
+      if (action === "getStatusV2") {
+        return jsonResponse({});
+      }
+      if (action === "getStatus") {
+        return jsonResponse("STATUS_WAIT_CODE");
+      }
+      if (action === "setStatus") {
+        return jsonResponse("ACCESS_RETRY_GET");
+      }
+      return jsonResponse("BAD_ACTION", false, 400);
+    });
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const resendAction = jest.fn(async () => undefined);
+    const verificationPromise = provider.waitForVerificationCode("act-1", {
+      pollAttempts: 48,
+      pollIntervalMs: 10000,
+      resendIntervalMs: 60000,
+      maxResendAttempts: 3,
+      resendAction,
+    });
+    const expectation = expect(verificationPromise).rejects.toThrow(
+      "HeroSMS 长时间未收到验证码: activationId=act-1 lastStatus=STATUS_WAIT_CODE",
+    );
+
+    await flushMicrotasks();
+    const initialActions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(initialActions.slice(0, 2)).toEqual(["getAllSms", "getActiveActivations"]);
+    expect(resendAction).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(59999);
+    expect(resendAction).not.toHaveBeenCalled();
+    expect(mockedFetch.mock.calls.some(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") === "setStatus" && url.searchParams.get("status") === "3";
+    })).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(resendAction).toHaveBeenCalledTimes(1);
+    const actionsAfterResend = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actionsAfterResend).toContain("setStatus");
+    const resendCalls = mockedFetch.mock.calls.filter(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") === "setStatus" && url.searchParams.get("status") === "3";
+    });
+    expect(resendCalls).toHaveLength(1);
+
+    await jest.advanceTimersByTimeAsync(60000);
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(60000);
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(60000);
+    await expectation;
+    expect(resendAction).toHaveBeenCalledTimes(3);
+    const allResendCalls = mockedFetch.mock.calls.filter(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") === "setStatus" && url.searchParams.get("status") === "3";
+    });
+    expect(allResendCalls).toHaveLength(3);
+  });
+
+  it("wraps HeroSMS transport failures with action and sanitized URL", async () => {
+    mockedFetch.mockRejectedValueOnce(new Error("fetch failed"));
+
+    const provider = createHeroSmsProvider({ apiKey: "secret-key" });
+    await expect(provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+    })).rejects.toThrow(
+      "HeroSMS getActiveActivations 网络请求失败: fetch failed; url=https://hero-sms.com/stubs/handler_api.php?action=getActiveActivations&start=0&limit=100",
+    );
+  });
+
+  it("retries phone number requests every 2 seconds when HeroSMS has no numbers", async () => {
+    jest.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse("NO_NUMBERS"))
+      .mockResolvedValueOnce(jsonResponse("NO_NUMBERS: Numbers Not Found. Try Later"))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "15551234567",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+    });
+
+    await flushMicrotasks();
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(1999);
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(1);
+    expect(mockedFetch).toHaveBeenCalledTimes(3);
+
+    await jest.advanceTimersByTimeAsync(2000);
+    await expect(activationPromise).resolves.toEqual(expect.objectContaining({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+    }));
+    expect(mockedFetch).toHaveBeenCalledTimes(4);
+  });
+
+  it("times out phone number requests after 2 minutes of no numbers", async () => {
+    jest.useFakeTimers();
+    mockedFetch.mockResolvedValue(jsonResponse("NO_NUMBERS: Numbers Not Found. Try Later"));
+    mockedFetch.mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+    });
+    const expectation = expect(activationPromise).rejects.toThrow(
+      "HeroSMS getNumberV2 取号超时: 120 秒内仍无号码: NO_NUMBERS: Numbers Not Found. Try Later",
+    );
+
+    await flushMicrotasks();
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+
+    await jest.advanceTimersByTimeAsync(120000);
+    await expectation;
+    expect(mockedFetch).toHaveBeenCalledTimes(62);
+  });
+});

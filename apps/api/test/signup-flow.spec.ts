@@ -20,6 +20,8 @@ const asRunLogger = <T extends object>(logger: T) => {
   return logger as RunLogger;
 };
 
+const testGlobals = globalThis as Record<string, unknown>;
+
 describe("signup flow password step gating", () => {
   it("runs on the create-account password page even before selectors settle", async () => {
     const page = {
@@ -147,6 +149,63 @@ describe("signup flow password step gating", () => {
 
     await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
     expect(opened).toBe(true);
+  });
+
+  it("dismisses the cookie banner before clicking the signup button", async () => {
+    let cookieVisible = true;
+    let opened = false;
+    const page = {
+      url: () => "https://chatgpt.com",
+      waitForLoadState: async () => undefined,
+      evaluate: async (fn: (labels: string[]) => boolean, labels: string[]) => {
+        cookieVisible = false;
+        return fn(labels);
+      },
+      $: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        if (selector === "input[name='email']" && opened) {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        return null;
+      },
+      click: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']" && !cookieVisible) {
+          opened = true;
+        }
+      },
+    };
+
+    const originalDocument = testGlobals.document;
+    const originalWindow = testGlobals.window;
+    testGlobals.document = {
+      querySelectorAll: (selector: string) => selector === "button"
+        ? [{ innerText: "拒绝非必需", textContent: "拒绝非必需", disabled: false, getBoundingClientRect: () => ({ width: 120, height: 32 }), click: () => { cookieVisible = false; } }]
+        : [],
+    };
+    testGlobals.window = {
+      getComputedStyle: () => ({ visibility: "visible", display: "block" }),
+    };
+
+    try {
+      await expect(ensureSignupEmailForm(asSignupPage(page), 1000)).resolves.toBeUndefined();
+      expect(cookieVisible).toBe(false);
+      expect(opened).toBe(true);
+    } finally {
+      testGlobals.document = originalDocument;
+      testGlobals.window = originalWindow;
+    }
   });
 
   it("switches from the phone modal to the email form when the email button is visible", async () => {

@@ -69,18 +69,8 @@ export async function launchBrowser(
   sessionOptions: BrowserLaunchSessionOptions = {},
 ): Promise<BrowserLaunchResult> {
   const { runId, artifactsDir, userDataDir } = buildBrowserSessionPaths(config, sessionOptions);
-  const attachedDebugPort = await resolveAttachableDebugPort(config);
 
   fs.mkdirSync(artifactsDir, { recursive: true });
-  if (attachedDebugPort) {
-    return attachToRunningBrowser({
-      config,
-      runId,
-      artifactsDir,
-      userDataDir,
-      debugPort: attachedDebugPort,
-    });
-  }
 
   const debugPort = await resolveDebugPort(config);
   const launchArgs = buildLaunchArgs(config, debugPort);
@@ -234,6 +224,9 @@ async function launchCloakBrowserContext({
       launchOptions: {
         slowMo: config.package.slowMo,
         env: buildInvisibleBrowserEnv(process.env, configuredBrowserPath),
+        handleSIGINT: !config.package.debugKeepBrowserOpen,
+        handleSIGTERM: !config.package.debugKeepBrowserOpen,
+        handleSIGHUP: !config.package.debugKeepBrowserOpen,
       },
     });
   } catch (error) {
@@ -1248,11 +1241,11 @@ export async function resolveDebugPort(config: AutomationConfig): Promise<number
   const explicit = Number(config.package.debugPort);
 
   if (Number.isFinite(explicit) && explicit > 0) {
-    if (!reservedDebugPorts.has(explicit)) {
+    if (!reservedDebugPorts.has(explicit) && !(await isDebugPortListening(explicit))) {
       reservedDebugPorts.add(explicit);
       return explicit;
     }
-    if (!(await isDebugPortListening(explicit))) {
+    if (reservedDebugPorts.has(explicit) && !(await isDebugPortListening(explicit))) {
       reservedDebugPorts.delete(explicit);
       reservedDebugPorts.add(explicit);
       return explicit;
@@ -1261,14 +1254,6 @@ export async function resolveDebugPort(config: AutomationConfig): Promise<number
   }
 
   return pickFreePort();
-}
-
-async function resolveAttachableDebugPort(config: AutomationConfig): Promise<number | null> {
-  const explicit = Number(config.package.debugPort);
-  if (!Number.isFinite(explicit) || explicit <= 0) {
-    return null;
-  }
-  return await isDebugPortListening(explicit) ? explicit : null;
 }
 
 function pickFreePort(): Promise<number> {

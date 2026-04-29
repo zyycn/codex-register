@@ -4,7 +4,7 @@ import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings } from "@/api/settings/type";
-import { mailOptions } from "../constants";
+import { mailOptions, smsOptions } from "../constants";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
@@ -96,6 +96,130 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
           邮箱池资源已独立，去
           <router-link class="text-(--ui-info)" to="/resources">资源页</router-link>
           管理。
+        </div>
+      </div>
+    </section>
+
+    <section class="space-y-3 border-t border-(--ui-border) pt-3">
+      <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
+        <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
+        <span>短信接码</span>
+      </div>
+      <div class="max-w-xl space-y-2">
+        <div class="max-w-sm">
+          <label class="text-xs text-(--ui-text-muted)">短信供应商</label>
+          <div class="mt-2">
+            <BaseSelect
+              :model-value="props.modelValue.smsProvider"
+              :options="smsOptions"
+              size="sm"
+              @update:model-value="updateField('smsProvider', String($event))"
+            />
+          </div>
+        </div>
+
+        <div v-if="props.modelValue.smsProvider === 'herosms'" class="grid max-w-xl gap-3">
+          <div>
+            <label class="text-xs text-(--ui-text-muted)">HeroSMS API Key</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.heroSmsApiKey"
+                type="password"
+                placeholder="api key"
+                size="sm"
+                @update:model-value="updateField('heroSmsApiKey', String($event))"
+              />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs text-(--ui-text-muted)">HeroSMS API URL</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.heroSmsBaseUrl"
+                placeholder="https://hero-sms.com/stubs/handler_api.php"
+                size="sm"
+                @update:model-value="updateField('heroSmsBaseUrl', String($event))"
+              />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs text-(--ui-text-muted)">代理地址</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.heroSmsProxyUrl"
+                placeholder="http://127.0.0.1:7890"
+                size="sm"
+                @update:model-value="updateField('heroSmsProxyUrl', String($event))"
+              />
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">服务代码</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsService"
+                  placeholder="dr"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsService', String($event))"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">国家代码</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsCountry"
+                  type="number"
+                  placeholder="182"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsCountry', Number($event))"
+                />
+              </div>
+            </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">最高单价</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsMaxPrice"
+                  type="number"
+                  placeholder="0.3"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsMaxPrice', Number($event))"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">轮询次数</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsPollAttempts"
+                  type="number"
+                  placeholder="48"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsPollAttempts', Number($event))"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">轮询间隔 ms</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsPollIntervalMs"
+                  type="number"
+                  placeholder="5000"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsPollIntervalMs', Number($event))"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="props.modelValue.smsProvider === 'none'" class="text-xs text-(--ui-text-muted)">
+          不启用短信接码时，注册流程会继续使用现有邮箱验证路径。
         </div>
       </div>
     </section>
