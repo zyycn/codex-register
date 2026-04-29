@@ -52,8 +52,8 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">执行频率</div>
-        <div class="grid max-w-xl gap-3 md:grid-cols-[8rem_8rem_8rem_8rem]">
-          <div>
+        <div class="grid max-w-xl grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-3">
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">每隔</label>
             <div class="mt-2">
               <BaseInput
@@ -64,7 +64,7 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">单位</label>
             <div class="mt-2">
               <BaseSelect
@@ -75,7 +75,7 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">每次任务数量</label>
             <div class="mt-2">
               <BaseInput
@@ -86,7 +86,7 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">执行方式</label>
             <div class="mt-2">
               <BaseSelect

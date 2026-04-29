@@ -49,7 +49,7 @@
             title="Powered by Zyy"
             aria-label="Powered by Zyy"
           >
-            <AppIcon name="icon-[solar--bolt-bold-duotone]" :size="14" class="text-(--ui-primary-end)" />
+            <AppIcon name="icon-[mdi--lightning-bolt]" :size="14" class="text-(--ui-primary-end)" />
             <span class="tracking-[0.08em]">Powered by Zyy</span>
           </div>
         </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
 import {
@@ -9,8 +9,10 @@ import {
   updateScheduleSettings,
 } from "@/api/settings";
 import type { IntegrationSettings, ScheduleSettings } from "@/api/settings/type";
-import IntegrationSettingsCard from "./components/IntegrationSettingsCard.vue";
+import MailSettingsCard from "./components/MailSettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
+import SmsSettingsCard from "./components/SmsSettingsCard.vue";
+import Sub2ApiSettingsCard from "./components/Sub2ApiSettingsCard.vue";
 import type { SettingsNotice } from "./types";
 
 const savingIntegration = ref(false);
@@ -45,7 +47,20 @@ const scheduleSettings = ref<ScheduleSettings>({
   windowEnd: "",
 });
 
+type SettingsCardKey = "mail" | "sms" | "sub2api" | "schedule";
+
+const MASONRY_ROW_HEIGHT = 8;
+const MASONRY_GAP = 16;
+const masonryItems = new Map<SettingsCardKey, HTMLElement>();
+const masonrySpans = ref<Record<SettingsCardKey, number>>({
+  mail: 1,
+  sms: 1,
+  sub2api: 1,
+  schedule: 1,
+});
+
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+let resizeObserver: ResizeObserver | null = null;
 
 function hideNotice(): void {
   notice.value = null;
@@ -75,6 +90,8 @@ async function loadSettings(): Promise<void> {
   ]);
   integrationSettings.value = nextIntegrationSettings;
   scheduleSettings.value = nextScheduleSettings;
+  await nextTick();
+  refreshMasonry();
 }
 
 async function saveIntegrationSettings(): Promise<void> {
@@ -114,8 +131,58 @@ async function saveScheduleSettings(): Promise<void> {
 }
 
 onMounted(() => {
+  resizeObserver = new ResizeObserver(() => {
+    refreshMasonry();
+  });
+  for (const element of masonryItems.values()) {
+    resizeObserver.observe(element);
+  }
   void loadSettings();
 });
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+});
+
+watch([integrationSettings, scheduleSettings], () => {
+  void nextTick(() => {
+    refreshMasonry();
+  });
+}, { deep: true });
+
+function setMasonryItemRef(key: SettingsCardKey) {
+  return (element: Element | null): void => {
+    const existing = masonryItems.get(key);
+    if (existing) {
+      resizeObserver?.unobserve(existing);
+      masonryItems.delete(key);
+    }
+    if (element instanceof HTMLElement) {
+      masonryItems.set(key, element);
+      resizeObserver?.observe(element);
+      refreshMasonryItem(key, element);
+    }
+  };
+}
+
+function refreshMasonry(): void {
+  for (const [key, element] of masonryItems) {
+    refreshMasonryItem(key, element);
+  }
+}
+
+function refreshMasonryItem(key: SettingsCardKey, element: HTMLElement): void {
+  const height = element.getBoundingClientRect().height;
+  const span = Math.max(1, Math.ceil((height + MASONRY_GAP) / (MASONRY_ROW_HEIGHT + MASONRY_GAP)));
+  if (masonrySpans.value[key] === span) {
+    return;
+  }
+  masonrySpans.value = {
+    ...masonrySpans.value,
+    [key]: span,
+  };
+}
 </script>
 
 <template>
@@ -126,19 +193,58 @@ onMounted(() => {
       description="维护系统对接信息和自动执行规则。"
     />
 
-    <div class="grid w-full max-w-6xl gap-4 xl:grid-cols-2 xl:items-start">
-      <IntegrationSettingsCard
-        :model-value="integrationSettings"
-        :saving="savingIntegration"
-        @update:model-value="integrationSettings = $event"
-        @save="saveIntegrationSettings"
-      />
-      <ScheduleSettingsCard
-        :model-value="scheduleSettings"
-        :saving="savingSchedule"
-        @update:model-value="scheduleSettings = $event"
-        @save="saveScheduleSettings"
-      />
+    <div
+      class="grid w-full gap-4 items-start [grid-auto-flow:dense] [grid-auto-rows:8px]"
+      style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));"
+    >
+      <div
+        :ref="setMasonryItemRef('mail')"
+        class="min-w-0"
+        :style="{ gridRowEnd: `span ${masonrySpans.mail}` }"
+      >
+        <MailSettingsCard
+          :model-value="integrationSettings"
+          :saving="savingIntegration"
+          @update:model-value="integrationSettings = $event"
+          @save="saveIntegrationSettings"
+        />
+      </div>
+      <div
+        :ref="setMasonryItemRef('sms')"
+        class="min-w-0"
+        :style="{ gridRowEnd: `span ${masonrySpans.sms}` }"
+      >
+        <SmsSettingsCard
+          :model-value="integrationSettings"
+          :saving="savingIntegration"
+          @update:model-value="integrationSettings = $event"
+          @save="saveIntegrationSettings"
+        />
+      </div>
+      <div
+        :ref="setMasonryItemRef('sub2api')"
+        class="min-w-0"
+        :style="{ gridRowEnd: `span ${masonrySpans.sub2api}` }"
+      >
+        <Sub2ApiSettingsCard
+          :model-value="integrationSettings"
+          :saving="savingIntegration"
+          @update:model-value="integrationSettings = $event"
+          @save="saveIntegrationSettings"
+        />
+      </div>
+      <div
+        :ref="setMasonryItemRef('schedule')"
+        class="min-w-0"
+        :style="{ gridColumn: '1', gridRowEnd: `span ${masonrySpans.schedule}` }"
+      >
+        <ScheduleSettingsCard
+          :model-value="scheduleSettings"
+          :saving="savingSchedule"
+          @update:model-value="scheduleSettings = $event"
+          @save="saveScheduleSettings"
+        />
+      </div>
     </div>
 
     <BaseNotification
