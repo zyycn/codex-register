@@ -19,14 +19,14 @@ test("docker/start.sh keeps container startup minimal", () => {
 });
 
 test("docker shell entrypoints pass syntax check", () => {
-  execFileSync("sh", ["-n", "docker/start.sh", "docker/mcp-debug.sh", "docker/display-stack.sh"], {
+  execFileSync("sh", ["-n", "docker/start.sh", "docker/cdp-debug.sh", "docker/display-stack.sh"], {
     cwd: repoRoot,
     stdio: "pipe",
   });
 });
 
-test("docker/mcp-debug.sh exposes stable status output", () => {
-  const output = execFileSync("sh", ["docker/mcp-debug.sh", "status"], {
+test("docker/cdp-debug.sh exposes stable status output", () => {
+  const output = execFileSync("sh", ["docker/cdp-debug.sh", "status"], {
     cwd: repoRoot,
     encoding: "utf8",
     stdio: "pipe",
@@ -37,8 +37,8 @@ test("docker/mcp-debug.sh exposes stable status output", () => {
   assert.match(output, /^takeover:/m);
 });
 
-test("docker/mcp-debug.sh does not leak shell expansion into UI launcher", () => {
-  const script = fs.readFileSync(path.join(repoRoot, "docker/mcp-debug.sh"), "utf8");
+test("docker/cdp-debug.sh does not leak shell expansion into UI launcher", () => {
+  const script = fs.readFileSync(path.join(repoRoot, "docker/cdp-debug.sh"), "utf8");
 
   assert.doesNotMatch(script, /\$\{debugPort\}/);
   assert.match(script, /trap handle_stop_signal INT TERM/);

@@ -149,12 +149,12 @@ export class DashboardController {
 
   protected resolveTakeoverScriptPath(): string | null {
     for (const candidate of [
-      process.env.MCP_DEBUG_SCRIPT,
-      "/usr/local/bin/start-codex-mcp-debug",
-      "/app/docker/mcp-debug.sh",
-      path.resolve(process.cwd(), "docker/mcp-debug.sh"),
-      path.resolve(process.cwd(), "../docker/mcp-debug.sh"),
-      path.resolve(process.cwd(), "../../docker/mcp-debug.sh"),
+      process.env.CDP_DEBUG_SCRIPT,
+      "/usr/local/bin/start-codex-cdp-debug",
+      "/app/docker/cdp-debug.sh",
+      path.resolve(process.cwd(), "docker/cdp-debug.sh"),
+      path.resolve(process.cwd(), "../docker/cdp-debug.sh"),
+      path.resolve(process.cwd(), "../../docker/cdp-debug.sh"),
     ]) {
       if (candidate && fs.existsSync(candidate)) {
         return candidate;

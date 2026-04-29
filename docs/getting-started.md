@@ -87,4 +87,4 @@ pnpm start
 - [Docker 运行](./docker.md)
 - [运行配置](./configuration.md)
 - [测试与校验](./testing.md)
-- [MCP 调试与启动手册](./mcp-debugging.md)
+- [CDP 调试与启动手册](./cdp-debugging.md)

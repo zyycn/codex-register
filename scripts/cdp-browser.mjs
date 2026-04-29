@@ -7,6 +7,8 @@ import { pathToFileURL } from "node:url";
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const apiRequire = createRequire(pathToFileURL(path.join(rootDir, "apps/api/package.json")));
+const apiEnvPath = path.join(rootDir, "apps/api/.env");
+const apiEnv = readDotEnv(apiEnvPath);
 
 function readArg(name, fallback = "") {
   const prefix = `--${name}=`;
@@ -28,6 +30,39 @@ function readPort() {
 
 function readTimeoutMs() {
   return Number(readArg("timeout", "30000")) || 30000;
+}
+
+function readViewport() {
+  const raw = readArg("viewport", "1440x900");
+  const match = raw.match(/^(\d+)x(\d+)$/);
+  if (!match) {
+    return { width: 1440, height: 900 };
+  }
+  return {
+    width: Math.max(320, Number(match[1]) || 1440),
+    height: Math.max(240, Number(match[2]) || 900),
+  };
+}
+
+function readDotEnv(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+  const result = {};
+  for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      continue;
+    }
+    const index = trimmed.indexOf("=");
+    if (index <= 0) {
+      continue;
+    }
+    const key = trimmed.slice(0, index).trim();
+    const rawValue = trimmed.slice(index + 1).trim();
+    result[key] = rawValue.replace(/^['"]|['"]$/g, "");
+  }
+  return result;
 }
 
 async function settle(page) {
@@ -125,7 +160,7 @@ async function launch() {
   const port = readPort();
   const url = readArg("url", "about:blank");
   const userDataDir = path.resolve(rootDir, readArg("user-data-dir", `runtime/profiles/cdp-${port}`));
-  const browserPath = readArg("browser-path", process.env.BROWSER_PATH || "");
+  const browserPath = readArg("browser-path", process.env.BROWSER_PATH || apiEnv.BROWSER_PATH || "");
   const { default: cloakbrowser } = await importFromApi("cloakbrowser").then((module) => ({ default: module }));
 
   fs.mkdirSync(userDataDir, { recursive: true });
@@ -135,8 +170,8 @@ async function launch() {
 
   const context = await cloakbrowser.launchPersistentContext({
     userDataDir,
-    headless: false,
-    viewport: { width: 1440, height: 900 },
+    headless: hasFlag("headless"),
+    viewport: readViewport(),
     args: [
       "--no-first-run",
       "--no-default-browser-check",
@@ -158,6 +193,12 @@ async function launch() {
     browser: version.Browser,
   }, null, 2));
   await new Promise(() => {});
+}
+
+async function waitCommand() {
+  const port = readPort();
+  const version = await waitForCdp(port, readTimeoutMs());
+  console.log(JSON.stringify({ ok: true, port, version }, null, 2));
 }
 
 async function status() {
@@ -234,6 +275,51 @@ async function fill() {
   const { browser, page } = await connect(readPort());
   await settle(page);
   await page.fill(selector, text, { timeout: readTimeoutMs() });
+  await settle(page);
+  console.log(JSON.stringify(await describePage(page), null, 2));
+  await browser.close();
+}
+
+async function typeText() {
+  const selector = readArg("selector");
+  const text = readArg("text", readArg("value"));
+  if (!selector) {
+    throw new Error("missing --selector");
+  }
+  const { browser, page } = await connect(readPort());
+  await settle(page);
+  await page.type(selector, text, {
+    delay: Number(readArg("delay", "30")) || 0,
+    timeout: readTimeoutMs(),
+  });
+  await settle(page);
+  console.log(JSON.stringify(await describePage(page), null, 2));
+  await browser.close();
+}
+
+async function press() {
+  const selector = readArg("selector", "body");
+  const key = readArg("key");
+  if (!key) {
+    throw new Error("missing --key");
+  }
+  const { browser, page } = await connect(readPort());
+  await settle(page);
+  await page.press(selector, key, { timeout: readTimeoutMs() });
+  await settle(page);
+  console.log(JSON.stringify(await describePage(page), null, 2));
+  await browser.close();
+}
+
+async function waitForSelector() {
+  const selector = readArg("selector");
+  if (!selector) {
+    throw new Error("missing --selector");
+  }
+  const state = readArg("state", "visible");
+  const { browser, page } = await connect(readPort());
+  await page.waitForSelector(selector, { state, timeout: readTimeoutMs() });
+  await settle(page);
   console.log(JSON.stringify(await describePage(page), null, 2));
   await browser.close();
 }
@@ -249,6 +335,57 @@ async function evaluate() {
     const value = (0, eval)(`(${source})`);
     return typeof value === "function" ? await value() : value;
   }, expression);
+  console.log(JSON.stringify(result, null, 2));
+  await browser.close();
+}
+
+async function html() {
+  const selector = readArg("selector", "body");
+  const { browser, page } = await connect(readPort());
+  await settle(page);
+  const result = await page.locator(selector).evaluate((element) => element.outerHTML);
+  console.log(result);
+  await browser.close();
+}
+
+async function metrics() {
+  const { browser, page } = await connect(readPort());
+  await settle(page);
+  const result = await page.evaluate(() => {
+    const scrollables = Array.from(document.querySelectorAll("html,body,*"))
+      .filter((element) => element.scrollHeight > element.clientHeight + 2 || element.scrollWidth > element.clientWidth + 2)
+      .slice(0, 80)
+      .map((element) => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          tag: element.tagName.toLowerCase(),
+          id: element.id || "",
+          className: String(element.className || ""),
+          text: String(element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120),
+          rect: {
+            x: Math.round(rect.x),
+            y: Math.round(rect.y),
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+          },
+          clientWidth: element.clientWidth,
+          scrollWidth: element.scrollWidth,
+          clientHeight: element.clientHeight,
+          scrollHeight: element.scrollHeight,
+          overflowX: style.overflowX,
+          overflowY: style.overflowY,
+        };
+      });
+    return {
+      viewport: { width: window.innerWidth, height: window.innerHeight },
+      document: {
+        width: document.documentElement.scrollWidth,
+        height: document.documentElement.scrollHeight,
+      },
+      scrollables,
+    };
+  });
   console.log(JSON.stringify(result, null, 2));
   await browser.close();
 }
@@ -287,22 +424,53 @@ async function describePage(page) {
         }));
     }).catch(() => []),
   ]);
+  const viewport = page.viewportSize();
   return {
     url,
     title,
+    viewport,
     text: text.slice(0, 4000),
     controls,
   };
 }
 
+function printHelp() {
+  console.log(`Usage:
+  pnpm cdp help
+  pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173 --viewport=1440x900
+  pnpm cdp wait --port=9222 --timeout=30000
+  pnpm cdp status --port=9222
+  pnpm cdp list --port=9222
+  pnpm cdp snapshot --port=9222 [--page=0|--url-match=...]
+  pnpm cdp screenshot --port=9222 [--output=runtime/artifacts/cdp.png] [--full-page]
+  pnpm cdp goto --port=9223 --url=http://127.0.0.1:5173/settings
+  pnpm cdp click --port=9223 --selector='button'
+  pnpm cdp fill --port=9223 --selector='input[name=email]' --text='a@example.com'
+  pnpm cdp type --port=9223 --selector='input' --text='hello' [--delay=30]
+  pnpm cdp press --port=9223 --key=Enter [--selector=body]
+  pnpm cdp wait-for --port=9223 --selector='.ready' [--state=visible]
+  pnpm cdp html --port=9223 [--selector=body]
+  pnpm cdp metrics --port=9223
+  pnpm cdp eval --port=9223 --expr='() => location.href'
+
+Notes:
+  --port defaults to CDP_PORT or 9222.
+  launch reads BROWSER_PATH from process env or apps/api/.env unless --browser-path is provided.
+  --page selects /json/list index. --url-match and --title-match select by target metadata.
+  launch keeps running until interrupted.`);
+}
 
 async function main() {
   const command = process.argv[2] || "status";
-  if (command === "launch") {
+  if (command === "help" || command === "-h" || command === "--help") {
+    printHelp();
+  } else if (command === "launch") {
     await launch();
+  } else if (command === "wait") {
+    await waitCommand();
   } else if (command === "status") {
     await status();
-  } else if (command === "list") {
+  } else if (command === "list" || command === "pages") {
     await list();
   } else if (command === "goto") {
     await gotoPage();
@@ -314,6 +482,16 @@ async function main() {
     await click();
   } else if (command === "fill") {
     await fill();
+  } else if (command === "type") {
+    await typeText();
+  } else if (command === "press") {
+    await press();
+  } else if (command === "wait-for") {
+    await waitForSelector();
+  } else if (command === "html") {
+    await html();
+  } else if (command === "metrics") {
+    await metrics();
   } else if (command === "eval") {
     await evaluate();
   } else {

@@ -85,9 +85,9 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 - Docker 忽略规则位于 `docker/Dockerfile.dockerignore`
 - 默认 Compose 使用仓库根目录下的 `runtime/browser`、`runtime/data`、`runtime/artifacts`、`runtime/profiles`
 - 容器默认只启动 API 和浏览器运行所需的 X 环境，不会自动拉起 `9222`、`9223`、`6080` 对应的调试附件
-- 需要时再显式执行 `docker exec -d codex-register start-codex-mcp-debug run|ui|takeover`
-- 宿主机 `9222` / `9223` 只是 MCP 附着入口；容器内真实浏览器分别使用 `19222` / `19223`
-- noVNC 接管入口只会在 `start-codex-mcp-debug takeover` 后暴露在 `http://127.0.0.1:6080/codex-takeover.html?path=websockify`
+- 需要时再显式执行 `docker exec -d codex-register start-codex-cdp-debug run|ui|takeover`
+- 宿主机 `9222` / `9223` 只是 CDP 附着入口；容器内真实浏览器分别使用 `19222` / `19223`
+- noVNC 接管入口只会在 `start-codex-cdp-debug takeover` 后暴露在 `http://127.0.0.1:6080/codex-takeover.html?path=websockify`
 - Compose 没有锁定 `platform`，会按宿主原生架构构建
 - 容器默认时区为 `Asia/Shanghai`
 
@@ -126,27 +126,27 @@ BROWSER_PATH=./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppIma
 容器镜像里提供了一个独立命令：
 
 ```bash
-docker exec codex-register start-codex-mcp-debug status
+docker exec codex-register start-codex-cdp-debug status
 ```
 
 需要哪条调试链路，就只启动哪条：
 
 ```bash
-docker exec -d codex-register start-codex-mcp-debug run
-docker exec -d codex-register start-codex-mcp-debug ui
-docker exec -d codex-register start-codex-mcp-debug takeover
+docker exec -d codex-register start-codex-cdp-debug run
+docker exec -d codex-register start-codex-cdp-debug ui
+docker exec -d codex-register start-codex-cdp-debug takeover
 ```
 
 停止全部调试附件：
 
 ```bash
-docker exec codex-register start-codex-mcp-debug stop all
+docker exec codex-register start-codex-cdp-debug stop all
 ```
 
 补充说明：
 
-- `run` 只负责暴露真实任务浏览器的 MCP 代理；浏览器本身还是由 API runtime 按需启动
-- `ui` 会在需要时启动单独的 UI 调试浏览器，并暴露给 `chrome-devtools`
+- `run` 只负责暴露真实任务浏览器的 CDP 代理；浏览器本身还是由 API runtime 按需启动
+- `ui` 会在需要时启动单独的 UI 调试浏览器，并暴露宿主机 `9223` CDP 入口
 - `status` 出现 `external` 说明端口被其他进程占用，先排掉占口再继续调试
 
 ## 缓存说明

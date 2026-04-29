@@ -17,7 +17,7 @@ fi
 
 COMMAND="${1:-status}"
 TARGET="${2:-all}"
-PID_DIR="${MCP_DEBUG_PID_DIR:-/tmp/codex-register-mcp-debug}"
+PID_DIR="${CDP_DEBUG_PID_DIR:-/tmp/codex-register-cdp-debug}"
 RUN_DEBUG_PROXY_PORT="${RUN_DEBUG_PROXY_PORT:-9222}"
 RUN_DEBUG_TARGET_PORT="${RUN_DEBUG_TARGET_PORT:-19222}"
 UI_DEBUG_PROXY_PORT="${UI_DEBUG_PROXY_PORT:-9223}"
@@ -34,11 +34,11 @@ mkdir -p "$PID_DIR"
 usage() {
   cat <<EOF
 Usage:
-  start-codex-mcp-debug run
-  start-codex-mcp-debug ui
-  start-codex-mcp-debug takeover
-  start-codex-mcp-debug status
-  start-codex-mcp-debug stop [run|ui|takeover|all]
+  start-codex-cdp-debug run
+  start-codex-cdp-debug ui
+  start-codex-cdp-debug takeover
+  start-codex-cdp-debug status
+  start-codex-cdp-debug stop [run|ui|takeover|all]
 EOF
 }
 
@@ -184,7 +184,7 @@ start_ui_mode() {
   if ! is_tcp_listening "$UI_DEBUG_PORT"; then
     (
       cd "$API_DIR"
-      UI_DEBUG_PORT="$UI_DEBUG_PORT" UI_DEBUG_URL="$UI_DEBUG_URL" node --input-type=module -e "const url = process.env.UI_DEBUG_URL || 'http://127.0.0.1:1455'; const debugPort = process.env.UI_DEBUG_PORT || '19223'; const cloak = await import('cloakbrowser'); const ctx = await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-mcp-ui', headless: true, viewport: { width: 1400, height: 820 }, args: ['--no-first-run', '--no-default-browser-check', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + debugPort], launchOptions: { env: { ...process.env, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', GDK_BACKEND: 'x11', QT_QPA_PLATFORM: 'xcb', MOZ_ENABLE_WAYLAND: '0' } } }); const page = ctx.pages()[0] || await ctx.newPage(); for (let attempt = 0; attempt < 30; attempt += 1) { try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 2000 }); break; } catch { await new Promise((resolve) => setTimeout(resolve, 1000)); } } setInterval(() => {}, 1 << 30);"
+      UI_DEBUG_PORT="$UI_DEBUG_PORT" UI_DEBUG_URL="$UI_DEBUG_URL" node --input-type=module -e "const url = process.env.UI_DEBUG_URL || 'http://127.0.0.1:1455'; const debugPort = process.env.UI_DEBUG_PORT || '19223'; const cloak = await import('cloakbrowser'); const ctx = await cloak.launchPersistentContext({ userDataDir: '/tmp/codex-cdp-ui', headless: true, viewport: { width: 1400, height: 820 }, args: ['--no-first-run', '--no-default-browser-check', '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + debugPort], launchOptions: { env: { ...process.env, WAYLAND_DISPLAY: '', XDG_SESSION_TYPE: 'x11', GDK_BACKEND: 'x11', QT_QPA_PLATFORM: 'xcb', MOZ_ENABLE_WAYLAND: '0' } } }); const page = ctx.pages()[0] || await ctx.newPage(); for (let attempt = 0; attempt < 30; attempt += 1) { try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 2000 }); break; } catch { await new Promise((resolve) => setTimeout(resolve, 1000)); } } setInterval(() => {}, 1 << 30);"
     ) >/tmp/ui-debug-browser.log 2>&1 &
     UI_DEBUG_PID=$!
     write_child_pid "ui" "browser" "$UI_DEBUG_PID"

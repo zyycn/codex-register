@@ -196,20 +196,20 @@ curl http://127.0.0.1:1455/api/resources/mailboxes
 按需启动：
 
 ```bash
-docker exec -d codex-register start-codex-mcp-debug run
-docker exec -d codex-register start-codex-mcp-debug ui
-docker exec -d codex-register start-codex-mcp-debug takeover
+docker exec -d codex-register start-codex-cdp-debug run
+docker exec -d codex-register start-codex-cdp-debug ui
+docker exec -d codex-register start-codex-cdp-debug takeover
 ```
 
 停止全部调试附件：
 
 ```bash
-docker exec codex-register start-codex-mcp-debug stop all
+docker exec codex-register start-codex-cdp-debug stop all
 ```
 
 ## 端口说明
 
 - `1455`：API 与构建后的控制台入口
 - `6080`：noVNC takeover
-- `9222`：真实任务浏览器 MCP 入口
-- `9223`：UI 调试浏览器 MCP 入口
+- `9222`：真实任务浏览器 CDP 入口
+- `9223`：UI 调试浏览器 CDP 入口

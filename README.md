@@ -9,7 +9,7 @@
 - 数据层：Drizzle ORM + SQLite
 - 自动化执行：CloakBrowser + Playwright wrapper
 - 控制台：登录页、运行总览、设置、资源库存、账号列表、运行记录
-- 调试与联调：MCP + 按需暴露的 `9222` / `9223` 调试入口
+- 调试与联调：CDP + 按需暴露的 `9222` / `9223` 调试入口
 
 ## 快速开始
 
@@ -163,7 +163,7 @@ pnpm docker:up
 - [Docker Hub 镜像说明](docs/dockerhub.md)：直接基于现成镜像启动，含外挂浏览器下载、`docker run` / `docker compose` 示例。
 - [运行配置](docs/configuration.md)：`.env`、运行时配置、资源库存和配置入口。
 - [测试与校验](docs/testing.md)：测试命令、构建命令和验证边界。
-- [MCP 调试与启动手册](docs/mcp-debugging.md)：真实站点联调、MCP 端口、按需调试入口和排障原则。
+- [CDP 调试与启动手册](docs/cdp-debugging.md)：真实站点联调、CDP 端口、按需调试入口和排障原则。
 
 ## 约束
 

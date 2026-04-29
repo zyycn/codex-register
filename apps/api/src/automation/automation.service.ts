@@ -628,7 +628,7 @@ export class AutomationService {
             }
           } else if (keepBrowserOpenForDebug) {
             if (!browserClosedNotified) {
-              logger.warn("保留浏览器用于 MCP 调试", {
+              logger.warn("保留浏览器用于 CDP 调试", {
                 runId,
                 url: safeCurrentUrl(page),
               });
@@ -847,7 +847,7 @@ function safeCurrentUrl(page: AutomationPage): string {
 
 function shouldKeepBrowserOpenOnError(error: Error): boolean {
   const message = String(error.message || "");
-  return message.includes("MCP")
+  return message.includes("CDP")
     || message.includes("selector")
     || message.includes("cloudflare")
     || message.includes("HeroSMS")

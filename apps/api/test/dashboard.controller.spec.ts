@@ -92,12 +92,12 @@ describe("DashboardController", () => {
   it("starts takeover and waits for readiness when needed", async () => {
     const { controller } = createController();
     jest.spyOn(controller as any, "isTakeoverReady").mockResolvedValue(false);
-    jest.spyOn(controller as any, "resolveTakeoverScriptPath").mockReturnValue("/app/docker/mcp-debug.sh");
+    jest.spyOn(controller as any, "resolveTakeoverScriptPath").mockReturnValue("/app/docker/cdp-debug.sh");
     const spawnTakeover = jest.spyOn(controller as any, "spawnTakeover").mockImplementation(() => {});
     const waitForTakeoverReady = jest.spyOn(controller as any, "waitForTakeoverReady").mockResolvedValue(true);
 
     await expect(controller.startTakeover()).resolves.toEqual({ status: "started" });
-    expect(spawnTakeover).toHaveBeenCalledWith("/app/docker/mcp-debug.sh");
+    expect(spawnTakeover).toHaveBeenCalledWith("/app/docker/cdp-debug.sh");
     expect(waitForTakeoverReady).toHaveBeenCalled();
   });
 
