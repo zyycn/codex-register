@@ -22,7 +22,6 @@ describe("DashboardController", () => {
   it("builds a snapshot from the latest running run", async () => {
     const { controller, jobs, runs } = createController();
     jobs.getWorkerSnapshot.mockResolvedValue({
-        concurrency: 2,
         intervalMs: 5000,
       });
     jobs.listDashboardActiveJobs.mockResolvedValue([
@@ -41,7 +40,7 @@ describe("DashboardController", () => {
     runs.getLogs.mockResolvedValue([{ message: "running" }]);
 
     await expect(controller.getSnapshot()).resolves.toEqual({
-      worker: { concurrency: 2, intervalMs: 5000 },
+      worker: { intervalMs: 5000 },
       jobs: [{ id: "job-1", status: "running", createdAt: "2026-04-18T10:00:00.000Z", runId: "run-1" }],
       runs: [
         { id: "run-0", status: "completed", email: "done@example.com", startedAt: "2026-04-18T09:58:00.000Z", finishedAt: "2026-04-18T09:59:00.000Z", finalUrl: "https://chatgpt.com", errorText: null, errorCategory: null, retryable: null, startUrl: "https://chatgpt.com" },
@@ -56,7 +55,6 @@ describe("DashboardController", () => {
   it("falls back to the latest active job run id when no run is marked running", async () => {
     const { controller, jobs, runs } = createController();
     jobs.getWorkerSnapshot.mockResolvedValue({
-        concurrency: 1,
         intervalMs: 0,
       });
     jobs.listDashboardActiveJobs.mockResolvedValue([

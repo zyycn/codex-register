@@ -178,7 +178,6 @@ describe("JobsService.claimNextJob", () => {
 
     const result = await service.startRuntime({
       count: 1,
-      concurrency: 2,
       intervalMs: 500,
     });
 
@@ -187,7 +186,6 @@ describe("JobsService.claimNextJob", () => {
       mode: "sequential",
       count: 1,
       worker: {
-        concurrency: 2,
         intervalMs: 500,
       },
     });
@@ -338,7 +336,7 @@ describe("JobsService.claimNextJob", () => {
   it("stops runtime from the backend and waits until no active jobs remain", async () => {
     const service = createJobsService();
     jest.spyOn(service, "stopActiveJobs").mockResolvedValue({ stoppedRuns: 1, stoppedJobs: 2 });
-    jest.spyOn(service, "getWorkerSnapshot").mockResolvedValue({ concurrency: 3, intervalMs: 1000 });
+    jest.spyOn(service, "getWorkerSnapshot").mockResolvedValue({ intervalMs: 1000 });
     jest.spyOn(service, "listActiveJobs")
       .mockResolvedValueOnce([] as Awaited<ReturnType<JobsService["listActiveJobs"]>>)
       .mockResolvedValueOnce([] as Awaited<ReturnType<JobsService["listActiveJobs"]>>);
@@ -348,7 +346,7 @@ describe("JobsService.claimNextJob", () => {
     expect(service.stopActiveJobs).toHaveBeenCalledTimes(1);
     expect(result.reachedIdle).toBe(true);
     expect(result.activeJobs).toEqual([]);
-    expect(result.worker).toEqual({ concurrency: 0, intervalMs: 1000 });
+    expect(result.worker).toEqual({ intervalMs: 1000 });
   });
 
   it("derives worker snapshot from the latest pending or active batch metadata", async () => {
@@ -366,7 +364,6 @@ describe("JobsService.claimNextJob", () => {
         payloadTemplateJson: JSON.stringify({
           __config: {
             worker: {
-              concurrency: 2,
               intervalMs: 500,
             },
           },
@@ -384,7 +381,6 @@ describe("JobsService.claimNextJob", () => {
         payloadTemplateJson: JSON.stringify({
           __config: {
             worker: {
-              concurrency: 4,
               intervalMs: 1500,
             },
           },
@@ -429,7 +425,6 @@ describe("JobsService.claimNextJob", () => {
     const service = new JobsService({ db } as any, {} as any, {} as any, {} as any);
 
     await expect(service.getWorkerSnapshot()).resolves.toEqual({
-      concurrency: 4,
       intervalMs: 1500,
     });
 

@@ -33,7 +33,6 @@ const {
   successCount,
   takeoverPending,
   updatingWorker,
-  workerConcurrency,
   workerIntervalSec,
 } = useRuntimeConsole();
 </script>
@@ -59,14 +58,12 @@ const {
           <LatestRunPanel :latest-run="latestRun" />
           <StartupParamsPanel
             :batch-count="batchCount"
-            :worker-concurrency="workerConcurrency"
             :worker-interval-sec="workerIntervalSec"
             :updating-worker="updatingWorker"
             :run-action-pending="runActionPending"
             :has-controllable-jobs="hasControllableJobs"
             :pending-run-action="pendingRunAction"
             @update:batch-count="batchCount = $event"
-            @update:worker-concurrency="workerConcurrency = $event"
             @update:worker-interval-sec="workerIntervalSec = $event"
             @start="startRun"
             @stop="stopWorker"

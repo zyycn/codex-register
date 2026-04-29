@@ -16,6 +16,10 @@ export class UpdateScheduleDto {
   count!: number;
 
   @IsOptional()
+  @IsIn(["random", "sequential"])
+  mode?: "random" | "sequential";
+
+  @IsOptional()
   @IsString()
   @Matches(/^$|^(?:[01]\d|2[0-3]):[0-5]\d$/)
   windowStart?: string;

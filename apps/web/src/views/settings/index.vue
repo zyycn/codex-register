@@ -40,6 +40,7 @@ const scheduleSettings = ref<ScheduleSettings>({
   unit: "minutes",
   every: 60,
   count: 1,
+  mode: "random",
   windowStart: "",
   windowEnd: "",
 });
@@ -98,6 +99,7 @@ async function saveScheduleSettings(): Promise<void> {
       unit: scheduleSettings.value.unit,
       every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
       count: Math.max(1, Math.round(Number(scheduleSettings.value.count || 1))),
+      mode: scheduleSettings.value.mode === "sequential" ? "sequential" : "random",
       windowStart: String(scheduleSettings.value.windowStart || "").trim(),
       windowEnd: String(scheduleSettings.value.windowEnd || "").trim(),
     });

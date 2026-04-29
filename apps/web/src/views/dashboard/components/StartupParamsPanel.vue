@@ -5,7 +5,6 @@ import BaseInput from "@/components/ui/BaseInput.vue";
 
 const props = defineProps<{
   batchCount: number;
-  workerConcurrency: number;
   workerIntervalSec: number;
   updatingWorker: boolean;
   runActionPending: boolean;
@@ -15,7 +14,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   "update:batchCount": [number];
-  "update:workerConcurrency": [number];
   "update:workerIntervalSec": [number];
   start: [];
   stop: [];
@@ -28,7 +26,7 @@ const emit = defineEmits<{
       <AppIcon name="icon-[mdi--tune-variant]" :size="14" />
       <span>启动参数</span>
     </div>
-    <div class="mt-2 grid grid-cols-3 gap-2">
+    <div class="mt-2 grid grid-cols-2 gap-2">
       <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2">
         <div class="text-[11px] text-(--ui-text-muted)">批量数量</div>
         <BaseInput
@@ -37,16 +35,6 @@ const emit = defineEmits<{
           size="sm"
           class="mt-1 w-full"
           @update:model-value="emit('update:batchCount', Number($event))"
-        />
-      </div>
-      <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2">
-        <div class="text-[11px] text-(--ui-text-muted)">线程</div>
-        <BaseInput
-          :model-value="props.workerConcurrency"
-          type="number"
-          size="sm"
-          class="mt-1 w-full"
-          @update:model-value="emit('update:workerConcurrency', Number($event))"
         />
       </div>
       <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2">
@@ -60,8 +48,8 @@ const emit = defineEmits<{
         />
       </div>
     </div>
-    <div class="mt-2 grid grid-cols-3 gap-2">
-      <div class="col-span-3 rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2">
+    <div class="mt-2 grid grid-cols-2 gap-2">
+      <div class="col-span-2 rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2">
         <BaseButton
           v-if="!props.hasControllableJobs"
           variant="primary"

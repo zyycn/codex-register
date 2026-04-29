@@ -170,6 +170,7 @@ HeroSMS broker 会按相同配置在服务进程内复用当前 activation；同
 - `unit`
 - `every`
 - `count`
+- `mode`
 - `windowStart`
 - `windowEnd`
 
@@ -177,6 +178,7 @@ HeroSMS broker 会按相同配置在服务进程内复用当前 activation；同
 
 - `unit` 只支持 `minutes` 或 `hours`
 - `every` 和 `count` 会被收敛为大于等于 `1` 的整数
+- `mode` 只支持 `random` 或 `sequential`，`sequential` 会让定时批次按顺序执行
 - `windowStart` 和 `windowEnd` 只接受 `HH:mm` 格式
 
 ## 资源库存

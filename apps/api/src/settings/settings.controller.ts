@@ -9,6 +9,7 @@ import {
 import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import {
   defaultRuntimeScheduleConfig,
+  normalizeRuntimeScheduleConfig,
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RUNTIME_SMS_SETTINGS_KEY,
@@ -122,10 +123,11 @@ export class SettingsController {
 
   @Get("schedule")
   async getSchedule(): Promise<RuntimeScheduleConfig> {
-    return this.settings.getJson<RuntimeScheduleConfig>(
+    const config = await this.settings.getJson<RuntimeScheduleConfig>(
       RUNTIME_SCHEDULE_SETTINGS_KEY,
       defaultRuntimeScheduleConfig(),
     );
+    return normalizeRuntimeScheduleConfig(config);
   }
 
   @Put("schedule")
@@ -135,6 +137,7 @@ export class SettingsController {
       unit: body.unit === "hours" ? "hours" : "minutes",
       every: Math.max(1, Math.round(Number(body.every || 1))),
       count: Math.max(1, Math.round(Number(body.count || 1))),
+      mode: body.mode === "sequential" ? "sequential" : "random",
       windowStart: normalizeScheduleTime(body.windowStart),
       windowEnd: normalizeScheduleTime(body.windowEnd),
     };

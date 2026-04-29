@@ -21,8 +21,6 @@ import type {
 export function useRuntimeConsole() {
   const configNotice = ref<RuntimeNotice | null>(null);
   const batchCount = ref(1);
-  const workerConcurrency = ref(1);
-  const lastWorkerConcurrency = ref(1);
   const workerIntervalSec = ref(0);
   const updatingWorker = ref(false);
   const jobs = ref<RuntimeJob[]>([]);
@@ -64,8 +62,6 @@ export function useRuntimeConsole() {
       return "运行中";
     if (jobs.value.some(job => job.status === "starting"))
       return "启动中";
-    if (workerConcurrency.value === 0)
-      return "已暂停";
     return "空闲";
   });
 
@@ -125,14 +121,10 @@ export function useRuntimeConsole() {
     updatingWorker.value = true;
     try {
       const count = Math.max(1, Math.round(Number(batchCount.value || 1)));
-      const nextConcurrency = Math.max(1, Math.round(Number(workerConcurrency.value || lastWorkerConcurrency.value || 1)));
       const result = await startRuntime({
         count,
-        concurrency: nextConcurrency,
         intervalMs: Math.max(0, Math.round(Number(workerIntervalSec.value || 0) * 1000)),
       });
-      workerConcurrency.value = Number(result?.worker?.concurrency ?? nextConcurrency) || nextConcurrency;
-      lastWorkerConcurrency.value = workerConcurrency.value;
       const intervalMs = Number(result?.worker?.intervalMs ?? 0) || 0;
       workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
       await loadRuntimeSnapshot();
@@ -157,9 +149,6 @@ export function useRuntimeConsole() {
     try {
       liveLogs.value = [];
       const result = await stopRuntime();
-      if (workerConcurrency.value > 0)
-        lastWorkerConcurrency.value = workerConcurrency.value;
-      workerConcurrency.value = Number(result?.worker?.concurrency ?? 0) || 0;
       const intervalMs = Number(result?.worker?.intervalMs ?? 0) || 0;
       workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
       await loadRuntimeSnapshot();
@@ -177,17 +166,13 @@ export function useRuntimeConsole() {
   }
 
   function applySnapshot(snapshot: {
-    worker?: { concurrency?: number; intervalMs?: number };
+    worker?: { intervalMs?: number };
     jobs?: RuntimeJob[];
     runs?: RuntimeRun[];
     stats?: RuntimeStats;
     logs?: RuntimeLogEntry[];
   }): void {
     if (snapshot.worker) {
-      workerConcurrency.value = Number(snapshot.worker.concurrency ?? workerConcurrency.value) || workerConcurrency.value;
-      if (workerConcurrency.value > 0) {
-        lastWorkerConcurrency.value = workerConcurrency.value;
-      }
       const intervalMs = Number(snapshot.worker.intervalMs ?? 0) || 0;
       workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
     }
@@ -302,7 +287,6 @@ export function useRuntimeConsole() {
     successCount,
     takeoverPending,
     updatingWorker,
-    workerConcurrency,
     workerIntervalSec,
   };
 }

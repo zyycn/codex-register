@@ -145,7 +145,7 @@ curl -s http://127.0.0.1:9223/json/version
 ```bash
 curl -s -X POST http://127.0.0.1:1455/api/runtime/start \
   -H 'Content-Type: application/json' \
-  -d '{"count":1,"concurrency":1,"intervalMs":0}'
+  -d '{"count":1,"intervalMs":0}'
 ```
 
 如果你是在 Docker 容器里调试，先显式启动 `9222` 代理：

@@ -6,7 +6,7 @@ import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import BaseTimeInput from "@/components/ui/BaseTimeInput.vue";
 import type { ScheduleSettings } from "@/api/settings/type";
-import { scheduleUnitOptions } from "../constants";
+import { scheduleModeOptions, scheduleUnitOptions } from "../constants";
 
 const props = defineProps<{
   modelValue: ScheduleSettings;
@@ -52,7 +52,7 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">执行频率</div>
-        <div class="grid max-w-xl gap-3 md:grid-cols-[8rem_8rem_8rem]">
+        <div class="grid max-w-xl gap-3 md:grid-cols-[8rem_8rem_8rem_8rem]">
           <div>
             <label class="text-xs text-(--ui-text-muted)">每隔</label>
             <div class="mt-2">
@@ -83,6 +83,17 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
                 type="number"
                 size="sm"
                 @update:model-value="updateField('count', Number($event))"
+              />
+            </div>
+          </div>
+          <div>
+            <label class="text-xs text-(--ui-text-muted)">执行方式</label>
+            <div class="mt-2">
+              <BaseSelect
+                :model-value="props.modelValue.mode"
+                :options="scheduleModeOptions"
+                size="sm"
+                @update:model-value="updateField('mode', $event === 'sequential' ? 'sequential' : 'random')"
               />
             </div>
           </div>

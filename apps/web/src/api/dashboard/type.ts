@@ -21,7 +21,6 @@ export interface DashboardRunRecord {
 }
 
 export interface WorkerSettings {
-  concurrency: number;
   intervalMs: number;
 }
 
@@ -34,7 +33,6 @@ export interface RuntimeStatsResponse {
 
 export interface RuntimeStartInput {
   count: number;
-  concurrency: number;
   intervalMs: number;
 }
 

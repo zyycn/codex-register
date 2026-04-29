@@ -12,3 +12,8 @@ export const scheduleUnitOptions = [
   { label: "分钟", value: "minutes" },
   { label: "小时", value: "hours" },
 ];
+
+export const scheduleModeOptions = [
+  { label: "随机", value: "random" },
+  { label: "顺序", value: "sequential" },
+];

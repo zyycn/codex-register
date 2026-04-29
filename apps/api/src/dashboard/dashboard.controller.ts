@@ -51,7 +51,6 @@ export class DashboardController {
 
     return {
       worker: {
-        concurrency: worker.concurrency,
         intervalMs: worker.intervalMs,
       },
       jobs,

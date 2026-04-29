@@ -41,12 +41,10 @@ const PERSISTENCE_ERROR_PREFIX = "任务结果持久化失败";
 const RUN_LOG_SUMMARY_LIMIT = 20;
 const MAILBOX_POOL_EXHAUSTED_ERROR = "MailPool 邮箱池已耗尽";
 export const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
-  concurrency: 1,
   intervalMs: 0,
 } as const;
 
 export type WorkerRuntimeSnapshot = {
-  concurrency: number;
   intervalMs: number;
 };
 
@@ -217,22 +215,20 @@ export class JobsService {
 
   async startRuntime(params: {
     count: number;
-    concurrency: number;
     intervalMs?: number;
   }): Promise<{
     ok: boolean;
     batch: JobBatchRow | null;
-    worker: { concurrency: number; intervalMs: number };
+    worker: WorkerRuntimeSnapshot;
     activeJobs: ApiJobRecord[];
     reachedActive: boolean;
   }> {
     const worker = normalizeWorkerRuntimeSnapshot({
-      concurrency: params.concurrency,
       intervalMs: params.intervalMs,
     });
     const batch = await this.createBatch({
       name: `Batch-${Date.now()}`,
-      mode: params.count > 1 ? "parallel" : "sequential",
+      mode: "sequential",
       count: Math.max(1, Math.round(Number(params.count || 1))),
       worker,
     });
@@ -505,7 +501,7 @@ export class JobsService {
     stoppedRuns: number;
     stoppedJobs: number;
     activeJobs: ApiJobRecord[];
-    worker: { concurrency: number; intervalMs: number };
+    worker: WorkerRuntimeSnapshot;
     reachedIdle: boolean;
   }> {
     const worker = await this.getWorkerSnapshot();
@@ -517,7 +513,6 @@ export class JobsService {
       ...result,
       activeJobs,
       worker: {
-        concurrency: 0,
         intervalMs: worker.intervalMs,
       },
       reachedIdle,
@@ -1541,10 +1536,6 @@ function parseWorkerRuntimeSnapshot(raw: string | null | undefined): WorkerRunti
 
 function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): WorkerRuntimeSnapshot {
   return {
-    concurrency: Math.max(
-      1,
-      Math.round(Number(value.concurrency ?? DEFAULT_WORKER_RUNTIME_SNAPSHOT.concurrency) || DEFAULT_WORKER_RUNTIME_SNAPSHOT.concurrency),
-    ),
     intervalMs: Math.max(
       0,
       Math.round(Number(value.intervalMs ?? DEFAULT_WORKER_RUNTIME_SNAPSHOT.intervalMs) || DEFAULT_WORKER_RUNTIME_SNAPSHOT.intervalMs),

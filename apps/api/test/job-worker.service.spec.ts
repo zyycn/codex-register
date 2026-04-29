@@ -38,10 +38,10 @@ describe("JobWorkerService.execute", () => {
     );
   });
 
-  it("creates a scheduled batch once per slot and resumes worker concurrency when paused", async () => {
+  it("creates a scheduled random-mode batch once per slot", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
-      getWorkerSnapshot: jest.fn().mockResolvedValue({ concurrency: 1, intervalMs: 0 }),
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
       listActiveJobs: jest.fn().mockResolvedValue([]),
       createBatch: jest.fn().mockResolvedValue({ id: "batch-1" }),
     };
@@ -53,6 +53,7 @@ describe("JobWorkerService.execute", () => {
             unit: "minutes",
             every: 30,
             count: 2,
+            mode: "random",
             windowStart: "09:00",
             windowEnd: "18:00",
           };
@@ -73,7 +74,6 @@ describe("JobWorkerService.execute", () => {
       mode: "parallel",
       count: 2,
       worker: {
-        concurrency: 1,
         intervalMs: 0,
       },
     });
@@ -104,6 +104,7 @@ describe("JobWorkerService.execute", () => {
             unit: "hours",
             every: 1,
             count: 1,
+            mode: "random",
             windowStart: "",
             windowEnd: "",
           };
@@ -136,7 +137,7 @@ describe("JobWorkerService.execute", () => {
   it("waits for the randomized trigger time inside the slot before creating the batch", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
-      getWorkerSnapshot: jest.fn().mockResolvedValue({ concurrency: 1, intervalMs: 0 }),
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
       listActiveJobs: jest.fn().mockResolvedValue([]),
       createBatch: jest.fn().mockResolvedValue({ id: "batch-1" }),
     };
@@ -148,6 +149,7 @@ describe("JobWorkerService.execute", () => {
             unit: "minutes",
             every: 15,
             count: 1,
+            mode: "random",
             windowStart: "09:00",
             windowEnd: "18:00",
           };
@@ -177,6 +179,7 @@ describe("JobWorkerService.execute", () => {
           unit: "minutes",
           every: 15,
           count: 1,
+          mode: "random",
           windowStart: "09:00",
           windowEnd: "18:00",
         };
@@ -200,7 +203,49 @@ describe("JobWorkerService.execute", () => {
       mode: "sequential",
       count: 1,
       worker: {
-        concurrency: 1,
+        intervalMs: 0,
+      },
+    });
+
+    (Math.random as jest.Mock).mockRestore();
+  });
+
+  it("creates scheduled multi-job batches sequentially when configured", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
+      listActiveJobs: jest.fn().mockResolvedValue([]),
+      createBatch: jest.fn().mockResolvedValue({ id: "batch-1" }),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            unit: "minutes",
+            every: 30,
+            count: 3,
+            mode: "sequential",
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return { lastSlotKey: "" };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:45:00+08:00"));
+
+    expect(jobs.createBatch).toHaveBeenCalledWith({
+      name: "Schedule-2026-04-15T09:30",
+      mode: "sequential",
+      count: 3,
+      worker: {
         intervalMs: 0,
       },
     });

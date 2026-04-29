@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 
 import {
   defaultRuntimeScheduleConfig,
+  normalizeRuntimeScheduleConfig,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RuntimeScheduleConfig,
@@ -54,7 +55,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       await this.jobs.reconcileRuntimeState();
       await this.processScheduledRuntime(new Date());
 
-      const { concurrency, intervalMs } = await this.jobs.getWorkerSnapshot();
+      const { intervalMs } = await this.jobs.getWorkerSnapshot();
       if (intervalMs > 0) {
         const now = Date.now();
         if (now - this.lastTickAt < intervalMs) {
@@ -62,11 +63,15 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         }
         this.lastTickAt = now;
       }
-      while (this.inFlight < concurrency) {
-        const job = await this.jobs.claimNextJob();
-        if (!job) {
-          break;
-        }
+      if (this.inFlight > 0) {
+        return;
+      }
+      const activeJobs = await this.jobs.listActiveJobs(1);
+      if (activeJobs.length > 0) {
+        return;
+      }
+      const job = await this.jobs.claimNextJob();
+      if (job) {
         this.inFlight += 1;
         this.execute(job)
           .catch((error) => {
@@ -85,9 +90,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   async processScheduledRuntime(now = new Date()): Promise<void> {
-    const config = await this.settings.getJson<RuntimeScheduleConfig>(
-      RUNTIME_SCHEDULE_SETTINGS_KEY,
-      defaultRuntimeScheduleConfig(),
+    const config = normalizeRuntimeScheduleConfig(
+      await this.settings.getJson<RuntimeScheduleConfig>(
+        RUNTIME_SCHEDULE_SETTINGS_KEY,
+        defaultRuntimeScheduleConfig(),
+      ),
     );
     if (!config.enabled) {
       return;
@@ -143,7 +150,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     await this.jobs.createBatch({
       name: `Schedule-${slot.slotKey}`,
-      mode: slot.count > 1 ? "parallel" : "sequential",
+      mode: slot.mode === "sequential" ? "sequential" : slot.count > 1 ? "parallel" : "sequential",
       count: slot.count,
       worker: await this.jobs.getWorkerSnapshot(),
     });
@@ -182,6 +189,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 type ResolvedScheduleSlot = {
   slotKey: string;
   count: number;
+  mode: "random" | "sequential";
   start: Date;
   end: Date;
 };
@@ -209,6 +217,7 @@ function resolveScheduleSlot(now: Date, config: RuntimeScheduleConfig): Resolved
   return {
     slotKey: formatLocalSlotKey(slotTime),
     count: Math.max(1, Math.round(Number(config.count || 1))),
+    mode: config.mode === "sequential" ? "sequential" : "random",
     start: slotTime,
     end: slotEnd,
   };

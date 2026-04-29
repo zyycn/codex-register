@@ -29,7 +29,6 @@ describe("API response shape (e2e)", () => {
 
     expect(response.body).toEqual({
       worker: {
-        concurrency: expect.any(Number),
         intervalMs: expect.any(Number),
       },
       jobs: expect.any(Array),

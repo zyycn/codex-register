@@ -171,6 +171,7 @@ describe("SettingsController", () => {
         unit: "minutes",
         every: 60,
         count: 1,
+        mode: "random",
         windowStart: "",
         windowEnd: "",
       }),
@@ -181,6 +182,7 @@ describe("SettingsController", () => {
       unit: "minutes",
       every: 60,
       count: 1,
+      mode: "random",
       windowStart: "",
       windowEnd: "",
     });
@@ -197,6 +199,7 @@ describe("SettingsController", () => {
       unit: "hours",
       every: 2,
       count: 3,
+      mode: "sequential",
       windowStart: "09:30",
       windowEnd: "18:00",
     });
@@ -207,6 +210,7 @@ describe("SettingsController", () => {
       unit: "hours",
       every: 2,
       count: 3,
+      mode: "sequential",
       windowStart: "09:30",
       windowEnd: "18:00",
     });

@@ -19,6 +19,7 @@ export type RuntimeScheduleConfig = {
   unit: "minutes" | "hours";
   every: number;
   count: number;
+  mode: "random" | "sequential";
   windowStart: string;
   windowEnd: string;
 };
@@ -37,8 +38,22 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
     unit: "minutes",
     every: 60,
     count: 1,
+    mode: "random",
     windowStart: "",
     windowEnd: "",
+  };
+}
+
+export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleConfig> | null | undefined): RuntimeScheduleConfig {
+  const fallback = defaultRuntimeScheduleConfig();
+  return {
+    enabled: Boolean(value?.enabled ?? fallback.enabled),
+    unit: value?.unit === "hours" ? "hours" : "minutes",
+    every: Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every)),
+    count: Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count)),
+    mode: value?.mode === "sequential" ? "sequential" : "random",
+    windowStart: String(value?.windowStart ?? fallback.windowStart),
+    windowEnd: String(value?.windowEnd ?? fallback.windowEnd),
   };
 }
 
