@@ -90,7 +90,7 @@ export async function launchBrowser(
     browserContext.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
     page.setDefaultTimeout(config.package.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.package.navigationTimeoutMs);
-    await applyInitialBrowserWindowBounds(page).catch(() => {});
+    await applyInitialBrowserWindowBounds(page, config.package.browserVisible).catch(() => {});
 
     const browserHandle = typeof browserContext.browser === "function"
       ? browserContext.browser()
@@ -223,7 +223,9 @@ async function launchCloakBrowserContext({
       stealthArgs: config.package.cloakbrowser.stealthArgs !== false,
       launchOptions: {
         slowMo: config.package.slowMo,
-        env: buildInvisibleBrowserEnv(process.env, configuredBrowserPath),
+        env: buildInvisibleBrowserEnv(process.env, configuredBrowserPath, {
+          browserVisible: config.package.browserVisible,
+        }),
         handleSIGINT: !config.package.debugKeepBrowserOpen,
         handleSIGTERM: !config.package.debugKeepBrowserOpen,
         handleSIGHUP: !config.package.debugKeepBrowserOpen,
@@ -526,11 +528,19 @@ export async function recoverNavigationWithFreshPage(
   }
 }
 
-async function resizeBrowserWindow(page: AutomationPage, width: number, height: number): Promise<boolean> {
+async function resizeBrowserWindow(
+  page: AutomationPage,
+  bounds: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  },
+): Promise<boolean> {
   try {
     const windowId = await resolveVisibleBrowserWindowId();
     if (windowId) {
-      const resized = await resizeBrowserWindowWithXdotool(windowId, width, height);
+      const resized = await resizeBrowserWindowWithXdotool(windowId, bounds);
       if (resized) {
         return true;
       }
@@ -554,14 +564,16 @@ async function resizeBrowserWindow(page: AutomationPage, width: number, height: 
       await browserSession.send("Browser.setWindowBounds", {
         windowId,
         bounds: {
-          left: 0,
-          top: 0,
-          width,
-          height,
+          left: bounds.left,
+          top: bounds.top,
+          width: bounds.width,
+          height: bounds.height,
           windowState: "normal",
         },
       });
-      await page.bringToFront?.().catch(() => {});
+      if (bounds.left === 0 && bounds.top === 0) {
+        await page.bringToFront?.().catch(() => {});
+      }
       return true;
     }
   } catch {
@@ -570,7 +582,7 @@ async function resizeBrowserWindow(page: AutomationPage, width: number, height: 
 
   try {
     if (typeof page?.setViewportSize === "function") {
-      await page.setViewportSize({ width, height });
+      await page.setViewportSize({ width: bounds.width, height: bounds.height });
       return true;
     }
   } catch {
@@ -582,17 +594,23 @@ async function resizeBrowserWindow(page: AutomationPage, width: number, height: 
 
 async function resizeBrowserWindowWithXdotool(
   windowId: string,
-  width: number,
-  height: number,
+  bounds: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  },
 ): Promise<boolean> {
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    await execFileAsync("xdotool", ["windowactivate", "--sync", windowId]).catch(() => {});
-    await execFileAsync("xdotool", ["windowmove", windowId, "0", "0"]).catch(() => {});
-    await execFileAsync("xdotool", ["windowsize", windowId, String(width), String(height)]).catch(() => {});
+    if (bounds.left === 0 && bounds.top === 0) {
+      await execFileAsync("xdotool", ["windowactivate", "--sync", windowId]).catch(() => {});
+    }
+    await execFileAsync("xdotool", ["windowmove", windowId, String(bounds.left), String(bounds.top)]).catch(() => {});
+    await execFileAsync("xdotool", ["windowsize", windowId, String(bounds.width), String(bounds.height)]).catch(() => {});
     await waitMs(120);
 
     const geometry = await resolveBrowserWindowGeometry(windowId).catch(() => null);
-    if (geometry && isGeometryCloseToTarget(geometry, width, height)) {
+    if (geometry && isGeometryCloseToTarget(geometry, bounds)) {
       return true;
     }
   }
@@ -600,18 +618,23 @@ async function resizeBrowserWindowWithXdotool(
   return false;
 }
 
-async function applyInitialBrowserWindowBounds(page: AutomationPage): Promise<void> {
+async function applyInitialBrowserWindowBounds(page: AutomationPage, browserVisible: boolean): Promise<void> {
   const width = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
   const height = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
+  const bounds = resolveInitialWindowBounds(browserVisible, width, height);
   for (let attempt = 0; attempt < 12; attempt += 1) {
-    const resized = await resizeBrowserWindow(page, width, height).catch(() => false);
+    const resized = await resizeBrowserWindow(page, bounds).catch(() => false);
     if (resized) {
-      await ensureBrowserFullscreen().catch(() => {});
+      if (browserVisible) {
+        await ensureBrowserFullscreen().catch(() => {});
+      }
       return;
     }
     await waitMs(150);
   }
-  await ensureBrowserFullscreen().catch(() => {});
+  if (browserVisible) {
+    await ensureBrowserFullscreen().catch(() => {});
+  }
 }
 
 async function ensureBrowserFullscreen(): Promise<void> {
@@ -624,7 +647,12 @@ async function ensureBrowserFullscreen(): Promise<void> {
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const geometry = await resolveBrowserWindowGeometry(windowId).catch(() => null);
-    if (geometry && isGeometryCloseToTarget(geometry, screenWidth, screenHeight)) {
+    if (geometry && isGeometryCloseToTarget(geometry, {
+      left: 0,
+      top: 0,
+      width: screenWidth,
+      height: screenHeight,
+    })) {
       return;
     }
 
@@ -677,13 +705,37 @@ async function resolveBrowserWindowGeometry(windowId: string): Promise<{
 
 function isGeometryCloseToTarget(
   geometry: { x: number; y: number; width: number; height: number },
-  width: number,
-  height: number,
+  bounds: { left: number; top: number; width: number; height: number },
 ): boolean {
-  return Math.abs(geometry.x) <= 2
-    && Math.abs(geometry.y) <= 2
-    && Math.abs(geometry.width - width) <= 4
-    && Math.abs(geometry.height - height) <= 4;
+  return Math.abs(geometry.x - bounds.left) <= 8
+    && Math.abs(geometry.y - bounds.top) <= 8
+    && Math.abs(geometry.width - bounds.width) <= 4
+    && Math.abs(geometry.height - bounds.height) <= 4;
+}
+
+function resolveInitialWindowBounds(browserVisible: boolean, width: number, height: number): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  if (browserVisible) {
+    return { left: 0, top: 0, width, height };
+  }
+  return {
+    left: resolveOffscreenWindowPosition(process.env.BROWSER_HIDDEN_WINDOW_LEFT, 32000),
+    top: resolveOffscreenWindowPosition(process.env.BROWSER_HIDDEN_WINDOW_TOP, 32000),
+    width,
+    height,
+  };
+}
+
+function resolveOffscreenWindowPosition(value: string | undefined, fallback: number): number {
+  const raw = Number.parseInt(String(value || "").trim(), 10);
+  if (!Number.isFinite(raw)) {
+    return fallback;
+  }
+  return raw;
 }
 
 function waitMs(ms: number): Promise<void> {
@@ -1158,19 +1210,24 @@ function normalizeCloakLaunchError(error: unknown): Error {
   );
 }
 
-function buildLaunchArgs(
+export function buildLaunchArgs(
   config: AutomationConfig & { fingerprintSeedUsed?: string | number },
   debugPort: number,
 ): string[] {
   const initialWindowWidth = resolveInitialWindowDimension(process.env.XVFB_WIDTH, 1600);
   const initialWindowHeight = resolveInitialWindowDimension(process.env.XVFB_HEIGHT, 900);
+  const initialWindowBounds = resolveInitialWindowBounds(
+    Boolean(config.package.browserVisible),
+    initialWindowWidth,
+    initialWindowHeight,
+  );
   const args = [
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
     "--remote-debugging-address=127.0.0.1",
     `--remote-debugging-port=${debugPort}`,
-    "--window-position=0,0",
+    `--window-position=${initialWindowBounds.left},${initialWindowBounds.top}`,
     `--window-size=${initialWindowWidth},${initialWindowHeight}`,
   ];
 
@@ -1217,6 +1274,9 @@ function resolveInitialWindowDimension(value: string | undefined, fallback: numb
 export function buildInvisibleBrowserEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
   browserPath = "",
+  options: {
+    browserVisible?: boolean;
+  } = {},
 ): NodeJS.ProcessEnv {
   const nextEnv: NodeJS.ProcessEnv = {
     ...baseEnv,
@@ -1228,6 +1288,13 @@ export function buildInvisibleBrowserEnv(
     nextEnv.GDK_BACKEND = "x11";
     nextEnv.QT_QPA_PLATFORM = "xcb";
     nextEnv.MOZ_ENABLE_WAYLAND = "0";
+  }
+
+  if (options.browserVisible) {
+    const visibleDisplay = String(baseEnv.DEBUG_BROWSER_DISPLAY || baseEnv.BROWSER_VISIBLE_DISPLAY || "").trim();
+    if (visibleDisplay) {
+      nextEnv.DISPLAY = visibleDisplay;
+    }
   }
 
   if (String(browserPath || "").trim().endsWith(".AppImage")) {

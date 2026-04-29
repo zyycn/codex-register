@@ -3,6 +3,7 @@ import net from "net";
 import {
   createManagedPage,
   createRunId,
+  buildLaunchArgs,
   buildInvisibleBrowserEnv,
   isOpenAiErrorPage,
   isRetryableBrowserLaunchError,
@@ -15,6 +16,7 @@ import {
   waitForCloudflareClear,
 } from "../src/automation/browser.utils";
 import type { RunLogger } from "../src/automation/automation.types";
+import type { AutomationConfig } from "../src/automation/automation.types";
 
 const asBrowserPage = <T extends object>(page: T) => {
   return page as Parameters<typeof waitForPageSettled>[0];
@@ -23,6 +25,45 @@ const asBrowserPage = <T extends object>(page: T) => {
 const asRunLogger = <T extends object>(logger: T) => {
   return logger as RunLogger;
 };
+
+const buildBrowserArgsConfig = (browserVisible: boolean): AutomationConfig => ({
+  browser: {
+    profile: "default",
+    path: "",
+    locale: "zh-CN",
+    acceptLanguage: "zh-CN,zh;q=0.9",
+    fingerprintSeed: "",
+    fingerprintRandom: false,
+    fingerprintChromium: {
+      brand: "",
+      platform: "",
+      extraArgs: [],
+    },
+  },
+  package: {
+    slowMo: 0,
+    debugKeepBrowserOpen: false,
+    browserVisible,
+    navigationTimeoutMs: 1000,
+    flowDelayMs: 120,
+    artifactsDir: "/tmp/artifacts",
+    userDataDirBase: "/tmp/profiles",
+    cloakbrowser: {
+      humanize: false,
+      humanPreset: "careful",
+      stealthArgs: true,
+    },
+  },
+  signupScenario: "chatgpt",
+  startUrl: "https://chatgpt.com",
+  mail: {} as AutomationConfig["mail"],
+  sms: {} as AutomationConfig["sms"],
+  oauth: {} as AutomationConfig["oauth"],
+  sub2apiEnabled: false,
+  sub2apiApiUrl: "",
+  sub2apiApiKey: "",
+  sub2apiGroupIds: "",
+});
 
 describe("waitForCloudflareClear", () => {
   it("caps networkidle settling so noisy pages do not stall for the full settle timeout", async () => {
@@ -299,6 +340,24 @@ describe("waitForCloudflareClear", () => {
     expect(env.GDK_BACKEND).toBe("x11");
     expect(env.QT_QPA_PLATFORM).toBe("xcb");
     expect(env.MOZ_ENABLE_WAYLAND).toBe("0");
+  });
+
+  it("uses the real display only when a debug-visible browser launch requests it", () => {
+    const baseEnv = {
+      DISPLAY: ":107",
+      DEBUG_BROWSER_DISPLAY: ":0",
+    } as NodeJS.ProcessEnv;
+
+    expect(buildInvisibleBrowserEnv(baseEnv).DISPLAY).toBe(":107");
+    expect(buildInvisibleBrowserEnv(baseEnv, "", { browserVisible: true }).DISPLAY).toBe(":0");
+  });
+
+  it("moves regular browser windows offscreen while keeping debug windows onscreen", () => {
+    const regularArgs = buildLaunchArgs(buildBrowserArgsConfig(false), 9222);
+    const debugArgs = buildLaunchArgs(buildBrowserArgsConfig(true), 9222);
+
+    expect(regularArgs).toContain("--window-position=32000,32000");
+    expect(debugArgs).toContain("--window-position=0,0");
   });
 
   it("enables AppImage extract-and-run for external AppImage browser paths", () => {

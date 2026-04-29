@@ -9,6 +9,7 @@ import {
 import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import {
   defaultRuntimeScheduleConfig,
+  normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
@@ -131,18 +132,26 @@ export class SettingsController {
   }
 
   @Put("schedule")
-  async updateSchedule(@Body() body: UpdateScheduleDto): Promise<{ ok: boolean }> {
-    const nextConfig = {
+  async updateSchedule(@Body() body: UpdateScheduleDto): Promise<RuntimeScheduleConfig> {
+    const unit: RuntimeScheduleConfig["unit"] = body.unit === "hours" ? "hours" : "minutes";
+    const count = Math.max(1, Math.round(Number(body.count || 1)));
+    const mode: RuntimeScheduleConfig["mode"] = body.mode === "sequential" ? "sequential" : "random";
+    const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
-      unit: body.unit === "hours" ? "hours" : "minutes",
-      every: Math.max(1, Math.round(Number(body.every || 1))),
-      count: Math.max(1, Math.round(Number(body.count || 1))),
-      mode: body.mode === "sequential" ? "sequential" : "random",
+      unit,
+      every: normalizeScheduleIntervalForMode(
+        Math.max(1, Math.round(Number(body.every || 1))),
+        unit,
+        count,
+        mode,
+      ),
+      count,
+      mode,
       windowStart: normalizeScheduleTime(body.windowStart),
       windowEnd: normalizeScheduleTime(body.windowEnd),
     };
     await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, nextConfig);
-    return { ok: true };
+    return nextConfig;
   }
 
   private async loadRuntimeOverrides(): Promise<RuntimeConfigOverrides> {

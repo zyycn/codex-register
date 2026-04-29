@@ -45,7 +45,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               :model-value="props.modelValue.smsProvider"
               :options="smsOptions"
               size="sm"
-              @update:model-value="updateField('smsProvider', String($event))"
+              @update:modelValue="updateField('smsProvider', String($event))"
             />
           </div>
         </div>

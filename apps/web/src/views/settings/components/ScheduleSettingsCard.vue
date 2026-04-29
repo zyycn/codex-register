@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
@@ -24,6 +25,23 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
     [key]: value,
   });
 }
+
+const sequentialMinimumMinutes = computed(() => {
+  return Math.max(1, Math.round(Number(props.modelValue.count || 1))) * 5;
+});
+
+const effectiveIntervalMinutes = computed(() => {
+  const every = Math.max(1, Math.round(Number(props.modelValue.every || 1)));
+  return props.modelValue.unit === "hours" ? every * 60 : every;
+});
+
+const shouldShowSequentialGuard = computed(() => {
+  return props.modelValue.mode === "sequential";
+});
+
+const isBelowSequentialMinimum = computed(() => {
+  return shouldShowSequentialGuard.value && effectiveIntervalMinutes.value < sequentialMinimumMinutes.value;
+});
 </script>
 
 <template>
@@ -71,7 +89,7 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
                 :model-value="props.modelValue.unit"
                 :options="scheduleUnitOptions"
                 size="sm"
-                @update:model-value="updateField('unit', $event === 'hours' ? 'hours' : 'minutes')"
+                @update:modelValue="updateField('unit', $event === 'hours' ? 'hours' : 'minutes')"
               />
             </div>
           </div>
@@ -93,10 +111,20 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
                 :model-value="props.modelValue.mode"
                 :options="scheduleModeOptions"
                 size="sm"
-                @update:model-value="updateField('mode', $event === 'sequential' ? 'sequential' : 'random')"
+                @update:modelValue="updateField('mode', $event === 'sequential' ? 'sequential' : 'random')"
               />
             </div>
           </div>
+        </div>
+        <div
+          v-if="shouldShowSequentialGuard"
+          class="mt-3 rounded-xl border px-3 py-2 text-xs"
+          :class="isBelowSequentialMinimum
+            ? 'border-(--ui-warning)/45 bg-(--ui-warning)/10 text-(--ui-text)'
+            : 'border-(--ui-border) bg-(--ui-surface-muted) text-(--ui-text-muted)'"
+        >
+          顺序执行会按每个任务预留 5 分钟，当前 {{ props.modelValue.count }} 个任务的最小周期是
+          {{ sequentialMinimumMinutes }} 分钟；保存时低于该值会自动上调。
         </div>
       </div>
 

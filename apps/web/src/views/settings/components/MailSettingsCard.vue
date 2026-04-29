@@ -45,7 +45,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               :model-value="props.modelValue.mailProvider"
               :options="mailOptions"
               size="sm"
-              @update:model-value="updateField('mailProvider', String($event))"
+              @update:modelValue="updateField('mailProvider', String($event))"
             />
           </div>
         </div>

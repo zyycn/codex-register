@@ -74,6 +74,8 @@
 | `NAVIGATION_TIMEOUT_MS` | `30000` | wrapper 使用的导航超时时间。 |
 | `FLOW_DELAY_MS` | `120` | 项目动作编排层的默认等待间隔。 |
 | `DEBUG_KEEP_BROWSER_OPEN` | `false` | 任务结束后不自动关闭浏览器，便于调试接管。 |
+| `DEBUG_BROWSER_DISPLAY` | 空 | 仅 debug 任务使用的真实 X display，例如 `:0`。留空时 debug 任务也运行在 API 所在 display。 |
+| `BROWSER_HIDDEN_WINDOW_LEFT` / `BROWSER_HIDDEN_WINDOW_TOP` | `32000` / `32000` | 非 debug 任务在真实 DISPLAY 上的屏幕外窗口位置。 |
 | `DEBUG_PORT` | `9222` | 自动化浏览器远程调试端口。本地直接运行时通常就是浏览器监听端口；Docker 模式下会在容器启动时被重定向到容器内目标端口 `19222`，宿主机仍通过 `9222` 附着。 |
 | `ARTIFACTS_DIR` | `./runtime/artifacts` | 运行产物目录。 |
 | `USER_DATA_DIR_BASE` | `./runtime/profiles` | 浏览器用户数据目录根路径。 |

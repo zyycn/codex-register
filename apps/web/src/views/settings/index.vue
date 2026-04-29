@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import type { ComponentPublicInstance } from "vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
 import {
@@ -111,7 +112,7 @@ async function saveIntegrationSettings(): Promise<void> {
 async function saveScheduleSettings(): Promise<void> {
   savingSchedule.value = true;
   try {
-    await updateScheduleSettings({
+    const savedScheduleSettings = await updateScheduleSettings({
       enabled: scheduleSettings.value.enabled,
       unit: scheduleSettings.value.unit,
       every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
@@ -120,6 +121,7 @@ async function saveScheduleSettings(): Promise<void> {
       windowStart: String(scheduleSettings.value.windowStart || "").trim(),
       windowEnd: String(scheduleSettings.value.windowEnd || "").trim(),
     });
+    scheduleSettings.value = savedScheduleSettings;
     showNotice("success", "定时任务已保存", "新的时间窗和执行频率已同步到服务端。");
   }
   catch {
@@ -152,7 +154,7 @@ watch([integrationSettings, scheduleSettings], () => {
 }, { deep: true });
 
 function setMasonryItemRef(key: SettingsCardKey) {
-  return (element: Element | null): void => {
+  return (element: Element | ComponentPublicInstance | null): void => {
     const existing = masonryItems.get(key);
     if (existing) {
       resizeObserver?.unobserve(existing);

@@ -10,8 +10,8 @@
 
 补充说明：
 
-- 根脚本 `pnpm dev`、`pnpm start` 默认通过 `xvfb-run` 启动 API，更适合 Linux 或已安装 Xvfb 的环境。
-- 如果本机没有 `xvfb-run`，优先使用 Docker，或者改用 `pnpm dev:visible` / `pnpm start:visible`。
+- 根脚本 `pnpm dev`、`pnpm start` 默认通过 `xvfb-run` 启动 API，本地开发不会把任务浏览器弹到真实桌面。
+- 如果本机没有 `xvfb-run`，可使用 `pnpm dev:visible` / `pnpm start:visible`；普通任务窗口会被移到屏幕外，只有 debug 任务可见。
 
 ## 安装依赖
 

@@ -42,6 +42,7 @@ export interface PackageConfig {
   slowMo: number;
   debugPort?: number;
   debugKeepBrowserOpen: boolean;
+  browserVisible: boolean;
   navigationTimeoutMs: number;
   flowDelayMs: number;
   artifactsDir: string;

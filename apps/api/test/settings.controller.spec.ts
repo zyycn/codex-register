@@ -204,7 +204,15 @@ describe("SettingsController", () => {
       windowEnd: "18:00",
     });
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({
+      enabled: true,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      mode: "sequential",
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
     expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
       enabled: true,
       unit: "hours",
@@ -214,5 +222,29 @@ describe("SettingsController", () => {
       windowStart: "09:30",
       windowEnd: "18:00",
     });
+  });
+
+  it("enforces a five-minute-per-task minimum interval for sequential schedules", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 12,
+      count: 3,
+      mode: "sequential",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 15,
+      count: 3,
+      mode: "sequential",
+    }));
   });
 });

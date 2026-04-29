@@ -77,6 +77,7 @@ export class AutomationService {
     config: AutomationConfig;
     oauthOnly?: boolean;
     keepBrowserOpenForDebug?: boolean;
+    browserVisible?: boolean;
     waitForDebugOnError?: boolean;
     onStart?: (meta: {
       runId: string;
@@ -109,6 +110,7 @@ export class AutomationService {
       config,
       oauthOnly = false,
       keepBrowserOpenForDebug: keepBrowserOpenRequested = false,
+      browserVisible: browserVisibleRequested = false,
       waitForDebugOnError = false,
     } = options;
     const keepBrowserOpenFromConfig = Boolean(config.package.debugKeepBrowserOpen);
@@ -174,6 +176,7 @@ export class AutomationService {
         logger.info("准备启动浏览器", {
           startUrl: resolveStartUrl(config),
           headless: false,
+          browserVisible: browserVisibleRequested,
           email: identity.email,
           signupScenario: config.signupScenario,
           launchAttempt: browserLaunchAttempt,
@@ -185,6 +188,7 @@ export class AutomationService {
             package: {
               ...config.package,
               debugKeepBrowserOpen: keepBrowserOpenForDebug,
+              browserVisible: browserVisibleRequested,
             },
           },
           buildBrowserSessionPaths(config, {

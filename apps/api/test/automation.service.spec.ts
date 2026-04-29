@@ -45,6 +45,7 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
   package: {
     slowMo: 0,
     debugKeepBrowserOpen: false,
+    browserVisible: false,
     navigationTimeoutMs: 1000,
     flowDelayMs: 120,
     artifactsDir: path.join(baseDir, "artifacts"),

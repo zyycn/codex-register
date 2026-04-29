@@ -140,6 +140,40 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("claims exactly one job at a time from a three-job sequential batch", async () => {
+    const { sqlite, db } = createDb();
+    const service = createJobsService({ drizzle: { db } });
+
+    const batch = await service.createBatch({
+      name: "Schedule-2026-04-15T09:18",
+      mode: "sequential",
+      count: 3,
+      worker: { intervalMs: 0 },
+    });
+
+    const first = await service.claimNextJob();
+    const second = await service.claimNextJob();
+    expect(first?.sequenceIndex).toBe(1);
+    expect(second).toBeNull();
+
+    await db.update(schema.jobs).set({ status: "completed" }).where(eq(schema.jobs.id, first?.id || ""));
+    const third = await service.claimNextJob();
+    expect(third?.sequenceIndex).toBe(2);
+
+    await db.update(schema.jobs).set({ status: "completed" }).where(eq(schema.jobs.id, third?.id || ""));
+    const fourth = await service.claimNextJob();
+    expect(fourth?.sequenceIndex).toBe(3);
+
+    const batchJobs = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""))
+      .orderBy(asc(schema.jobs.sequenceIndex));
+    expect(batchJobs.map(job => job.sequenceIndex)).toEqual([1, 2, 3]);
+
+    sqlite.close();
+  });
+
   it("marks a claimed job as starting until the browser is confirmed", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
@@ -431,7 +465,7 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("sends debug jobs through the headful invisible browser path without a headless payload flag", async () => {
+  it("makes only debug jobs visible and keeps them open for takeover", async () => {
     const automation = {
       runOnce: jest.fn().mockResolvedValue({
         runId: "run-1",
@@ -460,8 +494,41 @@ describe("JobsService.claimNextJob", () => {
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
     const options = automation.runOnce.mock.calls[0][0];
     expect(options.config).not.toHaveProperty("headless");
+    expect(options.browserVisible).toBe(true);
     expect(options.keepBrowserOpenForDebug).toBe(true);
     expect(options.waitForDebugOnError).toBe(true);
+  });
+
+  it("keeps regular jobs invisible without debug takeover behavior", async () => {
+    const automation = {
+      runOnce: jest.fn().mockResolvedValue({
+        runId: "run-1",
+        status: "completed",
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        finalUrl: "https://chatgpt.com/",
+      }),
+    };
+    const service = new JobsService(
+      { db: {} } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: JSON.stringify({
+        startUrl: "https://chatgpt.com",
+      }),
+    });
+
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    const options = automation.runOnce.mock.calls[0][0];
+    expect(options.browserVisible).toBe(false);
+    expect(options.keepBrowserOpenForDebug).toBe(false);
+    expect(options.waitForDebugOnError).toBe(false);
   });
 
   it("persists live run logs into run_events during execution", async () => {

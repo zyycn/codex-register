@@ -210,7 +210,7 @@ onUnmounted(() => {
           :model-value="pageSize"
           :options="props.pageSizeOptions"
           size="sm"
-          @update:model-value="selectPageSize"
+          @update:modelValue="selectPageSize"
         />
       </div>
 

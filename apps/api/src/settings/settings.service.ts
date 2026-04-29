@@ -46,15 +46,36 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
 
 export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleConfig> | null | undefined): RuntimeScheduleConfig {
   const fallback = defaultRuntimeScheduleConfig();
+  const mode = value?.mode === "sequential" ? "sequential" : "random";
+  const count = Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count));
+  const unit = value?.unit === "hours" ? "hours" : "minutes";
+  const requestedEvery = Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every));
   return {
     enabled: Boolean(value?.enabled ?? fallback.enabled),
-    unit: value?.unit === "hours" ? "hours" : "minutes",
-    every: Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every)),
-    count: Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count)),
-    mode: value?.mode === "sequential" ? "sequential" : "random",
+    unit,
+    every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode),
+    count,
+    mode,
     windowStart: String(value?.windowStart ?? fallback.windowStart),
     windowEnd: String(value?.windowEnd ?? fallback.windowEnd),
   };
+}
+
+export function normalizeScheduleIntervalForMode(
+  every: number,
+  unit: RuntimeScheduleConfig["unit"],
+  count: number,
+  mode: RuntimeScheduleConfig["mode"],
+): number {
+  if (mode !== "sequential") {
+    return every;
+  }
+
+  const minimumMinutes = Math.max(1, count) * 5;
+  if (unit === "hours") {
+    return Math.max(every, Math.ceil(minimumMinutes / 60));
+  }
+  return Math.max(every, minimumMinutes);
 }
 
 @Injectable()

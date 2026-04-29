@@ -24,8 +24,8 @@ export async function getScheduleSettings(): Promise<ScheduleSettings> {
   });
 }
 
-export async function updateScheduleSettings(input: ScheduleSettings): Promise<void> {
-  await request<void>({
+export async function updateScheduleSettings(input: ScheduleSettings): Promise<ScheduleSettings> {
+  return request<ScheduleSettings>({
     method: "put",
     url: "/settings/schedule",
     data: input,

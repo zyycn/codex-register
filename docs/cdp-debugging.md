@@ -53,10 +53,20 @@
 pnpm dev
 ```
 
-需要可见窗口：
+普通本地开发仍建议走 `pnpm dev`，任务浏览器会开在 Xvfb 虚拟屏幕里，不会弹到真实桌面。
+
+如果需要直接使用当前 DISPLAY：
 
 ```bash
 pnpm dev:visible
+```
+
+普通任务仍会被移到屏幕外；`payload.debug=true` 的任务才会放到屏幕内用于接管。
+
+如果 API 仍跑在 Xvfb，但你想让 debug 任务切到另一个真实 display，可设置：
+
+```bash
+DEBUG_BROWSER_DISPLAY=:0 pnpm dev
 ```
 
 启动 Web：
