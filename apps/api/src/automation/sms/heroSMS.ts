@@ -20,6 +20,9 @@ const HERO_SMS_DEFAULT_POLL_ATTEMPTS = 48;
 const HERO_SMS_DEFAULT_POLL_INTERVAL_MS = 5000;
 const HERO_SMS_NUMBER_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
 const HERO_SMS_NUMBER_RETRY_INTERVAL_MS = 2000;
+const HERO_SMS_REQUEST_RETRY_ATTEMPTS = 3;
+const HERO_SMS_REQUEST_RETRY_BASE_DELAY_MS = 1000;
+const HERO_SMS_REQUEST_RETRY_MAX_DELAY_MS = 5000;
 const HERO_SMS_RESEND_INTERVAL_MS = 60 * 1000;
 const HERO_SMS_MAX_RESEND_ATTEMPTS = 3;
 const HERO_SMS_TERMINAL_ACTIVATION_STATUSES = new Set([
@@ -425,14 +428,31 @@ function isEarlyCancelDeniedError(error: unknown): error is HeroSmsApiError {
     && formatPayload(error.payload).includes("EARLY_CANCEL_DENIED");
 }
 
-function isHeroSmsTransportError(error: unknown): error is HeroSmsApiError {
+function isHeroSmsTransportError(error: unknown): boolean {
   return error instanceof HeroSmsApiError
     && isRecord(error.payload)
     && error.payload.reason === "transport_error";
 }
 
+function isRetryableHeroSmsApiError(error: unknown): error is HeroSmsApiError {
+  if (!(error instanceof HeroSmsApiError)) {
+    return false;
+  }
+  if (isHeroSmsTransportError(error)) {
+    return true;
+  }
+  return error.httpStatus === 429
+    || (typeof error.httpStatus === "number" && error.httpStatus >= 500);
+}
+
+function resolveHeroSmsRequestRetryDelayMs(attempt: number): number {
+  const delayMs = HERO_SMS_REQUEST_RETRY_BASE_DELAY_MS * Math.max(1, attempt);
+  return Math.min(delayMs, HERO_SMS_REQUEST_RETRY_MAX_DELAY_MS);
+}
+
 function isRetryableStatusPollError(error: unknown): error is HeroSmsApiError {
-  return isHeroSmsTransportError(error)
+  return error instanceof HeroSmsApiError
+    && isHeroSmsTransportError(error)
     && ["getActiveActivations", "getStatusV2", "getStatus"].includes(error.action);
 }
 
@@ -462,21 +482,40 @@ async function requestHeroSmsApi(
     setOptionalQuery(url.searchParams, key, value);
   }
 
-  const response = await heroSmsFetch(config, action, url, {
-    method: "GET",
-    headers: {
-      Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
-    },
-  });
-  const payload = await readResponseBody(response);
+  for (let attempt = 1; attempt <= HERO_SMS_REQUEST_RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await heroSmsFetch(config, action, url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
+        },
+      });
+      const payload = await readResponseBody(response);
 
-  if (!response.ok) {
-    throw createApiError(action, payload, response.status);
+      if (!response.ok) {
+        throw createApiError(action, payload, response.status);
+      }
+      if (isApiErrorPayload(payload) || isFailureString(payload)) {
+        throw createApiError(action, payload, response.status);
+      }
+      return payload;
+    } catch (error) {
+      if (!isRetryableHeroSmsApiError(error) || attempt >= HERO_SMS_REQUEST_RETRY_ATTEMPTS) {
+        throw error;
+      }
+      const delayMs = resolveHeroSmsRequestRetryDelayMs(attempt);
+      config.logger?.warn("HeroSMS 请求失败，准备重试", {
+        action,
+        attempt,
+        maxAttempts: HERO_SMS_REQUEST_RETRY_ATTEMPTS,
+        delayMs,
+        message: formatHeroSmsError(error),
+      });
+      await delay(delayMs);
+    }
   }
-  if (isApiErrorPayload(payload) || isFailureString(payload)) {
-    throw createApiError(action, payload, response.status);
-  }
-  return payload;
+
+  throw new Error(`HeroSMS ${action} 请求失败: retry exhausted`);
 }
 
 function ensureServiceConfigured(options: HeroSmsNumberRequestOptions): string {
