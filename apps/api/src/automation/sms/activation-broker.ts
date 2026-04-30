@@ -37,7 +37,7 @@ export type SmsActivationBindingStore = {
     activationId: string;
   }): Promise<{ successfulTokenBindings: number }>;
   recordAttempt?(binding: SmsBindingDraft): Promise<void>;
-  confirmSuccess?(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number }>;
+  confirmSuccess?(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }>;
 };
 
 type ActivationAttemptOutcome = "success" | "failed";
@@ -168,7 +168,7 @@ export class ActivationBroker<
     email: string;
     accountId: string;
     tokenPresent: boolean;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const activation = this.requireCurrentActivation();
     const confirmation = await this.bindingStore?.confirmSuccess?.({
       provider: this.providerName,
@@ -182,11 +182,13 @@ export class ActivationBroker<
     });
     if (
       context.tokenPresent
+      && Boolean(confirmation?.confirmed)
       && (confirmation?.successfulTokenBindings ?? 0) >= MAX_SUCCESSFUL_USES_PER_ACTIVATION
       && this.currentActivation?.activationId === activation.activationId
     ) {
       await this.completeCurrentActivation();
     }
+    return Boolean(confirmation?.confirmed);
   }
 
   async completeCurrentActivation(): Promise<string> {

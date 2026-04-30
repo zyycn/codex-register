@@ -18,6 +18,7 @@ export interface SmsWaitForCodeOptions {
   resendAction?: () => Promise<unknown>;
   resendIntervalMs?: number;
   maxResendAttempts?: number;
+  resendImmediately?: boolean;
 }
 
 export interface SmsProvider<
@@ -51,7 +52,12 @@ export interface SmsActivationBroker {
   }): Promise<void>;
   markAsSucceed(context?: { runId?: string; email?: string; accountId?: string; tokenPresent?: boolean }): Promise<void>;
   markAsFailed(rotate?: boolean): Promise<void>;
-  confirmAccountSuccess(context: { runId: string; email: string; accountId: string; tokenPresent: boolean }): Promise<void>;
+  confirmAccountSuccess(context: {
+    runId: string;
+    email: string;
+    accountId: string;
+    tokenPresent: boolean;
+  }): Promise<boolean>;
   completeCurrentActivation(): Promise<string>;
   cancelCurrentActivation(): Promise<string>;
   discardCurrentActivation(): void;

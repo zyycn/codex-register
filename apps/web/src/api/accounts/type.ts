@@ -3,6 +3,7 @@ export interface AccountRecord {
   email: string;
   password: string;
   status: string;
+  phoneNumber?: string | null;
   refreshToken?: string | null;
   updatedAt?: string;
   sub2apiStatus?: string;

@@ -92,6 +92,18 @@
           <div class="mt-2 break-all font-mono text-sm text-(--ui-text)">{{ selectedAccount.password || '-' }}</div>
         </div>
         <div class="rounded-(--ui-radius-md) bg-(--ui-control) p-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">手机号</div>
+            <span
+              v-if="formatPhoneRegion(selectedAccount.phoneNumber)"
+              class="rounded-full bg-[color-mix(in_srgb,var(--ui-accent)_12%,transparent)] px-2 py-0.5 text-xs text-(--ui-accent)"
+            >
+              {{ formatPhoneRegion(selectedAccount.phoneNumber) }}
+            </span>
+          </div>
+          <div class="mt-2 break-all font-mono text-sm text-(--ui-text)">{{ formatPhoneNumber(selectedAccount.phoneNumber) }}</div>
+        </div>
+        <div class="rounded-(--ui-radius-md) bg-(--ui-control) p-3">
           <div class="flex items-center justify-between gap-3">
             <div class="text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">RT</div>
             <BaseButton
@@ -210,6 +222,57 @@ const sub2apiStatusText = (status?: string) => {
 };
 
 const formatAccountTime = (value?: string) => value ? formatChinaTime(value) || "-" : "-";
+
+const phoneRegions = [
+  { code: "81", label: "日本" },
+  { code: "86", label: "中国大陆" },
+  { code: "852", label: "中国香港" },
+  { code: "853", label: "中国澳门" },
+  { code: "886", label: "中国台湾" },
+  { code: "1", label: "美国/加拿大" },
+  { code: "44", label: "英国" },
+  { code: "49", label: "德国" },
+  { code: "33", label: "法国" },
+  { code: "39", label: "意大利" },
+  { code: "34", label: "西班牙" },
+  { code: "7", label: "俄罗斯/哈萨克斯坦" },
+  { code: "82", label: "韩国" },
+  { code: "65", label: "新加坡" },
+  { code: "60", label: "马来西亚" },
+  { code: "66", label: "泰国" },
+  { code: "84", label: "越南" },
+  { code: "62", label: "印度尼西亚" },
+  { code: "63", label: "菲律宾" },
+  { code: "91", label: "印度" },
+  { code: "52", label: "墨西哥" },
+  { code: "55", label: "巴西" },
+].sort((left, right) => right.code.length - left.code.length);
+
+const getPhoneRegion = (value?: string | null) => {
+  const digits = String(value || "").replace(/[^\d]/g, "");
+  if (!digits) {
+    return null;
+  }
+  return phoneRegions.find(region => digits.startsWith(region.code)) ?? null;
+};
+
+const formatPhoneNumber = (value?: string | null) => {
+  const digits = String(value || "").replace(/[^\d]/g, "");
+  if (!digits) {
+    return "-";
+  }
+  const region = getPhoneRegion(digits);
+  if (!region) {
+    return `+${digits}`;
+  }
+  const nationalNumber = digits.slice(region.code.length);
+  return nationalNumber ? `+${region.code} ${nationalNumber}` : `+${region.code}`;
+};
+
+const formatPhoneRegion = (value?: string | null) => {
+  const region = getPhoneRegion(value);
+  return region ? `${region.label} (+${region.code})` : "";
+};
 
 const canUpload = (account: AccountRecord) =>
   account.sub2apiStatus !== "success";

@@ -1152,7 +1152,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
       const resendIntervalMs = resolveResendIntervalMs(waitOptions);
       const maxResendAttempts = resolveMaxResendAttempts(waitOptions);
       let resendAttempts = 0;
-      let nextResendAt = Date.now() + resendIntervalMs;
+      let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
       let lastStatus: unknown;
 
       if (shouldMarkReady) {
@@ -1215,6 +1215,11 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
           lastStatus = status;
           const codeFromStatus = extractCodeFromStatusPayload(status);
           if (codeFromStatus && !lastDeliveredActivationSnapshot) {
+            deliveredActivationSnapshotById.set(normalizedActivationId, {
+              activationStatus: "status",
+              smsCode: codeFromStatus.code,
+              smsText: codeFromStatus.text,
+            });
             if (shouldCompleteOnCode) {
               await provider.completeActivation(normalizedActivationId);
             }

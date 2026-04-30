@@ -134,40 +134,28 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
       });
   }
 
-  async confirmSuccess(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number }> {
+  async confirmSuccess(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }> {
     const now = nowIso();
-    await this.drizzle.db
-      .insert(smsActivationBindings)
-      .values({
-        id: randomUUID(),
-        provider: binding.provider,
-        activationId: binding.activationId,
-        phoneNumber: binding.phoneNumber,
-        email: binding.email,
-        runId: binding.runId,
+    const update = await this.drizzle.db
+      .update(smsActivationBindings)
+      .set({
         accountId: binding.accountId,
         tokenPresent: binding.tokenPresent,
         status: binding.tokenPresent ? "completed" : "missing_token",
         round: binding.round,
-        createdAt: now,
         updatedAt: now,
       })
-      .onConflictDoUpdate({
-        target: smsActivationBindings.runId,
-        set: {
-          provider: binding.provider,
-          activationId: binding.activationId,
-          phoneNumber: binding.phoneNumber,
-          email: binding.email,
-          accountId: binding.accountId,
-          tokenPresent: binding.tokenPresent,
-          status: binding.tokenPresent ? "completed" : "missing_token",
-          round: binding.round,
-          updatedAt: now,
-        },
-      });
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}
+        and ${smsActivationBindings.runId} = ${binding.runId}
+        and ${smsActivationBindings.email} = ${binding.email}`)
+      .run();
 
-    return this.getUsage(binding);
+    const usage = await this.getUsage(binding);
+    return {
+      ...usage,
+      confirmed: update.changes > 0,
+    };
   }
 }
 

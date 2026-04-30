@@ -72,9 +72,9 @@ describe("ActivationBroker", () => {
     const provider = buildProvider();
     const bindingStore = {
       confirmSuccess: jest.fn()
-        .mockResolvedValueOnce({ successfulTokenBindings: 1 })
-        .mockResolvedValueOnce({ successfulTokenBindings: 2 })
-        .mockResolvedValueOnce({ successfulTokenBindings: 3 }),
+        .mockResolvedValueOnce({ successfulTokenBindings: 1, confirmed: true })
+        .mockResolvedValueOnce({ successfulTokenBindings: 2, confirmed: true })
+        .mockResolvedValueOnce({ successfulTokenBindings: 3, confirmed: true }),
     };
     const broker = new ActivationBroker(provider, bindingStore, "herosms");
     const rounds: number[] = [];
@@ -103,6 +103,24 @@ describe("ActivationBroker", () => {
 
     await broker.getActivation();
     expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not complete an activation when the account had no recorded SMS attempt", async () => {
+    const provider = buildProvider();
+    const bindingStore = {
+      confirmSuccess: jest.fn().mockResolvedValue({ successfulTokenBindings: 3, confirmed: false }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "herosms");
+
+    await broker.getActivation();
+    await broker.confirmAccountSuccess({
+      runId: "run-no-attempt",
+      email: "skip-phone@example.com",
+      accountId: "account-no-attempt",
+      tokenPresent: true,
+    });
+
+    expect(provider.completeActivation).not.toHaveBeenCalled();
   });
 
   it("queues concurrent activation requests and reuses the current phone after the active attempt finishes", async () => {

@@ -25,7 +25,7 @@ import { nowIso } from "../common/datetime";
 import { buildFrontendLogEntries } from "../common/logger.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { DrizzleService } from "../database/drizzle.service";
-import { accounts, jobBatches, jobs, runSyncRecords, runs, tokens } from "../database/schema";
+import { accounts, jobBatches, jobs, runSyncRecords, runs, smsActivationBindings, tokens } from "../database/schema";
 import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "../runs/run-events";
 
 const ACTIVE_JOB_STATUSES = ["starting", "running"] as const;
@@ -61,7 +61,15 @@ export type ApiJobRecord = JobRow & {
 };
 
 type JobPayloadWithConfig = JobPayload & {
-  __config?: { worker?: WorkerRuntimeSnapshot };
+  __config?: {
+    worker?: WorkerRuntimeSnapshot;
+    completionTarget?: BatchCompletionTarget;
+  };
+};
+
+type BatchCompletionTarget = {
+  kind: "jobs" | "sms-bindings";
+  count: number;
 };
 
 @Injectable()
@@ -171,18 +179,20 @@ export class JobsService {
     count: number;
     payload?: JobPayload;
     worker?: WorkerRuntimeSnapshot;
+    completionTarget?: BatchCompletionTarget;
   }): Promise<JobBatchRow | null> {
     const payload = params.payload ?? {};
     const now = nowIso();
     const id = randomUUID();
     const payloadTemplate = attachPayloadConfig(payload, {
       worker: params.worker,
+      completionTarget: params.completionTarget,
     });
     await this.drizzle.db.insert(jobBatches).values({
       id,
       name: params.name,
       mode: params.mode,
-      totalCount: params.count,
+      totalCount: params.completionTarget?.count ?? params.count,
       completedCount: 0,
       status: "pending",
       payloadTemplateJson: JSON.stringify(payloadTemplate),
@@ -545,9 +555,9 @@ export class JobsService {
       this.upsertRun(job.id, result, tx);
 
       if (job.batchId) {
-        this.updateBatchProgress(job.batchId, tx);
-      }
-    });
+          this.updateBatchProgress(job.batchId, tx);
+        }
+      });
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
     await appendSequencedRunEvent(this.drizzle.db, {
       runId: result.runId,
@@ -567,7 +577,10 @@ export class JobsService {
     if (sub2apiStatus) {
       await this.persistUploadOutcome(result, sub2apiStatus);
     }
-    await this.confirmSmsBindingSuccess(result);
+    const smsBindingConfirmed = await this.confirmSmsBindingSuccess(result);
+    if (job.batchId) {
+      await this.replenishSmsBindingBatch(job.batchId, smsBindingConfirmed);
+    }
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
   }
 
@@ -1121,19 +1134,31 @@ export class JobsService {
     return { status, message };
   }
 
-  private async confirmSmsBindingSuccess(result: AutomationRunResult): Promise<void> {
+  private async confirmSmsBindingSuccess(result: AutomationRunResult): Promise<boolean> {
     const broker = result.identity?.smsActivationBroker;
     if (!broker || !result.tokenSnapshot || !result.accountSnapshot) {
-      return;
+      return false;
     }
 
     try {
-      await broker.confirmAccountSuccess({
+      const confirmed = await broker.confirmAccountSuccess({
         runId: result.runId,
         email: result.email,
         accountId: result.tokenSnapshot.accountId || result.accountSnapshot.id,
         tokenPresent: Boolean(result.tokenSnapshot.refreshToken),
       });
+      if (!confirmed) {
+        this.appendRunLog(result, {
+          level: "info",
+          emoji: "ℹ️",
+          message: "SMS activation 本轮未发生手机号验证，跳过绑定计数",
+          meta: {
+            runId: result.runId,
+            email: result.email,
+          },
+        });
+      }
+      return confirmed;
     } catch (error) {
       this.appendRunLog(result, {
         level: "warn",
@@ -1143,6 +1168,7 @@ export class JobsService {
           message: error instanceof Error ? error.message : String(error),
         },
       });
+      return false;
     }
   }
 
@@ -1161,14 +1187,15 @@ export class JobsService {
   }
 
   private updateBatchProgress(batchId: string, db: PersistDb = this.drizzle.db): void {
-    const totalRow = db.select({ count: sql<number>`count(*)` }).from(jobs).where(eq(jobs.batchId, batchId)).get();
-    const completedRows = db
-      .select({ count: sql<number>`count(*)` })
-      .from(jobs)
-      .where(and(eq(jobs.batchId, batchId), eq(jobs.status, "completed")))
-      .get();
-    const total = totalRow?.count ?? 0;
-    const completed = completedRows?.count ?? 0;
+    const target = this.getBatchCompletionTarget(batchId, db);
+    const total = target?.count ?? (db.select({ count: sql<number>`count(*)` }).from(jobs).where(eq(jobs.batchId, batchId)).get()?.count ?? 0);
+    const completed = target?.kind === "sms-bindings"
+      ? this.countCompletedSmsBindingsForBatch(batchId, db)
+      : (db
+          .select({ count: sql<number>`count(*)` })
+          .from(jobs)
+          .where(and(eq(jobs.batchId, batchId), eq(jobs.status, "completed")))
+          .get()?.count ?? 0);
 
     const status = completed >= total ? "completed" : "running";
     db
@@ -1181,6 +1208,82 @@ export class JobsService {
       })
       .where(eq(jobBatches.id, batchId))
       .run();
+  }
+
+  private async replenishSmsBindingBatch(batchId: string, smsBindingConfirmed: boolean): Promise<void> {
+    const target = this.getBatchCompletionTarget(batchId);
+    if (target?.kind !== "sms-bindings") {
+      return;
+    }
+    const completed = this.countCompletedSmsBindingsForBatch(batchId);
+    const activeOrPending = this.drizzle.db
+      .select({ count: sql<number>`count(*)` })
+      .from(jobs)
+      .where(and(
+        eq(jobs.batchId, batchId),
+        sql`${jobs.status} in ('pending', 'starting', 'running')`,
+      ))
+      .get()?.count ?? 0;
+    if (completed >= target.count || activeOrPending > 0) {
+      this.updateBatchProgress(batchId);
+      return;
+    }
+
+    const batch = await this.getBatch(batchId);
+    if (!batch || batch.status === "failed") {
+      return;
+    }
+    await this.appendReplacementJob(batch);
+    this.updateBatchProgress(batchId);
+  }
+
+  private async appendReplacementJob(batch: JobBatchRow): Promise<void> {
+    const now = nowIso();
+    const payload = parsePayload(batch.payloadTemplateJson);
+    const { __config: _config, ...jobPayload } = payload;
+    const maxSequence = this.drizzle.db
+      .select({ max: sql<number>`max(${jobs.sequenceIndex})` })
+      .from(jobs)
+      .where(eq(jobs.batchId, batch.id))
+      .get()?.max ?? 0;
+    await this.drizzle.db.insert(jobs).values({
+      id: randomUUID(),
+      batchId: batch.id,
+      sequenceIndex: batch.mode === "sequential" ? Number(maxSequence || 0) + 1 : null,
+      mode: jobPayload.oauthOnly ? "oauth-only" : "run",
+      status: "pending",
+      payloadJson: JSON.stringify(jobPayload),
+      createdAt: now,
+      startedAt: null,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+  }
+
+  private getBatchCompletionTarget(batchId: string, db: PersistDb = this.drizzle.db): BatchCompletionTarget | null {
+    const row = db
+      .select({ payloadTemplateJson: jobBatches.payloadTemplateJson })
+      .from(jobBatches)
+      .where(eq(jobBatches.id, batchId))
+      .get();
+    return parseBatchCompletionTarget(row?.payloadTemplateJson);
+  }
+
+  private countCompletedSmsBindingsForBatch(batchId: string, db: PersistDb = this.drizzle.db): number {
+    const row = db
+      .select({ count: sql<number>`count(*)` })
+      .from(smsActivationBindings)
+      .innerJoin(jobs, eq(smsActivationBindings.runId, jobs.runId))
+      .where(and(
+        eq(jobs.batchId, batchId),
+        eq(smsActivationBindings.status, "completed"),
+        eq(smsActivationBindings.tokenPresent, true),
+      ))
+      .get();
+    return Number(row?.count || 0);
   }
 
   private async persistUploadOutcome(
@@ -1513,14 +1616,19 @@ function normalizeRunEventType(value: string): "log" | "browser" | "status" | "s
   return "log";
 }
 
-function attachPayloadConfig(payload: JobPayload, config: { worker?: WorkerRuntimeSnapshot }): JobPayloadWithConfig {
-  if (!config.worker) {
+function attachPayloadConfig(
+  payload: JobPayload,
+  config: { worker?: WorkerRuntimeSnapshot; completionTarget?: BatchCompletionTarget },
+): JobPayloadWithConfig {
+  const completionTarget = normalizeBatchCompletionTarget(config.completionTarget);
+  if (!config.worker && !completionTarget) {
     return payload;
   }
   return {
     ...payload,
     __config: {
-      worker: normalizeWorkerRuntimeSnapshot(config.worker),
+      ...(config.worker ? { worker: normalizeWorkerRuntimeSnapshot(config.worker) } : {}),
+      ...(completionTarget ? { completionTarget } : {}),
     },
   };
 }
@@ -1533,6 +1641,20 @@ function parseWorkerRuntimeSnapshot(raw: string | null | undefined): WorkerRunti
   }
 
   return normalizeWorkerRuntimeSnapshot(readObject<Partial<WorkerRuntimeSnapshot>>(worker) ?? {});
+}
+
+function parseBatchCompletionTarget(raw: string | null | undefined): BatchCompletionTarget | null {
+  const payload = parsePayload(String(raw || ""));
+  return normalizeBatchCompletionTarget(readObject(payload.__config)?.completionTarget);
+}
+
+function normalizeBatchCompletionTarget(value: unknown): BatchCompletionTarget | null {
+  const raw = readObject<Partial<BatchCompletionTarget>>(value);
+  if (!raw || raw.kind !== "sms-bindings") {
+    return null;
+  }
+  const count = Math.max(1, Math.round(Number(raw.count || 0) || 0));
+  return { kind: "sms-bindings", count };
 }
 
 function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): WorkerRuntimeSnapshot {

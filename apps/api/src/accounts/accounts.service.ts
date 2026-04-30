@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
-import { accounts, runSyncRecords, tokens } from "../database/schema";
+import { accounts, runSyncRecords, smsActivationBindings, tokens } from "../database/schema";
 
 type AccountRow = typeof accounts.$inferSelect;
 type RunSyncRecordRow = typeof runSyncRecords.$inferSelect;
@@ -16,6 +16,7 @@ export type AccountListItem = {
   password: string;
   status: string;
   updatedAt: string;
+  phoneNumber: string | null;
   refreshToken: string | null;
   sub2apiStatus: string | null;
   sub2apiMessage: string | null;
@@ -95,6 +96,21 @@ export class AccountsService {
         refreshTokenByRunId.set(row.runId, row.refreshToken);
       }
     }
+    const smsBindingRows = runIds.length
+      ? await this.drizzle.db
+        .select({
+          runId: smsActivationBindings.runId,
+          phoneNumber: smsActivationBindings.phoneNumber,
+        })
+        .from(smsActivationBindings)
+        .where(inArray(smsActivationBindings.runId, runIds))
+      : [];
+    const phoneNumberByRunId = new Map<string, string>();
+    for (const row of smsBindingRows) {
+      if (!phoneNumberByRunId.has(row.runId)) {
+        phoneNumberByRunId.set(row.runId, row.phoneNumber);
+      }
+    }
 
     return {
       items: rows.map((account) => {
@@ -105,6 +121,7 @@ export class AccountsService {
           password: account.password,
           status: account.status,
           updatedAt: account.updatedAt,
+          phoneNumber: phoneNumberByRunId.get(account.runId) || null,
           refreshToken: refreshTokenByRunId.get(account.runId) || null,
           sub2apiStatus: sync?.provider === "sub2api" ? sync.status : null,
           sub2apiMessage: sync?.provider === "sub2api" ? sync.message : null,

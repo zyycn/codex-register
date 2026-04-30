@@ -79,6 +79,20 @@ describe("AccountsService.list", () => {
       accountId: "remote-account-1",
       createdAt: "2024-01-03T00:10:00Z",
     });
+    await db.insert(schema.smsActivationBindings).values({
+      id: "sms-binding-1",
+      provider: "herosms",
+      activationId: "activation-1",
+      phoneNumber: "818024696504",
+      email: "alpha@example.com",
+      runId: "run-1",
+      accountId: "remote-account-1",
+      tokenPresent: true,
+      status: "completed",
+      round: 1,
+      createdAt: "2024-01-03T00:20:00Z",
+      updatedAt: "2024-01-03T00:20:00Z",
+    });
 
     const firstPage = await service.list({ page: 1, pageSize: 2 });
     expect(firstPage.total).toBe(3);
@@ -96,6 +110,7 @@ describe("AccountsService.list", () => {
     expect(firstPage.items[0]?.sub2apiStatus).toBe("success");
     expect(firstPage.items[0]?.sub2apiMessage).toBe("uploaded");
     expect(firstPage.items[0]?.password).toBe("secret");
+    expect(firstPage.items[0]?.phoneNumber).toBe("818024696504");
     expect(firstPage.items[0]?.refreshToken).toBe("rt_secret_123");
     expect(firstPage.items[0]).not.toHaveProperty("logsJson");
     expect(firstPage.items[0]).not.toHaveProperty("birthdate");

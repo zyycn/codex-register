@@ -1,6 +1,10 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 
 import {
+  applyRuntimeOverrides,
+  loadConfigFromEnv,
+} from "../common/automation-config";
+import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
@@ -148,11 +152,13 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const completionTarget = await this.resolveScheduleCompletionTarget(slot.count);
     await this.jobs.createBatch({
       name: `Schedule-${slot.slotKey}`,
       mode: slot.mode === "sequential" ? "sequential" : slot.count > 1 ? "parallel" : "sequential",
       count: slot.count,
       worker: await this.jobs.getWorkerSnapshot(),
+      ...(completionTarget ? { completionTarget } : {}),
     });
 
     await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
@@ -183,6 +189,21 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         });
       }
     }
+  }
+
+  private async resolveScheduleCompletionTarget(count: number): Promise<{ kind: "sms-bindings"; count: number } | undefined> {
+    if (typeof this.settings.ensureRuntimeOverrides !== "function") {
+      return undefined;
+    }
+    const overrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    const config = applyRuntimeOverrides(loadConfigFromEnv(), overrides ?? undefined);
+    if (config.sms.provider !== "herosms") {
+      return undefined;
+    }
+    return {
+      kind: "sms-bindings",
+      count: Math.max(1, Math.round(Number(count || 1))),
+    };
   }
 }
 

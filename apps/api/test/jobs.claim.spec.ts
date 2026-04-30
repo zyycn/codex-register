@@ -1423,6 +1423,121 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("replenishes scheduled SMS batches until real SMS token bindings reach the target", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const service = new JobsService(
+      { db } as any,
+      {} as any,
+      {
+        resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+      } as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    const batch = await service.createBatch({
+      name: "Schedule-sms",
+      mode: "sequential",
+      count: 1,
+      worker: { intervalMs: 0 },
+      completionTarget: { kind: "sms-bindings", count: 1 },
+    });
+    const [firstJob] = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""));
+
+    await db
+      .update(schema.jobs)
+      .set({ status: "running", startedAt: now })
+      .where(eq(schema.jobs.id, firstJob.id));
+
+    const broker = {
+      confirmAccountSuccess: jest.fn().mockResolvedValue(false),
+    };
+
+    await service.completeJob(
+      { id: firstJob.id, batchId: batch?.id || "" },
+      {
+        runId: "run-skip-phone",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-skip-phone",
+        finalUrl: "https://chatgpt.com/",
+        email: "skip-phone@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        identity: {
+          email: "skip-phone@example.com",
+          password: "pw",
+          firstName: "Skip",
+          lastName: "Phone",
+          name: "Skip Phone",
+          birthdate: "1990-01-01",
+          age: "35",
+          smsActivationBroker: broker as any,
+        },
+        accountSnapshot: {
+          id: "run-skip-phone",
+          createdAt: now,
+          input: {
+            email: "skip-phone@example.com",
+            password: "pw",
+            name: "Skip Phone",
+            birthdate: "1990-01-01",
+          },
+          result: {
+            finalUrl: "https://chatgpt.com/",
+            refreshTokenPresent: true,
+          },
+          error: "",
+          artifacts: {
+            runJson: "/tmp/run-skip-phone/run.json",
+            directory: "/tmp/run-skip-phone",
+          },
+        },
+        tokenSnapshot: {
+          id: "run-skip-phone",
+          createdAt: now,
+          email: "skip-phone@example.com",
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc-skip-phone",
+        },
+      } as any,
+    );
+
+    const batchJobs = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""))
+      .orderBy(asc(schema.jobs.sequenceIndex));
+    const [updatedBatch] = await db
+      .select()
+      .from(schema.jobBatches)
+      .where(eq(schema.jobBatches.id, batch?.id || ""));
+
+    expect(batchJobs).toHaveLength(2);
+    expect(batchJobs[batchJobs.length - 1]?.status).toBe("pending");
+    expect(batchJobs[batchJobs.length - 1]?.sequenceIndex).toBe(2);
+    expect(updatedBatch?.completedCount).toBe(0);
+    expect(updatedBatch?.totalCount).toBe(1);
+    expect(updatedBatch?.status).toBe("running");
+
+    sqlite.close();
+  });
+
   it("stores only a sanitized result summary on runs", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
