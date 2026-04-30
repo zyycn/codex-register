@@ -5,5 +5,8 @@ import { bootstrapApp } from "./app/bootstrap";
 import "./styles/index.css";
 
 const app = createApp(App);
-bootstrapApp(app);
-app.mount("#app");
+
+bootstrapApp(app)
+  .finally(() => {
+    app.mount("#app");
+  });
