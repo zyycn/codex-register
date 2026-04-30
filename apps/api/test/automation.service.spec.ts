@@ -834,7 +834,7 @@ describe("AutomationService.runOnce", () => {
     expect(secondContext.close).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the browser open for HeroSMS phone-provider failures until manually stopped", async () => {
+  it("closes the browser for HeroSMS phone-provider failures unless debug preservation is enabled", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
 
@@ -866,13 +866,11 @@ describe("AutomationService.runOnce", () => {
 
     expect(result.status).toBe("failed");
     expect(result.error).toBe("HeroSMS getNumberV2 请求失败: NO_BALANCE: Payment Required");
-    expect(browserContext.close).not.toHaveBeenCalled();
-    expect(page.close).not.toHaveBeenCalled();
-
-    const stopped = await service.stopAllActiveRuns("test-cleanup");
-    expect(stopped).toBe(1);
     expect(browserContext.close).toHaveBeenCalledTimes(1);
     expect(page.close).toHaveBeenCalledTimes(1);
+
+    const stopped = await service.stopAllActiveRuns("test-cleanup");
+    expect(stopped).toBe(0);
   });
 
   it("keeps the browser open in debug mode until manually stopped", async () => {

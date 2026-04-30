@@ -58,6 +58,7 @@ export interface SmsActivationBroker {
     accountId: string;
     tokenPresent: boolean;
   }): Promise<boolean>;
+  discardAndCancelCurrentActivation(reason?: string): Promise<void>;
   completeCurrentActivation(): Promise<string>;
   cancelCurrentActivation(): Promise<string>;
   discardCurrentActivation(): void;

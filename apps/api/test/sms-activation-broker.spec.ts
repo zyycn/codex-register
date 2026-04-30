@@ -186,4 +186,40 @@ describe("ActivationBroker", () => {
     expect(provider.completeActivation).toHaveBeenCalledWith("act-1");
     expect(provider.cancelActivation).not.toHaveBeenCalled();
   });
+
+  it("discards a phone-in-use activation immediately and withdraws it after the minimum age", async () => {
+    jest.useFakeTimers();
+    try {
+      const provider = buildProvider({
+        requestActivation: jest.fn()
+          .mockResolvedValueOnce({
+            activationId: "act-used",
+            phoneNumber: "15551234567",
+            expiresAt: new Date(Date.now() + 60_000),
+            canRequestAnotherSms: true,
+          })
+          .mockResolvedValueOnce({
+            activationId: "act-next",
+            phoneNumber: "15557654321",
+            expiresAt: new Date(Date.now() + 60_000),
+            canRequestAnotherSms: true,
+          }),
+      });
+      const broker = new ActivationBroker(provider);
+
+      await broker.getActivation();
+      await broker.discardAndCancelCurrentActivation("phone_number_in_use");
+      const nextLease = await broker.getActivation();
+
+      expect(nextLease.activationId).toBe("act-next");
+      expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+      expect(provider.cancelActivation).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
+
+      expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

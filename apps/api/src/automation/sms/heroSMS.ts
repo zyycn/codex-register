@@ -92,6 +92,7 @@ export interface HeroSmsProviderConfig {
   pollIntervalMs?: number;
   defaultRequestOptions?: HeroSmsNumberRequestOptions;
   defaultWaitForCodeOptions?: HeroSmsWaitForCodeOptions;
+  ignoredActivationIds?: Set<string>;
   logger?: RunLogger;
 }
 
@@ -416,6 +417,12 @@ function isNoNumbersError(error: unknown): error is HeroSmsApiError {
   return error instanceof HeroSmsApiError
     && error.action === "getNumberV2"
     && isNoNumbersPayload(error.payload);
+}
+
+function isEarlyCancelDeniedError(error: unknown): error is HeroSmsApiError {
+  return error instanceof HeroSmsApiError
+    && error.action === "setStatus"
+    && formatPayload(error.payload).includes("EARLY_CANCEL_DENIED");
 }
 
 function isHeroSmsTransportError(error: unknown): error is HeroSmsApiError {
@@ -903,10 +910,15 @@ async function findReusableActiveActivation(
   options: HeroSmsNumberRequestOptions,
 ): Promise<HeroSmsActivationCandidate | null> {
   const data = await fetchActiveActivations(config);
-  const reusable = data.find((item) => isReusableActiveActivation(item, options)) ?? null;
+  const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
+  const reusable = data.find((item) => {
+    const activationId = String(item?.activationId ?? "").trim();
+    return Boolean(activationId) && !ignoredActivationIds.has(activationId) && isReusableActiveActivation(item, options);
+  }) ?? null;
 
   config.logger?.info("HeroSMS 已购买 active 号码检查完成", {
     activeCount: data.length,
+    ignoredActiveCount: data.filter(item => ignoredActivationIds.has(String(item?.activationId ?? "").trim())).length,
     reusable: Boolean(reusable),
     service: options.service,
     country: options.country,
@@ -1053,6 +1065,8 @@ async function requestHeroSmsNumberWithRetry(
 export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsProvider {
   ensureApiKeyConfigured(config);
   const deliveredActivationSnapshotById = new Map<string, DeliveredActivationSnapshot>();
+  const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
+  config.ignoredActivationIds = ignoredActivationIds;
 
   const provider: HeroSmsProvider = {
     async requestActivation(): Promise<HeroSmsActivation> {
@@ -1105,11 +1119,22 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
         status: 8,
       });
       deliveredActivationSnapshotById.delete(normalizedActivationId);
+      ignoredActivationIds.delete(normalizedActivationId);
       return String(payload);
     },
 
     async cancelActivation(activationId: string | number): Promise<string> {
-      return provider.cancelAndWithdraw(activationId);
+      const normalizedActivationId = normalizeActivationId(activationId);
+      ignoredActivationIds.add(normalizedActivationId);
+      try {
+        return await provider.cancelAndWithdraw(normalizedActivationId);
+      } catch (error) {
+        if (isEarlyCancelDeniedError(error)) {
+          throw error;
+        }
+        ignoredActivationIds.delete(normalizedActivationId);
+        throw error;
+      }
     },
 
     async getActivationStatus(activationId: string | number): Promise<string> {

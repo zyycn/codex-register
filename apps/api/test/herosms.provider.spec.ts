@@ -98,6 +98,48 @@ describe("createHeroSmsProvider", () => {
     }));
   });
 
+  it("does not reuse an activation that is waiting for delayed cancellation", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        title: "EARLY_CANCEL_DENIED",
+        details: "Activation cannot be cancelled at this time. Minimum activation period must pass.",
+      }, false, 409))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-used",
+          phoneNumber: "+15557654321",
+          serviceCode: "dr",
+          countryCode: 52,
+          activationStatus: "1",
+          activationEndTime: "2099-04-29 12:00:00",
+          canGetAnotherSms: "1",
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-next",
+        phoneNumber: "15551234567",
+        activationEndTime: "2026-04-29 12:00:00",
+        canGetAnotherSms: "1",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+
+    await expect(provider.cancelActivation("act-used")).rejects.toThrow("EARLY_CANCEL_DENIED");
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      maxPrice: 0.05,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["setStatus", "getActiveActivations", "getNumberV2"]);
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-next",
+      phoneNumber: "15551234567",
+    }));
+  });
+
   it("reads verification codes from delivered active activations before status fallbacks", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ data: [] }))

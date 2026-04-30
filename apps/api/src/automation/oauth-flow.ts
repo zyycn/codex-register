@@ -97,6 +97,16 @@ const OAUTH_PHONE_CODE_INVALID_PATTERNS = [
   "incorrect code",
   "wrong code",
 ];
+const OAUTH_PHONE_NUMBER_IN_USE_PATTERNS = [
+  "phone_number_in_use",
+  "phone number in use",
+  "phone number is already in use",
+  "手机号已被使用",
+  "手机号已被占用",
+  "电话号码已被使用",
+  "电话号码已被占用",
+];
+const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
 const OAUTH_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
   "一次性验证码登录",
@@ -472,90 +482,113 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
     throw new Error("OAuth 流程进入 add-phone（电话号码必填），但未配置 SMS provider");
   }
 
-  const lease = await broker.getActivation();
-  const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
-  if (params.context.runId && params.context.email) {
-    await broker.recordAttempt?.({
-      runId: params.context.runId,
-      email: params.context.email,
+  let lastError: unknown = null;
+  for (let phoneAttempt = 1; phoneAttempt <= OAUTH_MAX_PHONE_NUMBER_ATTEMPTS; phoneAttempt += 1) {
+    const lease = await broker.getActivation();
+    const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+    if (params.context.runId && params.context.email) {
+      await broker.recordAttempt?.({
+        runId: params.context.runId,
+        email: params.context.email,
+        activationId: lease.activationId,
+        phoneNumber: lease.phoneNumber,
+        round: lease.round,
+      });
+    }
+    params.logger?.action("OAuth 进入手机号验证，开始发送短信验证码", {
       activationId: lease.activationId,
-      phoneNumber: lease.phoneNumber,
+      phoneNumber: maskPhoneNumber(phoneNumber),
+      isNewActivation: lease.isNewActivation,
+      requestedAnotherSms: lease.requestedAnotherSms,
       round: lease.round,
+      phoneAttempt,
+      maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
     });
-  }
-  params.logger?.action("OAuth 进入手机号验证，开始发送短信验证码", {
-    activationId: lease.activationId,
-    phoneNumber: maskPhoneNumber(phoneNumber),
-    isNewActivation: lease.isNewActivation,
-    requestedAnotherSms: lease.requestedAnotherSms,
-    round: lease.round,
-  });
 
-  try {
-    await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_SELECTORS, phoneNumber, params.oauthTimeoutMs);
-    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-    await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
-  } catch (error) {
-    await broker.markAsFailed(true).catch(() => undefined);
-    throw error;
-  }
-
-  try {
-    let verification = await lease.waitForVerificationCode({
-      resendAction: async () => {
-        return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
-      },
-    });
-    const maxPhoneCodeAttempts = 3;
-    let phoneCodeAccepted = false;
-    for (let attempt = 1; attempt <= maxPhoneCodeAttempts; attempt += 1) {
-      params.context.verificationCode = verification.code;
-      params.logger?.mail("短信验证码已获取", {
-        activationId: lease.activationId,
-        phoneNumber: maskPhoneNumber(phoneNumber),
-        source: verification.source,
-        code: maskSecret(verification.code),
-        attempt,
-      });
-
-      await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 手机验证码输入", async () => {
-        await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_CODE_SELECTORS, verification.code, params.oauthTimeoutMs);
-        await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-      });
-
-      const transition = await waitForOAuthPhoneOtpSubmissionTransition(
-        params.oauthPage,
-        params.consentPathFragment,
-        params.oauthTimeoutMs,
-      );
-      if (transition === "advanced") {
-        phoneCodeAccepted = true;
-        break;
+    try {
+      await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_SELECTORS, phoneNumber, params.oauthTimeoutMs);
+      await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+      await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
+    } catch (error) {
+      lastError = error;
+      if (isOAuthPhoneNumberInUseError(error) && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+        params.logger?.warn("OAuth 判定手机号已被使用，取消当前号码并更换新号", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          phoneAttempt,
+          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+        });
+        await broker.discardAndCancelCurrentActivation("phone_number_in_use").catch(() => undefined);
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        continue;
       }
-      if (transition !== "invalid" || attempt >= maxPhoneCodeAttempts) {
-        throw new Error(`OAuth 手机验证码提交未通过: ${transition}`);
-      }
+      await broker.markAsFailed(true).catch(() => undefined);
+      throw error;
+    }
 
-      params.logger?.warn("OAuth 手机验证码被页面判定无效，重新请求下一条短信", {
-        activationId: lease.activationId,
-        phoneNumber: maskPhoneNumber(phoneNumber),
-        attempt,
-        maxPhoneCodeAttempts,
-      });
-      verification = await lease.waitForVerificationCode({
-        resendImmediately: true,
+    try {
+      let verification = await lease.waitForVerificationCode({
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
         },
       });
+      const maxPhoneCodeAttempts = 3;
+      let phoneCodeAccepted = false;
+      for (let attempt = 1; attempt <= maxPhoneCodeAttempts; attempt += 1) {
+        params.context.verificationCode = verification.code;
+        params.logger?.mail("短信验证码已获取", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          source: verification.source,
+          code: maskSecret(verification.code),
+          attempt,
+        });
+
+        await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 手机验证码输入", async () => {
+          await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_CODE_SELECTORS, verification.code, params.oauthTimeoutMs);
+          await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+        });
+
+        const transition = await waitForOAuthPhoneOtpSubmissionTransition(
+          params.oauthPage,
+          params.consentPathFragment,
+          params.oauthTimeoutMs,
+        );
+        if (transition === "advanced") {
+          phoneCodeAccepted = true;
+          break;
+        }
+        if (transition !== "invalid" || attempt >= maxPhoneCodeAttempts) {
+          throw new Error(`OAuth 手机验证码提交未通过: ${transition}`);
+        }
+
+        params.logger?.warn("OAuth 手机验证码被页面判定无效，重新请求下一条短信", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          attempt,
+          maxPhoneCodeAttempts,
+        });
+        verification = await lease.waitForVerificationCode({
+          resendImmediately: true,
+          resendAction: async () => {
+            return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
+          },
+        });
+      }
+      if (!phoneCodeAccepted) {
+        throw new Error("OAuth 手机验证码提交未通过");
+      }
+      await broker.markAsSucceed();
+      lastError = null;
+      break;
+    } catch (error) {
+      await broker.markAsFailed().catch(() => undefined);
+      throw error;
     }
-    if (!phoneCodeAccepted) {
-      throw new Error("OAuth 手机验证码提交未通过");
-    }
-    await broker.markAsSucceed();
-  } catch (error) {
-    await broker.markAsFailed().catch(() => undefined);
-    throw error;
+  }
+
+  if (lastError) {
+    throw lastError;
   }
 
   const nextStepIndex = params.stepIndex + 1;
@@ -948,7 +981,17 @@ export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs
       return;
     }
 
+    const phoneNumberInUse = await readOAuthPhoneNumberInUseError(page);
+    if (phoneNumberInUse) {
+      throw new Error(`OAuth 手机号已被使用: ${phoneNumberInUse}`);
+    }
+
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  const phoneNumberInUse = await readOAuthPhoneNumberInUseError(page);
+  if (phoneNumberInUse) {
+    throw new Error(`OAuth 手机号已被使用: ${phoneNumberInUse}`);
   }
 
   throw new Error(`手机号验证码输入框未出现: ${page.url()}`);
@@ -995,6 +1038,32 @@ async function hasOAuthPhoneCodeInvalidError(page: AutomationPage): Promise<bool
     const invalidInput = document.querySelector("input[name='code'][aria-invalid='true'], input[autocomplete='one-time-code'][aria-invalid='true']");
     return Boolean(invalidInput) || patterns.some(pattern => bodyText.includes(normalize(pattern)));
   }, OAUTH_PHONE_CODE_INVALID_PATTERNS).catch(() => false);
+}
+
+async function readOAuthPhoneNumberInUseError(page: AutomationPage): Promise<string> {
+  return page.evaluate((patterns: string[]) => {
+    const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const bodyText = normalize(document.body?.innerText || "");
+    const matched = patterns.some(pattern => bodyText.includes(normalize(pattern)));
+    return matched ? String(document.body?.innerText || "").replace(/\s+/g, " ").trim() : "";
+  }, OAUTH_PHONE_NUMBER_IN_USE_PATTERNS).catch(() => "");
+}
+
+function isOAuthPhoneNumberInUseError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return message.includes("phone_number_in_use") || message.includes("手机号已被使用");
+}
+
+async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+  await page.goto("https://auth.openai.com/add-phone", {
+    waitUntil: "domcontentloaded",
+    timeout: timeoutMs,
+  }).catch(async () => {
+    await safeReload(page, timeoutMs, logger);
+  });
+  await waitForPageSettled(page, timeoutMs, {
+    postIdleDelayMs: resolveFlowDelayMs(page),
+  }).catch(() => undefined);
 }
 
 type OAuthEmailSubmissionState =

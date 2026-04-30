@@ -538,6 +538,17 @@ describe("waitForOAuthPhoneCodeReady", () => {
 
     await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).resolves.toBeUndefined();
   });
+
+  it("reports OpenAI phone_number_in_use instead of a generic missing OTP input", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/add-phone"),
+      evaluate: jest.fn(async () => "糟糕，出错了！ 验证过程中出错 (phone_number_in_use)。请重试。"),
+      $: jest.fn(async () => null),
+    };
+
+    await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).rejects.toThrow("OAuth 手机号已被使用");
+  });
 });
 
 describe("submitPrimaryAction", () => {

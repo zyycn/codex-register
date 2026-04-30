@@ -572,7 +572,7 @@ export class AutomationService {
             }
             keepBrowserOpenForDebug = keepBrowserOpenRequested
               || keepBrowserOpenFromConfig
-              || (waitForDebugOnErrorEnabled ? true : shouldKeepBrowserOpenOnError(error));
+              || waitForDebugOnErrorEnabled;
             artifactState.status = "failed";
             artifactState.finishedAt = nowIso();
             artifactState.error = error.message;
@@ -847,17 +847,6 @@ function safeCurrentUrl(page: AutomationPage): string {
   } catch (error) {
     return "";
   }
-}
-
-function shouldKeepBrowserOpenOnError(error: Error): boolean {
-  const message = String(error.message || "");
-  return message.includes("CDP")
-    || message.includes("selector")
-    || message.includes("cloudflare")
-    || message.includes("HeroSMS")
-    || message.includes("add-phone")
-    || message.includes("手机号")
-    || message.includes("电话号码");
 }
 
 function attachNetworkObservers(page: AutomationPage, state: { observedPages: WeakSet<object> }): void {

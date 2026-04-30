@@ -209,6 +209,21 @@ export class ActivationBroker<
     }
   }
 
+  async discardAndCancelCurrentActivation(reason = "discarded"): Promise<void> {
+    const activation = this.currentActivation;
+    const usage = this.usage;
+    if (!activation || !usage) {
+      this.reset();
+      return;
+    }
+
+    const ageMs = Math.max(0, getActivationAgeMs(usage.activatedAt) ?? 0);
+    const waitMs = Math.max(0, ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS - ageMs);
+    const activationId = activation.activationId;
+    this.reset();
+    void this.cancelActivationAfterDelay(activationId, waitMs, reason);
+  }
+
   discardCurrentActivation(): void {
     this.reset();
   }
@@ -316,6 +331,13 @@ export class ActivationBroker<
     for (const resolve of waiters) {
       resolve();
     }
+  }
+
+  private async cancelActivationAfterDelay(activationId: string, waitMs: number, reason: string): Promise<void> {
+    if (waitMs > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+    }
+    await this.provider.cancelActivation(activationId).catch(() => undefined);
   }
 
   private async activate(activation: Activation): Promise<void> {
