@@ -60,4 +60,11 @@ describe("AuthTokenGuard", () => {
     const guard = new AuthTokenGuard();
     expect(guard.canActivate(buildContext(null, "/health") as any)).toBe(true);
   });
+
+  it("always allows oauth callback urls", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(guard.canActivate(buildContext(null, "/auth/callback?code=test&state=test") as any)).toBe(true);
+    expect(guard.canActivate(buildContext(null, "/api/auth/callback?code=test&state=test") as any)).toBe(true);
+  });
 });

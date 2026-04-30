@@ -12,6 +12,10 @@ export class AuthTokenGuard implements CanActivate {
     }>();
     const url = String(request.url || "");
 
+    if (isPublicAuthCallback(url)) {
+      return true;
+    }
+
     if (!url.startsWith("/api")) {
       return true;
     }
@@ -28,6 +32,13 @@ export class AuthTokenGuard implements CanActivate {
 
     return true;
   }
+}
+
+function isPublicAuthCallback(url: string): boolean {
+  return url === "/auth/callback"
+    || url.startsWith("/auth/callback?")
+    || url === "/api/auth/callback"
+    || url.startsWith("/api/auth/callback?");
 }
 
 function extractBearerToken(header: string | string[] | undefined): string {

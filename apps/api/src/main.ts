@@ -3,7 +3,7 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 
 import { AppModule } from "./app.module";
-import { configureApp } from "./app.setup";
+import { configureApp, configureTakeoverProxy } from "./app.setup";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, {
@@ -11,6 +11,7 @@ async function bootstrap(): Promise<void> {
   });
 
   configureApp(app);
+  configureTakeoverProxy(app);
 
   const port = 1455;
   const host = "0.0.0.0";

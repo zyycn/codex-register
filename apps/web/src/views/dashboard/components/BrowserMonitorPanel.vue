@@ -20,7 +20,7 @@ const emit = defineEmits<{
 }>();
 
 const controlMode = shallowRef(false);
-const takeoverUrl = `${window.location.protocol === "https:" ? "https:" : "http:"}//${window.location.hostname}:6080/codex-takeover.html?path=websockify`;
+const takeoverUrl = "/takeover/codex-takeover.html?path=takeover/websockify";
 
 function openMonitor(preview: RuntimeRun): void {
   controlMode.value = false;

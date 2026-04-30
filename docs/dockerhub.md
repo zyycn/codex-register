@@ -131,7 +131,7 @@ docker run -d \
   --restart unless-stopped \
   --env-file ./codex-register.env \
   -e TZ=Asia/Shanghai \
-  -p 1455:1455 \
+  -p 127.0.0.1:1455:1455 \
   -p 127.0.0.1:6080:6080 \
   -p 127.0.0.1:9222:9222 \
   -p 127.0.0.1:9223:9223 \
@@ -155,7 +155,7 @@ services:
     environment:
       TZ: Asia/Shanghai
     ports:
-      - "1455:1455"
+      - "127.0.0.1:1455:1455"
       - "127.0.0.1:6080:6080"
       - "127.0.0.1:9222:9222"
       - "127.0.0.1:9223:9223"
