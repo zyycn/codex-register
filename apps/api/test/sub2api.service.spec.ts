@@ -39,9 +39,12 @@ describe("Sub2ApiService", () => {
       expect.objectContaining({
         platform: "openai",
         type: "oauth",
-        plan_type: "free",
+        extra: expect.objectContaining({
+          plan_type: "free",
+        }),
       }),
     );
+    expect(payload).not.toHaveProperty("plan_type");
   });
 });
 

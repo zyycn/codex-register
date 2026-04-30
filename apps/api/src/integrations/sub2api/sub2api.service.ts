@@ -5,6 +5,7 @@ const DEFAULT_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const DEFAULT_UPLOAD_RETRY_ATTEMPTS = 3;
 const DEFAULT_UPLOAD_RETRY_DELAY_MS = 2000;
 const DEFAULT_EXPIRES_IN = 863999;
+const DEFAULT_PLAN_TYPE = "free";
 
 export type Sub2ApiConfig = {
   enabled: boolean;
@@ -129,7 +130,6 @@ function buildSub2ApiPayload(params: {
     notes: "",
     platform: "openai",
     type: "oauth",
-    plan_type: "free",
     credentials: {
       access_token: params.token.accessToken,
       refresh_token: params.token.refreshToken,
@@ -143,6 +143,7 @@ function buildSub2ApiPayload(params: {
     },
     extra: {
       email: params.token.email,
+      plan_type: DEFAULT_PLAN_TYPE,
     },
     group_ids: params.groupIds,
     concurrency: 10,
