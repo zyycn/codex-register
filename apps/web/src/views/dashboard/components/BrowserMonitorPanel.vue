@@ -28,6 +28,9 @@ function openMonitor(preview: RuntimeRun): void {
 }
 
 async function openTakeover(preview: RuntimeRun): Promise<void> {
+  if (props.takeoverPending) {
+    return;
+  }
   if (!(await props.ensureTakeoverReady())) {
     return;
   }
@@ -36,6 +39,9 @@ async function openTakeover(preview: RuntimeRun): Promise<void> {
 }
 
 async function openTakeoverWindow(): Promise<void> {
+  if (props.takeoverPending) {
+    return;
+  }
   await props.ensureTakeoverReady();
   window.open(takeoverUrl, "_blank", "noopener,noreferrer");
 }
@@ -95,7 +101,7 @@ watch(
                   variant="outline"
                   size="sm"
                   class="h-6 min-h-0 w-auto whitespace-nowrap px-2 text-[10px]"
-                  :disabled="takeoverPending"
+                  :loading="takeoverPending"
                   @click.stop="openTakeover(preview)"
                 >
                   {{ takeoverPending ? "接管启动中" : "接管" }}
@@ -125,7 +131,8 @@ watch(
             variant="primary"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="!activePreview || takeoverPending"
+            :disabled="!activePreview"
+            :loading="takeoverPending"
             @click="activePreview && openTakeover(activePreview)"
           >
             {{ takeoverPending ? "接管启动中" : "接管" }}
@@ -134,7 +141,7 @@ watch(
             variant="outline"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="takeoverPending"
+            :loading="takeoverPending"
             @click="openTakeoverWindow"
           >
             新窗口打开
@@ -173,7 +180,7 @@ watch(
                 variant="outline"
                 size="sm"
                 class="w-auto whitespace-nowrap"
-                :disabled="takeoverPending"
+                :loading="takeoverPending"
                 @click="openTakeoverWindow"
               >
                 新窗口打开

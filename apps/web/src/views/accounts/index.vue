@@ -14,7 +14,7 @@
             @keyup.enter="applySearch"
           />
         </div>
-        <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
+        <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
           搜索
         </BaseButton>
         <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
@@ -22,7 +22,7 @@
         </BaseButton>
       </AppPageHeader>
     </div>
-    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
+    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="loading">
       <template #head>
         <th class="py-3">邮箱</th>
         <th class="py-3">状态</th>
@@ -56,7 +56,8 @@
               variant="ghost"
               size="sm"
               @click="upload(account.id)"
-              :disabled="uploadingId === account.id"
+              :disabled="Boolean(uploadingId)"
+              :loading="uploadingId === account.id"
             >
               {{ uploadingId === account.id ? "上传中..." : "上传 Sub2API" }}
             </BaseButton>
@@ -159,6 +160,9 @@ const {
 } = usePaginatedList<AccountRecord>(listAccounts);
 
 const upload = async (id: string) => {
+  if (uploadingId.value) {
+    return;
+  }
   uploadingId.value = id;
   try {
     await uploadAccountSub2Api(id);

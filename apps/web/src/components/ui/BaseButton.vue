@@ -13,6 +13,7 @@ const props = withDefaults(
     href?: string;
     type?: "button" | "submit" | "reset";
     disabled?: boolean;
+    loading?: boolean;
   }>(),
   {
     variant: "ghost",
@@ -22,6 +23,7 @@ const props = withDefaults(
     as: "button",
     type: "button",
     disabled: false,
+    loading: false,
   },
 );
 
@@ -46,6 +48,8 @@ const variantClass = computed(() => {
   }
   return "ui-control text-(--ui-text-soft)";
 });
+
+const isDisabled = computed(() => props.disabled || props.loading);
 </script>
 
 <template>
@@ -54,16 +58,36 @@ const variantClass = computed(() => {
     :to="props.to"
     :href="props.href"
     :type="props.as === 'button' ? props.type : undefined"
-    :disabled="props.disabled"
+    :disabled="isDisabled"
+    :aria-busy="props.loading"
     :class="[
       base,
       sizeClass,
       variantClass,
       props.full ? 'w-full' : '',
-      props.disabled ? 'cursor-not-allowed opacity-60' : '',
+      isDisabled ? 'cursor-not-allowed opacity-60' : '',
       props.active && props.variant !== 'outline' ? 'ui-control-pressed' : '',
     ]"
   >
+    <span v-if="props.loading" class="base-button__spinner" aria-hidden="true" />
     <slot />
   </component>
 </template>
+
+<style scoped>
+.base-button__spinner {
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 999px;
+  opacity: 0.8;
+  animation: base-button-spin 760ms linear infinite;
+}
+
+@keyframes base-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+</style>

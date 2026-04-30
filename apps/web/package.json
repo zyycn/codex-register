@@ -11,6 +11,7 @@
   "dependencies": {
     "axios": "^1.15.2",
     "dayjs": "^1.11.20",
+    "nprogress": "^0.2.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.33",
     "vue-router": "^5.0.6"
@@ -20,6 +21,7 @@
     "@iconify-json/simple-icons": "^1.2.80",
     "@iconify/tailwind4": "^1.2.3",
     "@tailwindcss/vite": "^4.2.4",
+    "@types/nprogress": "^0.2.3",
     "@vitejs/plugin-vue": "^6.0.6",
     "tailwindcss": "^4.2.4",
     "typescript": "^6.0.3",

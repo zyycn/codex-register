@@ -20,6 +20,8 @@ import MailboxImportDialog from "./components/MailboxImportDialog.vue";
 const mailboxDraft = ref("");
 const creatingMailbox = ref(false);
 const importDialogOpen = ref(false);
+const mailboxActionId = ref<string | null>(null);
+const mailboxActionType = ref<"toggle" | "delete" | null>(null);
 const pageSizeOptions = [
   { label: "20 / 页", value: "20" },
   { label: "50 / 页", value: "50" },
@@ -40,7 +42,7 @@ const {
 
 const createMailbox = async () => {
   const email = String(mailboxDraft.value || "").trim();
-  if (!email) {
+  if (!email || creatingMailbox.value) {
     return;
   }
   creatingMailbox.value = true;
@@ -54,13 +56,35 @@ const createMailbox = async () => {
 };
 
 const toggleMailbox = async (item: MailboxEntryRecord) => {
-  await updateMailboxEntryStatus(item.id, item.status === "active" ? "disabled" : "active");
-  await load(page.value);
+  if (mailboxActionId.value) {
+    return;
+  }
+  mailboxActionId.value = item.id;
+  mailboxActionType.value = "toggle";
+  try {
+    await updateMailboxEntryStatus(item.id, item.status === "active" ? "disabled" : "active");
+    await load(page.value);
+  }
+  finally {
+    mailboxActionId.value = null;
+    mailboxActionType.value = null;
+  }
 };
 
 const removeMailbox = async (item: MailboxEntryRecord) => {
-  await deleteMailboxEntry(item.id);
-  await load(page.value);
+  if (mailboxActionId.value) {
+    return;
+  }
+  mailboxActionId.value = item.id;
+  mailboxActionType.value = "delete";
+  try {
+    await deleteMailboxEntry(item.id);
+    await load(page.value);
+  }
+  finally {
+    mailboxActionId.value = null;
+    mailboxActionType.value = null;
+  }
 };
 
 const handleImported = async () => {
@@ -119,7 +143,7 @@ onMounted(() => {
           />
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="creatingMailbox" @click="createMailbox">
+          <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="creatingMailbox" @click="createMailbox">
             {{ creatingMailbox ? "添加中..." : "添加邮箱" }}
           </BaseButton>
           <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="importDialogOpen = true">
@@ -139,7 +163,7 @@ onMounted(() => {
             @keyup.enter="applySearch"
           />
         </div>
-        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
+        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
           搜索
         </BaseButton>
         <BaseButton variant="ghost" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
@@ -147,7 +171,7 @@ onMounted(() => {
         </BaseButton>
       </div>
 
-      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
+      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="loading">
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
@@ -168,11 +192,23 @@ onMounted(() => {
           </td>
           <td class="py-3">
             <div class="flex flex-wrap gap-2">
-              <BaseButton variant="ghost" size="sm" @click="toggleMailbox(item)">
-                {{ item.status === "active" ? "停用" : "启用" }}
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                :disabled="Boolean(mailboxActionId)"
+                :loading="mailboxActionId === item.id && mailboxActionType === 'toggle'"
+                @click="toggleMailbox(item)"
+              >
+                {{ mailboxActionId === item.id && mailboxActionType === "toggle" ? "处理中..." : item.status === "active" ? "停用" : "启用" }}
               </BaseButton>
-              <BaseButton variant="ghost" size="sm" @click="removeMailbox(item)">
-                删除
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                :disabled="Boolean(mailboxActionId)"
+                :loading="mailboxActionId === item.id && mailboxActionType === 'delete'"
+                @click="removeMailbox(item)"
+              >
+                {{ mailboxActionId === item.id && mailboxActionType === "delete" ? "删除中..." : "删除" }}
               </BaseButton>
             </div>
           </td>

@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import BaseCard from "./BaseCard.vue";
+import BaseLoadingOverlay from "./BaseLoadingOverlay.vue";
 
 const props = withDefaults(
   defineProps<{
+    loading?: boolean;
+    loadingLabel?: string;
     maxHeightClass?: string;
   }>(),
   {
+    loading: false,
+    loadingLabel: "加载中...",
     maxHeightClass: "max-h-[calc(100dvh-13rem)]",
   },
 );
@@ -15,8 +20,12 @@ const scrollClass = computed(() => props.maxHeightClass);
 </script>
 
 <template>
-  <BaseCard class="flex h-full min-h-0 flex-col overflow-hidden" padding="lg">
-    <div :class="['table-scroll min-h-0 overflow-auto', scrollClass]">
+  <BaseCard class="relative flex h-full min-h-0 flex-col overflow-hidden" padding="lg">
+    <BaseLoadingOverlay :show="loading" :label="loadingLabel" />
+    <div
+      :class="['table-scroll min-h-0 overflow-auto', scrollClass]"
+      :aria-busy="loading"
+    >
       <table class="base-table min-w-full w-max border-separate border-spacing-0 text-left text-sm text-(--ui-text-soft)">
         <thead class="text-xs uppercase tracking-[0.16em] text-(--ui-text-muted)">
           <tr>

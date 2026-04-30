@@ -55,7 +55,8 @@ const emit = defineEmits<{
           variant="primary"
           size="sm"
           class="w-full"
-          :disabled="props.updatingWorker || props.runActionPending"
+          :disabled="props.updatingWorker"
+          :loading="props.pendingRunAction === 'start'"
           @click="emit('start')"
         >
           <AppIcon name="icon-[mdi--play-circle-outline]" :size="16" />
@@ -66,7 +67,8 @@ const emit = defineEmits<{
           variant="ghost"
           size="sm"
           class="w-full"
-          :disabled="props.updatingWorker || props.runActionPending"
+          :disabled="props.updatingWorker"
+          :loading="props.pendingRunAction === 'stop'"
           @click="emit('stop')"
         >
           <AppIcon name="icon-[mdi--stop-circle-outline]" :size="16" />

@@ -13,14 +13,14 @@
           @keyup.enter="applySearch"
         />
       </div>
-      <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
+      <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
         搜索
       </BaseButton>
       <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
         重置
       </BaseButton>
     </AppPageHeader>
-    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1">
+    <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="loading">
       <template #head>
         <th class="py-3">Run ID</th>
         <th class="py-3">状态</th>
@@ -53,7 +53,8 @@
           <BaseButton
             variant="ghost"
             size="sm"
-            :disabled="loadingLogs && selectedRun?.id === run.id"
+            :disabled="loadingLogs"
+            :loading="loadingLogs && selectedRun?.id === run.id"
             @click="openRunLogs(run)"
           >
             {{ selectedRun?.id === run.id && dialogOpen ? (loadingLogs ? "加载中..." : "查看中") : "查看日志" }}
@@ -154,6 +155,9 @@ const {
 } = usePaginatedList<RunRecord>(listRuns);
 
 const openRunLogs = async (run: RunRecord) => {
+  if (loadingLogs.value) {
+    return;
+  }
   selectedRun.value = run;
   dialogOpen.value = true;
   loadingLogs.value = true;

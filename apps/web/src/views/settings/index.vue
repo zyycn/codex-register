@@ -96,6 +96,9 @@ async function loadSettings(): Promise<void> {
 }
 
 async function saveIntegrationSettings(): Promise<void> {
+  if (savingIntegration.value) {
+    return;
+  }
   savingIntegration.value = true;
   try {
     await updateIntegrationSettings(integrationSettings.value);
@@ -110,6 +113,9 @@ async function saveIntegrationSettings(): Promise<void> {
 }
 
 async function saveScheduleSettings(): Promise<void> {
+  if (savingSchedule.value) {
+    return;
+  }
   savingSchedule.value = true;
   try {
     const savedScheduleSettings = await updateScheduleSettings({

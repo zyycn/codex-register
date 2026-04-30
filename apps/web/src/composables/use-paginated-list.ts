@@ -21,6 +21,9 @@ export function usePaginatedList<T>(
   const total = ref(0);
 
   const load = async (targetPage = page.value): Promise<void> => {
+    if (loading.value) {
+      return;
+    }
     loading.value = true;
     try {
       const nextPage = Math.max(1, Math.round(Number(targetPage || 1)));
@@ -40,15 +43,24 @@ export function usePaginatedList<T>(
   };
 
   const handlePaginationChange = async ({ page: nextPage }: { page: number; pageSize: string }): Promise<void> => {
+    if (loading.value) {
+      return;
+    }
     await load(nextPage);
   };
 
   const applySearch = async (): Promise<void> => {
+    if (loading.value) {
+      return;
+    }
     searchQuery.value = searchDraft.value.trim();
     await load(1);
   };
 
   const resetSearch = async (): Promise<void> => {
+    if (loading.value) {
+      return;
+    }
     searchDraft.value = "";
     searchQuery.value = "";
     await load(1);
