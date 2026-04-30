@@ -16,7 +16,9 @@ import SmsSettingsCard from "./components/SmsSettingsCard.vue";
 import Sub2ApiSettingsCard from "./components/Sub2ApiSettingsCard.vue";
 import type { SettingsNotice } from "./types";
 
-const savingIntegration = ref(false);
+const savingMail = ref(false);
+const savingSms = ref(false);
+const savingSub2Api = ref(false);
 const savingSchedule = ref(false);
 const notice = ref<SettingsNotice | null>(null);
 const integrationSettings = ref<IntegrationSettings>({
@@ -94,21 +96,46 @@ async function loadSettings(): Promise<void> {
   scheduleMasonryRefresh();
 }
 
-async function saveIntegrationSettings(): Promise<void> {
-  if (savingIntegration.value) {
+async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Promise<void> {
+  const savingRef = resolveIntegrationSavingRef(section);
+  if (savingRef.value) {
     return;
   }
-  savingIntegration.value = true;
+  savingRef.value = true;
   try {
     await updateIntegrationSettings(integrationSettings.value);
-    showNotice("success", "配置已保存", "设置已同步到服务端。");
+    showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
   }
   catch {
-    showNotice("error", "保存失败", "请稍后重试。");
+    showNotice("error", "保存失败", `${integrationSaveTitle(section)}保存失败，请稍后重试。`);
   }
   finally {
-    savingIntegration.value = false;
+    savingRef.value = false;
   }
+}
+
+function resolveIntegrationSavingRef(section: "mail" | "sms" | "sub2api") {
+  if (section === "mail") {
+    return savingMail;
+  }
+  if (section === "sms") {
+    return savingSms;
+  }
+  return savingSub2Api;
+}
+
+function integrationSaveTitle(section: "mail" | "sms" | "sub2api"): string {
+  if (section === "mail") {
+    return "邮件配置";
+  }
+  if (section === "sms") {
+    return "短信配置";
+  }
+  return "Sub2API";
+}
+
+function integrationSaveSuccessTitle(section: "mail" | "sms" | "sub2api"): string {
+  return `${integrationSaveTitle(section)}已保存`;
 }
 
 async function saveScheduleSettings(): Promise<void> {
@@ -222,34 +249,34 @@ function refreshMasonry(): void {
     />
 
     <div
-      class="grid w-full items-start gap-4 [grid-auto-flow:dense] [grid-auto-rows:8px]"
+      class="grid w-full items-start gap-4 grid-flow-dense auto-rows-[8px]"
       style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));"
     >
       <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.mail}` }">
         <MailSettingsCard
           :ref="setMasonryContentRef('mail')"
           :model-value="integrationSettings"
-          :saving="savingIntegration"
+          :saving="savingMail"
           @update:model-value="integrationSettings = $event"
-          @save="saveIntegrationSettings"
+          @save="saveIntegrationSettings('mail')"
         />
       </div>
       <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.sms}` }">
         <SmsSettingsCard
           :ref="setMasonryContentRef('sms')"
           :model-value="integrationSettings"
-          :saving="savingIntegration"
+          :saving="savingSms"
           @update:model-value="integrationSettings = $event"
-          @save="saveIntegrationSettings"
+          @save="saveIntegrationSettings('sms')"
         />
       </div>
       <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.sub2api}` }">
         <Sub2ApiSettingsCard
           :ref="setMasonryContentRef('sub2api')"
           :model-value="integrationSettings"
-          :saving="savingIntegration"
+          :saving="savingSub2Api"
           @update:model-value="integrationSettings = $event"
-          @save="saveIntegrationSettings"
+          @save="saveIntegrationSettings('sub2api')"
         />
       </div>
       <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.schedule}` }">

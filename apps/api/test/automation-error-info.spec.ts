@@ -63,6 +63,13 @@ describe("automation error info", () => {
         retryable: false,
       }),
     );
+    expect(classifyAutomationError("邮箱池已空，请补充账号")).toEqual(
+      expect.objectContaining({
+        code: "mailbox_pool_exhausted",
+        category: "mailbox",
+        retryable: false,
+      }),
+    );
   });
 
   it("classifies mailbox verification timeouts as mailbox errors", () => {

@@ -16,6 +16,7 @@ import {
 import { ApiJobRecord, JobsService } from "./jobs.service";
 
 const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
+const SCHEDULE_ADVANCE_PER_TASK_MS = 3 * 60_000;
 
 @Injectable()
 export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -115,6 +116,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         lastSlotKey: "",
         pendingSlotKey: "",
         scheduledAt: "",
+        nextAdvanceMs: 0,
         skippedReason: "",
         updatedAt: "",
       },
@@ -146,6 +148,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         lastSlotKey: slot.slotKey,
         pendingSlotKey: "",
         scheduledAt: scheduledAt.toISOString(),
+        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
         updatedAt: now.toISOString(),
         skippedReason: "active-jobs",
       });
@@ -165,6 +168,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       lastSlotKey: slot.slotKey,
       pendingSlotKey: "",
       scheduledAt: scheduledAt.toISOString(),
+      nextAdvanceMs: 0,
       updatedAt: now.toISOString(),
       skippedReason: "",
     });
@@ -175,12 +179,15 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     try {
       if (result.status === "completed") {
         await this.jobs.completeJob(job, result);
+        await this.adjustScheduleAfterJob(job, result.status);
         return;
       }
       await this.jobs.failJob(job, result);
+      await this.adjustScheduleAfterJob(job, result.status);
     } catch (error) {
       try {
         await this.jobs.failJobPersistence(job, result, error);
+        await this.adjustScheduleAfterJob(job, "failed");
       } catch (persistError) {
         console.error("job persistence fallback failed", {
           jobId: job?.id,
@@ -189,6 +196,42 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         });
       }
     }
+  }
+
+  private async adjustScheduleAfterJob(job: ApiJobRecord, status: "completed" | "failed" | "warning"): Promise<void> {
+    if (!job.batchId) {
+      return;
+    }
+    const config = normalizeRuntimeScheduleConfig(
+      await this.settings.getJson<RuntimeScheduleConfig>(
+        RUNTIME_SCHEDULE_SETTINGS_KEY,
+        defaultRuntimeScheduleConfig(),
+      ),
+    );
+    if (!config.enabled) {
+      return;
+    }
+    const shouldAdvance = status !== "completed" || await this.jobs.isBatchIncomplete(job.batchId);
+    if (!shouldAdvance) {
+      return;
+    }
+    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
+      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        nextAdvanceMs: 0,
+        skippedReason: "",
+        updatedAt: "",
+      },
+    );
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      ...cursor,
+      nextAdvanceMs: Math.max(0, Math.round(Number(config.count || 1))) * SCHEDULE_ADVANCE_PER_TASK_MS,
+      updatedAt: new Date().toISOString(),
+      skippedReason: status === "completed" ? "batch-incomplete" : "batch-failed",
+    });
   }
 
   private async resolveScheduleCompletionTarget(count: number): Promise<{ kind: "sms-bindings"; count: number } | undefined> {
@@ -260,11 +303,12 @@ async function ensureScheduledRuntimeAt(
     }
   }
 
-  const scheduledAt = pickScheduledRuntimeAt(slot);
+  const scheduledAt = pickScheduledRuntimeAt(slot, cursor.nextAdvanceMs);
   await settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
     lastSlotKey: cursor.lastSlotKey || "",
     pendingSlotKey: slot.slotKey,
     scheduledAt: scheduledAt.toISOString(),
+    nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
     updatedAt: now.toISOString(),
     skippedReason: "",
   });
@@ -274,14 +318,15 @@ async function ensureScheduledRuntimeAt(
   };
 }
 
-function pickScheduledRuntimeAt(slot: ResolvedScheduleSlot): Date {
+function pickScheduledRuntimeAt(slot: ResolvedScheduleSlot, advanceMs = 0): Date {
   const latestTriggerAt = Math.max(slot.start.getTime(), slot.end.getTime() - MIN_SCHEDULE_GAP_MS);
   const availableRange = latestTriggerAt - slot.start.getTime();
   if (availableRange <= 0) {
     return new Date(slot.start.getTime());
   }
   const offset = Math.floor(Math.random() * (availableRange + 1));
-  return new Date(slot.start.getTime() + offset);
+  const scheduledAt = slot.start.getTime() + offset - Math.max(0, Math.round(Number(advanceMs || 0)));
+  return new Date(Math.max(slot.start.getTime(), scheduledAt));
 }
 
 function resolveScheduleWindow(now: Date, windowStart: string, windowEnd: string): { start: Date; end: Date } | null {

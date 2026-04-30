@@ -141,7 +141,7 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
-  if (detail.includes("MailPool 邮箱池已耗尽")) {
+  if (detail.includes("MailPool 邮箱池已耗尽") || detail.includes("邮箱池已空")) {
     return {
       code: "mailbox_pool_exhausted",
       category: "mailbox",

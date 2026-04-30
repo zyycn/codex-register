@@ -484,7 +484,11 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
   let lastError: unknown = null;
   for (let phoneAttempt = 1; phoneAttempt <= OAUTH_MAX_PHONE_NUMBER_ATTEMPTS; phoneAttempt += 1) {
-    const lease = await broker.getActivation();
+    const reservedLease = params.context.reservedSmsActivation ?? null;
+    const lease = reservedLease ?? await broker.getActivation();
+    if (reservedLease) {
+      params.context.reservedSmsActivation = null;
+    }
     const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
     if (params.context.runId && params.context.email) {
       await broker.recordAttempt?.({

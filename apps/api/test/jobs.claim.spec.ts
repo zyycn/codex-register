@@ -987,6 +987,8 @@ describe("JobsService.claimNextJob", () => {
     };
     const settings = {
       setNumber: jest.fn().mockResolvedValue(undefined),
+      getJson: jest.fn(async (_key, fallback) => fallback),
+      setJson: jest.fn().mockResolvedValue(undefined),
     };
     const service = new JobsService({ db } as any, automation as any, {} as any, settings as any);
     const result = {
@@ -1020,13 +1022,30 @@ describe("JobsService.claimNextJob", () => {
     const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
     const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-mailpool-empty"));
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-mailpool-running"));
+    const events = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "r-mailpool-running"));
 
     expect(automation.stopAllActiveRuns).toHaveBeenCalledWith("mailpool-exhausted");
     expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
-    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["MailPool 邮箱池已耗尽", "MailPool 邮箱池已耗尽"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["邮箱池已空，请补充账号", "邮箱池已空，请补充账号"]);
     expect(batch?.status).toBe("failed");
-    expect(run?.status).toBe("failed");
-    expect(run?.errorText).toBe("MailPool 邮箱池已耗尽");
+    expect(run?.status).toBe("warning");
+    expect(run?.errorText).toBe("邮箱池已空，请补充账号");
+    expect(settings.setJson).toHaveBeenCalledWith(
+      "runtime_schedule_cursor",
+      expect.objectContaining({
+        pendingSlotKey: "",
+        nextAdvanceMs: 0,
+        skippedReason: "mailbox-pool-empty",
+      }),
+    );
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "warn",
+          message: "邮箱池已空，请补充账号",
+        }),
+      ]),
+    );
 
     sqlite.close();
   });

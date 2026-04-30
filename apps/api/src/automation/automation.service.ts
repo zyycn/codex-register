@@ -134,6 +134,64 @@ export class AutomationService {
     identity.assertNotStopped = ensureNotStopped;
     identity.smsActivationBroker = smsActivationBroker;
 
+    const { runId, artifactsDir } = buildBrowserSessionPaths(config);
+    identity.runId = runId;
+    const startedAt = nowIso();
+    if (smsActivationBroker) {
+      try {
+        logger.info("SMS 已启用，启动浏览器前预先申请手机号", {
+          provider: config.sms.provider,
+          service: config.sms.heroSmsService,
+          country: config.sms.heroSmsCountry,
+          maxPrice: config.sms.heroSmsMaxPrice,
+        });
+        identity.reservedSmsActivation = await smsActivationBroker.getActivation();
+        logger.success("SMS 手机号预申请成功", {
+          activationId: identity.reservedSmsActivation.activationId,
+          phoneNumber: maskPhoneNumber(identity.reservedSmsActivation.phoneNumber),
+          isNewActivation: identity.reservedSmsActivation.isNewActivation,
+          requestedAnotherSms: identity.reservedSmsActivation.requestedAnotherSms,
+          round: identity.reservedSmsActivation.round,
+        });
+      } catch (error) {
+        const message = errorMessage(error);
+        logger.error("SMS 手机号预申请失败，终止本轮流程", {
+          message,
+        });
+        writeRunRecord(artifactsDir, {
+          ...artifactStateForPreflight({
+            runId,
+            startedAt,
+            startUrl: resolveStartUrl(config),
+            email: identity.email,
+            signupScenario: config.signupScenario,
+            mode: oauthOnly ? "oauth-only" : "run",
+          }),
+          status: "failed",
+          finishedAt: nowIso(),
+          error: message,
+          result: mergeErrorInfoIntoResult({}, message),
+          logs: logger.entries,
+        });
+        return {
+          runId,
+          status: "failed",
+          startedAt,
+          finishedAt: nowIso(),
+          artifactsDir,
+          finalUrl: resolveStartUrl(config),
+          email: identity.email,
+          browser: buildPreflightBrowserInfo(config),
+          logs: logger.entries,
+          result: mergeErrorInfoIntoResult({}, message) ?? undefined,
+          error: message,
+          tokenSnapshot: null,
+          accountSnapshot: null,
+          identity,
+        };
+      }
+    }
+
     if (mailProvider) {
       if (config.mail.provider !== "mailpool") {
         logger.mail("开始创建临时邮箱", {
@@ -145,10 +203,6 @@ export class AutomationService {
       identity.mailOtpTimeoutMs = config.mail.otpTimeoutMs;
       identity.email = identity.mailboxAccount.email;
     }
-
-    const { runId, artifactsDir } = buildBrowserSessionPaths(config);
-    identity.runId = runId;
-    const startedAt = nowIso();
     let keepBrowserOpenForDebug = Boolean(keepBrowserOpenRequested || keepBrowserOpenFromConfig);
     const artifactState: Record<string, unknown> = {
       runId,
@@ -670,6 +724,10 @@ export class AutomationService {
         }
       }
     } finally {
+      if (identity.reservedSmsActivation) {
+        await identity.smsActivationBroker?.markAsFailed(true).catch(() => undefined);
+        identity.reservedSmsActivation = null;
+      }
       if (mailProvider && identity.mailboxAccount) {
         await mailProvider.releaseInbox(identity.mailboxAccount).catch(() => {});
       }
@@ -843,6 +901,39 @@ function buildAccountSnapshot(params: {
   };
 }
 
+function artifactStateForPreflight(params: {
+  runId: string;
+  startedAt: string;
+  startUrl: string;
+  email: string;
+  signupScenario: string;
+  mode: "run" | "oauth-only";
+}): Record<string, unknown> {
+  return {
+    runId: params.runId,
+    startUrl: params.startUrl,
+    email: params.email,
+    browser: null,
+    signupScenario: params.signupScenario,
+    mode: params.mode,
+    status: "started",
+    startedAt: params.startedAt,
+  };
+}
+
+function buildPreflightBrowserInfo(config: AutomationConfig): BrowserInfo {
+  return {
+    provider: "cloakbrowser",
+    profile: config.browser.profile,
+    requestedExecutablePath: config.browser.path,
+    actualExecutablePath: config.browser.path,
+    browserVersion: "",
+    headless: false,
+    fingerprintSeedUsed: config.browser.fingerprintSeed,
+    lifecycleState: "closed",
+  };
+}
+
 function writeRunRecord(artifactsDir: string, record: Record<string, unknown>): void {
   fs.mkdirSync(artifactsDir, { recursive: true });
   fs.writeFileSync(path.join(artifactsDir, "run.json"), `${JSON.stringify(record, null, 2)}\n`, "utf8");
@@ -990,4 +1081,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error
     ? String(error.message || "")
     : String(error || "");
+}
+
+function maskPhoneNumber(value: string): string {
+  const text = String(value || "").trim();
+  if (!text) {
+    return "";
+  }
+
+  const digits = text.replace(/\D/g, "");
+  if (digits.length <= 4) {
+    return `${text.slice(0, 1)}***`;
+  }
+
+  const prefix = text.startsWith("+") ? "+" : "";
+  return `${prefix}${digits.slice(0, 2)}****${digits.slice(-2)}`;
 }

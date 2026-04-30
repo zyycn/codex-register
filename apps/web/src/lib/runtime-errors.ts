@@ -14,6 +14,7 @@ const ERROR_LABELS: Record<string, string> = {
   browser_disconnected: "浏览器退出",
   ui_selector_missing: "页面元素缺失",
   persistence_failed: "持久化失败",
+  mailbox_pool_exhausted: "邮箱池已空",
   unknown_error: "未知错误",
 };
 
@@ -44,7 +45,7 @@ export function errorPillTone(category: unknown): "manual" | "warning" | "danger
   if (normalized === "manual") {
     return "manual";
   }
-  if (normalized === "phone" || normalized === "provider" || normalized === "risk") {
+  if (normalized === "mailbox" || normalized === "phone" || normalized === "provider" || normalized === "risk") {
     return "warning";
   }
   if (normalized === "runtime" || normalized === "ui" || normalized === "persistence") {

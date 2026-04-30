@@ -872,6 +872,42 @@ describe("AutomationService.runOnce", () => {
     expect(stopped).toBe(0);
   });
 
+  it("pre-acquires a HeroSMS number before launching the browser", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      sms: {
+        ...buildConfig(baseDir).sms,
+        provider: "herosms",
+        heroSmsApiKey: "key-1",
+      },
+    };
+
+    const browserService = {
+      launch: jest.fn(),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const broker = {
+      getActivation: jest.fn().mockRejectedValue(new Error("HeroSMS getNumberV2 取号超时: 120 秒内仍无号码: NO_NUMBERS")),
+      markAsFailed: jest.fn(),
+    };
+    const service = createService({
+      browserService,
+      smsProviderService: {
+        create: jest.fn().mockReturnValue(broker),
+      },
+    });
+
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("HeroSMS getNumberV2 取号超时");
+    expect(broker.getActivation).toHaveBeenCalledTimes(1);
+    expect(browserService.launch).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(result.artifactsDir, "run.json"))).toBe(true);
+  });
+
   it("keeps the browser open in debug mode until manually stopped", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

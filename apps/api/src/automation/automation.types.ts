@@ -8,6 +8,7 @@ import type {
 } from "playwright-core";
 
 import type { SmsActivationBroker } from "./sms/provider";
+import type { ActivationLease } from "./sms/provider";
 
 export type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
@@ -164,6 +165,7 @@ export interface AutomationIdentity {
   mailProvider?: MailProvider | null;
   mailOtpTimeoutMs?: number;
   smsActivationBroker?: SmsActivationBroker | null;
+  reservedSmsActivation?: ActivationLease | null;
   runId?: string;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;
@@ -263,7 +265,7 @@ export interface AccountSnapshot {
 
 export interface AutomationRunResult {
   runId: string;
-  status: "completed" | "failed";
+  status: "completed" | "failed" | "warning";
   startedAt: string;
   finishedAt: string;
   artifactsDir: string;

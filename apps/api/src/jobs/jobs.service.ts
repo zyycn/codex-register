@@ -6,7 +6,13 @@ import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 
 import { AutomationService } from "../automation/automation.service";
 import { isDebugBrowserAlive } from "../automation/browser.utils";
-import { SettingsService } from "../settings/settings.service";
+import {
+  defaultRuntimeScheduleConfig,
+  normalizeRuntimeScheduleConfig,
+  RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+  RUNTIME_SCHEDULE_SETTINGS_KEY,
+  SettingsService,
+} from "../settings/settings.service";
 import type {
   AccountSnapshot,
   AutomationConfig,
@@ -40,6 +46,7 @@ const STALE_START_ERROR = "浏览器未成功启动，任务状态已回收";
 const PERSISTENCE_ERROR_PREFIX = "任务结果持久化失败";
 const RUN_LOG_SUMMARY_LIMIT = 20;
 const MAILBOX_POOL_EXHAUSTED_ERROR = "MailPool 邮箱池已耗尽";
+const MAILBOX_POOL_EMPTY_WARNING = "邮箱池已空，请补充账号";
 export const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
   intervalMs: 0,
 } as const;
@@ -104,6 +111,22 @@ export class JobsService {
 
   async listBatches(limit = 50): Promise<JobBatchRow[]> {
     return this.drizzle.db.select().from(jobBatches).orderBy(desc(jobBatches.createdAt)).limit(limit);
+  }
+
+  async isBatchIncomplete(batchId: string): Promise<boolean> {
+    const [batch] = await this.drizzle.db
+      .select({
+        totalCount: jobBatches.totalCount,
+        completedCount: jobBatches.completedCount,
+        status: jobBatches.status,
+      })
+      .from(jobBatches)
+      .where(eq(jobBatches.id, batchId))
+      .limit(1);
+    if (!batch) {
+      return false;
+    }
+    return batch.status !== "completed" || Number(batch.completedCount || 0) < Number(batch.totalCount || 0);
   }
 
   async listActiveJobs(limit = 50): Promise<ApiJobRecord[]> {
@@ -585,6 +608,9 @@ export class JobsService {
   }
 
   async failJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
+    const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
+    const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
+    const persistedErrorText = persistedResult.error ?? "";
     this.drizzle.db.transaction((tx) => {
       tx
         .update(jobs)
@@ -594,7 +620,7 @@ export class JobsService {
           runId: result.runId,
           artifactsDir: result.artifactsDir,
           finalUrl: result.finalUrl,
-          errorText: result.error ?? "",
+          errorText: persistedErrorText,
         })
         .where(eq(jobs.id, job.id))
         .run();
@@ -605,30 +631,30 @@ export class JobsService {
           .set({
             status: "failed",
             finishedAt: result.finishedAt,
-            errorText: result.error ?? "",
+            errorText: persistedErrorText,
           })
           .where(and(eq(jobs.batchId, job.batchId), eq(jobs.status, "pending")))
           .run();
       }
 
-      this.upsertRun(job.id, result, tx);
+      this.upsertRun(job.id, persistedResult, tx);
 
       if (job.batchId) {
         tx.update(jobBatches).set({ status: "failed" }).where(eq(jobBatches.id, job.batchId)).run();
       }
     });
-    await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
+    await syncRunLogEvents(this.drizzle.db, persistedResult.runId, persistedResult.logs ?? []);
     await appendSequencedRunEvent(this.drizzle.db, {
-      runId: result.runId,
+      runId: persistedResult.runId,
       eventType: "status",
-      timestamp: result.finishedAt,
-      level: "error",
-      emoji: "❌",
-      message: "运行失败",
+      timestamp: persistedResult.finishedAt,
+      level: mailboxPoolExhausted ? "warn" : "error",
+      emoji: mailboxPoolExhausted ? "📭" : "❌",
+      message: mailboxPoolExhausted ? MAILBOX_POOL_EMPTY_WARNING : "运行失败",
       meta: {
-        status: result.status,
-        error: result.error ?? null,
-        finalUrl: result.finalUrl ?? null,
+        status: persistedResult.status,
+        error: persistedResult.error ?? null,
+        finalUrl: persistedResult.finalUrl ?? null,
       },
     });
     await this.pauseRuntimeForMailboxPoolExhausted(result.error);
@@ -694,14 +720,17 @@ export class JobsService {
 
   private async pauseRuntimeForMailboxPoolExhausted(errorText: string | null | undefined): Promise<void> {
     const detail = String(errorText || "").trim();
-    if (!detail.includes(MAILBOX_POOL_EXHAUSTED_ERROR)) {
+    if (!isMailboxPoolExhausted(detail)) {
       return;
     }
 
     await this.automation.stopAllActiveRuns("mailpool-exhausted");
 
     const now = nowIso();
-    const { runningRunIds } = await this.failOpenRuntimeRecords(detail, now);
+    await this.disableRuntimeScheduleForMailboxPoolEmpty(now);
+    const { runningRunIds } = await this.failOpenRuntimeRecords(MAILBOX_POOL_EMPTY_WARNING, now, {
+      runStatus: "warning",
+    });
 
     for (const runId of runningRunIds) {
       await appendSequencedRunEvent(this.drizzle.db, {
@@ -710,18 +739,53 @@ export class JobsService {
         timestamp: now,
         level: "warn",
         emoji: "📭",
-        message: "邮箱池已耗尽，运行已暂停",
+        message: MAILBOX_POOL_EMPTY_WARNING,
         meta: {
           reason: "mailpool-exhausted",
-          error: detail,
+          error: MAILBOX_POOL_EMPTY_WARNING,
+          sourceError: detail,
         },
       });
     }
   }
 
+  private async disableRuntimeScheduleForMailboxPoolEmpty(updatedAt: string): Promise<void> {
+    const schedule = normalizeRuntimeScheduleConfig(
+      await this.settings.getJson(
+        RUNTIME_SCHEDULE_SETTINGS_KEY,
+        defaultRuntimeScheduleConfig(),
+      ),
+    );
+    if (schedule.enabled) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, {
+        ...schedule,
+        enabled: false,
+      });
+    }
+    const cursor = await this.settings.getJson(
+      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        nextAdvanceMs: 0,
+        skippedReason: "",
+        updatedAt: "",
+      },
+    );
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      ...cursor,
+      pendingSlotKey: "",
+      nextAdvanceMs: 0,
+      skippedReason: "mailbox-pool-empty",
+      updatedAt,
+    });
+  }
+
   private async failOpenRuntimeRecords(
     errorText: string,
     finishedAt: string,
+    options: { runStatus?: "failed" | "warning" } = {},
   ): Promise<{ runningRunIds: string[]; stoppedJobs: number }> {
     const runningRunRows = await this.drizzle.db
       .select({ id: runs.id })
@@ -741,7 +805,7 @@ export class JobsService {
     await this.drizzle.db
       .update(runs)
       .set({
-        status: "failed",
+        status: options.runStatus ?? "failed",
         finishedAt,
         errorText,
       })
@@ -1663,6 +1727,20 @@ function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): 
       0,
       Math.round(Number(value.intervalMs ?? DEFAULT_WORKER_RUNTIME_SNAPSHOT.intervalMs) || DEFAULT_WORKER_RUNTIME_SNAPSHOT.intervalMs),
     ),
+  };
+}
+
+function isMailboxPoolExhausted(errorText: unknown): boolean {
+  const detail = String(errorText || "").trim();
+  return detail.includes(MAILBOX_POOL_EXHAUSTED_ERROR) || detail.includes(MAILBOX_POOL_EMPTY_WARNING);
+}
+
+function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): AutomationRunResult {
+  return {
+    ...result,
+    status: "warning",
+    error: MAILBOX_POOL_EMPTY_WARNING,
+    result: mergeErrorInfoIntoResult(result.result, MAILBOX_POOL_EMPTY_WARNING) ?? result.result,
   };
 }
 

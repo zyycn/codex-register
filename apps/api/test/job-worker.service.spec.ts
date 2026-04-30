@@ -38,6 +38,70 @@ describe("JobWorkerService.execute", () => {
     );
   });
 
+  it("advances the next scheduled trigger after a scheduled job fails", async () => {
+    const jobs = {
+      executeJob: jest.fn().mockResolvedValue({
+        runId: "run-1",
+        status: "failed",
+        startedAt: "2024-01-01T00:00:00.000Z",
+        finishedAt: "2024-01-01T00:01:00.000Z",
+        artifactsDir: "/tmp/run-1",
+        finalUrl: "",
+        email: "user@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        error: "取号失败",
+      }),
+      failJob: jest.fn().mockResolvedValue(undefined),
+      completeJob: jest.fn(),
+      failJobPersistence: jest.fn(),
+      isBatchIncomplete: jest.fn(),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            unit: "minutes",
+            every: 18,
+            count: 3,
+            mode: "sequential",
+            windowStart: "",
+            windowEnd: "",
+          };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return {
+            lastSlotKey: "2026-04-15T09:18",
+            pendingSlotKey: "",
+            scheduledAt: "2026-04-15T01:18:00.000Z",
+            nextAdvanceMs: 0,
+            skippedReason: "",
+            updatedAt: "2026-04-15T01:18:00.000Z",
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await (service as any).execute({ id: "job-1", batchId: "batch-1" });
+
+    expect(jobs.failJob).toHaveBeenCalledTimes(1);
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      nextAdvanceMs: 9 * 60_000,
+      skippedReason: "batch-failed",
+    }));
+  });
+
   it("creates a scheduled random-mode batch once per slot", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
@@ -206,6 +270,61 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
+
+    (Math.random as jest.Mock).mockRestore();
+  });
+
+  it("applies the previous early-finish advance when scheduling the next slot", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
+      listActiveJobs: jest.fn().mockResolvedValue([]),
+      createBatch: jest.fn().mockResolvedValue({ id: "batch-1" }),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            unit: "minutes",
+            every: 30,
+            count: 3,
+            mode: "sequential",
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return {
+            lastSlotKey: "",
+            pendingSlotKey: "",
+            scheduledAt: "",
+            nextAdvanceMs: 9 * 60_000,
+            skippedReason: "batch-failed",
+            updatedAt: "2026-04-15T01:20:00.000Z",
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:34:00+08:00"));
+
+    expect(jobs.createBatch).toHaveBeenCalledWith(expect.objectContaining({
+      name: "Schedule-2026-04-15T09:30",
+      count: 3,
+    }));
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+      pendingSlotKey: "2026-04-15T09:30",
+      scheduledAt: "2026-04-15T01:33:30.000Z",
+      nextAdvanceMs: 9 * 60_000,
+    }));
+    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      lastSlotKey: "2026-04-15T09:30",
+      nextAdvanceMs: 0,
+    }));
 
     (Math.random as jest.Mock).mockRestore();
   });
