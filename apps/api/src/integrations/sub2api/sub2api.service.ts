@@ -129,6 +129,7 @@ function buildSub2ApiPayload(params: {
     notes: "",
     platform: "openai",
     type: "oauth",
+    plan_type: "free",
     credentials: {
       access_token: params.token.accessToken,
       refresh_token: params.token.refreshToken,
