@@ -67,4 +67,11 @@ describe("AuthTokenGuard", () => {
     expect(guard.canActivate(buildContext(null, "/auth/callback?code=test&state=test") as any)).toBe(true);
     expect(guard.canActivate(buildContext(null, "/api/auth/callback?code=test&state=test") as any)).toBe(true);
   });
+
+  it("allows app metadata without an admin token", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(guard.canActivate(buildContext(null, "/api/meta") as any)).toBe(true);
+    expect(guard.canActivate(buildContext(null, "/api/meta?cache=0") as any)).toBe(true);
+  });
 });

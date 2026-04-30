@@ -12,7 +12,7 @@ export class AuthTokenGuard implements CanActivate {
     }>();
     const url = String(request.url || "");
 
-    if (isPublicAuthCallback(url)) {
+    if (isPublicRoute(url)) {
       return true;
     }
 
@@ -34,7 +34,10 @@ export class AuthTokenGuard implements CanActivate {
   }
 }
 
-function isPublicAuthCallback(url: string): boolean {
+function isPublicRoute(url: string): boolean {
+  if (url === "/api/meta" || url.startsWith("/api/meta?")) {
+    return true;
+  }
   return url === "/auth/callback"
     || url.startsWith("/auth/callback?")
     || url === "/api/auth/callback"
