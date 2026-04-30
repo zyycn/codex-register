@@ -39,9 +39,12 @@
           <div class="mt-5">
             <BaseInput v-model="token" type="password" placeholder="Bearer Token" size="md" />
           </div>
+          <p v-if="errorMessage" class="mt-3 text-xs text-red-500">
+            {{ errorMessage }}
+          </p>
           <div class="mt-5">
-            <BaseButton variant="primary" size="lg" :full="true" @click="submit">
-              进入控制台
+            <BaseButton variant="primary" size="lg" :full="true" :disabled="isSubmitting" @click="submit">
+              {{ isSubmitting ? "验证中..." : "进入控制台" }}
             </BaseButton>
           </div>
           <div
@@ -70,9 +73,12 @@ import {
   isDevBuild,
 } from "@/lib/build-info";
 import { formatChinaTime } from "@/lib/datetime";
+import request from "@/lib/request";
 import { useAuthStore } from "@/stores/auth";
 
 const token = ref("");
+const errorMessage = ref("");
+const isSubmitting = ref(false);
 const auth = useAuthStore();
 const router = useRouter();
 const dockerBuildTime = shallowRef("");
@@ -107,11 +113,27 @@ const buildInfoLabel = computed(() => {
   return `Build ${formattedChinaBuildTime.value} CST`;
 });
 
-const submit = () => {
-  if (!token.value) {
+const submit = async () => {
+  const nextToken = token.value.trim();
+  if (!nextToken || isSubmitting.value) {
     return;
   }
-  auth.setToken(token.value.trim());
-  router.push("/");
+  errorMessage.value = "";
+  isSubmitting.value = true;
+  auth.setToken(nextToken);
+  try {
+    await request<{ ok: true }>({
+      method: "GET",
+      url: "/auth/verify",
+    });
+    router.push("/");
+  }
+  catch {
+    auth.clearToken();
+    errorMessage.value = "管理令牌无效，请检查 ADMIN_TOKEN 配置。";
+  }
+  finally {
+    isSubmitting.value = false;
+  }
 };
 </script>

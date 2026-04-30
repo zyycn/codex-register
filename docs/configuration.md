@@ -100,6 +100,14 @@
 - `BROWSER_PATH` 为空且 `BROWSER_PROFILE=default`：允许 CloakBrowser 下载默认浏览器。
 - `BROWSER_PATH` 为空且 `BROWSER_PROFILE=fingerprint-chromium`：直接报错，避免静默回退到 CloakBrowser 默认浏览器。
 
+### 管理端鉴权
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `ADMIN_TOKEN` | 空 | 管理端 API 令牌。留空时 `/api/*` 放行；配置后必须携带 `Authorization: Bearer <ADMIN_TOKEN>`。 |
+
+前端登录页会调用 `/api/auth/verify` 校验令牌。未配置 `ADMIN_TOKEN` 时，任意非空输入都会通过；配置后，只有匹配的令牌会写入浏览器本地并进入控制台。
+
 ### ARM64 Docker
 
 ARM64 镜像不要使用仓库默认的 x86_64 AppImage。使用：

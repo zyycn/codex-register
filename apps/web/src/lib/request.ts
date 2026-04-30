@@ -67,6 +67,13 @@ function normalizeError(error: AxiosError<ApiErrorPayload>): Error {
   }
 
   const payload = error.response?.data;
+  if (error.response?.status === 401) {
+    useAuthStore().clearToken();
+    if (window.location.pathname !== "/login") {
+      window.location.assign("/login");
+    }
+  }
+
   return new ApiRequestError({
     message: String(payload?.message || payload?.error || error.message || "Request failed"),
     status: error.response?.status,

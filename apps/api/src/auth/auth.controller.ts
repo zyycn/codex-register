@@ -10,6 +10,11 @@ import {
 
 @Controller("auth")
 export class AuthController {
+  @Get("verify")
+  verify(): { ok: true } {
+    return { ok: true };
+  }
+
   @Get("callback")
   async handleCallback(
     @Query("code") code?: string,

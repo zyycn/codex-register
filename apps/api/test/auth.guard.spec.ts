@@ -10,12 +10,42 @@ describe("AuthTokenGuard", () => {
     }),
   });
 
+  const originalAdminToken = process.env.ADMIN_TOKEN;
+
+  afterEach(() => {
+    if (originalAdminToken === undefined) {
+      delete process.env.ADMIN_TOKEN;
+      return;
+    }
+    process.env.ADMIN_TOKEN = originalAdminToken;
+  });
+
   it("allows api routes by default", () => {
+    delete process.env.ADMIN_TOKEN;
     const guard = new AuthTokenGuard();
     expect(guard.canActivate(buildContext(null) as any)).toBe(true);
   });
 
+  it("allows api routes with the configured admin token", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(guard.canActivate(buildContext("secret-token") as any)).toBe(true);
+  });
+
+  it("rejects api routes with a wrong admin token", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(() => guard.canActivate(buildContext("wrong-token") as any)).toThrow("Invalid admin token");
+  });
+
+  it("rejects api routes without a bearer token when admin token is configured", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(() => guard.canActivate(buildContext(null) as any)).toThrow("Invalid admin token");
+  });
+
   it("skips non-api routes", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
     const guard = new AuthTokenGuard();
     expect(guard.canActivate(buildContext(null, "/health") as any)).toBe(true);
   });

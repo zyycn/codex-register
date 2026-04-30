@@ -152,9 +152,9 @@ pnpm docker:up
 
 ## 鉴权说明
 
-- 前端登录页当前只是把输入的 token 存在浏览器本地，并在请求时带上 `Authorization: Bearer ...`。
-- 后端 `AuthTokenGuard` 目前没有启用服务端强校验，因此这套“管理令牌登录”更接近 UI 占位而不是完整鉴权。
-- 如果要对外暴露此系统，先补齐服务端鉴权、令牌签发与权限控制，再开放网络入口。
+- `ADMIN_TOKEN` 未配置时，后端 API 放行，登录页输入任意非空令牌即可进入，适合本地内网开发。
+- `ADMIN_TOKEN` 配置后，后端要求所有 `/api/*` 请求携带 `Authorization: Bearer <ADMIN_TOKEN>`。
+- 前端登录页会先请求 `/api/auth/verify` 校验令牌，校验通过后才把令牌保存到浏览器本地。
 
 ## 文档索引
 
