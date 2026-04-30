@@ -8,6 +8,7 @@ import {
   startRuntime,
   stopRuntime,
 } from "@/api/dashboard";
+import { withAuthToken } from "@/lib/auth-url";
 import { isAbortError } from "@/lib/request";
 import type {
   RuntimeJob,
@@ -219,7 +220,7 @@ export function useRuntimeConsole() {
   }
 
   function previewStreamUrl(run: RuntimeRun): string {
-    return `/api/runs/${run.id}/stream`;
+    return withAuthToken(`/api/runs/${run.id}/stream`);
   }
 
   function openPreview(preview: RuntimeRun): void {

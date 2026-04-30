@@ -1,4 +1,5 @@
 import request from "@/lib/request";
+import { withAuthToken } from "@/lib/auth-url";
 
 import type {
   DashboardSnapshot,
@@ -21,7 +22,7 @@ export async function getDashboardSnapshot(signal?: AbortSignal): Promise<Dashbo
 }
 
 export function createDashboardStream(): EventSource {
-  return new EventSource("/api/dashboard/stream");
+  return new EventSource(withAuthToken("/api/dashboard/stream"));
 }
 
 export async function startRuntime(input: RuntimeStartInput): Promise<RuntimeCommandResponse> {

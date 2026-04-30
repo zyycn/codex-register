@@ -5,7 +5,11 @@ import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from
 @Injectable()
 export class AuthTokenGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
-    const request = context.switchToHttp().getRequest<{ headers: Record<string, string | string[] | undefined>; url?: string }>();
+    const request = context.switchToHttp().getRequest<{
+      headers: Record<string, string | string[] | undefined>;
+      query?: Record<string, string | string[] | undefined>;
+      url?: string;
+    }>();
     const url = String(request.url || "");
 
     if (!url.startsWith("/api")) {
@@ -17,8 +21,8 @@ export class AuthTokenGuard implements CanActivate {
       return true;
     }
 
-    const bearerToken = extractBearerToken(request.headers.authorization);
-    if (!bearerToken || !safeTokenEquals(bearerToken, expectedToken)) {
+    const requestToken = extractBearerToken(request.headers.authorization) || extractQueryToken(request.query);
+    if (!requestToken || !safeTokenEquals(requestToken, expectedToken)) {
       throw new UnauthorizedException("Invalid admin token");
     }
 
@@ -30,6 +34,11 @@ function extractBearerToken(header: string | string[] | undefined): string {
   const value = Array.isArray(header) ? header[0] : header;
   const match = String(value || "").match(/^Bearer\s+(.+)$/i);
   return String(match?.[1] || "").trim();
+}
+
+function extractQueryToken(query: Record<string, string | string[] | undefined> | undefined): string {
+  const value = query?.token;
+  return String(Array.isArray(value) ? value[0] : value || "").trim();
 }
 
 function safeTokenEquals(actual: string, expected: string): boolean {

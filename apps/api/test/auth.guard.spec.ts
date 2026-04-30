@@ -1,10 +1,15 @@
 import { AuthTokenGuard } from "../src/auth/auth.token.guard";
 
 describe("AuthTokenGuard", () => {
-  const buildContext = (token: string | null, url = "/api/jobs") => ({
+  const buildContext = (
+    token: string | null,
+    url = "/api/jobs",
+    query: Record<string, string | undefined> = {},
+  ) => ({
     switchToHttp: () => ({
       getRequest: () => ({
         headers: token ? { authorization: `Bearer ${token}` } : {},
+        query,
         url,
       }),
     }),
@@ -30,6 +35,12 @@ describe("AuthTokenGuard", () => {
     process.env.ADMIN_TOKEN = "secret-token";
     const guard = new AuthTokenGuard();
     expect(guard.canActivate(buildContext("secret-token") as any)).toBe(true);
+  });
+
+  it("allows api stream routes with the configured query token", () => {
+    process.env.ADMIN_TOKEN = "secret-token";
+    const guard = new AuthTokenGuard();
+    expect(guard.canActivate(buildContext(null, "/api/dashboard/stream", { token: "secret-token" }) as any)).toBe(true);
   });
 
   it("rejects api routes with a wrong admin token", () => {
