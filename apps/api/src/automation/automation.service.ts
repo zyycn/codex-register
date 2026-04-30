@@ -570,9 +570,10 @@ export class AutomationService {
             if (isStartupNavigationReplayableError(error)) {
               error = normalizeStartupNavigationReplayError(error);
             }
-            keepBrowserOpenForDebug = keepBrowserOpenRequested
+            keepBrowserOpenForDebug = !stopState.stopped
+              && (keepBrowserOpenRequested
               || keepBrowserOpenFromConfig
-              || waitForDebugOnErrorEnabled;
+              || waitForDebugOnErrorEnabled);
             artifactState.status = "failed";
             artifactState.finishedAt = nowIso();
             artifactState.error = error.message;
@@ -629,6 +630,21 @@ export class AutomationService {
             });
             if (ownsDebugPort) {
               releaseDebugPort(browserInfo.debugPort);
+            }
+          } else if (stopState.stopped) {
+            if (activeRun) {
+              this.activeRuns.delete(runId);
+              await this.closeRunResources({
+                browserContext,
+                page,
+                ownsBrowserContext,
+                ownsPage,
+                livePreviewTimer,
+                liveRecordTimer,
+              });
+              if (ownsDebugPort) {
+                releaseDebugPort(browserInfo.debugPort);
+              }
             }
           } else if (keepBrowserOpenForDebug) {
             if (!browserClosedNotified) {

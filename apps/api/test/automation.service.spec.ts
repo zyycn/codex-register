@@ -924,6 +924,65 @@ describe("AutomationService.runOnce", () => {
     expect(page.close).toHaveBeenCalledTimes(1);
   });
 
+  it("does not preserve the browser after a manual stop even when debug preservation is enabled", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.package.debugKeepBrowserOpen = true;
+
+    const page = {
+      url: () => "https://auth.openai.com/email-verification",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-debug-stop"),
+        runId: "run-debug-stop",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+
+    let releaseFlow!: () => void;
+    const flowCanFinish = new Promise<void>((resolve) => {
+      releaseFlow = resolve;
+    });
+    let flowStarted!: () => void;
+    const flowStartedSignal = new Promise<void>((resolve) => {
+      flowStarted = resolve;
+    });
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockImplementation(async ({ context }: any) => {
+      flowStarted();
+      await flowCanFinish;
+      await context.assertNotStopped();
+      throw new Error("unreachable");
+    });
+
+    const service = createService({ browserService });
+    const runPromise = service.runOnce({
+      config,
+      oauthOnly: true,
+    });
+
+    await flowStartedSignal;
+    const stopped = await service.stopAllActiveRuns("manual-stop");
+    releaseFlow();
+    const result = await runPromise;
+
+    expect(stopped).toBe(1);
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("任务已停止");
+    expect(browserContext.close).toHaveBeenCalledTimes(1);
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(result.logs.some((entry) => entry.message === "保留浏览器用于 CDP 调试")).toBe(false);
+  });
+
   it("keeps an attached browser context alive and only closes the attached page", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
