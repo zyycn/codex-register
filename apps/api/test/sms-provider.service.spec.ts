@@ -8,7 +8,6 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       provider: "none",
       heroSmsApiKey: "",
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
-      heroSmsProxyUrl: "",
       heroSmsService: "dr",
       heroSmsCountry: 182,
       heroSmsMaxPrice: 0.3,

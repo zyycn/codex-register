@@ -142,7 +142,6 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
 | `HERO_SMS_API_KEY` | 空 | HeroSMS API key；`SMS_PROVIDER=herosms` 时必填。 |
 | `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
-| `HERO_SMS_PROXY_URL` | 空 | HeroSMS 请求代理地址；留空表示直连。未单独配置时会回退读取 `DEFAULT_PROXY_URL`。 |
 | `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
 | `HERO_SMS_COUNTRY` | `182` | HeroSMS 国家代码；`182` 是日本。 |
 | `HERO_SMS_MAX_PRICE` | `0.3` | HeroSMS 单号最高价格。 |

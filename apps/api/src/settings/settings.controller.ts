@@ -39,7 +39,6 @@ export class SettingsController {
       smsProvider: normalizeSmsProvider(runtimeSms.provider),
       heroSmsApiKey: String(runtimeSms.heroSmsApiKey ?? ""),
       heroSmsBaseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
-      heroSmsProxyUrl: String(runtimeSms.heroSmsProxyUrl ?? ""),
       heroSmsService: String(runtimeSms.heroSmsService ?? "dr"),
       heroSmsCountry: Number(runtimeSms.heroSmsCountry ?? 182),
       heroSmsMaxPrice: Number(runtimeSms.heroSmsMaxPrice ?? 0.3),
@@ -81,9 +80,6 @@ export class SettingsController {
     }
     if (body.heroSmsBaseUrl !== undefined) {
       runtimeSms.heroSmsBaseUrl = body.heroSmsBaseUrl;
-    }
-    if (body.heroSmsProxyUrl !== undefined) {
-      runtimeSms.heroSmsProxyUrl = body.heroSmsProxyUrl;
     }
     if (body.heroSmsService !== undefined) {
       runtimeSms.heroSmsService = String(body.heroSmsService || "dr").trim() || "dr";

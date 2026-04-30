@@ -60,7 +60,6 @@ export class SmsProviderService {
       createHeroSmsProvider({
         apiKey,
         baseUrl: config.sms.heroSmsBaseUrl,
-        proxyUrl: config.sms.heroSmsProxyUrl,
         pollAttempts: config.sms.heroSmsPollAttempts,
         pollIntervalMs: config.sms.heroSmsPollIntervalMs,
         defaultRequestOptions: {
@@ -164,7 +163,6 @@ function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {
     provider: config.sms.provider,
     apiKey: config.sms.heroSmsApiKey,
     baseUrl: config.sms.heroSmsBaseUrl,
-    proxyUrl: config.sms.heroSmsProxyUrl,
     service: config.sms.heroSmsService,
     country: config.sms.heroSmsCountry,
     maxPrice: config.sms.heroSmsMaxPrice,

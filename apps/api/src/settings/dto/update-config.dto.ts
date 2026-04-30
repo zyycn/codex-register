@@ -35,10 +35,6 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
-  heroSmsProxyUrl?: string;
-
-  @IsOptional()
-  @IsString()
   heroSmsService?: string;
 
   @IsOptional()

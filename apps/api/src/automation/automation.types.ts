@@ -70,7 +70,6 @@ export interface SmsConfig {
   provider: string;
   heroSmsApiKey: string;
   heroSmsBaseUrl: string;
-  heroSmsProxyUrl: string;
   heroSmsService: string;
   heroSmsCountry: number;
   heroSmsMaxPrice: number;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
 const model = defineModel<string>({ default: "" });
 
@@ -7,16 +7,21 @@ const props = withDefaults(
   defineProps<{
     options: Array<{ label: string; value: string }>;
     size?: "sm" | "md";
+    searchable?: boolean;
+    searchPlaceholder?: string;
   }>(),
   {
     size: "sm",
+    searchable: false,
+    searchPlaceholder: "搜索...",
   },
 );
 
 const rootRef = ref<HTMLDivElement | null>(null);
-const open = ref(false);
-const placement = ref<"top" | "bottom">("bottom");
-const maxMenuHeight = ref("16rem");
+const open = shallowRef(false);
+const placement = shallowRef<"top" | "bottom">("bottom");
+const maxMenuHeight = shallowRef("16rem");
+const searchQuery = shallowRef("");
 
 const sizeClass = computed(() =>
   props.size === "md"
@@ -30,12 +35,24 @@ const shellClass = computed(
 );
 
 const selectedLabel = computed(() => {
-  return props.options.find((option) => option.value === model.value)?.label || "";
+  return props.options.find((option) => option.value === model.value)?.label || model.value;
+});
+
+const filteredOptions = computed(() => {
+  const query = searchQuery.value.trim().toLowerCase();
+  if (!props.searchable || !query) {
+    return props.options;
+  }
+  return props.options.filter((option) => {
+    const searchable = `${option.label} ${option.value}`.toLowerCase();
+    return searchable.includes(query);
+  });
 });
 
 const selectOption = (value: string) => {
   model.value = value;
   open.value = false;
+  searchQuery.value = "";
 };
 
 const updatePlacement = () => {
@@ -49,7 +66,8 @@ const updatePlacement = () => {
   const gap = 8;
   const spaceBelow = viewportHeight - rect.bottom - viewportPadding - gap;
   const spaceAbove = rect.top - viewportPadding - gap;
-  const estimatedMenuHeight = Math.max(144, Math.min(256, props.options.length * 40 + 8));
+  const searchHeight = props.searchable ? 48 : 0;
+  const estimatedMenuHeight = Math.max(144, Math.min(320, filteredOptions.value.length * 40 + searchHeight + 8));
 
   if (spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow) {
     placement.value = "top";
@@ -92,7 +110,9 @@ onBeforeUnmount(() => {
 watch(open, (value) => {
   if (value) {
     requestAnimationFrame(updatePlacement);
+    return;
   }
+  searchQuery.value = "";
 });
 </script>
 
@@ -115,8 +135,18 @@ watch(open, (value) => {
       ]"
       :style="{ maxHeight: maxMenuHeight }"
     >
+      <div v-if="props.searchable" class="sticky top-0 z-10 bg-(--ui-surface-soft) p-1">
+        <input
+          v-model="searchQuery"
+          type="search"
+          class="w-full rounded-(--ui-radius-sm) bg-(--ui-control) px-3 py-2 text-xs text-(--ui-text) outline-hidden shadow-(--ui-shadow-inset) placeholder:text-(--ui-text-faint)"
+          :placeholder="props.searchPlaceholder"
+          @click.stop
+          @keydown.stop
+        />
+      </div>
       <button
-        v-for="option in props.options"
+        v-for="option in filteredOptions"
         :key="option.value"
         type="button"
         class="flex w-full items-center justify-between rounded-(--ui-radius-sm) px-3 py-2 text-left text-xs text-(--ui-text-soft) transition-colors duration-200 hover:bg-(--ui-control-hover) hover:text-(--ui-text)"
@@ -126,6 +156,12 @@ watch(open, (value) => {
         <span>{{ option.label }}</span>
         <span v-if="option.value === model" class="h-1.5 w-1.5 rounded-full bg-(--ui-info)"></span>
       </button>
+      <div
+        v-if="filteredOptions.length === 0"
+        class="px-3 py-4 text-center text-xs text-(--ui-text-faint)"
+      >
+        没有匹配项
+      </div>
     </div>
   </div>
 </template>

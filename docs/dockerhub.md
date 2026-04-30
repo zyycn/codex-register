@@ -88,7 +88,6 @@ OAUTH_CONSENT_PATH_FRAGMENT=/sign-in-with-chatgpt/codex/consent
 SMS_PROVIDER=none
 HERO_SMS_API_KEY=
 HERO_SMS_BASE_URL=https://hero-sms.com/stubs/handler_api.php
-HERO_SMS_PROXY_URL=
 HERO_SMS_SERVICE=dr
 HERO_SMS_COUNTRY=182
 HERO_SMS_MAX_PRICE=0.3

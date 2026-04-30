@@ -76,7 +76,6 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     provider: "none",
     heroSmsApiKey: "",
     heroSmsBaseUrl: "",
-    heroSmsProxyUrl: "",
     heroSmsService: "dr",
     heroSmsCountry: 52,
     heroSmsMaxPrice: 0.05,

@@ -4,7 +4,7 @@ import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings } from "@/api/settings/type";
-import { smsOptions } from "../constants";
+import { heroSmsCountryOptions, smsOptions } from "../constants";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
@@ -74,17 +74,6 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-          <div>
-            <label class="text-xs text-(--ui-text-muted)">代理地址</label>
-            <div class="mt-2">
-              <BaseInput
-                :model-value="props.modelValue.heroSmsProxyUrl"
-                placeholder="http://127.0.0.1:7890"
-                size="sm"
-                @update:model-value="updateField('heroSmsProxyUrl', String($event))"
-              />
-            </div>
-          </div>
           <div class="grid gap-3 sm:grid-cols-2">
             <div>
               <label class="text-xs text-(--ui-text-muted)">服务代码</label>
@@ -98,14 +87,15 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               </div>
             </div>
             <div>
-              <label class="text-xs text-(--ui-text-muted)">国家代码</label>
+              <label class="text-xs text-(--ui-text-muted)">接码国家</label>
               <div class="mt-2">
-                <BaseInput
-                  :model-value="props.modelValue.heroSmsCountry"
-                  type="number"
-                  placeholder="182"
+                <BaseSelect
+                  :model-value="String(props.modelValue.heroSmsCountry || 182)"
+                  :options="heroSmsCountryOptions"
+                  searchable
+                  search-placeholder="搜索国家、英文或编号"
                   size="sm"
-                  @update:model-value="updateField('heroSmsCountry', Number($event))"
+                  @update:modelValue="updateField('heroSmsCountry', Number($event))"
                 />
               </div>
             </div>
