@@ -9,7 +9,7 @@ cp apps/api/.env.example apps/api/.env
 pnpm docker:up
 ```
 
-但这条命令有一个前提：宿主机必须先准备好 `BROWSER_PATH` 指向的外挂浏览器文件。当前默认值是：
+默认 `pnpm docker:up` 走 x86_64 外挂浏览器模式，有一个前提：宿主机必须先准备好 `BROWSER_PATH` 指向的外挂浏览器文件。当前默认值是：
 
 ```env
 BROWSER_PATH=./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
@@ -29,6 +29,21 @@ chmod +x runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
 pnpm docker:up
 ```
 
+ARM64 机器不要使用这个 x86_64 AppImage。直接走 CloakBrowser 内置浏览器：
+
+```bash
+cp apps/api/.env.example apps/api/.env
+pnpm docker:up:arm
+```
+
+`pnpm docker:up:arm` 会叠加 `docker-compose.arm.yml`，强制：
+
+```env
+BROWSER_PROFILE=default
+BROWSER_PATH=
+CLOAKBROWSER_BINARY_PATH=
+```
+
 如果你想先校验下载结果，再启动容器：
 
 ```bash
@@ -41,20 +56,13 @@ sha256sum runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage
 01632d054589af444a850816b84abba3f9269e9053ddfd9967bcf4ba2d28988f
 ```
 
-## 开发环境启动
+## 启动脚本
 
-如果要继续复用宿主机 `runtime/*` 目录：
-
-```bash
-cp apps/api/.env.example apps/api/.env
-pnpm docker:up:dev
-```
-
-脚本统一走 `docker/up.mjs`，并自动注入当前构建时间：
+Docker 启动脚本统一走生产构建并启动，不再提供 dev 覆盖层。脚本会自动注入当前构建时间：
 
 ```bash
 pnpm docker:up
-pnpm docker:up:dev
+pnpm docker:up:arm
 ```
 
 ## 常用命令
@@ -89,6 +97,7 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 - 宿主机 `9222` / `9223` 只是 CDP 附着入口；容器内真实浏览器分别使用 `19222` / `19223`
 - noVNC 接管入口只会在 `start-codex-cdp-debug takeover` 后暴露在 `http://127.0.0.1:6080/codex-takeover.html?path=websockify`
 - Compose 没有锁定 `platform`，会按宿主原生架构构建
+- ARM64 入口会叠加 `docker-compose.arm.yml`，锁定 `platform=linux/arm64` 并使用 CloakBrowser 内置浏览器
 - 容器默认时区为 `Asia/Shanghai`
 
 ## 外挂浏览器目录
@@ -107,6 +116,15 @@ BROWSER_PATH=./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppIma
 ```
 
 则容器启动时必须能在外挂目录里看到对应浏览器文件；否则后端会直接报错，不会静默回退到 CloakBrowser 默认下载浏览器。
+
+ARM64 内置浏览器模式不使用外挂目录：
+
+```env
+BROWSER_PROFILE=default
+BROWSER_PATH=
+```
+
+Docker 启动脚本会在 `BROWSER_PATH` 为空时取消 `CLOAKBROWSER_BINARY_PATH`，避免环境变量残留导致继续尝试加载 x86_64 AppImage。
 
 对应下载源：
 

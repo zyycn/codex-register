@@ -1,0 +1,8 @@
+services:
+  app:
+    platform: linux/arm64
+    environment:
+      TZ: Asia/Shanghai
+      BROWSER_PROFILE: default
+      BROWSER_PATH: ""
+      CLOAKBROWSER_BINARY_PATH: ""

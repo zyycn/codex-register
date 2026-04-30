@@ -4,7 +4,7 @@
 
 ## 重要说明
 
-这个镜像不会内置以下浏览器二进制：
+默认 x86_64 外挂浏览器模式不会内置以下浏览器二进制：
 
 `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage`
 
@@ -13,6 +13,8 @@
 - 镜像默认走外挂浏览器目录
 - 容器启动时会把宿主机的 `runtime/browser` 挂载到容器内 `/app/runtime/browser`
 - 如果 `BROWSER_PATH` 指向的文件不存在，服务会直接报错，不会静默回退
+
+ARM64 部署不要使用这个 x86_64 AppImage。ARM64 应将 `BROWSER_PATH` 留空，使用镜像内 `cloakbrowser install` 安装的内置浏览器。
 
 当前默认下载源：
 
@@ -92,6 +94,14 @@ HERO_SMS_COUNTRY=182
 HERO_SMS_MAX_PRICE=0.3
 HERO_SMS_POLL_ATTEMPTS=48
 HERO_SMS_POLL_INTERVAL_MS=5000
+```
+
+ARM64 最小浏览器配置改为：
+
+```env
+BROWSER_PROFILE=default
+BROWSER_PATH=
+CLOAKBROWSER_BINARY_PATH=
 ```
 
 说明：

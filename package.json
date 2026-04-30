@@ -16,7 +16,7 @@
     "db:check": "pnpm --filter api typecheck",
     "cdp": "node ./scripts/cdp-browser.mjs",
     "docker:up": "node ./docker/up.mjs",
-    "docker:up:dev": "node ./docker/up.mjs --dev",
+    "docker:up:arm": "node ./docker/up.mjs --arm",
     "docker:publish": "node ./docker/publish.mjs"
   }
 }

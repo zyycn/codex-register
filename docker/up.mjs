@@ -3,14 +3,14 @@
 import { spawn } from "node:child_process";
 
 const rawArgs = process.argv.slice(2);
-const useDevCompose = rawArgs.includes("--dev");
-const passthroughArgs = rawArgs.filter(arg => arg !== "--dev");
+const useArmCompose = rawArgs.includes("--arm");
+const passthroughArgs = rawArgs.filter(arg => arg !== "--arm");
 
 const args = [
   "compose",
   "-f",
   "docker-compose.yml",
-  ...(useDevCompose ? ["-f", "docker-compose.dev.yml"] : []),
+  ...(useArmCompose ? ["-f", "docker-compose.arm.yml"] : []),
   "up",
   "-d",
   "--build",

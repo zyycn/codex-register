@@ -32,13 +32,14 @@
 - 文档里形如 `./runtime/...` 的默认值，最终都会按仓库根目录解析
 - `BROWSER_PATH`、`ARTIFACTS_DIR`、`USER_DATA_DIR_BASE`、`DATABASE_PATH` 都支持相对路径和绝对路径
 - 如果 `BROWSER_PATH` 指向的文件不存在，服务会在启动或首次读取配置时直接报错
+- 如果需要使用 CloakBrowser 内置浏览器，将 `BROWSER_PROFILE=default` 且 `BROWSER_PATH=` 留空
 
 ### 底层浏览器选择
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `BROWSER_PROFILE` | `default` | 当前底层浏览器参数模板。wrapper 固定是 CloakBrowser，这里只决定底层浏览器参数行为。 |
-| `BROWSER_PATH` | `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage` | 底层浏览器二进制路径。CloakBrowser 启动时会把它映射到官方 `CLOAKBROWSER_BINARY_PATH`。当 `BROWSER_PROFILE=fingerprint-chromium` 时，这个值必填。 |
+| `BROWSER_PATH` | `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage` | 底层浏览器二进制路径。非空时会映射到官方 `CLOAKBROWSER_BINARY_PATH`。ARM64 内置浏览器模式应留空；当 `BROWSER_PROFILE=fingerprint-chromium` 时必填。 |
 
 ### 通用浏览器参数
 
@@ -98,6 +99,23 @@
 - `BROWSER_PATH` 非空：始终走外挂浏览器目录，不回退到 CloakBrowser 默认下载浏览器。
 - `BROWSER_PATH` 为空且 `BROWSER_PROFILE=default`：允许 CloakBrowser 下载默认浏览器。
 - `BROWSER_PATH` 为空且 `BROWSER_PROFILE=fingerprint-chromium`：直接报错，避免静默回退到 CloakBrowser 默认浏览器。
+
+### ARM64 Docker
+
+ARM64 镜像不要使用仓库默认的 x86_64 AppImage。使用：
+
+```bash
+pnpm docker:up:arm
+```
+
+该命令会叠加 `docker-compose.arm.yml`：
+
+- `platform=linux/arm64`
+- `BROWSER_PROFILE=default`
+- `BROWSER_PATH=` 留空
+- `CLOAKBROWSER_BINARY_PATH=` 留空
+
+Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 CloakBrowser 对应架构的内置浏览器。
 
 ### OAuth
 

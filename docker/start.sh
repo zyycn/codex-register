@@ -23,6 +23,9 @@ trap forward_signal INT TERM
 start_display_runtime
 
 export DEBUG_PORT="$RUN_DEBUG_TARGET_PORT"
+if [ -z "${BROWSER_PATH:-}" ]; then
+  unset CLOAKBROWSER_BINARY_PATH
+fi
 
 node /app/apps/api/dist/main.js &
 APP_PID=$!

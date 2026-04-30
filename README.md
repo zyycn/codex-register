@@ -19,7 +19,7 @@
 cp apps/api/.env.example apps/api/.env
 ```
 
-2. 确认 `apps/api/.env` 里的 `BROWSER_PATH` 指向一个真实存在的浏览器二进制；默认值依赖仓库根目录下的 `runtime/browser/...` 文件。
+2. x86_64 默认使用 `apps/api/.env` 里的 `BROWSER_PATH` 外挂浏览器；ARM64 可用 `pnpm docker:up:arm` 走 CloakBrowser 内置浏览器，无需准备 x86_64 AppImage。
 
 3. 安装依赖：
 
@@ -50,8 +50,8 @@ pnpm docker:up
 
 补充：
 
-- Docker 镜像不内置 `./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage`
-- 启动前需要先把这个浏览器文件放到宿主机 `runtime/browser/`，并赋予执行权限
+- 默认 `pnpm docker:up` 仍按 x86_64 外挂浏览器模式工作，需要先把浏览器文件放到宿主机 `runtime/browser/` 并赋予执行权限。
+- ARM64 使用 `pnpm docker:up:arm`，会清空 `BROWSER_PATH` 并使用 CloakBrowser 安装到镜像内的内置浏览器。
 - 具体下载命令、SHA256 和 GitHub 链接见 [Docker 运行](docs/docker.md)
 
 ## 常用命令
@@ -69,8 +69,8 @@ pnpm docker:up
 | `pnpm --filter web exec vue-tsc --noEmit` | 前端 TypeScript 检查 |
 | `pnpm test` | API 单元测试 |
 | `pnpm test:e2e` | API 端到端测试 |
-| `pnpm docker:up` | 构建并启动默认 Docker 环境 |
-| `pnpm docker:up:dev` | 构建并启动带开发覆盖层的 Docker 环境 |
+| `pnpm docker:up` | 构建并启动默认生产 Docker 环境 |
+| `pnpm docker:up:arm` | 构建并启动 ARM64 Docker 环境，浏览器走 CloakBrowser 内置二进制 |
 | `pnpm docker:publish` | 构建本地镜像并推送到 Docker Hub，默认推 `zyyzzz/codex-register:{latest,<git-sha>}` |
 
 ## 主要入口
