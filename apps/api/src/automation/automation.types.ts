@@ -73,6 +73,7 @@ export interface SmsConfig {
   heroSmsBaseUrl: string;
   heroSmsService: string;
   heroSmsCountry: number;
+  heroSmsOperator: string;
   heroSmsMinPrice: number;
   heroSmsMaxPrice: number;
   heroSmsPollAttempts: number;

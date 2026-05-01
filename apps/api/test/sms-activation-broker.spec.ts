@@ -412,6 +412,7 @@ describe("ActivationBroker", () => {
       await expect(broker.discardCurrentActivationIfUnused("sms_code_timeout_unused")).resolves.toBe(true);
       const nextLease = await broker.getActivation();
 
+      expect(provider.ignoreActivation).toHaveBeenCalledWith("act-timeout");
       expect(provider.cancelActivation).not.toHaveBeenCalled();
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(nextLease.activationId).toBe("act-next");
@@ -471,6 +472,7 @@ describe("ActivationBroker", () => {
       await broker.discardAndCancelCurrentActivation("phone_number_in_use");
       const nextLease = await broker.getActivation();
 
+      expect(provider.ignoreActivation).toHaveBeenCalledWith("act-used");
       expect(nextLease.activationId).toBe("act-next");
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(provider.cancelActivation).not.toHaveBeenCalled();
@@ -478,6 +480,49 @@ describe("ActivationBroker", () => {
       await jest.advanceTimersByTimeAsync(125 * 1000);
 
       expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("calculates unused activation withdrawal delay from the provider purchase time", async () => {
+    jest.useFakeTimers();
+    try {
+      const now = new Date("2026-04-15T01:36:00.000Z");
+      jest.setSystemTime(now);
+      const provider = buildProvider({
+        requestActivation: jest.fn()
+          .mockResolvedValueOnce({
+            activationId: "act-aged",
+            phoneNumber: "15551234567",
+            activationTime: new Date(now.getTime() - 120 * 1000),
+            expiresAt: new Date(now.getTime() + 60_000),
+            canRequestAnotherSms: true,
+          })
+          .mockResolvedValueOnce({
+            activationId: "act-next",
+            phoneNumber: "15557654321",
+            activationTime: now,
+            expiresAt: new Date(now.getTime() + 60_000),
+            canRequestAnotherSms: true,
+          }),
+      });
+      const broker = new ActivationBroker(provider);
+
+      const lease = await broker.getActivation();
+      await broker.discardAndCancelCurrentActivation("phone_number_in_use");
+      const nextLease = await broker.getActivation();
+
+      expect(lease.activationTime).toEqual(new Date(now.getTime() - 120 * 1000));
+      expect(nextLease.activationId).toBe("act-next");
+      expect(provider.ignoreActivation).toHaveBeenCalledWith("act-aged");
+      expect(provider.cancelActivation).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(provider.cancelActivation).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      expect(provider.cancelActivation).toHaveBeenCalledWith("act-aged");
     } finally {
       jest.useRealTimers();
     }

@@ -1,6 +1,7 @@
 export interface SmsActivation {
   activationId: string;
   phoneNumber: string;
+  activationTime?: Date;
   expiresAt?: Date;
   canRequestAnotherSms?: boolean;
   reusedExisting?: boolean;

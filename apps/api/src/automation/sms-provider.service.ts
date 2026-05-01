@@ -41,6 +41,7 @@ export class SmsProviderService {
       logger?.info("HeroSMS 接码 broker 已复用", {
         service: config.sms.heroSmsService,
         country: config.sms.heroSmsCountry,
+        operator: config.sms.heroSmsOperator || null,
         minPrice: config.sms.heroSmsMinPrice,
         maxPrice: config.sms.heroSmsMaxPrice,
         maxSuccessfulUsesPerActivation: 3,
@@ -51,6 +52,7 @@ export class SmsProviderService {
     logger?.info("HeroSMS 接码 provider 已启用", {
       service: config.sms.heroSmsService,
       country: config.sms.heroSmsCountry,
+      operator: config.sms.heroSmsOperator || null,
       minPrice: config.sms.heroSmsMinPrice,
       maxPrice: config.sms.heroSmsMaxPrice,
       pollAttempts: config.sms.heroSmsPollAttempts,
@@ -67,6 +69,7 @@ export class SmsProviderService {
         defaultRequestOptions: {
           service: config.sms.heroSmsService,
           country: config.sms.heroSmsCountry,
+          operator: config.sms.heroSmsOperator,
           minPrice: config.sms.heroSmsMinPrice,
           maxPrice: config.sms.heroSmsMaxPrice,
         },
@@ -194,6 +197,7 @@ function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {
     baseUrl: config.sms.heroSmsBaseUrl,
     service: config.sms.heroSmsService,
     country: config.sms.heroSmsCountry,
+    operator: config.sms.heroSmsOperator,
     minPrice: config.sms.heroSmsMinPrice,
     maxPrice: config.sms.heroSmsMaxPrice,
     pollAttempts: config.sms.heroSmsPollAttempts,

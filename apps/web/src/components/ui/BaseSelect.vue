@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 
+interface BaseSelectOption {
+  label: string;
+  value: string;
+  disabled?: boolean;
+}
+
 const model = defineModel<string>({ default: "" });
 
 const props = withDefaults(
   defineProps<{
-    options: Array<{ label: string; value: string }>;
+    options: BaseSelectOption[];
     size?: "sm" | "md";
     searchable?: boolean;
     searchPlaceholder?: string;
+    disabled?: boolean;
   }>(),
   {
     size: "sm",
     searchable: false,
     searchPlaceholder: "搜索...",
+    disabled: false,
   },
 );
 
@@ -31,7 +39,7 @@ const sizeClass = computed(() =>
 
 const shellClass = computed(
   () =>
-    `flex min-h-9 w-full items-center justify-between gap-3 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden`,
+    `flex min-h-9 w-full items-center justify-between gap-3 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden disabled:cursor-not-allowed disabled:opacity-60`,
 );
 
 const selectedLabel = computed(() => {
@@ -50,9 +58,20 @@ const filteredOptions = computed(() => {
 });
 
 const selectOption = (value: string) => {
+  const option = props.options.find(item => item.value === value);
+  if (option?.disabled) {
+    return;
+  }
   model.value = value;
   open.value = false;
   searchQuery.value = "";
+};
+
+const toggleOpen = () => {
+  if (props.disabled) {
+    return;
+  }
+  open.value = !open.value;
 };
 
 const updatePlacement = () => {
@@ -118,7 +137,7 @@ watch(open, (value) => {
 
 <template>
   <div ref="rootRef" class="relative">
-    <button type="button" :class="shellClass" @click="open = !open">
+    <button type="button" :class="shellClass" :disabled="props.disabled" @click="toggleOpen">
       <span class="min-w-0 flex-1 truncate text-left">{{ selectedLabel }}</span>
       <span class="pointer-events-none flex items-center text-(--ui-text-muted)">
         <svg viewBox="0 0 20 20" aria-hidden="true" class="h-4 w-4 fill-current transition-transform" :class="open ? 'rotate-180' : ''">
@@ -149,11 +168,12 @@ watch(open, (value) => {
         v-for="option in filteredOptions"
         :key="option.value"
         type="button"
-        class="flex w-full items-center justify-between rounded-(--ui-radius-sm) px-3 py-2 text-left text-xs text-(--ui-text-soft) transition-colors duration-200 hover:bg-(--ui-control-hover) hover:text-(--ui-text)"
+        class="flex w-full items-center justify-between gap-3 rounded-(--ui-radius-sm) px-3 py-2 text-left text-xs text-(--ui-text-soft) transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-45 enabled:hover:bg-(--ui-control-hover) enabled:hover:text-(--ui-text)"
         :class="option.value === model ? 'text-(--ui-text)' : ''"
+        :disabled="option.disabled"
         @click="selectOption(option.value)"
       >
-        <span>{{ option.label }}</span>
+        <span class="min-w-0 truncate">{{ option.label }}</span>
         <span v-if="option.value === model" class="h-1.5 w-1.5 rounded-full bg-(--ui-info)"></span>
       </button>
       <div

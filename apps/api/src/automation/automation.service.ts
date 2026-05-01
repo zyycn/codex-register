@@ -148,6 +148,7 @@ export class AutomationService {
           provider: config.sms.provider,
           service: config.sms.heroSmsService,
           country: config.sms.heroSmsCountry,
+          operator: config.sms.heroSmsOperator || null,
           minPrice: config.sms.heroSmsMinPrice,
           maxPrice: config.sms.heroSmsMaxPrice,
         });

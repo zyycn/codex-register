@@ -1,13 +1,18 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
-import type { IntegrationSettings } from "@/api/settings/type";
-import { heroSmsCountryOptions, smsOptions } from "../constants";
+import type { IntegrationSettings, SmsCountry, SmsOperator } from "@/api/settings/type";
+import { smsOptions } from "../constants";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
+  countries: SmsCountry[];
+  operators: SmsOperator[];
+  countriesLoading: boolean;
+  operatorsLoading: boolean;
   saving: boolean;
 }>();
 
@@ -22,6 +27,39 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
     [key]: value,
   });
 }
+
+const countryOptions = computed(() => props.countries.map(country => ({
+  label: `${country.chn || country.eng || country.rus || country.id} / ${country.eng || country.rus || country.chn || country.id} (#${country.id})${country.disabled ? " 不可用" : ""}`,
+  value: String(country.id),
+  disabled: country.disabled,
+})));
+
+const operatorOptions = computed(() => props.operators.map(operator => ({
+  label: `${operator.localName || operator.name} (${operator.name})${operator.disabled ? " 不可用" : ""}`,
+  value: operator.name,
+  disabled: operator.disabled,
+})));
+
+const countrySelectPlaceholder = computed(() => {
+  if (props.countriesLoading) {
+    return [{ label: "正在读取国家...", value: String(props.modelValue.heroSmsCountry || 182), disabled: true }];
+  }
+  if (!countryOptions.value.length) {
+    return [{ label: "无可用国家数据", value: String(props.modelValue.heroSmsCountry || 182), disabled: true }];
+  }
+  return countryOptions.value;
+});
+
+const operatorSelectOptions = computed(() => {
+  const emptyOption = { label: "不指定运营商", value: "" };
+  if (props.operatorsLoading) {
+    return [emptyOption, { label: "正在读取运营商...", value: "__loading", disabled: true }];
+  }
+  if (!operatorOptions.value.length) {
+    return [emptyOption, { label: "无运营商数据", value: "__empty", disabled: true }];
+  }
+  return [emptyOption, ...operatorOptions.value];
+});
 </script>
 
 <template>
@@ -74,7 +112,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-          <div class="grid gap-3 sm:grid-cols-2">
+          <div class="grid gap-3 sm:grid-cols-3">
             <div>
               <label class="text-xs text-(--ui-text-muted)">服务代码</label>
               <div class="mt-2">
@@ -91,11 +129,26 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               <div class="mt-2">
                 <BaseSelect
                   :model-value="String(props.modelValue.heroSmsCountry || 182)"
-                  :options="heroSmsCountryOptions"
+                  :options="countrySelectPlaceholder"
                   searchable
                   search-placeholder="搜索国家、英文或编号"
                   size="sm"
+                  :disabled="props.countriesLoading || countryOptions.length === 0"
                   @update:modelValue="updateField('heroSmsCountry', Number($event))"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">运营商</label>
+              <div class="mt-2">
+                <BaseSelect
+                  :model-value="props.modelValue.heroSmsOperator"
+                  :options="operatorSelectOptions"
+                  searchable
+                  search-placeholder="搜索运营商"
+                  size="sm"
+                  :disabled="props.operatorsLoading"
+                  @update:modelValue="updateField('heroSmsOperator', String($event))"
                 />
               </div>
             </div>
@@ -151,7 +204,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
             </div>
           </div>
           <div class="text-xs leading-relaxed text-(--ui-text-muted)">
-            系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买。
+            系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买；选择运营商后会在购买请求里携带 operator，不可用运营商会禁用。
           </div>
         </div>
 

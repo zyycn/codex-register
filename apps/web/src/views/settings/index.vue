@@ -5,11 +5,13 @@ import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
 import {
   getIntegrationSettings,
+  getSmsCountries,
+  getSmsOperators,
   updateIntegrationSettings,
   getScheduleSettings,
   updateScheduleSettings,
 } from "@/api/settings";
-import type { IntegrationSettings, ScheduleSettings } from "@/api/settings/type";
+import type { IntegrationSettings, ScheduleSettings, SmsCountry, SmsOperator } from "@/api/settings/type";
 import MailSettingsCard from "./components/MailSettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
 import SmsSettingsCard from "./components/SmsSettingsCard.vue";
@@ -21,6 +23,10 @@ const savingSms = ref(false);
 const savingSub2Api = ref(false);
 const savingSchedule = ref(false);
 const notice = ref<SettingsNotice | null>(null);
+const smsCountries = ref<SmsCountry[]>([]);
+const smsOperators = ref<SmsOperator[]>([]);
+const smsCountriesLoading = shallowRef(false);
+const smsOperatorsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
   mailProvider: "mailpool",
   mailApiBase: "",
@@ -32,6 +38,7 @@ const integrationSettings = ref<IntegrationSettings>({
   heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
   heroSmsService: "dr",
   heroSmsCountry: 182,
+  heroSmsOperator: "",
   heroSmsMinPrice: 0,
   heroSmsMaxPrice: 0.3,
   heroSmsPollAttempts: 48,
@@ -65,6 +72,7 @@ const masonrySpans = ref<Record<SettingsCardKey, number>>({
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let masonryRaf = 0;
+let smsOperatorsRequestId = 0;
 
 function hideNotice(): void {
   notice.value = null;
@@ -94,7 +102,78 @@ async function loadSettings(): Promise<void> {
   ]);
   integrationSettings.value = nextIntegrationSettings;
   scheduleSettings.value = nextScheduleSettings;
+  void loadSmsCountries();
+  void loadSmsOperators();
   scheduleMasonryRefresh();
+}
+
+async function loadSmsCountries(): Promise<void> {
+  if (!canLoadSmsMetadata()) {
+    smsCountries.value = [];
+    return;
+  }
+  smsCountriesLoading.value = true;
+  try {
+    const response = await getSmsCountries();
+    smsCountries.value = response.countries;
+  }
+  catch {
+    smsCountries.value = [];
+  }
+  finally {
+    smsCountriesLoading.value = false;
+  }
+}
+
+async function loadSmsOperators(): Promise<void> {
+  const requestId = smsOperatorsRequestId + 1;
+  smsOperatorsRequestId = requestId;
+  if (!canLoadSmsMetadata()) {
+    smsOperators.value = [];
+    return;
+  }
+  smsOperatorsLoading.value = true;
+  try {
+    const response = await getSmsOperators({
+      service: integrationSettings.value.heroSmsService || "dr",
+      country: Number(integrationSettings.value.heroSmsCountry || 182),
+    });
+    if (requestId !== smsOperatorsRequestId) {
+      return;
+    }
+    smsOperators.value = response.operators;
+    normalizeSelectedSmsOperator();
+  }
+  catch {
+    if (requestId === smsOperatorsRequestId) {
+      smsOperators.value = [];
+    }
+  }
+  finally {
+    if (requestId === smsOperatorsRequestId) {
+      smsOperatorsLoading.value = false;
+    }
+  }
+}
+
+function canLoadSmsMetadata(): boolean {
+  return integrationSettings.value.smsProvider === "herosms"
+    && Boolean(String(integrationSettings.value.heroSmsApiKey || "").trim());
+}
+
+function normalizeSelectedSmsOperator(): void {
+  const selectedOperator = String(integrationSettings.value.heroSmsOperator || "").trim();
+  if (!selectedOperator) {
+    return;
+  }
+  const selectedOption = smsOperators.value.find(operator => operator.name === selectedOperator);
+  if (selectedOption && !selectedOption.disabled) {
+    return;
+  }
+  integrationSettings.value = {
+    ...integrationSettings.value,
+    heroSmsOperator: "",
+  };
 }
 
 async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Promise<void> {
@@ -192,6 +271,30 @@ watch([integrationSettings, scheduleSettings], () => {
   scheduleMasonryRefresh();
 }, { deep: true });
 
+watch(
+  () => [
+    integrationSettings.value.smsProvider,
+    integrationSettings.value.heroSmsApiKey,
+    integrationSettings.value.heroSmsBaseUrl,
+  ],
+  () => {
+    void loadSmsCountries();
+  },
+);
+
+watch(
+  () => [
+    integrationSettings.value.smsProvider,
+    integrationSettings.value.heroSmsApiKey,
+    integrationSettings.value.heroSmsBaseUrl,
+    integrationSettings.value.heroSmsService,
+    integrationSettings.value.heroSmsCountry,
+  ],
+  () => {
+    void loadSmsOperators();
+  },
+);
+
 function setMasonryContentRef(key: SettingsCardKey) {
   return (element: Element | ComponentPublicInstance | null): void => {
     const existing = masonryContentItems.get(key);
@@ -270,6 +373,10 @@ function refreshMasonry(): void {
         <SmsSettingsCard
           :ref="setMasonryContentRef('sms')"
           :model-value="integrationSettings"
+          :countries="smsCountries"
+          :operators="smsOperators"
+          :countries-loading="smsCountriesLoading"
+          :operators-loading="smsOperatorsLoading"
           :saving="savingSms"
           @update:model-value="integrationSettings = $event"
           @save="saveIntegrationSettings('sms')"

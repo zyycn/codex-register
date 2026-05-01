@@ -1,8 +1,18 @@
 import { SettingsController } from "../src/settings/settings.controller";
+import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/heroSMS";
+
+jest.mock("../src/automation/sms/heroSMS", () => ({
+  getHeroSmsCountries: jest.fn(),
+  getHeroSmsOperators: jest.fn(),
+}));
+
+const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
+const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
 
 describe("SettingsController", () => {
   afterEach(() => {
     jest.restoreAllMocks();
+    jest.clearAllMocks();
   });
 
   it("returns runtime-backed integrations only", async () => {
@@ -80,6 +90,7 @@ describe("SettingsController", () => {
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
       heroSmsCountry: "52",
+      heroSmsOperator: "dtac",
       heroSmsMinPrice: "0.02",
       heroSmsMaxPrice: "0.08",
       heroSmsPollAttempts: "9",
@@ -93,10 +104,76 @@ describe("SettingsController", () => {
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
       heroSmsCountry: 52,
+      heroSmsOperator: "dtac",
       heroSmsMinPrice: 0.02,
       heroSmsMaxPrice: 0.08,
       heroSmsPollAttempts: 9,
       heroSmsPollIntervalMs: 1500,
+    });
+  });
+
+  it("returns HeroSMS countries from the SMS provider", async () => {
+    mockedGetHeroSmsCountries.mockResolvedValueOnce([{
+      id: 52,
+      rus: "Таиланд",
+      eng: "Thailand",
+      chn: "泰国",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "herosms",
+          heroSmsApiKey: "hero-key",
+          heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 52,
+        chn: "泰国",
+        disabled: false,
+      })],
+    });
+    expect(mockedGetHeroSmsCountries).toHaveBeenCalledWith({
+      apiKey: "hero-key",
+      baseUrl: "https://hero.example/stubs/handler_api.php",
+    });
+  });
+
+  it("returns HeroSMS operators for the selected service and country", async () => {
+    mockedGetHeroSmsOperators.mockResolvedValueOnce([
+      { name: "any", localName: "任何操作员", availableCount: 761, disabled: false },
+      { name: "ais", localName: "AIS", availableCount: 0, disabled: true },
+    ]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "herosms",
+          heroSmsApiKey: "hero-key",
+          heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+          heroSmsService: "dr",
+          heroSmsCountry: 182,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsOperators("dr", "52")).resolves.toEqual({
+      operators: [
+        { name: "any", localName: "任何操作员", availableCount: 761, disabled: false },
+        { name: "ais", localName: "AIS", availableCount: 0, disabled: true },
+      ],
+    });
+    expect(mockedGetHeroSmsOperators).toHaveBeenCalledWith({
+      apiKey: "hero-key",
+      baseUrl: "https://hero.example/stubs/handler_api.php",
+    }, {
+      service: "dr",
+      country: 52,
     });
   });
 

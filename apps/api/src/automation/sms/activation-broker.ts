@@ -71,6 +71,11 @@ function getActivationAgeMs(activatedAt?: Date): number | null {
   return Number.isFinite(timestamp) ? Date.now() - timestamp : null;
 }
 
+function getActivationStartedAt(activation: SmsActivation): Date {
+  const timestamp = activation.activationTime?.getTime();
+  return timestamp != null && Number.isFinite(timestamp) ? new Date(timestamp) : new Date();
+}
+
 export class ActivationBroker<
   Activation extends SmsActivation = SmsActivation,
   Verification extends SmsVerificationCode = SmsVerificationCode,
@@ -283,6 +288,7 @@ export class ActivationBroker<
     const ageMs = Math.max(0, getActivationAgeMs(usage.activatedAt) ?? 0);
     const waitMs = Math.max(0, ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS - ageMs);
     const activationId = activation.activationId;
+    this.provider.ignoreActivation?.(activationId);
     this.reset();
     void this.cancelActivationAfterDelay(activationId, waitMs, reason);
   }
@@ -423,7 +429,7 @@ export class ActivationBroker<
     this.usage = {
       activationId: activation.activationId,
       phoneNumber: activation.phoneNumber,
-      activatedAt: new Date(),
+      activatedAt: getActivationStartedAt(activation),
       successCount: restoredSuccessCount,
       failureCount: 0,
     };
@@ -483,6 +489,7 @@ export class ActivationBroker<
     return {
       activationId: activation.activationId,
       phoneNumber: activation.phoneNumber,
+      activationTime: activation.activationTime,
       expiresAt: activation.expiresAt,
       canRequestAnotherSms: activation.canRequestAnotherSms,
       isNewActivation,

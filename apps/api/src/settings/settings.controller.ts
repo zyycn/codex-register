@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Put } from "@nestjs/common";
+import { Body, Controller, Get, Put, Query } from "@nestjs/common";
 
+import { getHeroSmsCountries, getHeroSmsOperators } from "../automation/sms/heroSMS";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
@@ -42,6 +43,7 @@ export class SettingsController {
       heroSmsBaseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
       heroSmsService: String(runtimeSms.heroSmsService ?? "dr"),
       heroSmsCountry: Number(runtimeSms.heroSmsCountry ?? 182),
+      heroSmsOperator: String(runtimeSms.heroSmsOperator ?? ""),
       heroSmsMinPrice: Number(runtimeSms.heroSmsMinPrice ?? 0),
       heroSmsMaxPrice: Number(runtimeSms.heroSmsMaxPrice ?? 0.3),
       heroSmsPollAttempts: Number(runtimeSms.heroSmsPollAttempts ?? 48),
@@ -51,6 +53,50 @@ export class SettingsController {
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
       sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
     };
+  }
+
+  @Get("sms/countries")
+  async getSmsCountries(): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    if (normalizeSmsProvider(runtimeSms.provider) !== "herosms") {
+      return { countries: [] };
+    }
+    const apiKey = String(runtimeSms.heroSmsApiKey ?? "").trim();
+    if (!apiKey) {
+      return { countries: [] };
+    }
+    const countries = await getHeroSmsCountries({
+      apiKey,
+      baseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
+    });
+    return { countries };
+  }
+
+  @Get("sms/operators")
+  async getSmsOperators(
+    @Query("service") serviceQuery?: string,
+    @Query("country") countryQuery?: string,
+  ): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    if (normalizeSmsProvider(runtimeSms.provider) !== "herosms") {
+      return { operators: [] };
+    }
+    const apiKey = String(runtimeSms.heroSmsApiKey ?? "").trim();
+    if (!apiKey) {
+      return { operators: [] };
+    }
+    const service = String(serviceQuery || runtimeSms.heroSmsService || "dr").trim() || "dr";
+    const country = normalizePositiveNumber(countryQuery, Number(runtimeSms.heroSmsCountry ?? 182));
+    const operators = await getHeroSmsOperators({
+      apiKey,
+      baseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
+    }, {
+      service,
+      country,
+    });
+    return { operators };
   }
 
   @Put("integrations")
@@ -88,6 +134,9 @@ export class SettingsController {
     }
     if (body.heroSmsCountry !== undefined) {
       runtimeSms.heroSmsCountry = normalizePositiveNumber(body.heroSmsCountry, Number(runtimeSms.heroSmsCountry ?? 182));
+    }
+    if (body.heroSmsOperator !== undefined) {
+      runtimeSms.heroSmsOperator = String(body.heroSmsOperator ?? "").trim();
     }
     if (body.heroSmsMinPrice !== undefined) {
       runtimeSms.heroSmsMinPrice = normalizeNonNegativeNumber(body.heroSmsMinPrice, Number(runtimeSms.heroSmsMinPrice ?? 0));

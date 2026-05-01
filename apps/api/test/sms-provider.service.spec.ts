@@ -11,6 +11,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
       heroSmsCountry: 182,
+      heroSmsOperator: "",
       heroSmsMinPrice: 0,
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
@@ -47,6 +48,7 @@ describe("SmsProviderService", () => {
     const broker = service.create(buildConfig({
       provider: "herosms",
       heroSmsApiKey: "key-1",
+      heroSmsOperator: "lycamobile",
       heroSmsPollAttempts: 3,
       heroSmsPollIntervalMs: 10,
     }), logger);
@@ -59,6 +61,7 @@ describe("SmsProviderService", () => {
     expect(logger.info).toHaveBeenCalledWith("HeroSMS 接码 provider 已启用", expect.objectContaining({
       service: "dr",
       country: 182,
+      operator: "lycamobile",
       minPrice: 0,
       pollAttempts: 3,
       pollIntervalMs: 10,
@@ -71,6 +74,7 @@ describe("SmsProviderService", () => {
     const config = buildConfig({
       provider: "herosms",
       heroSmsApiKey: "key-1",
+      heroSmsOperator: "lycamobile",
       heroSmsPollAttempts: 3,
       heroSmsPollIntervalMs: 10,
     });
@@ -85,6 +89,7 @@ describe("SmsProviderService", () => {
     expect(logger.info).toHaveBeenLastCalledWith("HeroSMS 接码 broker 已复用", expect.objectContaining({
       service: "dr",
       country: 182,
+      operator: "lycamobile",
       minPrice: 0,
       maxPrice: 0.3,
       maxSuccessfulUsesPerActivation: 3,
