@@ -55,6 +55,7 @@ export interface SmsActivationBroker {
   markAsFailed(rotate?: boolean): Promise<void>;
   releaseAttempt(): Promise<void>;
   getCurrentUsage(): Promise<{ successfulTokenBindings: number }>;
+  discardCurrentActivationIfUnused(reason?: string): Promise<boolean>;
   confirmAccountSuccess(context: {
     runId: string;
     email: string;

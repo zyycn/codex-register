@@ -627,6 +627,16 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       lastError = null;
       break;
     } catch (error) {
+      const discardedUnusedActivation = await broker
+        .discardCurrentActivationIfUnused("sms_code_timeout_unused")
+        .catch(() => false);
+      if (discardedUnusedActivation) {
+        params.logger?.warn("短信验证码等待失败，未绑定号码已丢弃并等待释放", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          message: errorMessage(error),
+        });
+      }
       await broker.markAsFailed().catch(() => undefined);
       throw error;
     }

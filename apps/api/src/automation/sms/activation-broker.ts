@@ -204,6 +204,21 @@ export class ActivationBroker<
     };
   }
 
+  async discardCurrentActivationIfUnused(reason = "unused"): Promise<boolean> {
+    const activation = this.currentActivation;
+    if (!activation) {
+      return false;
+    }
+
+    const usage = await this.getCurrentUsage();
+    if (usage.successfulTokenBindings > 0) {
+      return false;
+    }
+
+    await this.discardAndCancelCurrentActivation(reason);
+    return true;
+  }
+
   async confirmAccountSuccess(context: {
     runId: string;
     email: string;
