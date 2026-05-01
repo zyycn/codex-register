@@ -16,6 +16,7 @@ import type {
 } from "./provider";
 
 const HERO_SMS_DEFAULT_BASE_URL = "https://hero-sms.com/stubs/handler_api.php";
+const HERO_SMS_NATIVE_API_PATH = "/api/v1";
 const HERO_SMS_DEFAULT_POLL_ATTEMPTS = 48;
 const HERO_SMS_DEFAULT_POLL_INTERVAL_MS = 5000;
 const HERO_SMS_NUMBER_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
@@ -85,6 +86,24 @@ interface HeroSmsActiveActivation {
 interface HeroSmsActiveActivationsPayload {
   status?: string;
   data?: HeroSmsActiveActivation[];
+}
+
+interface HeroSmsActivationOffer {
+  prices?: {
+    default?: string | number;
+    retail?: string | number;
+    min?: string | number;
+  };
+  counts?: {
+    total?: string | number;
+    physical?: string | number;
+    defaultPrice?: string | number;
+  };
+  map?: Record<string, unknown>;
+}
+
+interface HeroSmsActivationOffersPayload {
+  data?: Record<string, Record<string, HeroSmsActivationOffer>>;
 }
 
 export interface HeroSmsProviderConfig {
@@ -189,7 +208,6 @@ interface HeroSmsPriceCandidate {
   country: number;
   cost: number;
   count: number;
-  physicalCount?: number;
 }
 
 export class HeroSmsApiError extends Error {
@@ -239,6 +257,11 @@ function normalizeBaseUrl(config: HeroSmsProviderConfig): string {
     throw new Error("HeroSMS baseUrl 未配置");
   }
   return baseUrl;
+}
+
+function normalizeNativeApiBaseUrl(config: HeroSmsProviderConfig): string {
+  const baseUrl = new URL(normalizeBaseUrl(config));
+  return `${baseUrl.origin}${HERO_SMS_NATIVE_API_PATH}`;
 }
 
 function buildDispatcher(config: HeroSmsProviderConfig): Dispatcher {
@@ -388,6 +411,7 @@ function createApiError(action: string, payload: unknown, httpStatus?: number): 
 function createTransportError(action: string, input: string | URL, error: unknown): HeroSmsApiError {
   const url = new URL(String(input));
   url.searchParams.delete("api_key");
+  url.searchParams.delete("apiKey");
   const causeMessage = error instanceof Error && error.message
     ? error.message
     : String(error || "unknown transport error");
@@ -433,7 +457,7 @@ function isNoNumbersError(error: unknown): error is HeroSmsApiError {
 
 function isNoNumbersLikeError(error: unknown): boolean {
   return error instanceof HeroSmsApiError
-    && (error.action === "getNumberV2" || error.action === "getPrices")
+    && (error.action === "getNumberV2" || error.action === "/activations/offers")
     && isNoNumbersPayload(error.payload);
 }
 
@@ -486,8 +510,8 @@ function createNoNumbersTimeoutError(error?: HeroSmsApiError): HeroSmsApiError {
 
 function createNoPriceCandidateError(options: HeroSmsNumberRequestOptions): HeroSmsApiError {
   return new HeroSmsApiError(
-    "getPrices",
-    `HeroSMS getPrices 未找到价格区间内可用号码: service=${ensureServiceConfigured(options)} country=${ensureCountryConfigured(options)} minPrice=${resolveMinPrice(options)} maxPrice=${resolveMaxPrice(options)}`,
+    "/activations/offers",
+    `HeroSMS activations/offers 未找到价格区间内可用档位: service=${ensureServiceConfigured(options)} country=${ensureCountryConfigured(options)} minPrice=${resolveMinPrice(options)} maxPrice=${resolveMaxPrice(options)}`,
     {
       payload: {
         reason: "NO_NUMBERS",
@@ -547,6 +571,53 @@ async function requestHeroSmsApi(
   }
 
   throw new Error(`HeroSMS ${action} 请求失败: retry exhausted`);
+}
+
+async function requestHeroSmsNativeApi(
+  config: HeroSmsProviderConfig,
+  path: string,
+  query: Record<string, unknown> = {},
+): Promise<unknown> {
+  const url = new URL(`${normalizeNativeApiBaseUrl(config)}${path}`);
+  for (const [key, value] of Object.entries(query)) {
+    setOptionalQuery(url.searchParams, key, value);
+  }
+
+  for (let attempt = 1; attempt <= HERO_SMS_REQUEST_RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await heroSmsFetch(config, path, url, {
+        method: "GET",
+        headers: {
+          Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
+          Authorization: `ApiKey ${ensureApiKeyConfigured(config)}`,
+        },
+      });
+      const payload = await readResponseBody(response);
+
+      if (!response.ok) {
+        throw createApiError(path, payload, response.status);
+      }
+      if (isApiErrorPayload(payload) || isFailureString(payload)) {
+        throw createApiError(path, payload, response.status);
+      }
+      return payload;
+    } catch (error) {
+      if (!isRetryableHeroSmsApiError(error) || attempt >= HERO_SMS_REQUEST_RETRY_ATTEMPTS) {
+        throw error;
+      }
+      const delayMs = resolveHeroSmsRequestRetryDelayMs(attempt);
+      config.logger?.warn("HeroSMS 原生接口请求失败，准备重试", {
+        path,
+        attempt,
+        maxAttempts: HERO_SMS_REQUEST_RETRY_ATTEMPTS,
+        delayMs,
+        message: formatHeroSmsError(error),
+      });
+      await delay(delayMs);
+    }
+  }
+
+  throw new Error(`HeroSMS ${path} 请求失败: retry exhausted`);
 }
 
 function ensureServiceConfigured(options: HeroSmsNumberRequestOptions): string {
@@ -670,71 +741,6 @@ function parseOptionalInteger(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function parsePriceCandidate(
-  countryKey: string,
-  serviceKey: string,
-  payload: unknown,
-): HeroSmsPriceCandidate | null {
-  if (!isRecord(payload)) {
-    return null;
-  }
-
-  const cost = parseOptionalNumber(payload.cost);
-  const count = parseOptionalInteger(payload.count) ?? 0;
-  if (cost == null || count <= 0) {
-    return null;
-  }
-
-  const country = Number(countryKey);
-  if (!Number.isFinite(country)) {
-    return null;
-  }
-
-  return {
-    service: serviceKey,
-    country,
-    cost,
-    count,
-    physicalCount: parseOptionalInteger(payload.physicalCount),
-  };
-}
-
-function normalizePriceCandidates(payload: unknown, fallbackCountry: number): HeroSmsPriceCandidate[] {
-  if (Array.isArray(payload)) {
-    return payload.flatMap(item => normalizePriceCandidates(item, fallbackCountry));
-  }
-
-  if (!isRecord(payload)) {
-    throw new Error(`HeroSMS getPrices 返回格式异常: ${formatPayload(payload)}`);
-  }
-
-  if ("cost" in payload && "count" in payload) {
-    const candidate = parsePriceCandidate(String(fallbackCountry), "", payload);
-    return candidate ? [candidate] : [];
-  }
-
-  const candidates: HeroSmsPriceCandidate[] = [];
-  for (const [countryKey, serviceMap] of Object.entries(payload)) {
-    if (isRecord(serviceMap) && "cost" in serviceMap && "count" in serviceMap) {
-      const candidate = parsePriceCandidate(String(fallbackCountry), countryKey, serviceMap);
-      if (candidate) {
-        candidates.push(candidate);
-      }
-      continue;
-    }
-    if (!isRecord(serviceMap)) {
-      continue;
-    }
-    for (const [serviceKey, pricePayload] of Object.entries(serviceMap)) {
-      const candidate = parsePriceCandidate(countryKey, serviceKey, pricePayload);
-      if (candidate) {
-        candidates.push(candidate);
-      }
-    }
-  }
-  return candidates;
-}
-
 function pickCheapestPriceCandidate(
   candidates: HeroSmsPriceCandidate[],
   options: HeroSmsNumberRequestOptions,
@@ -751,6 +757,47 @@ function pickCheapestPriceCandidate(
     .sort((left, right) => left.cost - right.cost || right.count - left.count)[0] ?? null;
 }
 
+function normalizeActivationOfferCandidates(
+  payload: unknown,
+  options: HeroSmsNumberRequestOptions,
+): HeroSmsPriceCandidate[] {
+  if (!isRecord(payload)) {
+    throw new Error(`HeroSMS activations/offers 返回格式异常: ${formatPayload(payload)}`);
+  }
+  const data = (payload as HeroSmsActivationOffersPayload).data;
+  if (!isRecord(data)) {
+    throw new Error(`HeroSMS activations/offers 返回缺少 data: ${formatPayload(payload)}`);
+  }
+
+  const service = ensureServiceConfigured(options);
+  const country = ensureCountryConfigured(options);
+  const offer = data[service]?.[String(country)];
+  if (!isRecord(offer)) {
+    return [];
+  }
+
+  const priceMap = (offer as HeroSmsActivationOffer).map;
+  if (!isRecord(priceMap)) {
+    return [];
+  }
+
+  const candidates: HeroSmsPriceCandidate[] = [];
+  for (const [price, countValue] of Object.entries(priceMap)) {
+    const cost = parseOptionalNumber(price);
+    const count = parseOptionalInteger(countValue) ?? 0;
+    if (cost == null || count <= 0) {
+      continue;
+    }
+    candidates.push({
+      service,
+      country,
+      cost,
+      count,
+    });
+  }
+  return candidates;
+}
+
 async function resolveCheapestNumberRequestOptions(
   config: HeroSmsProviderConfig,
   options: HeroSmsNumberRequestOptions,
@@ -761,26 +808,25 @@ async function resolveCheapestNumberRequestOptions(
     return options;
   }
 
-  const payload = await requestHeroSmsApi(config, "getPrices", {
-    service: ensureServiceConfigured(options),
-    country: ensureCountryConfigured(options),
+  const payload = await requestHeroSmsNativeApi(config, "/activations/offers", {
+    services: ensureServiceConfigured(options),
+    countries: ensureCountryConfigured(options),
   });
   const candidate = pickCheapestPriceCandidate(
-    normalizePriceCandidates(payload, ensureCountryConfigured(options)),
+    normalizeActivationOfferCandidates(payload, options),
     options,
   );
   if (!candidate) {
     throw createNoPriceCandidateError(options);
   }
 
-  config.logger?.info("HeroSMS 已选择价格区间内最低单价", {
+  config.logger?.info("HeroSMS 已选择价格区间内最低档位", {
     service: candidate.service,
     country: candidate.country,
     minPrice,
     maxPrice,
     selectedPrice: candidate.cost,
     count: candidate.count,
-    physicalCount: candidate.physicalCount,
   });
 
   return {

@@ -24,6 +24,32 @@ async function flushMicrotasks(turns = 8): Promise<void> {
   }
 }
 
+function offersResponse(
+  service: string,
+  country: number,
+  priceMap: Record<string, number>,
+) {
+  return jsonResponse({
+    data: {
+      [service]: {
+        [country]: {
+          prices: {
+            default: 0.05,
+            retail: 0.05,
+            min: 0.045,
+          },
+          counts: {
+            total: Object.values(priceMap).reduce((sum, count) => sum + count, 0),
+            physical: Object.values(priceMap).reduce((sum, count) => sum + count, 0),
+            defaultPrice: 0,
+          },
+          map: priceMap,
+        },
+      },
+    },
+  });
+}
+
 describe("createHeroSmsProvider", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -36,11 +62,7 @@ describe("createHeroSmsProvider", () => {
   it("requests phone numbers with HeroSMS getNumberV2 parameters when no active purchase can be reused", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
-      .mockResolvedValueOnce(jsonResponse({
-        52: {
-          dr: { cost: 0.05, count: 10, physicalCount: 8 },
-        },
-      }))
+      .mockResolvedValueOnce(offersResponse("dr", 52, { "0.0500": 10 }))
       .mockResolvedValueOnce(jsonResponse({
         activationId: "act-1",
         phoneNumber: "15551234567",
@@ -57,10 +79,16 @@ describe("createHeroSmsProvider", () => {
     });
 
     const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
-    expect(actions).toEqual(["getActiveActivations", "getPrices", "getNumberV2"]);
+    expect(actions).toEqual(["getActiveActivations", null, "getNumberV2"]);
     const priceUrl = new URL(String(mockedFetch.mock.calls[1]?.[0]));
-    expect(priceUrl.searchParams.get("service")).toBe("dr");
-    expect(priceUrl.searchParams.get("country")).toBe("52");
+    expect(priceUrl.pathname).toBe("/api/v1/activations/offers");
+    expect(priceUrl.searchParams.get("services")).toBe("dr");
+    expect(priceUrl.searchParams.get("countries")).toBe("52");
+    expect(mockedFetch.mock.calls[1]?.[1]).toEqual(expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: "ApiKey key-1",
+      }),
+    }));
     const requestedUrl = new URL(String(mockedFetch.mock.calls[2]?.[0]));
     expect(requestedUrl.searchParams.get("api_key")).toBe("key-1");
     expect(requestedUrl.searchParams.get("service")).toBe("dr");
@@ -77,14 +105,10 @@ describe("createHeroSmsProvider", () => {
   it("selects the cheapest available HeroSMS price inside the configured range", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
-      .mockResolvedValueOnce(jsonResponse({
-        52: {
-          dr: { cost: 0.08, count: 4 },
-        },
-        182: {
-          dr: { cost: 0.09, count: 7 },
-          ot: { cost: 0.05, count: 9 },
-        },
+      .mockResolvedValueOnce(offersResponse("dr", 182, {
+        "0.1100": 4,
+        "0.0900": 7,
+        "0.3000": 3,
       }))
       .mockResolvedValueOnce(jsonResponse({
         activationId: "act-1",
@@ -112,16 +136,8 @@ describe("createHeroSmsProvider", () => {
     jest.useFakeTimers();
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
-      .mockResolvedValueOnce(jsonResponse({
-        182: {
-          dr: { cost: 0.5, count: 10 },
-        },
-      }))
-      .mockResolvedValueOnce(jsonResponse({
-        182: {
-          dr: { cost: 0.08, count: 2 },
-        },
-      }))
+      .mockResolvedValueOnce(offersResponse("dr", 182, { "0.5000": 10 }))
+      .mockResolvedValueOnce(offersResponse("dr", 182, { "0.0800": 2 }))
       .mockResolvedValueOnce(jsonResponse({
         activationId: "act-1",
         phoneNumber: "819012345678",
@@ -144,18 +160,59 @@ describe("createHeroSmsProvider", () => {
       phoneNumber: "819012345678",
     }));
 
-    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
-    expect(actions).toEqual(["getActiveActivations", "getPrices", "getPrices", "getNumberV2"]);
+    const requestNames = mockedFetch.mock.calls.map(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") ?? url.pathname;
+    });
+    expect(requestNames).toEqual([
+      "getActiveActivations",
+      "/api/v1/activations/offers",
+      "/api/v1/activations/offers",
+      "getNumberV2",
+    ]);
   });
 
-  it("does not purchase a HeroSMS price row when the available count is zero", async () => {
+  it("selects the lowest available HeroSMS offer price inside the configured range", async () => {
     jest.useFakeTimers();
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
-      .mockResolvedValue(jsonResponse({
-        52: {
-          dr: { cost: 0.05, count: 0, physicalCount: 0 },
-        },
+      .mockResolvedValueOnce(offersResponse("dr", 52, {
+        "0.5883": 1000,
+        "0.2709": 999,
+        "0.1183": 828,
+        "0.0942": 72,
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "66938145475",
+        activationCost: 0.0942,
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      minPrice: 0,
+      maxPrice: 0.1,
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "act-1",
+      phoneNumber: "66938145475",
+    }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getActiveActivations", null, "getNumberV2"]);
+    const requestedUrl = new URL(String(mockedFetch.mock.calls[2]?.[0]));
+    expect(requestedUrl.searchParams.get("maxPrice")).toBe("0.0942");
+    expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
+  });
+
+  it("does not buy when no HeroSMS offer price is inside the configured range", async () => {
+    jest.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValue(offersResponse("dr", 52, {
+        "0.1105": 198,
+        "0.1183": 828,
       }));
 
     const provider = createHeroSmsProvider({ apiKey: "key-1" });
@@ -163,7 +220,7 @@ describe("createHeroSmsProvider", () => {
       service: "dr",
       country: 52,
       minPrice: 0,
-      maxPrice: 0.1183,
+      maxPrice: 0.1,
     });
 
     await flushMicrotasks();
@@ -171,11 +228,11 @@ describe("createHeroSmsProvider", () => {
     await flushMicrotasks();
 
     const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
-    expect(actions).toEqual(["getActiveActivations", "getPrices", "getPrices"]);
+    expect(actions).toEqual(["getActiveActivations", null, null]);
     expect(actions).not.toContain("getNumberV2");
 
     const expectation = expect(activationPromise).rejects.toThrow("HeroSMS getNumberV2 取号超时");
-    await jest.advanceTimersByTimeAsync(118000);
+    await jest.advanceTimersByTimeAsync(120000);
     await expectation;
     const finalActions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
     expect(finalActions).not.toContain("getNumberV2");
@@ -231,11 +288,7 @@ describe("createHeroSmsProvider", () => {
           canGetAnotherSms: "1",
         }],
       }))
-      .mockResolvedValueOnce(jsonResponse({
-        52: {
-          dr: { cost: 0.05, count: 3 },
-        },
-      }))
+      .mockResolvedValueOnce(offersResponse("dr", 52, { "0.0500": 3 }))
       .mockResolvedValueOnce(jsonResponse({
         activationId: "act-next",
         phoneNumber: "15551234567",
@@ -253,7 +306,7 @@ describe("createHeroSmsProvider", () => {
     });
 
     const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
-    expect(actions).toEqual(["setStatus", "getActiveActivations", "getPrices", "getNumberV2"]);
+    expect(actions).toEqual(["setStatus", "getActiveActivations", null, "getNumberV2"]);
     expect(activation).toEqual(expect.objectContaining({
       activationId: "act-next",
       phoneNumber: "15551234567",
