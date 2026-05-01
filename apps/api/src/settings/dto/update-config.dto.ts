@@ -41,6 +41,9 @@ export class UpdateConfigDto {
   heroSmsCountry?: number | string;
 
   @IsOptional()
+  heroSmsMinPrice?: number | string;
+
+  @IsOptional()
   heroSmsMaxPrice?: number | string;
 
   @IsOptional()

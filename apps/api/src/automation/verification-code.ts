@@ -132,13 +132,14 @@ export async function waitForVerificationCodeWithResend({
   let settledError: unknown = null;
 
   const startedAt = now();
+  const initialWindowStartMs = normalizeTimestampMsValue(context.mailVerificationRequestedAtMs) || startedAt;
   const deadline = startedAt + timeoutMs;
   let nextResendAt = startedAt + resendAfterMs;
   let resendAttempt = 0;
   let lastErrorRecoveryAt = -Infinity;
   let consecutiveErrorPageRecoveries = 0;
   let consecutiveUnrecoverableRecoveries = 0;
-  let activeWindowStartMs = startedAt;
+  let activeWindowStartMs = initialWindowStartMs;
 
   const codePromise = Promise.resolve(
     context.mailProvider.getVerificationCode({
@@ -490,6 +491,13 @@ function normalizeResendActionResult(result: ResendActionResult): NormalizedRese
     status: Number(result.status || 0),
     url: String(result.url || ""),
   };
+}
+
+function normalizeTimestampMsValue(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+  return value;
 }
 
 async function waitForVerificationResendConfirmation(

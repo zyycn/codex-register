@@ -78,6 +78,7 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     heroSmsBaseUrl: "",
     heroSmsService: "dr",
     heroSmsCountry: 52,
+    heroSmsMinPrice: 0,
     heroSmsMaxPrice: 0.05,
     heroSmsPollAttempts: 24,
     heroSmsPollIntervalMs: 5000,
@@ -1226,6 +1227,72 @@ describe("AutomationService.runOnce", () => {
       expect.any(Error),
       expect.any(Object),
     );
+  });
+
+  it("finishes with warning when a reused phone reaches OpenAI max usage", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      title: jest.fn().mockResolvedValue("Add phone"),
+      evaluate: jest.fn().mockResolvedValue("phone_max_usage_exceeded"),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-phone-max-usage"),
+        runId: "run-phone-max-usage",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      startUrl: "https://chatgpt.com",
+      finalUrl: "https://auth.openai.com/about-you",
+      stepResults: [
+        { name: "submit-verification-code", action: "click", url: "https://auth.openai.com/about-you", skipped: false },
+      ],
+    } as any);
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new oauthFlow.OAuthPhoneMaxUsageExceededError(
+        "OAuth 手机号不可继续使用: 验证过程中出错(phone_max_usage_exceeded)。请重试。",
+        {
+          activationId: "act-reused",
+          phoneNumber: "66800000000",
+          round: 3,
+        },
+      ),
+    );
+    const markMailboxDisabledOnPhoneRequired = jest.fn().mockResolvedValue(true);
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue({ email: "pool@example.com" }),
+          releaseInbox: jest.fn().mockResolvedValue(undefined),
+        }),
+        markMailboxDisabledOnPhoneRequired,
+      },
+    });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("warning");
+    expect(result.error).toContain("phone_max_usage_exceeded");
+    expect(result.tokenSnapshot).toBeNull();
+    expect(result.accountSnapshot).toBeNull();
+    expect(markMailboxDisabledOnPhoneRequired).not.toHaveBeenCalled();
+    expect(browserContext.close).toHaveBeenCalledTimes(1);
   });
 
   it("emits network events for failed requests and abnormal responses", async () => {

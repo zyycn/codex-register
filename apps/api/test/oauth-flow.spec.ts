@@ -547,7 +547,18 @@ describe("waitForOAuthPhoneCodeReady", () => {
       $: jest.fn(async () => null),
     };
 
-    await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).rejects.toThrow("OAuth 手机号已被使用");
+    await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).rejects.toThrow("OAuth 手机号不可继续使用");
+  });
+
+  it("reports OpenAI phone_max_usage_exceeded instead of a generic missing OTP input", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/add-phone"),
+      evaluate: jest.fn(async () => "验证过程中出错(phone_max_usage_exceeded)。请重试。"),
+      $: jest.fn(async () => null),
+    };
+
+    await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).rejects.toThrow("OAuth 手机号不可继续使用");
   });
 });
 

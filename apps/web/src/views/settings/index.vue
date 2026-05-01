@@ -32,6 +32,7 @@ const integrationSettings = ref<IntegrationSettings>({
   heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
   heroSmsService: "dr",
   heroSmsCountry: 182,
+  heroSmsMinPrice: 0,
   heroSmsMaxPrice: 0.3,
   heroSmsPollAttempts: 48,
   heroSmsPollIntervalMs: 5000,

@@ -9,6 +9,7 @@ export interface IntegrationSettings {
   heroSmsBaseUrl: string;
   heroSmsService: string;
   heroSmsCountry: number;
+  heroSmsMinPrice: number;
   heroSmsMaxPrice: number;
   heroSmsPollAttempts: number;
   heroSmsPollIntervalMs: number;

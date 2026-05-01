@@ -607,6 +607,50 @@ export class JobsService {
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
   }
 
+  async warnJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
+    const persistedErrorText = result.error ?? "";
+    this.drizzle.db.transaction((tx) => {
+      tx
+        .update(jobs)
+        .set({
+          status: "completed",
+          finishedAt: result.finishedAt,
+          runId: result.runId,
+          artifactsDir: result.artifactsDir,
+          finalUrl: result.finalUrl,
+          errorText: persistedErrorText,
+        })
+        .where(eq(jobs.id, job.id))
+        .run();
+
+      this.upsertRun(job.id, result, tx);
+
+      if (job.batchId) {
+        this.updateBatchProgress(job.batchId, tx);
+      }
+    });
+    await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
+    await appendSequencedRunEvent(this.drizzle.db, {
+      runId: result.runId,
+      eventType: "status",
+      timestamp: result.finishedAt,
+      level: "warn",
+      emoji: "⚠️",
+      message: "运行警告结束",
+      meta: {
+        status: result.status,
+        error: result.error ?? null,
+        finalUrl: result.finalUrl ?? null,
+        email: result.email,
+      },
+    });
+
+    if (job.batchId) {
+      await this.replenishSmsBindingBatch(job.batchId, false);
+    }
+    await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
+  }
+
   async failJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
     const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;

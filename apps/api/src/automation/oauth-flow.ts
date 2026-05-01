@@ -97,15 +97,11 @@ const OAUTH_PHONE_CODE_INVALID_PATTERNS = [
   "incorrect code",
   "wrong code",
 ];
-const OAUTH_PHONE_NUMBER_IN_USE_PATTERNS = [
+const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
   "phone_number_in_use",
-  "phone number in use",
-  "phone number is already in use",
-  "手机号已被使用",
-  "手机号已被占用",
-  "电话号码已被使用",
-  "电话号码已被占用",
+  "phone_max_usage_exceeded",
 ];
+const OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE = "phone_max_usage_exceeded";
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
 const OAUTH_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
@@ -515,6 +511,34 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
     } catch (error) {
       lastError = error;
+      if (isOAuthPhoneMaxUsageExceededError(error)) {
+        if (lease.round <= 1 && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+          params.logger?.warn("OAuth 判定手机号首次使用已达上限，取消当前号码并更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            round: lease.round,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          });
+          await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded_first_round").catch(() => undefined);
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          continue;
+        }
+
+        params.logger?.warn("OAuth 判定复用手机号已达上限，丢弃当前号码并结束本轮", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          round: lease.round,
+          phoneAttempt,
+        });
+        await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded_reused").catch(() => undefined);
+        throw new OAuthPhoneMaxUsageExceededError(errorMessage(error), {
+          activationId: lease.activationId,
+          phoneNumber: lease.phoneNumber,
+          round: lease.round,
+        });
+      }
+
       if (isOAuthPhoneNumberInUseError(error) && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
         params.logger?.warn("OAuth 判定手机号已被使用，取消当前号码并更换新号", {
           activationId: lease.activationId,
@@ -654,6 +678,7 @@ async function handleOAuthCloudflareState(params: OAuthStateHandlerParams): Prom
 async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 邮箱输入", async () => {
     await fillFirstVisibleSelector(params.oauthPage, OAUTH_EMAIL_SELECTORS, params.context.email, params.oauthTimeoutMs);
+    params.context.mailVerificationRequestedAtMs = Date.now();
     await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
   });
   const nextStepIndex = params.stepIndex + 1;
@@ -985,17 +1010,17 @@ export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs
       return;
     }
 
-    const phoneNumberInUse = await readOAuthPhoneNumberInUseError(page);
-    if (phoneNumberInUse) {
-      throw new Error(`OAuth 手机号已被使用: ${phoneNumberInUse}`);
+    const phoneNumberUnavailable = await readOAuthPhoneNumberUnavailableError(page);
+    if (phoneNumberUnavailable) {
+      throw new Error(`OAuth 手机号不可继续使用: ${phoneNumberUnavailable}`);
     }
 
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
-  const phoneNumberInUse = await readOAuthPhoneNumberInUseError(page);
-  if (phoneNumberInUse) {
-    throw new Error(`OAuth 手机号已被使用: ${phoneNumberInUse}`);
+  const phoneNumberUnavailable = await readOAuthPhoneNumberUnavailableError(page);
+  if (phoneNumberUnavailable) {
+    throw new Error(`OAuth 手机号不可继续使用: ${phoneNumberUnavailable}`);
   }
 
   throw new Error(`手机号验证码输入框未出现: ${page.url()}`);
@@ -1044,18 +1069,40 @@ async function hasOAuthPhoneCodeInvalidError(page: AutomationPage): Promise<bool
   }, OAUTH_PHONE_CODE_INVALID_PATTERNS).catch(() => false);
 }
 
-async function readOAuthPhoneNumberInUseError(page: AutomationPage): Promise<string> {
+async function readOAuthPhoneNumberUnavailableError(page: AutomationPage): Promise<string> {
   return page.evaluate((patterns: string[]) => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const bodyText = normalize(document.body?.innerText || "");
     const matched = patterns.some(pattern => bodyText.includes(normalize(pattern)));
     return matched ? String(document.body?.innerText || "").replace(/\s+/g, " ").trim() : "";
-  }, OAUTH_PHONE_NUMBER_IN_USE_PATTERNS).catch(() => "");
+  }, OAUTH_PHONE_UNAVAILABLE_ERROR_CODES).catch(() => "");
+}
+
+export class OAuthPhoneMaxUsageExceededError extends Error {
+  readonly code = OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE;
+  readonly activationId: string;
+  readonly phoneNumber: string;
+  readonly round: number;
+
+  constructor(message: string, options: { activationId: string; phoneNumber: string; round: number }) {
+    super(message);
+    this.name = "OAuthPhoneMaxUsageExceededError";
+    this.activationId = options.activationId;
+    this.phoneNumber = options.phoneNumber;
+    this.round = options.round;
+  }
+}
+
+export function isOAuthPhoneMaxUsageExceededError(error: unknown): boolean {
+  if (error instanceof OAuthPhoneMaxUsageExceededError) {
+    return true;
+  }
+  return errorMessage(error).toLowerCase().includes(OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE);
 }
 
 function isOAuthPhoneNumberInUseError(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
-  return message.includes("phone_number_in_use") || message.includes("手机号已被使用");
+  return message.includes("phone_number_in_use");
 }
 
 async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {

@@ -6,7 +6,7 @@ import { Injectable } from "@nestjs/common";
 import { MailProviderService } from "./mail-provider.service";
 import { SmsProviderService } from "./sms-provider.service";
 import { IdentityService } from "./identity.service";
-import { completeAboutYou, runOAuthFlow } from "./oauth-flow";
+import { completeAboutYou, isOAuthPhoneMaxUsageExceededError, runOAuthFlow } from "./oauth-flow";
 import {
   isSignupOAuthContinuationUrl,
   isStartupNavigationReplayableError,
@@ -143,6 +143,7 @@ export class AutomationService {
           provider: config.sms.provider,
           service: config.sms.heroSmsService,
           country: config.sms.heroSmsCountry,
+          minPrice: config.sms.heroSmsMinPrice,
           maxPrice: config.sms.heroSmsMaxPrice,
         });
         identity.reservedSmsActivation = await smsActivationBroker.getActivation();
@@ -547,6 +548,34 @@ export class AutomationService {
           let error = rawError instanceof Error ? rawError : new Error(String(rawError || "automation failed"));
           if (stopState.stopped) {
             error = new Error("任务已停止");
+          }
+          if (isOAuthPhoneMaxUsageExceededError(error)) {
+            const message = error.message;
+            artifactState.status = "warning";
+            artifactState.finishedAt = nowIso();
+            artifactState.error = message;
+            artifactState.result = mergeErrorInfoIntoResult(artifactState.result, message);
+            artifactState.logs = logger.entries;
+            writeRunRecord(artifactsDir, artifactState);
+            logger.warn("复用手机号已达到 OpenAI 使用上限，本轮安全结束", {
+              message,
+            });
+
+            return {
+              runId,
+              status: "warning",
+              startedAt,
+              finishedAt: nowIso(),
+              artifactsDir,
+              finalUrl: safeCurrentUrl(page),
+              email: identity.email,
+              browser: browserInfo,
+              logs: logger.entries,
+              result: artifactState.result as Record<string, unknown> | undefined,
+              error: message,
+              tokenSnapshot,
+              accountSnapshot: null,
+            };
           }
           if (identity.mailboxAccount) {
             try {

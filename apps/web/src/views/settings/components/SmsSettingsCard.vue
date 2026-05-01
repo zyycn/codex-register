@@ -100,7 +100,19 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               </div>
             </div>
           </div>
-          <div class="grid gap-3 sm:grid-cols-3">
+          <div class="grid gap-3 sm:grid-cols-4">
+            <div>
+              <label class="text-xs text-(--ui-text-muted)">最低单价</label>
+              <div class="mt-2">
+                <BaseInput
+                  :model-value="props.modelValue.heroSmsMinPrice"
+                  type="number"
+                  placeholder="0"
+                  size="sm"
+                  @update:model-value="updateField('heroSmsMinPrice', Number($event))"
+                />
+              </div>
+            </div>
             <div>
               <label class="text-xs text-(--ui-text-muted)">最高单价</label>
               <div class="mt-2">
@@ -137,6 +149,9 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
                 />
               </div>
             </div>
+          </div>
+          <div class="text-xs leading-relaxed text-(--ui-text-muted)">
+            系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买。
           </div>
         </div>
 

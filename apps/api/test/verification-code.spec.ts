@@ -281,6 +281,35 @@ describe("verification code wait helper", () => {
     expect(resendAction).toHaveBeenCalled();
   });
 
+  it("uses the mail request timestamp for the first mailbox window", async () => {
+    let currentTime = 10000;
+    let mailOptions: { notBeforeMs?: number | (() => number) } | null = null;
+    const context = buildContext();
+    context.mailVerificationRequestedAtMs = 6000;
+    attachMailProvider(context, {
+      getVerificationCode: jest.fn().mockImplementation((options) => {
+        mailOptions = options;
+        return Promise.resolve("123459");
+      }),
+    });
+
+    const code = await waitForVerificationCodeWithResend({
+      context,
+      logger: buildLogger(),
+      timeoutMs: 300000,
+      resendAfterMs: 60000,
+      now: () => currentTime,
+      sleep: jest.fn(async (timeoutMs: number) => {
+        currentTime += timeoutMs;
+      }),
+    });
+
+    const notBefore = Reflect.get(mailOptions ?? {}, "notBeforeMs");
+    const notBeforeMs = typeof notBefore === "function" ? Number(notBefore()) : -1;
+    expect(code).toBe("123459");
+    expect(notBeforeMs).toBe(6000);
+  });
+
   it("does not move the mailbox time window forward until resend is confirmed", async () => {
     let currentTime = 0;
     let resolveCode: ((value: string) => void) | null = null;

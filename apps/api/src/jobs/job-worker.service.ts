@@ -182,6 +182,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         await this.adjustScheduleAfterJob(job, result.status);
         return;
       }
+      if (result.status === "warning") {
+        await this.jobs.warnJob(job, result);
+        await this.adjustScheduleAfterJob(job, result.status);
+        return;
+      }
       await this.jobs.failJob(job, result);
       await this.adjustScheduleAfterJob(job, result.status);
     } catch (error) {

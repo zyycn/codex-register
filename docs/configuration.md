@@ -144,7 +144,8 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
 | `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
 | `HERO_SMS_COUNTRY` | `182` | HeroSMS 国家代码；`182` 是日本。 |
-| `HERO_SMS_MAX_PRICE` | `0.3` | HeroSMS 单号最高价格。 |
+| `HERO_SMS_MIN_PRICE` | `0` | HeroSMS 单号最低价格。 |
+| `HERO_SMS_MAX_PRICE` | `0.3` | HeroSMS 单号最高价格。系统会先调用 `getPrices`，在区间内选择最低可用价格并用固定价格购买。 |
 | `HERO_SMS_POLL_ATTEMPTS` | `48` | 等待短信验证码的轮询次数。默认 5 秒轮询一次，覆盖 3 次 60 秒重发窗口。 |
 | `HERO_SMS_POLL_INTERVAL_MS` | `5000` | 等待短信验证码的轮询间隔，单位毫秒。 |
 

@@ -41,6 +41,7 @@ export class SmsProviderService {
       logger?.info("HeroSMS 接码 broker 已复用", {
         service: config.sms.heroSmsService,
         country: config.sms.heroSmsCountry,
+        minPrice: config.sms.heroSmsMinPrice,
         maxPrice: config.sms.heroSmsMaxPrice,
         maxSuccessfulUsesPerActivation: 3,
       });
@@ -50,6 +51,7 @@ export class SmsProviderService {
     logger?.info("HeroSMS 接码 provider 已启用", {
       service: config.sms.heroSmsService,
       country: config.sms.heroSmsCountry,
+      minPrice: config.sms.heroSmsMinPrice,
       maxPrice: config.sms.heroSmsMaxPrice,
       pollAttempts: config.sms.heroSmsPollAttempts,
       pollIntervalMs: config.sms.heroSmsPollIntervalMs,
@@ -65,8 +67,8 @@ export class SmsProviderService {
         defaultRequestOptions: {
           service: config.sms.heroSmsService,
           country: config.sms.heroSmsCountry,
+          minPrice: config.sms.heroSmsMinPrice,
           maxPrice: config.sms.heroSmsMaxPrice,
-          fixedPrice: true,
         },
         defaultWaitForCodeOptions: {
           markReady: false,
@@ -103,7 +105,7 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
 
   async recordAttempt(binding: SmsBindingDraft): Promise<void> {
     const now = nowIso();
-    await this.drizzle.db
+    const insert = await this.drizzle.db
       .insert(smsActivationBindings)
       .values({
         id: randomUUID(),
@@ -130,7 +132,34 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
           round: binding.round,
           updatedAt: now,
         },
-      });
+      })
+      .onConflictDoNothing({
+        target: [
+          smsActivationBindings.activationId,
+          smsActivationBindings.email,
+        ],
+      })
+      .run();
+
+    if (insert.changes > 0) {
+      return;
+    }
+
+    await this.drizzle.db
+      .update(smsActivationBindings)
+      .set({
+        provider: binding.provider,
+        phoneNumber: binding.phoneNumber,
+        runId: binding.runId,
+        status: "pending",
+        round: binding.round,
+        updatedAt: now,
+      })
+      .where(sql`${smsActivationBindings.activationId} = ${binding.activationId}
+        and ${smsActivationBindings.email} = ${binding.email}
+        and ${smsActivationBindings.tokenPresent} = 0
+        and ${smsActivationBindings.status} != 'completed'`)
+      .run();
   }
 
   async confirmSuccess(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }> {
@@ -165,6 +194,7 @@ function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {
     baseUrl: config.sms.heroSmsBaseUrl,
     service: config.sms.heroSmsService,
     country: config.sms.heroSmsCountry,
+    minPrice: config.sms.heroSmsMinPrice,
     maxPrice: config.sms.heroSmsMaxPrice,
     pollAttempts: config.sms.heroSmsPollAttempts,
     pollIntervalMs: config.sms.heroSmsPollIntervalMs,

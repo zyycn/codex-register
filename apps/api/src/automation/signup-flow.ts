@@ -248,6 +248,7 @@ function buildChatgptSignupSteps(params: {
         }
         await ensureSignupEmailForm(page, timeoutMs, logger);
         await ensureSignupEmailEntered(page, context.email, timeoutMs);
+        context.mailVerificationRequestedAtMs = Date.now();
         await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
         await waitForAnySuccess({
           page,
@@ -282,6 +283,7 @@ function buildChatgptSignupSteps(params: {
         await ensureSignupPasswordStepReady(page, timeoutMs, logger);
         await ensureSignupPasswordEntered(page, context.password, timeoutMs);
         const registerResponse = observeSignupRegisterResponse(page);
+        context.mailVerificationRequestedAtMs = Date.now();
         await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs);
         try {
           await waitForAnySuccess({

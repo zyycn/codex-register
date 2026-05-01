@@ -73,6 +73,7 @@ export interface SmsConfig {
   heroSmsBaseUrl: string;
   heroSmsService: string;
   heroSmsCountry: number;
+  heroSmsMinPrice: number;
   heroSmsMaxPrice: number;
   heroSmsPollAttempts: number;
   heroSmsPollIntervalMs: number;
@@ -164,6 +165,7 @@ export interface AutomationIdentity {
   mailboxAccount?: MailboxAccount;
   mailProvider?: MailProvider | null;
   mailOtpTimeoutMs?: number;
+  mailVerificationRequestedAtMs?: number;
   smsActivationBroker?: SmsActivationBroker | null;
   reservedSmsActivation?: ActivationLease | null;
   runId?: string;

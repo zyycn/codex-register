@@ -1,6 +1,7 @@
 import { SmsProviderService } from "../src/automation/sms-provider.service";
 import type { AutomationConfig } from "../src/automation/automation.types";
 import { createInMemoryDb } from "../src/database/sqlite";
+import { smsActivationBindings } from "../src/database/schema";
 
 function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): AutomationConfig {
   return {
@@ -10,6 +11,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
       heroSmsCountry: 182,
+      heroSmsMinPrice: 0,
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
       heroSmsPollIntervalMs: 5000,
@@ -57,6 +59,7 @@ describe("SmsProviderService", () => {
     expect(logger.info).toHaveBeenCalledWith("HeroSMS 接码 provider 已启用", expect.objectContaining({
       service: "dr",
       country: 182,
+      minPrice: 0,
       pollAttempts: 3,
       pollIntervalMs: 10,
       maxSuccessfulUsesPerActivation: 3,
@@ -82,8 +85,85 @@ describe("SmsProviderService", () => {
     expect(logger.info).toHaveBeenLastCalledWith("HeroSMS 接码 broker 已复用", expect.objectContaining({
       service: "dr",
       country: 182,
+      minPrice: 0,
       maxPrice: 0.3,
       maxSuccessfulUsesPerActivation: 3,
+    }));
+  });
+
+  it("allows a later run to take over a stale pending binding for the same activation and email", async () => {
+    const db = createInMemoryDb();
+    const service = new SmsProviderService(db as any);
+    const broker = service.create(buildConfig({
+      provider: "herosms",
+      heroSmsApiKey: "key-1",
+    }));
+
+    await broker?.recordAttempt({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-old",
+      round: 1,
+    });
+    await expect(broker?.recordAttempt({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-next",
+      round: 2,
+    })).resolves.toBeUndefined();
+
+    const rows = await db.db.select().from(smsActivationBindings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(expect.objectContaining({
+      activationId: "act-1",
+      email: "user@example.com",
+      runId: "run-next",
+      status: "pending",
+      round: 2,
+      tokenPresent: false,
+    }));
+  });
+
+  it("does not take over a completed token binding for the same activation and email", async () => {
+    const db = createInMemoryDb();
+    const service = new SmsProviderService(db as any);
+    const broker = service.create(buildConfig({
+      provider: "herosms",
+      heroSmsApiKey: "key-1",
+    }));
+
+    await broker?.recordAttempt({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-old",
+      round: 1,
+    });
+    await broker?.confirmAccountSuccess({
+      runId: "run-old",
+      email: "user@example.com",
+      accountId: "account-1",
+      tokenPresent: true,
+    });
+    await expect(broker?.recordAttempt({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-next",
+      round: 2,
+    })).resolves.toBeUndefined();
+
+    const rows = await db.db.select().from(smsActivationBindings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(expect.objectContaining({
+      activationId: "act-1",
+      email: "user@example.com",
+      runId: "run-old",
+      status: "completed",
+      round: 1,
+      tokenPresent: true,
     }));
   });
 });
