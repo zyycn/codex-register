@@ -571,12 +571,14 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       throw error;
     }
 
+    let smsCodeReceived = false;
     try {
       let verification = await lease.waitForVerificationCode({
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
         },
       });
+      smsCodeReceived = true;
       const maxPhoneCodeAttempts = 3;
       let phoneCodeAccepted = false;
       for (let attempt = 1; attempt <= maxPhoneCodeAttempts; attempt += 1) {
@@ -619,6 +621,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
             return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
           },
         });
+        smsCodeReceived = true;
       }
       if (!phoneCodeAccepted) {
         throw new Error("OAuth 手机验证码提交未通过");
@@ -627,15 +630,17 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       lastError = null;
       break;
     } catch (error) {
-      const discardedUnusedActivation = await broker
-        .discardCurrentActivationIfUnused("sms_code_timeout_unused")
-        .catch(() => false);
-      if (discardedUnusedActivation) {
-        params.logger?.warn("短信验证码等待失败，未绑定号码已丢弃并等待释放", {
-          activationId: lease.activationId,
-          phoneNumber: maskPhoneNumber(phoneNumber),
-          message: errorMessage(error),
-        });
+      if (!smsCodeReceived) {
+        const discardedUnusedActivation = await broker
+          .discardCurrentActivationIfUnused("sms_code_timeout_unused")
+          .catch(() => false);
+        if (discardedUnusedActivation) {
+          params.logger?.warn("短信验证码等待失败，未绑定号码已丢弃并等待释放", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            message: errorMessage(error),
+          });
+        }
       }
       await broker.markAsFailed().catch(() => undefined);
       throw error;

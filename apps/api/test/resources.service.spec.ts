@@ -1,10 +1,41 @@
 import { eq } from "drizzle-orm";
+import { fetch as undiciFetch } from "undici";
 
 import { createInMemoryDb } from "../src/database/sqlite";
 import { accounts, mailboxPoolEntries } from "../src/database/schema";
 import { ResourcesService } from "../src/resources/resources.service";
 
+jest.mock("undici", () => ({
+  fetch: jest.fn(),
+}));
+
+const mockedFetch = jest.mocked(undiciFetch);
+
+function privacyPortalResponse(payload: unknown, options: {
+  status?: number;
+  headers?: Record<string, string>;
+} = {}) {
+  const status = options.status ?? 200;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: jest.fn(async () => JSON.stringify(payload)),
+    headers: {
+      get: jest.fn((key: string) => {
+        const normalizedKey = String(key || "").toLowerCase();
+        const header = Object.entries(options.headers ?? {})
+          .find(([name]) => name.toLowerCase() === normalizedKey);
+        return header?.[1] ?? null;
+      }),
+    },
+  } as any;
+}
+
 describe("ResourcesService", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
   function createService() {
     const handle = createInMemoryDb();
     const drizzle = { db: handle.db } as any;
@@ -143,6 +174,54 @@ describe("ResourcesService", () => {
     expect(paged.items[1]).toEqual(expect.objectContaining({
       email: "pool-a@example.com",
       note: "alpha",
+    }));
+  });
+
+  it("generates Privacy Portal mailboxes with authorization and refresh token", async () => {
+    const { resources } = createService();
+    mockedFetch
+      .mockResolvedValueOnce(privacyPortalResponse(
+        { address: "Alpha.One@pportal.io" },
+        { headers: { "x-pp-at": "next-access", "x-pp-rt": "next-refresh" } },
+      ))
+      .mockResolvedValueOnce(privacyPortalResponse({ address: "beta.two@pportal.io" }));
+
+    await expect(resources.generatePrivacyPortalMailboxes({
+      authorization: "Bearer first-access",
+      refreshToken: "first-refresh",
+      count: 2,
+    })).resolves.toEqual([
+      { email: "alpha.one@pportal.io" },
+      { email: "beta.two@pportal.io" },
+    ]);
+
+    expect(mockedFetch).toHaveBeenNthCalledWith(1, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({
+        Authorization: "Bearer first-access",
+        "X-PP-RT": "first-refresh",
+      }),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(2, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      headers: expect.objectContaining({
+        Authorization: "Bearer next-access",
+        "X-PP-RT": "next-refresh",
+      }),
+    }));
+  });
+
+  it("reports expired Privacy Portal authorization without inserting mailboxes", async () => {
+    const { resources } = createService();
+    mockedFetch.mockResolvedValueOnce(privacyPortalResponse({ message: "Unauthorized" }, { status: 401 }));
+
+    await expect(resources.generatePrivacyPortalMailboxes({
+      authorization: "expired-access",
+      count: 1,
+    })).rejects.toThrow("Privacy Portal authorization 无效或已过期");
+
+    await expect(resources.listMailboxPoolEntries()).resolves.toEqual(expect.objectContaining({
+      total: 0,
+      items: [],
     }));
   });
 

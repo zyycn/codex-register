@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from "@nestjs/common";
-import { IsArray, IsOptional, IsString, ValidateNested } from "class-validator";
+import { IsArray, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 
 import type { MailboxPoolEntry, MailboxPoolEntryListPage } from "./resources.service";
@@ -44,6 +44,21 @@ class ImportMailboxPoolEntriesDto {
   items!: ImportMailboxPoolEntryItemDto[];
 }
 
+class GeneratePrivacyPortalMailboxDto {
+  @IsString()
+  authorization!: string;
+
+  @IsOptional()
+  @IsString()
+  refreshToken?: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  count!: number;
+}
+
 @Controller("resources")
 export class ResourcesController {
   constructor(private readonly resources: ResourcesService) {}
@@ -70,6 +85,19 @@ export class ResourcesController {
   async importMailboxes(@Body() body: ImportMailboxPoolEntriesDto): Promise<{ items: MailboxPoolEntry[] }> {
     return {
       items: await this.resources.createMailboxPoolEntries(body.items || []),
+    };
+  }
+
+  @Post("mailboxes/privacy-portal/generate")
+  async generatePrivacyPortalMailboxes(
+    @Body() body: GeneratePrivacyPortalMailboxDto,
+  ): Promise<{ items: Array<{ email: string }> }> {
+    return {
+      items: await this.resources.generatePrivacyPortalMailboxes({
+        authorization: body.authorization,
+        refreshToken: body.refreshToken,
+        count: body.count,
+      }),
     };
   }
 

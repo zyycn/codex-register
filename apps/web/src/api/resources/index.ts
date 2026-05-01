@@ -1,6 +1,11 @@
 import request from "@/lib/request";
 
-import type { MailboxEntryRecord, MailboxImportInput } from "./type";
+import type {
+  MailboxEntryRecord,
+  MailboxImportInput,
+  PrivacyPortalMailboxGenerateInput,
+  PrivacyPortalMailboxGenerateResult,
+} from "./type";
 import type { PaginatedResult, PaginationParams } from "@/types/pagination";
 
 export async function listMailboxEntries(params: PaginationParams = {}): Promise<PaginatedResult<MailboxEntryRecord>> {
@@ -28,6 +33,16 @@ export async function importMailboxEntries(items: MailboxImportInput[]): Promise
     method: "post",
     url: "/resources/mailboxes/import",
     data: { items },
+  });
+}
+
+export async function generatePrivacyPortalMailboxEntries(
+  input: PrivacyPortalMailboxGenerateInput,
+): Promise<PrivacyPortalMailboxGenerateResult> {
+  return request<PrivacyPortalMailboxGenerateResult>({
+    method: "post",
+    url: "/resources/mailboxes/privacy-portal/generate",
+    data: input,
   });
 }
 

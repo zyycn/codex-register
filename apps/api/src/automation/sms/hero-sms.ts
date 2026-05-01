@@ -106,11 +106,6 @@ interface HeroSmsActivationOffersPayload {
   data?: Record<string, Record<string, HeroSmsActivationOffer>>;
 }
 
-interface HeroSmsOperatorsPayload {
-  countryOperators?: Record<string, unknown>;
-  operators?: unknown;
-}
-
 interface HeroSmsCountryPayload {
   id?: string | number;
   rus?: string;
@@ -253,6 +248,11 @@ interface HeroSmsPriceCandidate {
   cost: number;
   count: number;
 }
+
+type HeroSmsOperatorOffer = HeroSmsOperatorOption & {
+  freePriceOffers?: unknown;
+  verificationsOffers?: unknown;
+};
 
 export class HeroSmsApiError extends Error {
   readonly action: string;
@@ -852,23 +852,8 @@ function normalizeActivationOfferCandidates(
   return candidates;
 }
 
-function normalizeOperatorsPayload(payload: unknown, country: number): string[] {
-  if (!isRecord(payload)) {
-    throw new Error(`HeroSMS getOperators 返回格式异常: ${formatPayload(payload)}`);
-  }
-
-  const operatorsPayload = payload as HeroSmsOperatorsPayload;
-  const countryOperators = isRecord(operatorsPayload.countryOperators)
-    ? operatorsPayload.countryOperators[String(country)]
-    : undefined;
-  const source = countryOperators ?? operatorsPayload.operators ?? payload;
-  if (Array.isArray(source)) {
-    return source.map(item => String(item ?? "").trim()).filter(Boolean);
-  }
-  if (isRecord(source)) {
-    return Object.keys(source).map(item => item.trim()).filter(Boolean);
-  }
-  return [];
+function normalizeOperatorName(value: unknown): string {
+  return String(value ?? "").trim().toLowerCase();
 }
 
 function normalizeCountriesPayload(payload: unknown): HeroSmsCountryOption[] {
@@ -920,10 +905,32 @@ function sumNumericLeafValues(value: unknown): number {
   return 0;
 }
 
-function normalizeLeftMenuOperatorOptions(
+function normalizePriceOfferCandidates(value: unknown): Array<{ cost: number; count: number }> {
+  if (!isRecord(value)) {
+    return [];
+  }
+  return Object.entries(value)
+    .map(([price, countValue]) => {
+      const cost = parseOptionalNumber(price);
+      const count = parseOptionalInteger(countValue) ?? 0;
+      return cost == null || count <= 0 ? null : { cost, count };
+    })
+    .filter((item): item is { cost: number; count: number } => item != null);
+}
+
+function resolveOperatorOfferCount(operator: HeroSmsLeftMenuOperator): number {
+  return Math.max(
+    parseOptionalInteger(operator.activationsCount) ?? 0,
+    parseOptionalInteger(operator.countPhysical) ?? 0,
+    sumNumericLeafValues(operator.freePriceOffers),
+    sumNumericLeafValues(operator.verificationsOffers),
+  );
+}
+
+function normalizeLeftMenuOperatorOffers(
   payload: unknown,
   service: string,
-): HeroSmsOperatorOption[] {
+): HeroSmsOperatorOffer[] {
   if (!isRecord(payload)) {
     return [];
   }
@@ -939,25 +946,44 @@ function normalizeLeftMenuOperatorOptions(
   }
 
   return source.operators
-    .map((operator): HeroSmsOperatorOption | null => {
+    .map((operator): HeroSmsOperatorOffer | null => {
       const name = String(operator.name ?? "").trim();
       if (!name) {
         return null;
       }
-      const availableCount = Math.max(
-        parseOptionalInteger(operator.activationsCount) ?? 0,
-        parseOptionalInteger(operator.countPhysical) ?? 0,
-        sumNumericLeafValues(operator.freePriceOffers),
-        sumNumericLeafValues(operator.verificationsOffers),
-      );
+      const availableCount = resolveOperatorOfferCount(operator);
       return {
         name,
         localName: String(operator.localName ?? name).trim() || name,
         availableCount,
         disabled: availableCount <= 0,
+        freePriceOffers: operator.freePriceOffers,
+        verificationsOffers: operator.verificationsOffers,
       };
     })
-    .filter((item): item is HeroSmsOperatorOption => item != null);
+    .filter((item): item is HeroSmsOperatorOffer => item != null);
+}
+
+function toOperatorOption(operator: HeroSmsOperatorOffer): HeroSmsOperatorOption {
+  return {
+    name: operator.name,
+    localName: operator.localName,
+    availableCount: operator.availableCount,
+    disabled: operator.disabled,
+  };
+}
+
+async function getHeroSmsOperatorOffers(
+  config: Pick<HeroSmsProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  options: Pick<HeroSmsNumberRequestOptions, "service" | "country">,
+): Promise<HeroSmsOperatorOffer[]> {
+  const service = ensureServiceConfigured(options);
+  const country = ensureCountryConfigured(options);
+  const payload = await requestHeroSmsNativeApi(
+    config as HeroSmsProviderConfig,
+    `/left-menu/service/${encodeURIComponent(service)}/country/${country}/offers`,
+  );
+  return normalizeLeftMenuOperatorOffers(payload, service);
 }
 
 export async function getHeroSmsCountries(
@@ -971,88 +997,27 @@ export async function getHeroSmsOperators(
   config: Pick<HeroSmsProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
   options: Pick<HeroSmsNumberRequestOptions, "service" | "country">,
 ): Promise<HeroSmsOperatorOption[]> {
-  const service = ensureServiceConfigured(options);
-  const country = ensureCountryConfigured(options);
-  try {
-    const payload = await requestHeroSmsNativeApi(
-      config as HeroSmsProviderConfig,
-      `/left-menu/service/${encodeURIComponent(service)}/country/${country}/offers`,
-    );
-    const operators = normalizeLeftMenuOperatorOptions(payload, service);
-    if (operators.length) {
-      return operators;
-    }
-  } catch (error) {
-    config.logger?.warn("HeroSMS 读取运营商 offer 失败，回退到 getOperators", {
-      service,
-      country,
-      message: formatHeroSmsError(error),
-    });
-  }
-
-  const payload = await requestHeroSmsApi(config as HeroSmsProviderConfig, "getOperators", { country });
-  return normalizeOperatorsPayload(payload, country).map(operator => ({
-    name: operator,
-    localName: operator,
-    availableCount: 0,
-    disabled: true,
-  }));
-}
-
-async function resolveOperatorRequestOptions(
-  config: HeroSmsProviderConfig,
-  options: HeroSmsNumberRequestOptions,
-): Promise<HeroSmsNumberRequestOptions> {
-  const requestedOperators = normalizeCommaSeparatedList(options.operator);
-  if (!requestedOperators.length) {
-    return options;
-  }
-
-  const country = ensureCountryConfigured(options);
-  const payload = await requestHeroSmsApi(config, "getOperators", { country });
-  const availableOperators = normalizeOperatorsPayload(payload, country);
-  const availableOperatorNames = new Set(availableOperators.map(operator => operator.toLowerCase()));
-  const missingOperators = requestedOperators.filter(operator => !availableOperatorNames.has(operator.toLowerCase()));
-  if (missingOperators.length) {
-    throw new HeroSmsApiError(
-      "getOperators",
-      `HeroSMS getOperators 未找到指定运营商: country=${country} operator=${missingOperators.join(",")}`,
-      {
-        payload: {
-          reason: "OPERATORS_NOT_FOUND",
-          country,
-          requestedOperators,
-          availableOperators,
-        },
-      },
-    );
-  }
-
-  return {
-    ...options,
-    operator: requestedOperators.join(","),
-  };
+  return (await getHeroSmsOperatorOffers(config, options)).map(toOperatorOption);
 }
 
 async function resolveNumberRequestOptionCandidates(
   config: HeroSmsProviderConfig,
   options: HeroSmsNumberRequestOptions,
 ): Promise<HeroSmsNumberRequestOptions[]> {
-  const resolvedOptions = await resolveOperatorRequestOptions(config, options);
+  const resolvedOptions = {
+    ...options,
+    operator: normalizeListValue(options.operator),
+  };
   const minPrice = resolveMinPrice(resolvedOptions);
   const maxPrice = resolveMaxPrice(resolvedOptions);
-  if (minPrice <= 0 && maxPrice == null) {
+  const requestedOperators = normalizeCommaSeparatedList(resolvedOptions.operator);
+  if (minPrice <= 0 && maxPrice == null && requestedOperators.length <= 0) {
     return [resolvedOptions];
   }
 
-  const payload = await requestHeroSmsNativeApi(config, "/activations/offers", {
-    services: ensureServiceConfigured(resolvedOptions),
-    countries: ensureCountryConfigured(resolvedOptions),
-  });
-  const candidates = pickPriceCandidates(
-    normalizeActivationOfferCandidates(payload, resolvedOptions),
-    resolvedOptions,
-  );
+  const candidates = requestedOperators.length > 0
+    ? await resolveOperatorPriceCandidates(config, resolvedOptions, requestedOperators)
+    : await resolveCountryPriceCandidates(config, resolvedOptions);
   if (!candidates.length) {
     throw createNoPriceCandidateError(resolvedOptions);
   }
@@ -1072,6 +1037,62 @@ async function resolveNumberRequestOptionCandidates(
     maxPrice: candidate.cost,
     fixedPrice: true,
   }));
+}
+
+async function resolveCountryPriceCandidates(
+  config: HeroSmsProviderConfig,
+  options: HeroSmsNumberRequestOptions,
+): Promise<HeroSmsPriceCandidate[]> {
+  const payload = await requestHeroSmsNativeApi(config, "/activations/offers", {
+    services: ensureServiceConfigured(options),
+    countries: ensureCountryConfigured(options),
+  });
+  return pickPriceCandidates(
+    normalizeActivationOfferCandidates(payload, options),
+    options,
+  );
+}
+
+async function resolveOperatorPriceCandidates(
+  config: HeroSmsProviderConfig,
+  options: HeroSmsNumberRequestOptions,
+  requestedOperators: string[],
+): Promise<HeroSmsPriceCandidate[]> {
+  const service = ensureServiceConfigured(options);
+  const country = ensureCountryConfigured(options);
+  const requestedOperatorNames = new Set(requestedOperators.map(normalizeOperatorName));
+  const operatorOffers = await getHeroSmsOperatorOffers(config, options);
+  const matchedOperators = operatorOffers.filter(operator => requestedOperatorNames.has(normalizeOperatorName(operator.name)));
+
+  const missingOperators = requestedOperators.filter(operator => (
+    !matchedOperators.some(item => normalizeOperatorName(item.name) === normalizeOperatorName(operator))
+  ));
+  if (missingOperators.length) {
+    throw new HeroSmsApiError(
+      "/left-menu/offers",
+      `HeroSMS left-menu 未找到指定运营商: country=${country} operator=${missingOperators.join(",")}`,
+      {
+        payload: {
+          reason: "OPERATORS_NOT_FOUND",
+          country,
+          requestedOperators,
+          availableOperators: operatorOffers.map(operator => operator.name),
+        },
+      },
+    );
+  }
+
+  const candidates = matchedOperators.flatMap((operator) => [
+    ...normalizePriceOfferCandidates(operator.freePriceOffers),
+    ...normalizePriceOfferCandidates(operator.verificationsOffers),
+  ]).map(candidate => ({
+    service,
+    country,
+    cost: candidate.cost,
+    count: candidate.count,
+  }));
+
+  return pickPriceCandidates(candidates, options);
 }
 
 function normalizeStatusPayload(payload: unknown): string | HeroSmsStatusPayload {
@@ -1190,14 +1211,6 @@ function isFreshOtpSnapshot(
     return false;
   }
   if (current.smsCode && previous.smsCode && current.smsCode === previous.smsCode) {
-    return false;
-  }
-  if (
-    current.smsCode
-    && previous.smsCode
-    && current.smsCode === previous.smsCode
-    && String(current.smsText || "") === String(previous.smsText || "")
-  ) {
     return false;
   }
   const order = compareOtpSnapshotOrder(current, previous);
@@ -1470,6 +1483,14 @@ function isReusableActiveActivation(
   const countryCode = parseOptionalInteger(activation.countryCode);
   if (countryCode != null && countryCode !== ensureCountryConfigured(options)) {
     return false;
+  }
+
+  const requestedOperators = normalizeCommaSeparatedList(options.operator).map(normalizeOperatorName);
+  if (requestedOperators.length) {
+    const activationOperator = normalizeOperatorName(activation.activationOperator);
+    if (!activationOperator || !requestedOperators.includes(activationOperator)) {
+      return false;
+    }
   }
 
   const expiresAt = parseHeroSmsDate(activation.activationEndTime);
@@ -1782,10 +1803,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
           }
 
           const current = Date.now();
-          if (current >= nextResendAt) {
-            if (resendAttempts >= maxResendAttempts) {
-              break;
-            }
+          if (current >= nextResendAt && resendAttempts < maxResendAttempts) {
             resendAttempts += 1;
             let providerReadyForAnotherSms = false;
             try {

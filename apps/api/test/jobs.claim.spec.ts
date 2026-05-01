@@ -1052,7 +1052,7 @@ describe("JobsService.claimNextJob", () => {
 
   it("reconciles stale starting jobs when the browser never comes up", async () => {
     const { sqlite, db } = createDb();
-    const startedAt = new Date(Date.now() - 120_000).toISOString();
+    const startedAt = new Date(Date.now() - 181_000).toISOString();
 
     await db.insert(schema.jobs).values({
       id: "j-stale-starting",

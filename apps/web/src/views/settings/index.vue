@@ -102,9 +102,15 @@ async function loadSettings(): Promise<void> {
   ]);
   integrationSettings.value = nextIntegrationSettings;
   scheduleSettings.value = nextScheduleSettings;
-  void loadSmsCountries();
-  void loadSmsOperators();
+  await loadSmsMetadata();
   scheduleMasonryRefresh();
+}
+
+async function loadSmsMetadata(): Promise<void> {
+  await Promise.all([
+    loadSmsCountries(),
+    loadSmsOperators(),
+  ]);
 }
 
 async function loadSmsCountries(): Promise<void> {
@@ -190,7 +196,8 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
     : nextSettings;
 
   if (countriesSourceChanged) {
-    void loadSmsCountries();
+    void loadSmsMetadata();
+    return;
   }
   if (operatorsSourceChanged) {
     void loadSmsOperators();

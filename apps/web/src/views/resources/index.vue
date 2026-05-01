@@ -16,10 +16,12 @@ import {
 import type { MailboxEntryRecord } from "@/api/resources/type";
 import { usePaginatedList } from "@/composables/use-paginated-list";
 import MailboxImportDialog from "./components/MailboxImportDialog.vue";
+import TemporaryMailboxDialog from "./components/TemporaryMailboxDialog.vue";
 
 const mailboxDraft = ref("");
 const creatingMailbox = ref(false);
 const importDialogOpen = ref(false);
+const temporaryMailboxDialogOpen = ref(false);
 const mailboxActionId = ref<string | null>(null);
 const mailboxActionType = ref<"toggle" | "delete" | null>(null);
 const pageSizeOptions = [
@@ -146,6 +148,9 @@ onMounted(() => {
           <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="creatingMailbox" @click="createMailbox">
             添加邮箱
           </BaseButton>
+          <BaseButton variant="outline" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="temporaryMailboxDialogOpen = true">
+            临时邮箱
+          </BaseButton>
           <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="importDialogOpen = true">
             智能识别
           </BaseButton>
@@ -226,6 +231,11 @@ onMounted(() => {
     <MailboxImportDialog
       :open="importDialogOpen"
       @close="importDialogOpen = false"
+      @imported="handleImported"
+    />
+    <TemporaryMailboxDialog
+      :open="temporaryMailboxDialogOpen"
+      @close="temporaryMailboxDialogOpen = false"
       @imported="handleImported"
     />
   </div>

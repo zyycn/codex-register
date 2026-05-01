@@ -95,6 +95,31 @@ describe("ActivationBroker", () => {
     });
   });
 
+  it("reads binding usage from the database even when the provider does not mark the activation reused", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-db-bound",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "herosms");
+
+    const lease = await broker.getActivation();
+
+    expect(lease.round).toBe(2);
+    expect(bindingStore.getUsage).toHaveBeenCalledWith({
+      provider: "herosms",
+      activationId: "act-db-bound",
+    });
+    await expect(broker.discardCurrentActivationIfUnused("sms_code_timeout_bound")).resolves.toBe(false);
+    expect(provider.cancelActivation).not.toHaveBeenCalled();
+  });
+
   it("skips provider-side reusable activations that already have three token bindings", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()
@@ -305,6 +330,7 @@ describe("ActivationBroker", () => {
 
     expect(provider.completeActivation).not.toHaveBeenCalled();
     expect(provider.cancelActivation).not.toHaveBeenCalled();
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-1");
     expect(nextLease.activationId).toBe("act-2");
   });
 
@@ -316,6 +342,18 @@ describe("ActivationBroker", () => {
       await broker.getActivation();
       await broker.markAsFailed();
     }
+
+    expect(provider.completeActivation).not.toHaveBeenCalled();
+    expect(provider.cancelActivation).not.toHaveBeenCalled();
+  });
+
+  it("treats repeated failure marks for the same attempt as no-ops", async () => {
+    const provider = buildProvider();
+    const broker = new ActivationBroker(provider);
+
+    await broker.getActivation();
+    await broker.markAsFailed();
+    await expect(broker.markAsFailed()).resolves.toBeUndefined();
 
     expect(provider.completeActivation).not.toHaveBeenCalled();
     expect(provider.cancelActivation).not.toHaveBeenCalled();

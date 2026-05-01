@@ -10,3 +10,13 @@ export interface MailboxEntryRecord {
 export interface MailboxImportInput {
   email: string;
 }
+
+export interface PrivacyPortalMailboxGenerateInput {
+  authorization: string;
+  refreshToken?: string;
+  count: number;
+}
+
+export interface PrivacyPortalMailboxGenerateResult {
+  items?: MailboxImportInput[];
+}

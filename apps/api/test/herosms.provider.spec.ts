@@ -136,15 +136,31 @@ describe("createHeroSmsProvider", () => {
     expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
   });
 
-  it("validates configured HeroSMS operators and passes them to fixed-price getNumberV2 requests", async () => {
+  it("uses selected operator offers for price filtering and getNumberV2 requests", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
       .mockResolvedValueOnce(jsonResponse({
-        countryOperators: {
-          "16": ["lycamobile", "ee"],
+        data: {
+          dr: {
+            operators: [
+              {
+                name: "lycamobile",
+                localName: "Lycamobile",
+                activationsCount: 4,
+                countPhysical: 4,
+                freePriceOffers: { "0.0150": 3 },
+              },
+              {
+                name: "ee",
+                localName: "EE",
+                activationsCount: 2,
+                countPhysical: 2,
+                freePriceOffers: { "0.0190": 2 },
+              },
+            ],
+          },
         },
       }))
-      .mockResolvedValueOnce(offersResponse("dr", 16, { "0.0150": 3 }))
       .mockResolvedValueOnce(jsonResponse({
         activationId: "act-1",
         phoneNumber: "447700900123",
@@ -162,11 +178,12 @@ describe("createHeroSmsProvider", () => {
       phoneNumber: "447700900123",
     }));
 
-    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
-    expect(actions).toEqual(["getActiveActivations", "getOperators", null, "getNumberV2"]);
-    const operatorsUrl = new URL(String(mockedFetch.mock.calls[1]?.[0]));
-    expect(operatorsUrl.searchParams.get("country")).toBe("16");
-    const requestedUrl = new URL(String(mockedFetch.mock.calls[3]?.[0]));
+    const requestNames = mockedFetch.mock.calls.map(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") ?? url.pathname;
+    });
+    expect(requestNames).toEqual(["getActiveActivations", "/api/v1/left-menu/service/dr/country/16/offers", "getNumberV2"]);
+    const requestedUrl = new URL(String(mockedFetch.mock.calls[2]?.[0]));
     expect(requestedUrl.searchParams.get("operator")).toBe("lycamobile,ee");
     expect(requestedUrl.searchParams.get("maxPrice")).toBe("0.015");
     expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
@@ -176,8 +193,18 @@ describe("createHeroSmsProvider", () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
       .mockResolvedValueOnce(jsonResponse({
-        countryOperators: {
-          "16": ["ee"],
+        data: {
+          dr: {
+            operators: [
+              {
+                name: "ee",
+                localName: "EE",
+                activationsCount: 2,
+                countPhysical: 2,
+                freePriceOffers: { "0.0190": 2 },
+              },
+            ],
+          },
         },
       }));
 
@@ -188,13 +215,57 @@ describe("createHeroSmsProvider", () => {
       operator: "lycamobile",
       minPrice: 0,
       maxPrice: 0.02,
-    })).rejects.toThrow("HeroSMS getOperators 未找到指定运营商");
+    })).rejects.toThrow("HeroSMS left-menu 未找到指定运营商");
 
     const requestNames = mockedFetch.mock.calls.map(([input]) => {
       const url = new URL(String(input));
       return url.searchParams.get("action") ?? url.pathname;
     });
-    expect(requestNames).toEqual(["getActiveActivations", "getOperators"]);
+    expect(requestNames).toEqual(["getActiveActivations", "/api/v1/left-menu/service/dr/country/16/offers"]);
+  });
+
+  it("uses selected operator offers even when no global price range is configured", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({
+        data: {
+          dr: {
+            operators: [
+              {
+                name: "lycamobile",
+                localName: "Lycamobile",
+                activationsCount: 4,
+                countPhysical: 4,
+                freePriceOffers: { "0.0150": 3 },
+              },
+            ],
+          },
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "447700900123",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.requestPhoneNumber({
+      service: "dr",
+      country: 16,
+      operator: "lycamobile",
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "act-1",
+      phoneNumber: "447700900123",
+    }));
+
+    const requestNames = mockedFetch.mock.calls.map(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") ?? url.pathname;
+    });
+    expect(requestNames).toEqual(["getActiveActivations", "/api/v1/left-menu/service/dr/country/16/offers", "getNumberV2"]);
+    const requestedUrl = new URL(String(mockedFetch.mock.calls[2]?.[0]));
+    expect(requestedUrl.searchParams.get("operator")).toBe("lycamobile");
+    expect(requestedUrl.searchParams.get("maxPrice")).toBe("0.015");
+    expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
   });
 
   it("reads HeroSMS countries from getCountries and marks disabled entries", async () => {
@@ -247,6 +318,14 @@ describe("createHeroSmsProvider", () => {
               countPhysical: 0,
               freePriceOffers: { "0.1183": 761 },
             },
+            {
+              name: "rent_only",
+              localName: "Rent Only",
+              activationsCount: 0,
+              countPhysical: 0,
+              freePriceOffers: null,
+              rentOffers: { "0": { "168": { count: 6, price: 2.5 } } },
+            },
           ],
         },
       },
@@ -268,38 +347,26 @@ describe("createHeroSmsProvider", () => {
         availableCount: 761,
         disabled: false,
       },
+      {
+        name: "rent_only",
+        localName: "Rent Only",
+        availableCount: 0,
+        disabled: true,
+      },
     ]);
 
     const requestedUrl = new URL(String(mockedFetch.mock.calls[0]?.[0]));
     expect(requestedUrl.pathname).toBe("/api/v1/left-menu/service/dr/country/52/offers");
   });
 
-  it("disables operator fallback entries because getOperators has no stock metadata", async () => {
-    mockedFetch
-      .mockResolvedValueOnce(jsonResponse({ data: {} }))
-      .mockResolvedValueOnce(jsonResponse({
-        countryOperators: {
-          "78": ["lycamobile", "orange"],
-        },
-      }));
+  it("returns an empty operator list when left-menu has no stock metadata", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse({ data: {} }));
 
     await expect(getHeroSmsOperators({ apiKey: "key-1" }, {
       service: "dr",
       country: 78,
-    })).resolves.toEqual([
-      {
-        name: "lycamobile",
-        localName: "lycamobile",
-        availableCount: 0,
-        disabled: true,
-      },
-      {
-        name: "orange",
-        localName: "orange",
-        availableCount: 0,
-        disabled: true,
-      },
-    ]);
+    })).resolves.toEqual([]);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 
   it("waits and retries when no HeroSMS price is available inside the configured range", async () => {
@@ -472,6 +539,60 @@ describe("createHeroSmsProvider", () => {
       phoneNumber: "15557654321",
       reusedExisting: true,
       canRequestAnotherSms: true,
+    }));
+  });
+
+  it("does not reuse an active HeroSMS purchase from a different configured operator", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-existing",
+          phoneNumber: "+447700900123",
+          serviceCode: "dr",
+          countryCode: 16,
+          activationOperator: "ee",
+          activationStatus: "1",
+          activationEndTime: "2099-04-29 12:00:00",
+          canGetAnotherSms: "1",
+        }],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        data: {
+          dr: {
+            operators: [
+              {
+                name: "lycamobile",
+                localName: "Lycamobile",
+                activationsCount: 4,
+                countPhysical: 4,
+                freePriceOffers: { "0.0150": 3 },
+              },
+            ],
+          },
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-next",
+        phoneNumber: "447700900456",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 16,
+      operator: "lycamobile",
+      maxPrice: 0.02,
+    });
+
+    const requestNames = mockedFetch.mock.calls.map(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") ?? url.pathname;
+    });
+    expect(requestNames).toEqual(["getActiveActivations", "/api/v1/left-menu/service/dr/country/16/offers", "getNumberV2"]);
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-next",
+      phoneNumber: "447700900456",
     }));
   });
 

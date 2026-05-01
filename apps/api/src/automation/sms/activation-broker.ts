@@ -187,6 +187,9 @@ export class ActivationBroker<
   }
 
   async markAsFailed(rotate = false): Promise<void> {
+    if (!this.attemptActive) {
+      return;
+    }
     await this.finishAttempt("failed", rotate);
   }
 
@@ -361,6 +364,7 @@ export class ActivationBroker<
       return;
     }
 
+    this.provider.ignoreActivation?.(usage.activationId);
     this.discardCurrentActivation();
   }
 
@@ -455,9 +459,6 @@ export class ActivationBroker<
   }
 
   private async getSuccessfulTokenBindings(activation: Activation): Promise<number> {
-    if (!activation.reusedExisting) {
-      return 0;
-    }
     const usage = await this.bindingStore?.getUsage?.({
       provider: this.providerName,
       activationId: activation.activationId,
