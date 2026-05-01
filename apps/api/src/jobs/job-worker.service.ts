@@ -105,6 +105,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    if (config.mode === "continuous") {
+      await this.processContinuousRuntime(now, config);
+      return;
+    }
+
     const slot = resolveScheduleSlot(now, config);
     if (!slot) {
       return;
@@ -168,6 +173,43 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       lastSlotKey: slot.slotKey,
       pendingSlotKey: "",
       scheduledAt: scheduledAt.toISOString(),
+      nextAdvanceMs: 0,
+      updatedAt: now.toISOString(),
+      skippedReason: "",
+    });
+  }
+
+  private async processContinuousRuntime(now: Date, config: RuntimeScheduleConfig): Promise<void> {
+    if (!isWithinScheduleWindow(now, config)) {
+      return;
+    }
+
+    const activeOrPending = await this.jobs.countActiveOrPendingJobs();
+    if (activeOrPending > 0) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: now.toISOString(),
+        nextAdvanceMs: 0,
+        updatedAt: now.toISOString(),
+        skippedReason: "active-or-pending-jobs",
+      });
+      return;
+    }
+
+    const completionTarget = await this.resolveScheduleCompletionTarget(config.count);
+    await this.jobs.createBatch({
+      name: `Continuous-${formatLocalSlotKey(now)}`,
+      mode: config.count > 1 ? "parallel" : "sequential",
+      count: config.count,
+      worker: await this.jobs.getWorkerSnapshot(),
+      ...(completionTarget ? { completionTarget } : {}),
+    });
+
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      lastSlotKey: "",
+      pendingSlotKey: "",
+      scheduledAt: now.toISOString(),
       nextAdvanceMs: 0,
       updatedAt: now.toISOString(),
       skippedReason: "",
@@ -290,6 +332,11 @@ function resolveScheduleSlot(now: Date, config: RuntimeScheduleConfig): Resolved
     start: slotTime,
     end: slotEnd,
   };
+}
+
+function isWithinScheduleWindow(now: Date, config: RuntimeScheduleConfig): boolean {
+  const window = resolveScheduleWindow(now, config.windowStart, config.windowEnd);
+  return Boolean(window && now >= window.start && now < window.end);
 }
 
 async function ensureScheduledRuntimeAt(

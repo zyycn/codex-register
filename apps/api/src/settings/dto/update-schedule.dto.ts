@@ -16,8 +16,8 @@ export class UpdateScheduleDto {
   count!: number;
 
   @IsOptional()
-  @IsIn(["random", "sequential"])
-  mode?: "random" | "sequential";
+  @IsIn(["random", "sequential", "continuous"])
+  mode?: "random" | "sequential" | "continuous";
 
   @IsOptional()
   @IsString()

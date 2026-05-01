@@ -139,6 +139,14 @@ export class JobsService {
     return rows.map((job) => hydrateJobForApi(job));
   }
 
+  async countActiveOrPendingJobs(): Promise<number> {
+    const [{ count }] = await this.drizzle.db
+      .select({ count: sql<number>`count(*)` })
+      .from(jobs)
+      .where(sql`${jobs.status} in ('pending', 'starting', 'running')`);
+    return Number(count || 0);
+  }
+
   async listDashboardActiveJobs(limit = 20): Promise<Array<{
     id: string;
     status: string;

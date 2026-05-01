@@ -247,4 +247,34 @@ describe("SettingsController", () => {
       mode: "sequential",
     }));
   });
+
+  it("persists continuous schedule mode without applying the sequential interval guard", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+    }));
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+    }));
+  });
 });

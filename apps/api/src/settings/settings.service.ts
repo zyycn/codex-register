@@ -19,7 +19,7 @@ export type RuntimeScheduleConfig = {
   unit: "minutes" | "hours";
   every: number;
   count: number;
-  mode: "random" | "sequential";
+  mode: "random" | "sequential" | "continuous";
   windowStart: string;
   windowEnd: string;
 };
@@ -47,7 +47,7 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
 
 export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleConfig> | null | undefined): RuntimeScheduleConfig {
   const fallback = defaultRuntimeScheduleConfig();
-  const mode = value?.mode === "sequential" ? "sequential" : "random";
+  const mode = normalizeScheduleMode(value?.mode);
   const count = Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count));
   const unit = value?.unit === "hours" ? "hours" : "minutes";
   const requestedEvery = Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every));
@@ -77,6 +77,13 @@ export function normalizeScheduleIntervalForMode(
     return Math.max(every, Math.ceil(minimumMinutes / 60));
   }
   return Math.max(every, minimumMinutes);
+}
+
+export function normalizeScheduleMode(value: unknown): RuntimeScheduleConfig["mode"] {
+  if (value === "sequential" || value === "continuous") {
+    return value;
+  }
+  return "random";
 }
 
 @Injectable()

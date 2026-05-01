@@ -9,6 +9,7 @@ import {
 import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import {
   defaultRuntimeScheduleConfig,
+  normalizeScheduleMode,
   normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
   RUNTIME_MAIL_SETTINGS_KEY,
@@ -135,7 +136,7 @@ export class SettingsController {
   async updateSchedule(@Body() body: UpdateScheduleDto): Promise<RuntimeScheduleConfig> {
     const unit: RuntimeScheduleConfig["unit"] = body.unit === "hours" ? "hours" : "minutes";
     const count = Math.max(1, Math.round(Number(body.count || 1)));
-    const mode: RuntimeScheduleConfig["mode"] = body.mode === "sequential" ? "sequential" : "random";
+    const mode = normalizeScheduleMode(body.mode);
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
       unit,

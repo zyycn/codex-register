@@ -150,7 +150,7 @@ async function saveScheduleSettings(): Promise<void> {
       unit: scheduleSettings.value.unit,
       every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
       count: Math.max(1, Math.round(Number(scheduleSettings.value.count || 1))),
-      mode: scheduleSettings.value.mode === "sequential" ? "sequential" : "random",
+      mode: normalizeScheduleMode(scheduleSettings.value.mode),
       windowStart: String(scheduleSettings.value.windowStart || "").trim(),
       windowEnd: String(scheduleSettings.value.windowEnd || "").trim(),
     });
@@ -163,6 +163,10 @@ async function saveScheduleSettings(): Promise<void> {
   finally {
     savingSchedule.value = false;
   }
+}
+
+function normalizeScheduleMode(mode: ScheduleSettings["mode"]): ScheduleSettings["mode"] {
+  return mode === "sequential" || mode === "continuous" ? mode : "random";
 }
 
 onMounted(() => {

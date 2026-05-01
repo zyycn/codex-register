@@ -23,7 +23,7 @@ export interface ScheduleSettings {
   unit: "minutes" | "hours";
   every: number;
   count: number;
-  mode: "random" | "sequential";
+  mode: "random" | "sequential" | "continuous";
   windowStart: string;
   windowEnd: string;
 }

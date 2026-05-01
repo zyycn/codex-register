@@ -26,6 +26,13 @@ function updateField<K extends keyof ScheduleSettings>(key: K, value: ScheduleSe
   });
 }
 
+function normalizeMode(value: unknown): ScheduleSettings["mode"] {
+  if (value === "sequential" || value === "continuous") {
+    return value;
+  }
+  return "random";
+}
+
 const sequentialMinimumMinutes = computed(() => {
   return Math.max(1, Math.round(Number(props.modelValue.count || 1))) * 5;
 });
@@ -41,6 +48,10 @@ const shouldShowSequentialGuard = computed(() => {
 
 const isBelowSequentialMinimum = computed(() => {
   return shouldShowSequentialGuard.value && effectiveIntervalMinutes.value < sequentialMinimumMinutes.value;
+});
+
+const isContinuousMode = computed(() => {
+  return props.modelValue.mode === "continuous";
 });
 </script>
 
@@ -111,10 +122,16 @@ const isBelowSequentialMinimum = computed(() => {
                 :model-value="props.modelValue.mode"
                 :options="scheduleModeOptions"
                 size="sm"
-                @update:modelValue="updateField('mode', $event === 'sequential' ? 'sequential' : 'random')"
+                @update:modelValue="updateField('mode', normalizeMode($event))"
               />
             </div>
           </div>
+        </div>
+        <div
+          v-if="isContinuousMode"
+          class="mt-3 rounded-xl border border-(--ui-border) bg-(--ui-surface-muted) px-3 py-2 text-xs text-(--ui-text-muted)"
+        >
+          连续模式会在时间窗口内保持队列有任务：没有待执行或运行中任务时立即创建下一批。
         </div>
         <div
           v-if="shouldShowSequentialGuard"

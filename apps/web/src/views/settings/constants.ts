@@ -218,4 +218,5 @@ export const scheduleUnitOptions = [
 export const scheduleModeOptions = [
   { label: "随机", value: "random" },
   { label: "顺序", value: "sequential" },
+  { label: "连续", value: "continuous" },
 ];
