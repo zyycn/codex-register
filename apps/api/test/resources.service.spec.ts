@@ -184,7 +184,12 @@ describe("ResourcesService", () => {
         { address: "Alpha.One@pportal.io" },
         { headers: { "x-pp-at": "next-access", "x-pp-rt": "next-refresh" } },
       ))
-      .mockResolvedValueOnce(privacyPortalResponse({ address: "beta.two@pportal.io" }));
+      .mockResolvedValueOnce(privacyPortalResponse(
+        { data: { value: "Alpha.One@pportal.io" } },
+        { headers: { "x-pp-at": "created-access", "x-pp-rt": "created-refresh" } },
+      ))
+      .mockResolvedValueOnce(privacyPortalResponse({ address: "beta.two@pportal.io" }))
+      .mockResolvedValueOnce(privacyPortalResponse({ data: { value: "beta.two@pportal.io" } }));
 
     await expect(resources.generatePrivacyPortalMailboxes({
       authorization: "Bearer first-access",
@@ -203,10 +208,29 @@ describe("ResourcesService", () => {
       }),
     }));
     expect(mockedFetch).toHaveBeenNthCalledWith(2, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "POST",
       headers: expect.objectContaining({
         Authorization: "Bearer next-access",
         "X-PP-RT": "next-refresh",
+        "Content-Type": "application/json",
       }),
+      body: expect.stringContaining("\"address\":\"alpha.one@pportal.io\""),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(3, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({
+        Authorization: "Bearer created-access",
+        "X-PP-RT": "created-refresh",
+      }),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(4, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({
+        Authorization: "Bearer created-access",
+        "X-PP-RT": "created-refresh",
+        "Content-Type": "application/json",
+      }),
+      body: expect.stringContaining("\"address\":\"beta.two@pportal.io\""),
     }));
   });
 

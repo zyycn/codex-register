@@ -11,6 +11,9 @@ import {
 } from "@/api/resources";
 import type { MailboxImportInput } from "@/api/resources/type";
 
+const PRIVACY_PORTAL_AUTHORIZATION_STORAGE_KEY = "privacy_portal_authorization";
+const PRIVACY_PORTAL_REFRESH_TOKEN_STORAGE_KEY = "privacy_portal_refresh_token";
+
 const props = defineProps<{
   open: boolean;
 }>();
@@ -49,11 +52,23 @@ const canImport = computed(() => generatedItems.value.length > 0 && !generating.
 watch(
   () => props.open,
   (open) => {
+    if (open) {
+      loadStoredPrivacyPortalCredentials();
+      return;
+    }
     if (!open) {
       resetDialog();
     }
   },
 );
+
+watch(authorization, value => {
+  writeStorageValue(PRIVACY_PORTAL_AUTHORIZATION_STORAGE_KEY, String(value || ""));
+});
+
+watch(refreshToken, value => {
+  writeStorageValue(PRIVACY_PORTAL_REFRESH_TOKEN_STORAGE_KEY, String(value || ""));
+});
 
 function close(): void {
   emit("close");
@@ -98,13 +113,35 @@ async function submitImport(): Promise<void> {
 }
 
 function resetDialog(): void {
-  authorization.value = "";
-  refreshToken.value = "";
   count.value = 10;
   generatedItems.value = [];
   generating.value = false;
   importing.value = false;
   errorMessage.value = "";
+}
+
+function loadStoredPrivacyPortalCredentials(): void {
+  authorization.value = readStorageValue(PRIVACY_PORTAL_AUTHORIZATION_STORAGE_KEY);
+  refreshToken.value = readStorageValue(PRIVACY_PORTAL_REFRESH_TOKEN_STORAGE_KEY);
+}
+
+function readStorageValue(key: string): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  return window.localStorage.getItem(key) || "";
+}
+
+function writeStorageValue(key: string, value: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const normalized = value.trim();
+  if (normalized) {
+    window.localStorage.setItem(key, normalized);
+    return;
+  }
+  window.localStorage.removeItem(key);
 }
 </script>
 

@@ -111,7 +111,7 @@ const operatorSelectOptions = computed(() => {
               />
             </div>
           </div>
-          <div class="grid gap-3 sm:grid-cols-3">
+          <div class="grid gap-3 sm:grid-cols-2">
             <div>
               <label class="text-xs text-(--ui-text-muted)">服务代码</label>
               <div class="mt-2">
@@ -123,6 +123,8 @@ const operatorSelectOptions = computed(() => {
                 />
               </div>
             </div>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2">
             <div>
               <label class="text-xs text-(--ui-text-muted)">接码国家</label>
               <div class="mt-2">
