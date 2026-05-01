@@ -35,9 +35,8 @@ const countryOptions = computed(() => props.countries.map(country => ({
 })));
 
 const operatorOptions = computed(() => props.operators.map(operator => ({
-  label: `${operator.localName || operator.name} (${operator.name})${operator.disabled ? " 不可用" : ""}`,
+  label: `${operator.localName || operator.name} (${operator.name})`,
   value: operator.name,
-  disabled: operator.disabled,
 })));
 
 const countrySelectPlaceholder = computed(() => {
@@ -204,7 +203,7 @@ const operatorSelectOptions = computed(() => {
             </div>
           </div>
           <div class="text-xs leading-relaxed text-(--ui-text-muted)">
-            系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买；选择运营商后会在购买请求里携带 operator，不可用运营商会禁用。
+            系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买；选择运营商后会在购买请求里携带 operator。
           </div>
         </div>
 

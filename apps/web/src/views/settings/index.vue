@@ -148,7 +148,6 @@ async function loadSmsOperators(): Promise<void> {
       return;
     }
     smsOperators.value = response.operators;
-    normalizeSelectedSmsOperator();
   }
   catch {
     if (requestId === smsOperatorsRequestId) {
@@ -165,21 +164,6 @@ async function loadSmsOperators(): Promise<void> {
 function canLoadSmsMetadata(): boolean {
   return integrationSettings.value.smsProvider === "herosms"
     && Boolean(String(integrationSettings.value.heroSmsApiKey || "").trim());
-}
-
-function normalizeSelectedSmsOperator(): void {
-  const selectedOperator = String(integrationSettings.value.heroSmsOperator || "").trim();
-  if (!selectedOperator) {
-    return;
-  }
-  const selectedOption = smsOperators.value.find(operator => operator.name === selectedOperator);
-  if (selectedOption && !selectedOption.disabled) {
-    return;
-  }
-  integrationSettings.value = {
-    ...integrationSettings.value,
-    heroSmsOperator: "",
-  };
 }
 
 function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): void {
