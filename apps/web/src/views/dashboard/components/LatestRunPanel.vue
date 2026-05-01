@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import AppIcon from "@/components/AppIcon.vue";
 import { formatChinaTime } from "@/lib/datetime";
 import {
@@ -13,9 +14,11 @@ import {
 } from "../display";
 import type { RuntimeRun } from "../types";
 
-defineProps<{
+const props = defineProps<{
   latestRun: RuntimeRun | null;
 }>();
+
+const latestRunSummary = computed(() => props.latestRun ? summarizeLatestRun(props.latestRun) : "");
 </script>
 
 <template>
@@ -39,10 +42,10 @@ defineProps<{
             {{ runtimeStatusLabel(latestRun.status) }}
           </span>
         </div>
-        <div class="mt-1.5 flex items-start gap-2 rounded-(--ui-radius-md) py-1.5 text-[13px] leading-5 text-(--ui-text)">
+        <div class="mt-1.5 flex min-w-0 items-center gap-2 rounded-(--ui-radius-md) py-1.5 text-[13px] leading-5 text-(--ui-text)">
           <AppIcon :name="summarizeLatestRunIcon(latestRun)" :size="13" class="mt-0.5 shrink-0 text-(--ui-text-muted)" />
-          <div class="min-w-0 leading-5">
-            {{ summarizeLatestRun(latestRun) }}
+          <div class="min-w-0 flex-1 truncate leading-5" :title="latestRunSummary">
+            {{ latestRunSummary }}
           </div>
         </div>
         <div class="mt-1.5 grid gap-2 sm:grid-cols-2">
