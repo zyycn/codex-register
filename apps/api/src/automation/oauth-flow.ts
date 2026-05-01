@@ -539,16 +539,33 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         });
       }
 
-      if (isOAuthPhoneNumberInUseError(error) && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
-        params.logger?.warn("OAuth 判定手机号已被使用，取消当前号码并更换新号", {
+      if (isOAuthPhoneNumberInUseError(error)) {
+        const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+        if (usage.successfulTokenBindings <= 0) {
+          params.logger?.warn("OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            successfulTokenBindings: usage.successfulTokenBindings,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          });
+          await broker.discardAndCancelCurrentActivation("phone_number_in_use_unbound").catch(() => undefined);
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          continue;
+        }
+
+        params.logger?.warn("OAuth 判定已绑定手机号不可继续使用，释放当前 attempt 并结束本轮", {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
+          successfulTokenBindings: usage.successfulTokenBindings,
           phoneAttempt,
-          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
         });
-        await broker.discardAndCancelCurrentActivation("phone_number_in_use").catch(() => undefined);
-        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
-        continue;
+        await broker.releaseAttempt().catch(() => undefined);
+        throw new OAuthPhoneNumberInUseAfterBindingError(errorMessage(error), {
+          activationId: lease.activationId,
+          phoneNumber: lease.phoneNumber,
+          successfulTokenBindings: usage.successfulTokenBindings,
+        });
       }
       await broker.markAsFailed(true).catch(() => undefined);
       throw error;
@@ -1093,11 +1110,30 @@ export class OAuthPhoneMaxUsageExceededError extends Error {
   }
 }
 
+export class OAuthPhoneNumberInUseAfterBindingError extends Error {
+  readonly code = "phone_number_in_use_after_binding";
+  readonly activationId: string;
+  readonly phoneNumber: string;
+  readonly successfulTokenBindings: number;
+
+  constructor(message: string, options: { activationId: string; phoneNumber: string; successfulTokenBindings: number }) {
+    super(message);
+    this.name = "OAuthPhoneNumberInUseAfterBindingError";
+    this.activationId = options.activationId;
+    this.phoneNumber = options.phoneNumber;
+    this.successfulTokenBindings = options.successfulTokenBindings;
+  }
+}
+
 export function isOAuthPhoneMaxUsageExceededError(error: unknown): boolean {
   if (error instanceof OAuthPhoneMaxUsageExceededError) {
     return true;
   }
   return errorMessage(error).toLowerCase().includes(OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE);
+}
+
+export function isOAuthPhoneNumberInUseAfterBindingError(error: unknown): boolean {
+  return error instanceof OAuthPhoneNumberInUseAfterBindingError;
 }
 
 function isOAuthPhoneNumberInUseError(error: unknown): boolean {

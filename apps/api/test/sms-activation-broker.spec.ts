@@ -69,6 +69,32 @@ describe("ActivationBroker", () => {
     expect(provider.requestAnotherSms).not.toHaveBeenCalled();
   });
 
+  it("reports current successful binding usage for the active activation", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-usage",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+        reusedExisting: true,
+      }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "herosms");
+
+    await broker.getActivation();
+
+    await expect(broker.getCurrentUsage()).resolves.toEqual({
+      successfulTokenBindings: 1,
+    });
+    expect(bindingStore.getUsage).toHaveBeenLastCalledWith({
+      provider: "herosms",
+      activationId: "act-usage",
+    });
+  });
+
   it("skips provider-side reusable activations that already have three token bindings", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()
@@ -387,7 +413,7 @@ describe("ActivationBroker", () => {
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(provider.cancelActivation).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(2 * 60 * 1000);
+      await jest.advanceTimersByTimeAsync(125 * 1000);
 
       expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
     } finally {

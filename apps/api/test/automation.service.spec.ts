@@ -1298,6 +1298,72 @@ describe("AutomationService.runOnce", () => {
     expect(browserContext.close).toHaveBeenCalledTimes(1);
   });
 
+  it("finishes with warning when a previously bound phone is already in use", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      title: jest.fn().mockResolvedValue("Add phone"),
+      evaluate: jest.fn().mockResolvedValue("phone_number_in_use"),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-phone-in-use"),
+        runId: "run-phone-in-use",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      startUrl: "https://chatgpt.com",
+      finalUrl: "https://auth.openai.com/about-you",
+      stepResults: [
+        { name: "submit-verification-code", action: "click", url: "https://auth.openai.com/about-you", skipped: false },
+      ],
+    } as any);
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new oauthFlow.OAuthPhoneNumberInUseAfterBindingError(
+        "OAuth 手机号不可继续使用: 验证过程中出错(phone_number_in_use)。请重试。",
+        {
+          activationId: "act-bound",
+          phoneNumber: "66800000000",
+          successfulTokenBindings: 1,
+        },
+      ),
+    );
+    const markMailboxDisabledOnPhoneRequired = jest.fn().mockResolvedValue(true);
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue({ email: "pool@example.com" }),
+          releaseInbox: jest.fn().mockResolvedValue(undefined),
+        }),
+        markMailboxDisabledOnPhoneRequired,
+      },
+    });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("warning");
+    expect(result.error).toContain("phone_number_in_use");
+    expect(result.tokenSnapshot).toBeNull();
+    expect(result.accountSnapshot).toBeNull();
+    expect(markMailboxDisabledOnPhoneRequired).not.toHaveBeenCalled();
+    expect(browserContext.close).toHaveBeenCalledTimes(1);
+  });
+
   it("emits network events for failed requests and abnormal responses", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

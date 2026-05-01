@@ -6,7 +6,12 @@ import { Injectable } from "@nestjs/common";
 import { MailProviderService } from "./mail-provider.service";
 import { SmsProviderService } from "./sms-provider.service";
 import { IdentityService } from "./identity.service";
-import { completeAboutYou, isOAuthPhoneMaxUsageExceededError, runOAuthFlow } from "./oauth-flow";
+import {
+  completeAboutYou,
+  isOAuthPhoneMaxUsageExceededError,
+  isOAuthPhoneNumberInUseAfterBindingError,
+  runOAuthFlow,
+} from "./oauth-flow";
 import {
   isSignupOAuthContinuationUrl,
   isStartupNavigationReplayableError,
@@ -551,7 +556,7 @@ export class AutomationService {
           if (stopState.stopped) {
             error = new Error("任务已停止");
           }
-          if (isOAuthPhoneMaxUsageExceededError(error)) {
+          if (isOAuthPhoneMaxUsageExceededError(error) || isOAuthPhoneNumberInUseAfterBindingError(error)) {
             const message = error.message;
             artifactState.status = "warning";
             artifactState.finishedAt = nowIso();
@@ -559,7 +564,7 @@ export class AutomationService {
             artifactState.result = mergeErrorInfoIntoResult(artifactState.result, message);
             artifactState.logs = logger.entries;
             writeRunRecord(artifactsDir, artifactState);
-            logger.warn("复用手机号已达到 OpenAI 使用上限，本轮安全结束", {
+            logger.warn("复用手机号不可继续使用，本轮安全结束", {
               message,
             });
 

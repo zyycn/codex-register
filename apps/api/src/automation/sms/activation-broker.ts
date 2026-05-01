@@ -7,7 +7,7 @@ import type {
   SmsWaitForCodeOptions,
 } from "./provider";
 
-const ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 2 * 60 * 1000;
+const ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 125 * 1000;
 const MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
 
 export type SmsBindingDraft = {
@@ -192,6 +192,16 @@ export class ActivationBroker<
     this.attemptActive = false;
     this.needsAnotherSms = true;
     this.notifyAttemptCompleted();
+  }
+
+  async getCurrentUsage(): Promise<{ successfulTokenBindings: number }> {
+    const activation = this.currentActivation;
+    if (!activation) {
+      return { successfulTokenBindings: 0 };
+    }
+    return {
+      successfulTokenBindings: await this.getSuccessfulTokenBindings(activation),
+    };
   }
 
   async confirmAccountSuccess(context: {
