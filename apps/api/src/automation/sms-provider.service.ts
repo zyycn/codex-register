@@ -9,7 +9,7 @@ import {
   type SmsBindingDraft,
   type SmsBindingSuccess,
 } from "./sms/activation-broker";
-import { createHeroSmsProvider } from "./sms/heroSMS";
+import { createHeroSmsProvider } from "./sms/hero-sms";
 import type { SmsActivationBroker } from "./sms/provider";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";

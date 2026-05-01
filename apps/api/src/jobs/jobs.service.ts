@@ -36,7 +36,7 @@ import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "..
 
 const ACTIVE_JOB_STATUSES = ["starting", "running"] as const;
 const ACTIVE_JOB_STATUS_VALUES = [...ACTIVE_JOB_STATUSES];
-const STARTING_JOB_TIMEOUT_MS = 60_000;
+const STARTING_JOB_TIMEOUT_MS = 180_000;
 const RUNNING_RECONCILE_GRACE_MS = 15_000;
 const RUN_ARTIFACT_ACTIVITY_GRACE_MS = 10_000;
 const RUNTIME_TRANSITION_TIMEOUT_MS = 15_000;

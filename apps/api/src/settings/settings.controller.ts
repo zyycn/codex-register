@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Put, Query } from "@nestjs/common";
 
-import { getHeroSmsCountries, getHeroSmsOperators } from "../automation/sms/heroSMS";
+import { getHeroSmsCountries, getHeroSmsOperators } from "../automation/sms/hero-sms";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,

@@ -10,7 +10,7 @@ import {
   createHeroSmsProvider,
   getHeroSmsCountries,
   getHeroSmsOperators,
-} from "../src/automation/sms/heroSMS";
+} from "../src/automation/sms/hero-sms";
 
 const mockedFetch = jest.mocked(undiciFetch);
 
@@ -230,23 +230,25 @@ describe("createHeroSmsProvider", () => {
 
   it("reads HeroSMS operators from left-menu offers and marks zero-count operators disabled", async () => {
     mockedFetch.mockResolvedValueOnce(jsonResponse({
-      dr: {
-        operators: [
-          {
-            name: "truemove",
-            localName: "TrueMove H",
-            activationsCount: 0,
-            countPhysical: 0,
-            freePriceOffers: null,
-          },
-          {
-            name: "any",
-            localName: "任何操作员",
-            activationsCount: 761,
-            countPhysical: 0,
-            freePriceOffers: { "0.1183": 761 },
-          },
-        ],
+      data: {
+        dr: {
+          operators: [
+            {
+              name: "truemove",
+              localName: "TrueMove H",
+              activationsCount: 0,
+              countPhysical: 0,
+              freePriceOffers: null,
+            },
+            {
+              name: "any",
+              localName: "任何操作员",
+              activationsCount: 761,
+              countPhysical: 0,
+              freePriceOffers: { "0.1183": 761 },
+            },
+          ],
+        },
       },
     }));
 
@@ -270,6 +272,34 @@ describe("createHeroSmsProvider", () => {
 
     const requestedUrl = new URL(String(mockedFetch.mock.calls[0]?.[0]));
     expect(requestedUrl.pathname).toBe("/api/v1/left-menu/service/dr/country/52/offers");
+  });
+
+  it("disables operator fallback entries because getOperators has no stock metadata", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ data: {} }))
+      .mockResolvedValueOnce(jsonResponse({
+        countryOperators: {
+          "78": ["lycamobile", "orange"],
+        },
+      }));
+
+    await expect(getHeroSmsOperators({ apiKey: "key-1" }, {
+      service: "dr",
+      country: 78,
+    })).resolves.toEqual([
+      {
+        name: "lycamobile",
+        localName: "lycamobile",
+        availableCount: 0,
+        disabled: true,
+      },
+      {
+        name: "orange",
+        localName: "orange",
+        availableCount: 0,
+        disabled: true,
+      },
+    ]);
   });
 
   it("waits and retries when no HeroSMS price is available inside the configured range", async () => {
@@ -600,6 +630,51 @@ describe("createHeroSmsProvider", () => {
     ]);
   });
 
+  it("does not treat repeated getAllSms codes with new ids as a fresh SMS", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "20", code: "111111", text: "Your latest code is 111111", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }))
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(jsonResponse("STATUS_WAIT_CODE"))
+      .mockResolvedValueOnce(jsonResponse({
+        data: [
+          { id: "30", code: "222222", text: "Your code is 222222", date: "2026-02-16T12:40:59+03:00", type: "sms" },
+          { id: "20", code: "111111", text: "Your latest code is 111111", date: "2026-02-16T12:38:59+03:00", type: "sms" },
+          { id: "10", code: "111111", text: "Your code is 111111", date: "2026-02-16T12:36:59+03:00", type: "sms" },
+        ],
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "111111" }));
+    await expect(provider.waitForVerificationCode("act-1", {
+      pollAttempts: 2,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "222222" }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual([
+      "getAllSms",
+      "getAllSms",
+      "getActiveActivations",
+      "getStatusV2",
+      "getStatus",
+      "getAllSms",
+    ]);
+  });
+
   it("does not treat repeated active activation metadata as a fresh SMS when code text is unchanged", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ data: [] }))
@@ -724,12 +799,20 @@ describe("createHeroSmsProvider", () => {
     expect(actions).toEqual(["getAllSms", "getAllSms", "getActiveActivations", "getStatusV2", "getStatus", "getAllSms", "getActiveActivations", "getStatusV2"]);
   });
 
-  it("requests another SMS every 60 seconds and stops after three resend attempts", async () => {
+  it("keeps waiting after the final resend so slow SMS codes can arrive", async () => {
     jest.useFakeTimers();
+    let resendCount = 0;
     mockedFetch.mockImplementation(async (input) => {
       const url = new URL(String(input));
       const action = url.searchParams.get("action");
       if (action === "getAllSms") {
+        if (resendCount >= 3) {
+          return jsonResponse({
+            data: [
+              { id: "30", code: "333333", text: "Your code is 333333", date: "2026-02-16T12:40:59+03:00", type: "sms" },
+            ],
+          });
+        }
         return jsonResponse({ data: [] });
       }
       if (action === "getActiveActivations") {
@@ -742,6 +825,7 @@ describe("createHeroSmsProvider", () => {
         return jsonResponse("STATUS_WAIT_CODE");
       }
       if (action === "setStatus") {
+        resendCount += 1;
         return jsonResponse("ACCESS_RETRY_GET");
       }
       return jsonResponse("BAD_ACTION", false, 400);
@@ -756,9 +840,6 @@ describe("createHeroSmsProvider", () => {
       maxResendAttempts: 3,
       resendAction,
     });
-    const expectation = expect(verificationPromise).rejects.toThrow(
-      "HeroSMS 长时间未收到验证码: activationId=act-1 lastStatus=STATUS_WAIT_CODE",
-    );
 
     await flushMicrotasks();
     const initialActions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
@@ -787,7 +868,11 @@ describe("createHeroSmsProvider", () => {
     await jest.advanceTimersByTimeAsync(60000);
     await flushMicrotasks();
     await jest.advanceTimersByTimeAsync(60000);
-    await expectation;
+    await jest.advanceTimersByTimeAsync(10000);
+    await expect(verificationPromise).resolves.toEqual(expect.objectContaining({
+      code: "333333",
+      source: "sms",
+    }));
     expect(resendAction).toHaveBeenCalledTimes(3);
     const allResendCalls = mockedFetch.mock.calls.filter(([input]) => {
       const url = new URL(String(input));

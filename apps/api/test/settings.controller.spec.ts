@@ -1,7 +1,7 @@
 import { SettingsController } from "../src/settings/settings.controller";
-import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/heroSMS";
+import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/hero-sms";
 
-jest.mock("../src/automation/sms/heroSMS", () => ({
+jest.mock("../src/automation/sms/hero-sms", () => ({
   getHeroSmsCountries: jest.fn(),
   getHeroSmsOperators: jest.fn(),
 }));

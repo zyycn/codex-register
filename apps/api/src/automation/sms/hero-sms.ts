@@ -927,10 +927,11 @@ function normalizeLeftMenuOperatorOptions(
   if (!isRecord(payload)) {
     return [];
   }
-  const serviceOffers = payload[service];
+  const root = isRecord(payload.data) ? payload.data : payload;
+  const serviceOffers = root[service];
   const source = isRecord(serviceOffers)
     ? serviceOffers as HeroSmsLeftMenuServiceOffers
-    : Object.values(payload).find((item): item is HeroSmsLeftMenuServiceOffers => (
+    : Object.values(root).find((item): item is HeroSmsLeftMenuServiceOffers => (
       isRecord(item) && Array.isArray((item as HeroSmsLeftMenuServiceOffers).operators)
     ));
   if (!source || !Array.isArray(source.operators)) {
@@ -994,7 +995,7 @@ export async function getHeroSmsOperators(
     name: operator,
     localName: operator,
     availableCount: 0,
-    disabled: false,
+    disabled: true,
   }));
 }
 
@@ -1185,11 +1186,10 @@ function isFreshOtpSnapshot(
   if (!previous) {
     return true;
   }
-  const order = compareOtpSnapshotOrder(current, previous);
-  if (order != null) {
-    return order > 0;
-  }
   if (current.smsId && previous.smsId && current.smsId === previous.smsId) {
+    return false;
+  }
+  if (current.smsCode && previous.smsCode && current.smsCode === previous.smsCode) {
     return false;
   }
   if (
@@ -1199,6 +1199,10 @@ function isFreshOtpSnapshot(
     && String(current.smsText || "") === String(previous.smsText || "")
   ) {
     return false;
+  }
+  const order = compareOtpSnapshotOrder(current, previous);
+  if (order != null) {
+    return order > 0;
   }
   return false;
 }
@@ -1421,6 +1425,8 @@ async function findReusableActiveActivation(
     activationId: activation.activationId,
     service: options.service,
     country: options.country,
+    requestedOperator: normalizeListValue(options.operator) ?? null,
+    activationOperator: activation.activationOperator ?? null,
     activationStatus: reusable.activationStatus ?? "",
     repeated: reusable.repeated ?? "",
   });
@@ -1533,7 +1539,15 @@ async function requestHeroSmsNumberWithRetry(
 
       for (const resolvedOptions of resolvedOptionCandidates) {
         try {
-          return await requestHeroSmsApi(config, "getNumberV2", buildNumberRequestQuery(resolvedOptions));
+          const requestQuery = buildNumberRequestQuery(resolvedOptions);
+          config.logger?.info("HeroSMS 准备购买手机号", {
+            service: requestQuery.service,
+            country: requestQuery.country,
+            operator: requestQuery.operator ?? null,
+            maxPrice: requestQuery.maxPrice ?? null,
+            fixedPrice: requestQuery.fixedPrice ?? false,
+          });
+          return await requestHeroSmsApi(config, "getNumberV2", requestQuery);
         } catch (error) {
           if (!isNoNumbersError(error)) {
             throw error;
@@ -1807,9 +1821,6 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
               }
             }
             nextResendAt = current + resendIntervalMs;
-            if (resendAttempts >= maxResendAttempts) {
-              break;
-            }
           }
         } catch (error) {
           if (!isRetryableStatusPollError(error)) {

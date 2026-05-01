@@ -176,6 +176,27 @@ function normalizeSelectedSmsOperator(): void {
   };
 }
 
+function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): void {
+  const currentSettings = integrationSettings.value;
+  const countriesSourceChanged = currentSettings.smsProvider !== nextSettings.smsProvider
+    || currentSettings.heroSmsApiKey !== nextSettings.heroSmsApiKey
+    || currentSettings.heroSmsBaseUrl !== nextSettings.heroSmsBaseUrl;
+  const operatorsSourceChanged = countriesSourceChanged
+    || currentSettings.heroSmsService !== nextSettings.heroSmsService
+    || Number(currentSettings.heroSmsCountry) !== Number(nextSettings.heroSmsCountry);
+
+  integrationSettings.value = operatorsSourceChanged
+    ? { ...nextSettings, heroSmsOperator: "" }
+    : nextSettings;
+
+  if (countriesSourceChanged) {
+    void loadSmsCountries();
+  }
+  if (operatorsSourceChanged) {
+    void loadSmsOperators();
+  }
+}
+
 async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Promise<void> {
   const savingRef = resolveIntegrationSavingRef(section);
   if (savingRef.value) {
@@ -271,30 +292,6 @@ watch([integrationSettings, scheduleSettings], () => {
   scheduleMasonryRefresh();
 }, { deep: true });
 
-watch(
-  () => [
-    integrationSettings.value.smsProvider,
-    integrationSettings.value.heroSmsApiKey,
-    integrationSettings.value.heroSmsBaseUrl,
-  ],
-  () => {
-    void loadSmsCountries();
-  },
-);
-
-watch(
-  () => [
-    integrationSettings.value.smsProvider,
-    integrationSettings.value.heroSmsApiKey,
-    integrationSettings.value.heroSmsBaseUrl,
-    integrationSettings.value.heroSmsService,
-    integrationSettings.value.heroSmsCountry,
-  ],
-  () => {
-    void loadSmsOperators();
-  },
-);
-
 function setMasonryContentRef(key: SettingsCardKey) {
   return (element: Element | ComponentPublicInstance | null): void => {
     const existing = masonryContentItems.get(key);
@@ -365,7 +362,7 @@ function refreshMasonry(): void {
           :ref="setMasonryContentRef('mail')"
           :model-value="integrationSettings"
           :saving="savingMail"
-          @update:model-value="integrationSettings = $event"
+          @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('mail')"
         />
       </div>
@@ -378,7 +375,7 @@ function refreshMasonry(): void {
           :countries-loading="smsCountriesLoading"
           :operators-loading="smsOperatorsLoading"
           :saving="savingSms"
-          @update:model-value="integrationSettings = $event"
+          @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('sms')"
         />
       </div>
@@ -387,7 +384,7 @@ function refreshMasonry(): void {
           :ref="setMasonryContentRef('sub2api')"
           :model-value="integrationSettings"
           :saving="savingSub2Api"
-          @update:model-value="integrationSettings = $event"
+          @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('sub2api')"
         />
       </div>
