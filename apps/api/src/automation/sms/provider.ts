@@ -29,6 +29,7 @@ export interface SmsProvider<
   requestAnotherSms(activationId: string): Promise<string>;
   waitForVerificationCode(activationId: string, options?: SmsWaitForCodeOptions): Promise<Verification>;
   completeActivation(activationId: string): Promise<string>;
+  ignoreActivation?(activationId: string): void;
   cancelAndWithdraw(activationId: string): Promise<string>;
   cancelActivation(activationId: string): Promise<string>;
 }
@@ -52,6 +53,7 @@ export interface SmsActivationBroker {
   }): Promise<void>;
   markAsSucceed(context?: { runId?: string; email?: string; accountId?: string; tokenPresent?: boolean }): Promise<void>;
   markAsFailed(rotate?: boolean): Promise<void>;
+  releaseAttempt(): Promise<void>;
   confirmAccountSuccess(context: {
     runId: string;
     email: string;

@@ -156,8 +156,8 @@ const isBelowSequentialMinimum = computed(() => {
     </section>
 
     <div class="shrink-0 pt-2 pb-4">
-      <BaseButton variant="primary" :loading="props.saving" @click="emit('save')">
-        {{ props.saving ? "保存中..." : "保存定时任务" }}
+      <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
+        保存定时任务
       </BaseButton>
     </div>
   </BaseCard>

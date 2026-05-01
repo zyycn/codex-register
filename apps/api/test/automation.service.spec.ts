@@ -908,6 +908,63 @@ describe("AutomationService.runOnce", () => {
     expect(fs.existsSync(path.join(result.artifactsDir, "run.json"))).toBe(true);
   });
 
+  it("releases a pre-acquired SMS attempt without rotating it when the run fails before phone usage", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      sms: {
+        ...buildConfig(baseDir).sms,
+        provider: "herosms",
+        heroSmsApiKey: "key-1",
+      },
+    };
+    const page = {
+      url: () => "https://chatgpt.com/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-preacquire-failed"),
+        runId: "run-preacquire-failed",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const broker = {
+      getActivation: jest.fn().mockResolvedValue({
+        activationId: "act-1",
+        phoneNumber: "818012345678",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      }),
+      markAsFailed: jest.fn(),
+      releaseAttempt: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockRejectedValue(new Error("dev reload"));
+
+    const service = createService({
+      browserService,
+      smsProviderService: {
+        create: jest.fn().mockReturnValue(broker),
+      },
+    });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("dev reload");
+    expect(broker.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(broker.markAsFailed).not.toHaveBeenCalled();
+  });
+
   it("keeps the browser open in debug mode until manually stopped", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

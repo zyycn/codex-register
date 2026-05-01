@@ -140,6 +140,7 @@ function buildSub2ApiPayload(params: {
       organization_id: organizationId,
       client_id: params.clientId || DEFAULT_CLIENT_ID,
       id_token: params.token.idToken,
+      plan_type: DEFAULT_PLAN_TYPE,
     },
     extra: {
       email: params.token.email,

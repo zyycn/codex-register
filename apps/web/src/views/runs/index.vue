@@ -13,7 +13,7 @@
           @keyup.enter="applySearch"
         />
       </div>
-      <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
+      <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
         搜索
       </BaseButton>
       <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
@@ -54,10 +54,9 @@
             variant="ghost"
             size="sm"
             :disabled="loadingLogs"
-            :loading="loadingLogs && selectedRun?.id === run.id"
             @click="openRunLogs(run)"
           >
-            {{ selectedRun?.id === run.id && dialogOpen ? (loadingLogs ? "加载中..." : "查看中") : "查看日志" }}
+            查看日志
           </BaseButton>
         </td>
       </tr>

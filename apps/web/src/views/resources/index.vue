@@ -143,8 +143,8 @@ onMounted(() => {
           />
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="creatingMailbox" @click="createMailbox">
-            {{ creatingMailbox ? "添加中..." : "添加邮箱" }}
+          <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="creatingMailbox" @click="createMailbox">
+            添加邮箱
           </BaseButton>
           <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="importDialogOpen = true">
             智能识别
@@ -163,7 +163,7 @@ onMounted(() => {
             @keyup.enter="applySearch"
           />
         </div>
-        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
+        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
           搜索
         </BaseButton>
         <BaseButton variant="ghost" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
@@ -196,19 +196,17 @@ onMounted(() => {
                 variant="ghost"
                 size="sm"
                 :disabled="Boolean(mailboxActionId)"
-                :loading="mailboxActionId === item.id && mailboxActionType === 'toggle'"
                 @click="toggleMailbox(item)"
               >
-                {{ mailboxActionId === item.id && mailboxActionType === "toggle" ? "处理中..." : item.status === "active" ? "停用" : "启用" }}
+                {{ item.status === "active" ? "停用" : "启用" }}
               </BaseButton>
               <BaseButton
                 variant="ghost"
                 size="sm"
                 :disabled="Boolean(mailboxActionId)"
-                :loading="mailboxActionId === item.id && mailboxActionType === 'delete'"
                 @click="removeMailbox(item)"
               >
-                {{ mailboxActionId === item.id && mailboxActionType === "delete" ? "删除中..." : "删除" }}
+                删除
               </BaseButton>
             </div>
           </td>

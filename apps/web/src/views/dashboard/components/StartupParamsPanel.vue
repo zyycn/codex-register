@@ -55,24 +55,22 @@ const emit = defineEmits<{
           variant="primary"
           size="sm"
           class="w-full"
-          :disabled="props.updatingWorker"
-          :loading="props.pendingRunAction === 'start'"
+          :disabled="props.updatingWorker || props.pendingRunAction === 'start'"
           @click="emit('start')"
         >
           <AppIcon name="icon-[mdi--play-circle-outline]" :size="16" />
-          {{ props.pendingRunAction === "start" ? "启动中..." : "开始" }}
+          开始
         </BaseButton>
         <BaseButton
           v-else
           variant="ghost"
           size="sm"
           class="w-full"
-          :disabled="props.updatingWorker"
-          :loading="props.pendingRunAction === 'stop'"
+          :disabled="props.updatingWorker || props.pendingRunAction === 'stop'"
           @click="emit('stop')"
         >
           <AppIcon name="icon-[mdi--stop-circle-outline]" :size="16" />
-          {{ props.pendingRunAction === "stop" ? "停止中..." : "停止" }}
+          停止
         </BaseButton>
       </div>
     </div>

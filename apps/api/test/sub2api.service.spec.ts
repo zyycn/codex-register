@@ -39,6 +39,9 @@ describe("Sub2ApiService", () => {
       expect.objectContaining({
         platform: "openai",
         type: "oauth",
+        credentials: expect.objectContaining({
+          plan_type: "free",
+        }),
         extra: expect.objectContaining({
           plan_type: "free",
         }),

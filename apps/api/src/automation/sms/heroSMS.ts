@@ -1148,7 +1148,12 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
         status: 6,
       });
       deliveredActivationSnapshotById.delete(normalizedActivationId);
+      ignoredActivationIds.delete(normalizedActivationId);
       return String(payload);
+    },
+
+    ignoreActivation(activationId: string | number): void {
+      ignoredActivationIds.add(normalizeActivationId(activationId));
     },
 
     async cancelAndWithdraw(activationId: string | number): Promise<string> {

@@ -9,7 +9,6 @@ import type {
 
 const ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 2 * 60 * 1000;
 const MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
-const MAX_FAILED_USES_PER_ACTIVATION = 3;
 
 export type SmsBindingDraft = {
   provider: string;
@@ -50,6 +49,12 @@ type ActivationUsage = {
   failureCount: number;
 };
 
+type AttemptRecord = {
+  activationId: string;
+  phoneNumber: string;
+  round: number;
+};
+
 function getExpiryTime(expiresAt?: Date): number | null {
   if (!expiresAt) {
     return null;
@@ -75,6 +80,7 @@ export class ActivationBroker<
   private attemptActive = false;
   private round = 0;
   private usage: ActivationUsage | null = null;
+  private readonly attemptRecords = new Map<string, AttemptRecord>();
   private acquisitionQueue = Promise.resolve();
   private attemptCompletionWaiters: Array<() => void> = [];
 
@@ -89,7 +95,7 @@ export class ActivationBroker<
       await this.waitForAttemptSlot();
 
       if (!this.currentActivation || this.isExpired(this.currentActivation)) {
-        const activation = await this.provider.requestActivation();
+        const activation = await this.requestUsableActivation();
         await this.activate(activation);
         this.startAttempt();
         return this.buildLease(activation, !activation.reusedExisting, false);
@@ -98,13 +104,19 @@ export class ActivationBroker<
       let requestedAnotherSms = false;
       if (this.needsAnotherSms) {
         if (this.isExpired(this.currentActivation)) {
-          const activation = await this.provider.requestActivation();
+          const activation = await this.requestUsableActivation();
           await this.activate(activation);
           this.startAttempt();
           return this.buildLease(activation, !activation.reusedExisting, false);
         }
 
-        await this.provider.requestAnotherSms(this.currentActivation.activationId);
+        try {
+          await this.provider.requestAnotherSms(this.currentActivation.activationId);
+        } catch {
+          const activation = await this.replaceCurrentActivation();
+          this.startAttempt();
+          return this.buildLease(activation, !activation.reusedExisting, false);
+        }
         this.needsAnotherSms = false;
         this.round += 1;
         requestedAnotherSms = true;
@@ -123,6 +135,11 @@ export class ActivationBroker<
   } = {}): Promise<void> {
     const activation = this.currentActivation;
     if (activation && context.runId && context.email) {
+      this.rememberAttempt(context.runId, context.email, {
+        activationId: activation.activationId,
+        phoneNumber: activation.phoneNumber,
+        round: this.round,
+      });
       await this.recordAttempt({
         activationId: activation.activationId,
         phoneNumber: activation.phoneNumber,
@@ -149,6 +166,11 @@ export class ActivationBroker<
     phoneNumber: string;
     round: number;
   }): Promise<void> {
+    this.rememberAttempt(context.runId, context.email, {
+      activationId: context.activationId,
+      phoneNumber: context.phoneNumber,
+      round: context.round,
+    });
     await this.bindingStore?.recordAttempt?.({
       provider: this.providerName,
       activationId: context.activationId,
@@ -163,31 +185,47 @@ export class ActivationBroker<
     await this.finishAttempt("failed", rotate);
   }
 
+  async releaseAttempt(): Promise<void> {
+    if (!this.attemptActive) {
+      return;
+    }
+    this.attemptActive = false;
+    this.needsAnotherSms = true;
+    this.notifyAttemptCompleted();
+  }
+
   async confirmAccountSuccess(context: {
     runId: string;
     email: string;
     accountId: string;
     tokenPresent: boolean;
   }): Promise<boolean> {
-    const activation = this.requireCurrentActivation();
+    const rememberedAttempt = this.getRememberedAttempt(context.runId, context.email);
+    const activation = this.currentActivation;
+    const activationId = rememberedAttempt?.activationId ?? activation?.activationId;
+    const phoneNumber = rememberedAttempt?.phoneNumber ?? activation?.phoneNumber;
+    const round = rememberedAttempt?.round ?? this.round;
+    if (!activationId || !phoneNumber) {
+      throw new Error("当前没有可确认的 SMS activation");
+    }
     const confirmation = await this.bindingStore?.confirmSuccess?.({
       provider: this.providerName,
-      activationId: activation.activationId,
-      phoneNumber: activation.phoneNumber,
+      activationId,
+      phoneNumber,
       email: context.email,
       runId: context.runId,
       accountId: context.accountId,
       tokenPresent: context.tokenPresent,
-      round: this.round,
+      round,
     });
     if (
       context.tokenPresent
       && Boolean(confirmation?.confirmed)
       && (confirmation?.successfulTokenBindings ?? 0) >= MAX_SUCCESSFUL_USES_PER_ACTIVATION
-      && this.currentActivation?.activationId === activation.activationId
     ) {
-      await this.completeCurrentActivation();
+      await this.completeActivation(activationId);
     }
+    this.forgetAttempt(context.runId, context.email);
     return Boolean(confirmation?.confirmed);
   }
 
@@ -228,6 +266,16 @@ export class ActivationBroker<
     this.reset();
   }
 
+  private async completeActivation(activationId: string): Promise<string> {
+    try {
+      return await this.provider.completeActivation(activationId);
+    } finally {
+      if (this.currentActivation?.activationId === activationId) {
+        this.reset();
+      }
+    }
+  }
+
   private async finishAttempt(outcome: ActivationAttemptOutcome, rotate = false): Promise<void> {
     const activation = this.currentActivation;
     const usage = this.usage;
@@ -250,7 +298,6 @@ export class ActivationBroker<
         rotate
         || this.isExpired(activation)
         || usage.successCount >= MAX_SUCCESSFUL_USES_PER_ACTIVATION
-        || usage.failureCount >= MAX_FAILED_USES_PER_ACTIVATION
       ) {
         await this.rotateActivation(outcome, usage);
         return;
@@ -269,6 +316,8 @@ export class ActivationBroker<
     }
     if (outcome === "success") {
       this.needsAnotherSms = false;
+      this.provider.ignoreActivation?.(usage.activationId);
+      this.reset();
       return;
     }
 
@@ -281,7 +330,7 @@ export class ActivationBroker<
       return;
     }
 
-    await this.completeCurrentActivation();
+    this.discardCurrentActivation();
   }
 
   private requireCurrentActivation(): Activation {
@@ -341,13 +390,7 @@ export class ActivationBroker<
   }
 
   private async activate(activation: Activation): Promise<void> {
-    const usage = activation.reusedExisting
-      ? await this.bindingStore?.getUsage?.({
-        provider: this.providerName,
-        activationId: activation.activationId,
-      })
-      : null;
-    const restoredSuccessCount = Math.max(0, Math.floor(Number(usage?.successfulTokenBindings || 0)));
+    const restoredSuccessCount = await this.getSuccessfulTokenBindings(activation);
     this.currentActivation = activation;
     this.needsAnotherSms = false;
     this.attemptActive = false;
@@ -359,6 +402,52 @@ export class ActivationBroker<
       successCount: restoredSuccessCount,
       failureCount: 0,
     };
+  }
+
+  private async replaceCurrentActivation(): Promise<Activation> {
+    this.reset();
+    const activation = await this.requestUsableActivation();
+    await this.activate(activation);
+    return activation;
+  }
+
+  private async requestUsableActivation(): Promise<Activation> {
+    for (let attempt = 0; attempt < MAX_SUCCESSFUL_USES_PER_ACTIVATION; attempt += 1) {
+      const activation = await this.provider.requestActivation();
+      const successfulTokenBindings = await this.getSuccessfulTokenBindings(activation);
+      if (successfulTokenBindings < MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
+        return activation;
+      }
+      this.provider.ignoreActivation?.(activation.activationId);
+    }
+    throw new Error("SMS provider 连续返回已绑定满 3 个账号的号码");
+  }
+
+  private async getSuccessfulTokenBindings(activation: Activation): Promise<number> {
+    if (!activation.reusedExisting) {
+      return 0;
+    }
+    const usage = await this.bindingStore?.getUsage?.({
+      provider: this.providerName,
+      activationId: activation.activationId,
+    });
+    return Math.max(0, Math.floor(Number(usage?.successfulTokenBindings || 0)));
+  }
+
+  private rememberAttempt(runId: string, email: string, attempt: AttemptRecord): void {
+    this.attemptRecords.set(this.attemptKey(runId, email), attempt);
+  }
+
+  private getRememberedAttempt(runId: string, email: string): AttemptRecord | null {
+    return this.attemptRecords.get(this.attemptKey(runId, email)) ?? null;
+  }
+
+  private forgetAttempt(runId: string, email: string): void {
+    this.attemptRecords.delete(this.attemptKey(runId, email));
+  }
+
+  private attemptKey(runId: string, email: string): string {
+    return `${runId}\n${email}`;
   }
 
   private buildLease(

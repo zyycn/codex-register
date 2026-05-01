@@ -43,8 +43,8 @@
             {{ errorMessage }}
           </p>
           <div class="mt-5">
-            <BaseButton variant="primary" size="lg" :full="true" :loading="isSubmitting" @click="submit">
-              {{ isSubmitting ? "验证中..." : "进入控制台" }}
+            <BaseButton variant="primary" size="lg" :full="true" :disabled="isSubmitting" @click="submit">
+              进入控制台
             </BaseButton>
           </div>
           <div

@@ -101,10 +101,10 @@ watch(
                   variant="outline"
                   size="sm"
                   class="h-6 min-h-0 w-auto whitespace-nowrap px-2 text-[10px]"
-                  :loading="takeoverPending"
+                  :disabled="takeoverPending"
                   @click.stop="openTakeover(preview)"
                 >
-                  {{ takeoverPending ? "接管启动中" : "接管" }}
+                  接管
                 </BaseButton>
               </div>
             </div>
@@ -131,17 +131,16 @@ watch(
             variant="primary"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="!activePreview"
-            :loading="takeoverPending"
+            :disabled="!activePreview || takeoverPending"
             @click="activePreview && openTakeover(activePreview)"
           >
-            {{ takeoverPending ? "接管启动中" : "接管" }}
+            接管
           </BaseButton>
           <BaseButton
             variant="outline"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :loading="takeoverPending"
+            :disabled="takeoverPending"
             @click="openTakeoverWindow"
           >
             新窗口打开
@@ -180,7 +179,7 @@ watch(
                 variant="outline"
                 size="sm"
                 class="w-auto whitespace-nowrap"
-                :loading="takeoverPending"
+                :disabled="takeoverPending"
                 @click="openTakeoverWindow"
               >
                 新窗口打开

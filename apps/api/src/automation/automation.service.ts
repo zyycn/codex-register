@@ -725,7 +725,7 @@ export class AutomationService {
       }
     } finally {
       if (identity.reservedSmsActivation) {
-        await identity.smsActivationBroker?.markAsFailed(true).catch(() => undefined);
+        await identity.smsActivationBroker?.releaseAttempt().catch(() => undefined);
         identity.reservedSmsActivation = null;
       }
       if (mailProvider && identity.mailboxAccount) {

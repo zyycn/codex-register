@@ -14,7 +14,7 @@
             @keyup.enter="applySearch"
           />
         </div>
-        <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :loading="loading" @click="applySearch">
+        <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
           搜索
         </BaseButton>
         <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
@@ -57,9 +57,8 @@
               size="sm"
               @click="upload(account.id)"
               :disabled="Boolean(uploadingId)"
-              :loading="uploadingId === account.id"
             >
-              {{ uploadingId === account.id ? "上传中..." : "上传 Sub2API" }}
+              上传 Sub2API
             </BaseButton>
           </div>
         </td>

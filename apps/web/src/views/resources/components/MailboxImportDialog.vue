@@ -147,11 +147,10 @@ beta.two@example.com</div>
             variant="primary"
             size="sm"
             class="shrink-0"
-            :disabled="!parsedItems.length"
-            :loading="importing"
+            :disabled="!parsedItems.length || importing"
             @click="submitImport"
           >
-            {{ importing ? "导入中..." : `确认入库 ${parsedItems.length} 个` }}
+            确认入库 {{ parsedItems.length }} 个
           </BaseButton>
         </div>
 
