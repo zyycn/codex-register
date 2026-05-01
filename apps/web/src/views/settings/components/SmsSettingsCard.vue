@@ -126,7 +126,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               </div>
             </div>
             <div>
-              <label class="text-xs text-(--ui-text-muted)">轮询次数</label>
+              <label class="text-xs text-(--ui-text-muted)">验证码轮询次数</label>
               <div class="mt-2">
                 <BaseInput
                   :model-value="props.modelValue.heroSmsPollAttempts"
@@ -138,7 +138,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               </div>
             </div>
             <div>
-              <label class="text-xs text-(--ui-text-muted)">轮询间隔 ms</label>
+              <label class="text-xs text-(--ui-text-muted)">验证码轮询间隔 ms</label>
               <div class="mt-2">
                 <BaseInput
                   :model-value="props.modelValue.heroSmsPollIntervalMs"

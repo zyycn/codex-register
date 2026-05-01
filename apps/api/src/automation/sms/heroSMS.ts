@@ -20,7 +20,7 @@ const HERO_SMS_NATIVE_API_PATH = "/api/v1";
 const HERO_SMS_DEFAULT_POLL_ATTEMPTS = 48;
 const HERO_SMS_DEFAULT_POLL_INTERVAL_MS = 5000;
 const HERO_SMS_NUMBER_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
-const HERO_SMS_NUMBER_RETRY_INTERVAL_MS = 2000;
+const HERO_SMS_NUMBER_RETRY_INTERVAL_MS = 5000;
 const HERO_SMS_REQUEST_RETRY_ATTEMPTS = 3;
 const HERO_SMS_REQUEST_RETRY_BASE_DELAY_MS = 1000;
 const HERO_SMS_REQUEST_RETRY_MAX_DELAY_MS = 5000;
@@ -741,10 +741,10 @@ function parseOptionalInteger(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-function pickCheapestPriceCandidate(
+function pickPriceCandidates(
   candidates: HeroSmsPriceCandidate[],
   options: HeroSmsNumberRequestOptions,
-): HeroSmsPriceCandidate | null {
+): HeroSmsPriceCandidate[] {
   const service = ensureServiceConfigured(options);
   const country = ensureCountryConfigured(options);
   const minPrice = resolveMinPrice(options);
@@ -754,7 +754,7 @@ function pickCheapestPriceCandidate(
     .filter(candidate => candidate.service === service && candidate.country === country)
     .filter(candidate => candidate.cost >= minPrice)
     .filter(candidate => maxPrice == null || candidate.cost <= maxPrice)
-    .sort((left, right) => left.cost - right.cost || right.count - left.count)[0] ?? null;
+    .sort((left, right) => left.cost - right.cost || right.count - left.count);
 }
 
 function normalizeActivationOfferCandidates(
@@ -798,42 +798,42 @@ function normalizeActivationOfferCandidates(
   return candidates;
 }
 
-async function resolveCheapestNumberRequestOptions(
+async function resolveNumberRequestOptionCandidates(
   config: HeroSmsProviderConfig,
   options: HeroSmsNumberRequestOptions,
-): Promise<HeroSmsNumberRequestOptions> {
+): Promise<HeroSmsNumberRequestOptions[]> {
   const minPrice = resolveMinPrice(options);
   const maxPrice = resolveMaxPrice(options);
   if (minPrice <= 0 && maxPrice == null) {
-    return options;
+    return [options];
   }
 
   const payload = await requestHeroSmsNativeApi(config, "/activations/offers", {
     services: ensureServiceConfigured(options),
     countries: ensureCountryConfigured(options),
   });
-  const candidate = pickCheapestPriceCandidate(
+  const candidates = pickPriceCandidates(
     normalizeActivationOfferCandidates(payload, options),
     options,
   );
-  if (!candidate) {
+  if (!candidates.length) {
     throw createNoPriceCandidateError(options);
   }
 
-  config.logger?.info("HeroSMS 已选择价格区间内最低档位", {
-    service: candidate.service,
-    country: candidate.country,
+  config.logger?.info("HeroSMS 已读取价格区间内可用档位", {
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
     minPrice,
     maxPrice,
-    selectedPrice: candidate.cost,
-    count: candidate.count,
+    candidatePrices: candidates.map(candidate => candidate.cost),
+    candidateCount: candidates.length,
   });
 
-  return {
+  return candidates.map(candidate => ({
     ...options,
     maxPrice: candidate.cost,
     fixedPrice: true,
-  };
+  }));
 }
 
 function normalizeStatusPayload(payload: unknown): string | HeroSmsStatusPayload {
@@ -1291,8 +1291,31 @@ async function requestHeroSmsNumberWithRetry(
 
   while (true) {
     try {
-      const resolvedOptions = await resolveCheapestNumberRequestOptions(config, options);
-      return await requestHeroSmsApi(config, "getNumberV2", buildNumberRequestQuery(resolvedOptions));
+      const resolvedOptionCandidates = await resolveNumberRequestOptionCandidates(config, options);
+      let lastCandidateNoNumbersError: HeroSmsApiError | undefined;
+
+      for (const resolvedOptions of resolvedOptionCandidates) {
+        try {
+          return await requestHeroSmsApi(config, "getNumberV2", buildNumberRequestQuery(resolvedOptions));
+        } catch (error) {
+          if (!isNoNumbersError(error)) {
+            throw error;
+          }
+          lastCandidateNoNumbersError = error;
+          lastNoNumbersError = error;
+          config.logger?.warn("HeroSMS 当前价格档无号码，尝试下一个可用档位", {
+            service: ensureServiceConfigured(resolvedOptions),
+            country: ensureCountryConfigured(resolvedOptions),
+            fixedPrice: resolvedOptions.fixedPrice ?? false,
+            maxPrice: resolvedOptions.maxPrice ?? null,
+            message: formatHeroSmsError(error),
+          });
+        }
+      }
+
+      if (lastCandidateNoNumbersError) {
+        throw lastCandidateNoNumbersError;
+      }
     } catch (error) {
       if (!isNoNumbersLikeError(error)) {
         throw error;

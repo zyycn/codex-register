@@ -903,10 +903,13 @@ describe("AutomationService.runOnce", () => {
     const result = await service.runOnce({ config });
 
     expect(result.status).toBe("failed");
+    expect(result.email).toBe("");
     expect(result.error).toContain("HeroSMS getNumberV2 取号超时");
     expect(broker.getActivation).toHaveBeenCalledTimes(1);
     expect(browserService.launch).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(result.artifactsDir, "run.json"))).toBe(true);
+    const runJson = JSON.parse(fs.readFileSync(path.join(result.artifactsDir, "run.json"), "utf8"));
+    expect(runJson.email).toBe("");
   });
 
   it("releases a pre-acquired SMS attempt without rotating it when the run fails before phone usage", async () => {

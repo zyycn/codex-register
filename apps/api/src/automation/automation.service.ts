@@ -156,6 +156,8 @@ export class AutomationService {
         });
       } catch (error) {
         const message = errorMessage(error);
+        const preflightEmail = "";
+        const finishedAt = nowIso();
         logger.error("SMS 手机号预申请失败，终止本轮流程", {
           message,
         });
@@ -164,12 +166,12 @@ export class AutomationService {
             runId,
             startedAt,
             startUrl: resolveStartUrl(config),
-            email: identity.email,
+            email: preflightEmail,
             signupScenario: config.signupScenario,
             mode: oauthOnly ? "oauth-only" : "run",
           }),
           status: "failed",
-          finishedAt: nowIso(),
+          finishedAt,
           error: message,
           result: mergeErrorInfoIntoResult({}, message),
           logs: logger.entries,
@@ -178,10 +180,10 @@ export class AutomationService {
           runId,
           status: "failed",
           startedAt,
-          finishedAt: nowIso(),
+          finishedAt,
           artifactsDir,
           finalUrl: resolveStartUrl(config),
-          email: identity.email,
+          email: preflightEmail,
           browser: buildPreflightBrowserInfo(config),
           logs: logger.entries,
           result: mergeErrorInfoIntoResult({}, message) ?? undefined,

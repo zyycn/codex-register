@@ -154,7 +154,7 @@ describe("createHeroSmsProvider", () => {
     await flushMicrotasks();
     expect(mockedFetch).toHaveBeenCalledTimes(2);
 
-    await jest.advanceTimersByTimeAsync(2000);
+    await jest.advanceTimersByTimeAsync(5000);
     await expect(activationPromise).resolves.toEqual(expect.objectContaining({
       activationId: "act-1",
       phoneNumber: "819012345678",
@@ -206,6 +206,41 @@ describe("createHeroSmsProvider", () => {
     expect(requestedUrl.searchParams.get("fixedPrice")).toBe("true");
   });
 
+  it("tries the next HeroSMS offer price in the same retry round when the cheapest fixed price has no numbers", async () => {
+    jest.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(offersResponse("dr", 52, {
+        "0.1000": 10,
+        "0.2000": 20,
+      }))
+      .mockResolvedValueOnce(jsonResponse("NO_NUMBERS"))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "15551234567",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      minPrice: 0.1,
+      maxPrice: 0.3,
+    });
+
+    await flushMicrotasks();
+    await expect(activationPromise).resolves.toEqual(expect.objectContaining({
+      activationId: "act-1",
+      phoneNumber: "15551234567",
+    }));
+
+    const getNumberUrls = mockedFetch.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .filter(url => url.searchParams.get("action") === "getNumberV2");
+    expect(getNumberUrls.map(url => url.searchParams.get("maxPrice"))).toEqual(["0.1", "0.2"]);
+    expect(getNumberUrls.map(url => url.searchParams.get("fixedPrice"))).toEqual(["true", "true"]);
+  });
+
   it("does not buy when no HeroSMS offer price is inside the configured range", async () => {
     jest.useFakeTimers();
     mockedFetch
@@ -224,7 +259,7 @@ describe("createHeroSmsProvider", () => {
     });
 
     await flushMicrotasks();
-    await jest.advanceTimersByTimeAsync(2000);
+    await jest.advanceTimersByTimeAsync(5000);
     await flushMicrotasks();
 
     const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
@@ -715,7 +750,7 @@ describe("createHeroSmsProvider", () => {
     );
   });
 
-  it("retries phone number requests every 2 seconds when HeroSMS has no numbers", async () => {
+  it("retries phone number requests every 5 seconds when HeroSMS has no numbers", async () => {
     jest.useFakeTimers();
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
@@ -735,13 +770,13 @@ describe("createHeroSmsProvider", () => {
     await flushMicrotasks();
     expect(mockedFetch).toHaveBeenCalledTimes(2);
 
-    await jest.advanceTimersByTimeAsync(1999);
+    await jest.advanceTimersByTimeAsync(4999);
     expect(mockedFetch).toHaveBeenCalledTimes(2);
 
     await jest.advanceTimersByTimeAsync(1);
     expect(mockedFetch).toHaveBeenCalledTimes(3);
 
-    await jest.advanceTimersByTimeAsync(2000);
+    await jest.advanceTimersByTimeAsync(5000);
     await expect(activationPromise).resolves.toEqual(expect.objectContaining({
       activationId: "act-1",
       phoneNumber: "15551234567",
@@ -768,6 +803,6 @@ describe("createHeroSmsProvider", () => {
 
     await jest.advanceTimersByTimeAsync(120000);
     await expectation;
-    expect(mockedFetch).toHaveBeenCalledTimes(62);
+    expect(mockedFetch).toHaveBeenCalledTimes(26);
   });
 });
