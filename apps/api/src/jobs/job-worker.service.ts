@@ -17,6 +17,7 @@ import { ApiJobRecord, JobsService } from "./jobs.service";
 
 const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
 const SCHEDULE_ADVANCE_PER_TASK_MS = 3 * 60_000;
+const CONTINUOUS_SCHEDULE_FINISH_GAP_MS = 10_000;
 
 @Injectable()
 export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -184,9 +185,38 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
+      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        nextAdvanceMs: 0,
+        skippedReason: "",
+        updatedAt: "",
+      },
+    );
+    const lastFinishedAt = new Date(String(cursor.lastContinuousFinishedAt || ""));
+    if (
+      Number.isFinite(lastFinishedAt.getTime())
+      && now.getTime() - lastFinishedAt.getTime() < CONTINUOUS_SCHEDULE_FINISH_GAP_MS
+    ) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        ...cursor,
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: now.toISOString(),
+        nextAdvanceMs: 0,
+        updatedAt: now.toISOString(),
+        skippedReason: "continuous-finish-gap",
+      });
+      return;
+    }
+
     const activeOrPending = await this.jobs.countActiveOrPendingJobs();
     if (activeOrPending > 0) {
       await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        ...cursor,
         lastSlotKey: "",
         pendingSlotKey: "",
         scheduledAt: now.toISOString(),
@@ -207,6 +237,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     });
 
     await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      ...cursor,
       lastSlotKey: "",
       pendingSlotKey: "",
       scheduledAt: now.toISOString(),
@@ -256,6 +287,28 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       ),
     );
     if (!config.enabled) {
+      return;
+    }
+    if (config.mode === "continuous") {
+      const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
+        RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+        {
+          lastSlotKey: "",
+          pendingSlotKey: "",
+          scheduledAt: "",
+          nextAdvanceMs: 0,
+          skippedReason: "",
+          updatedAt: "",
+        },
+      );
+      const now = new Date().toISOString();
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        ...cursor,
+        nextAdvanceMs: 0,
+        lastContinuousFinishedAt: now,
+        updatedAt: now,
+        skippedReason: "",
+      });
       return;
     }
     const shouldAdvance = status !== "completed" || await this.jobs.isBatchIncomplete(job.batchId);

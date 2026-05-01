@@ -28,6 +28,7 @@ export type RuntimeScheduleCursor = {
   lastSlotKey: string;
   pendingSlotKey?: string;
   scheduledAt?: string;
+  lastContinuousFinishedAt?: string;
   nextAdvanceMs?: number;
   skippedReason?: string;
   updatedAt: string;
