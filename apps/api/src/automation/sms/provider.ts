@@ -20,6 +20,7 @@ export interface SmsWaitForCodeOptions {
   resendIntervalMs?: number;
   maxResendAttempts?: number;
   resendImmediately?: boolean;
+  suppressImmediateResendAction?: boolean;
 }
 
 export interface SmsProvider<

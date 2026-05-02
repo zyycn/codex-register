@@ -62,6 +62,7 @@ export class SettingsController {
       smsPoolCountry: Number(runtimeSms.smsPoolCountry ?? 1),
       smsPoolPool: String(runtimeSms.smsPoolPool ?? ""),
       smsPoolMaxPrice: Number(runtimeSms.smsPoolMaxPrice ?? 0.3),
+      smsPoolPricingOption: normalizeSmsPoolPricingOption(runtimeSms.smsPoolPricingOption),
       smsPoolPollAttempts: Number(runtimeSms.smsPoolPollAttempts ?? 48),
       smsPoolPollIntervalMs: Number(runtimeSms.smsPoolPollIntervalMs ?? 5000),
       sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
@@ -233,6 +234,9 @@ export class SettingsController {
     if (body.smsPoolMaxPrice !== undefined) {
       runtimeSms.smsPoolMaxPrice = normalizeNonNegativeNumber(body.smsPoolMaxPrice, Number(runtimeSms.smsPoolMaxPrice ?? 0.3));
     }
+    if (body.smsPoolPricingOption !== undefined) {
+      runtimeSms.smsPoolPricingOption = normalizeSmsPoolPricingOption(body.smsPoolPricingOption);
+    }
     if (body.smsPoolPollAttempts !== undefined) {
       runtimeSms.smsPoolPollAttempts = Math.round(normalizePositiveNumber(body.smsPoolPollAttempts, Number(runtimeSms.smsPoolPollAttempts ?? 48)));
     }
@@ -344,4 +348,9 @@ function normalizeNonNegativeNumber(value: unknown, fallback: number): number {
     return fallback;
   }
   return parsed;
+}
+
+function normalizeSmsPoolPricingOption(value: unknown): number {
+  const parsed = Math.round(Number(value));
+  return parsed === 0 ? 0 : 1;
 }

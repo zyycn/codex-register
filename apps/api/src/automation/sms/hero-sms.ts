@@ -1726,6 +1726,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
       let resendAttempts = 0;
       let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
       let lastStatus: unknown;
+      let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
       if (shouldMarkReady) {
         await provider.markActivationReady(normalizedActivationId);
@@ -1733,6 +1734,47 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
 
       for (let attempt = 1; attempt <= pollAttempts; attempt += 1) {
         try {
+          const current = Date.now();
+          if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
+            const shouldRunResendAction = !immediateResendPending || !waitOptions.suppressImmediateResendAction;
+            resendAttempts += 1;
+            immediateResendPending = false;
+            let providerReadyForAnotherSms = false;
+            try {
+              const result = await provider.requestAnotherSms(normalizedActivationId);
+              providerReadyForAnotherSms = true;
+              config.logger?.info("HeroSMS 已请求下一条短信，开始等待新验证码", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                result,
+              });
+            } catch (resendError) {
+              config.logger?.warn("HeroSMS 下一条短信请求失败，继续等待验证码", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                message: formatHeroSmsError(resendError),
+              });
+            }
+            if (providerReadyForAnotherSms && shouldRunResendAction) {
+              try {
+                await waitOptions.resendAction?.();
+              } catch (resendActionError) {
+                config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
+                  activationId: normalizedActivationId,
+                  attempt,
+                  resendAttempt: resendAttempts,
+                  maxResendAttempts,
+                  message: formatHeroSmsError(resendActionError),
+                });
+              }
+            }
+            nextResendAt = current + resendIntervalMs;
+          }
+
           try {
             const allSms = await provider.getAllSms(normalizedActivationId, { size: 20, page: 1 });
             lastStatus = allSms;
@@ -1802,44 +1844,6 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
             throw new Error(`HeroSMS 激活已取消: activationId=${normalizedActivationId}`);
           }
 
-          const current = Date.now();
-          if (current >= nextResendAt && resendAttempts < maxResendAttempts) {
-            resendAttempts += 1;
-            let providerReadyForAnotherSms = false;
-            try {
-              const result = await provider.requestAnotherSms(normalizedActivationId);
-              providerReadyForAnotherSms = true;
-              config.logger?.info("HeroSMS 60 秒未收到验证码，已请求下一条短信", {
-                activationId: normalizedActivationId,
-                attempt,
-                resendAttempt: resendAttempts,
-                maxResendAttempts,
-                result,
-              });
-            } catch (resendError) {
-              config.logger?.warn("HeroSMS 下一条短信请求失败，继续等待验证码", {
-                activationId: normalizedActivationId,
-                attempt,
-                resendAttempt: resendAttempts,
-                maxResendAttempts,
-                message: formatHeroSmsError(resendError),
-              });
-            }
-            if (providerReadyForAnotherSms) {
-              try {
-                await waitOptions.resendAction?.();
-              } catch (resendActionError) {
-                config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
-                  activationId: normalizedActivationId,
-                  attempt,
-                  resendAttempt: resendAttempts,
-                  maxResendAttempts,
-                  message: formatHeroSmsError(resendActionError),
-                });
-              }
-            }
-            nextResendAt = current + resendIntervalMs;
-          }
         } catch (error) {
           if (!isRetryableStatusPollError(error)) {
             throw error;

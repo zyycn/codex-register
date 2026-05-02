@@ -24,7 +24,7 @@ function buildProvider(overrides: Partial<SmsProvider> = {}): SmsProvider {
 }
 
 describe("ActivationBroker", () => {
-  it("reuses an activation and requests another SMS after a successful attempt", async () => {
+  it("reuses an activation and delays requesting another SMS until code wait starts", async () => {
     const provider = buildProvider();
     const broker = new ActivationBroker(provider);
 
@@ -38,10 +38,14 @@ describe("ActivationBroker", () => {
     const secondLease = await broker.getActivation();
 
     expect(provider.requestActivation).toHaveBeenCalledTimes(1);
-    expect(provider.requestAnotherSms).toHaveBeenCalledWith("act-1");
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
     expect(secondLease.isNewActivation).toBe(false);
     expect(secondLease.requestedAnotherSms).toBe(true);
     expect(secondLease.round).toBe(2);
+    await secondLease.waitForVerificationCode({ resendImmediately: secondLease.requestedAnotherSms });
+    expect(provider.waitForVerificationCode).toHaveBeenLastCalledWith("act-1", {
+      resendImmediately: true,
+    });
   });
 
   it("restores successful binding count when reusing an active provider-side activation after restart", async () => {
@@ -200,9 +204,7 @@ describe("ActivationBroker", () => {
 
     expect(rounds).toEqual([1, 2, 3]);
     expect(provider.requestActivation).toHaveBeenCalledTimes(1);
-    expect(provider.requestAnotherSms).toHaveBeenCalledTimes(2);
-    expect(provider.requestAnotherSms).toHaveBeenNthCalledWith(1, "act-1");
-    expect(provider.requestAnotherSms).toHaveBeenNthCalledWith(2, "act-1");
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
     expect(provider.ignoreActivation).toHaveBeenCalledWith("act-1");
     const nextLease = await broker.getActivation();
     expect(nextLease.activationId).toBe("act-2");
@@ -271,7 +273,7 @@ describe("ActivationBroker", () => {
     await broker.markAsSucceed();
     const secondLease = await secondLeasePromise;
 
-    expect(provider.requestAnotherSms).toHaveBeenCalledWith("act-1");
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
     expect(secondLease.isNewActivation).toBe(false);
     expect(secondLease.requestedAnotherSms).toBe(true);
     expect(secondLease.round).toBe(2);
@@ -300,7 +302,7 @@ describe("ActivationBroker", () => {
 
     expect(provider.completeActivation).not.toHaveBeenCalled();
     expect(provider.cancelActivation).not.toHaveBeenCalled();
-    expect(provider.requestAnotherSms).toHaveBeenCalledWith("act-1");
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
     expect(nextLease.activationId).toBe("act-1");
     expect(nextLease.requestedAnotherSms).toBe(true);
     expect(nextLease.round).toBe(2);
@@ -382,12 +384,12 @@ describe("ActivationBroker", () => {
     await broker.markAsSucceed();
     const nextLease = await broker.getActivation();
 
-    expect(provider.requestAnotherSms).toHaveBeenCalledWith("act-dead");
-    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
-    expect(nextLease.activationId).toBe("act-next");
-    expect(nextLease.isNewActivation).toBe(true);
-    expect(nextLease.requestedAnotherSms).toBe(false);
-    expect(nextLease.round).toBe(1);
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(nextLease.activationId).toBe("act-dead");
+    expect(nextLease.isNewActivation).toBe(false);
+    expect(nextLease.requestedAnotherSms).toBe(true);
+    expect(nextLease.round).toBe(2);
   });
 
   it("keeps the provider activation when waiting for the verification code fails until the caller discards it", async () => {
@@ -418,7 +420,7 @@ describe("ActivationBroker", () => {
     expect(provider.completeActivation).not.toHaveBeenCalled();
     expect(provider.cancelActivation).not.toHaveBeenCalled();
     expect(provider.requestActivation).toHaveBeenCalledTimes(1);
-    expect(provider.requestAnotherSms).toHaveBeenCalledWith("act-timeout");
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
     expect(nextLease.activationId).toBe("act-timeout");
     expect(nextLease.round).toBe(2);
   });

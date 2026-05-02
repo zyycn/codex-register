@@ -49,6 +49,7 @@ describe("automation config env loading", () => {
       SMS_POOL_COUNTRY: "1",
       SMS_POOL_POOL: "3",
       SMS_POOL_MAX_PRICE: "0.1",
+      SMS_POOL_PRICING_OPTION: "0",
       SMS_POOL_POLL_ATTEMPTS: "11",
       SMS_POOL_POLL_INTERVAL_MS: "2000",
       SUB2API_API_URL: "https://relay.example.com",
@@ -87,6 +88,7 @@ describe("automation config env loading", () => {
       smsPoolCountry: 1,
       smsPoolPool: "3",
       smsPoolMaxPrice: 0.1,
+      smsPoolPricingOption: 0,
       smsPoolPollAttempts: 11,
       smsPoolPollIntervalMs: 2000,
     });
@@ -111,6 +113,7 @@ describe("automation config env loading", () => {
       SMS_POOL_COUNTRY: "1",
       SMS_POOL_POOL: "3",
       SMS_POOL_MAX_PRICE: "0.1",
+      SMS_POOL_PRICING_OPTION: "0",
       SMS_POOL_POLL_ATTEMPTS: "11",
       SMS_POOL_POLL_INTERVAL_MS: "2000",
     });
@@ -132,6 +135,7 @@ describe("automation config env loading", () => {
       smsPoolCountry: 1,
       smsPoolPool: "3",
       smsPoolMaxPrice: 0.1,
+      smsPoolPricingOption: 0,
       smsPoolPollAttempts: 11,
       smsPoolPollIntervalMs: 2000,
     });
@@ -153,6 +157,7 @@ describe("automation config env loading", () => {
       smsPoolCountry: 1,
       smsPoolPool: "",
       smsPoolMaxPrice: 0.3,
+      smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
     }));

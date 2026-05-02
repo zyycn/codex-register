@@ -143,6 +143,7 @@ describe("SettingsController", () => {
       smsPoolCountry: "1",
       smsPoolPool: "3",
       smsPoolMaxPrice: "0.1",
+      smsPoolPricingOption: "0",
       smsPoolPollAttempts: "9",
       smsPoolPollIntervalMs: "1500",
     });
@@ -156,6 +157,7 @@ describe("SettingsController", () => {
       smsPoolCountry: 1,
       smsPoolPool: "3",
       smsPoolMaxPrice: 0.1,
+      smsPoolPricingOption: 0,
       smsPoolPollAttempts: 9,
       smsPoolPollIntervalMs: 1500,
     });

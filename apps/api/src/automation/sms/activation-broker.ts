@@ -115,13 +115,6 @@ export class ActivationBroker<
           return this.buildLease(activation, !activation.reusedExisting, false);
         }
 
-        try {
-          await this.provider.requestAnotherSms(this.currentActivation.activationId);
-        } catch {
-          const activation = await this.replaceCurrentActivation();
-          this.startAttempt();
-          return this.buildLease(activation, !activation.reusedExisting, false);
-        }
         this.needsAnotherSms = false;
         this.round += 1;
         requestedAnotherSms = true;

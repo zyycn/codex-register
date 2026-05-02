@@ -84,6 +84,7 @@ export interface SmsConfig {
   smsPoolCountry: number;
   smsPoolPool: string;
   smsPoolMaxPrice: number;
+  smsPoolPricingOption: number;
   smsPoolPollAttempts: number;
   smsPoolPollIntervalMs: number;
 }

@@ -574,6 +574,8 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
     let smsCodeReceived = false;
     try {
       let verification = await lease.waitForVerificationCode({
+        resendImmediately: lease.requestedAnotherSms,
+        suppressImmediateResendAction: lease.requestedAnotherSms,
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
         },

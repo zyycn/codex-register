@@ -874,6 +874,25 @@ describe("createHeroSmsProvider", () => {
     expect(verification.code).toBe("112233");
   });
 
+  it("requests another SMS before reading status when immediate resend is required", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse("ACCESS_RETRY_GET"))
+      .mockResolvedValueOnce(jsonResponse({ data: [{ text: "Your code is 654321", code: "654321" }] }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await expect(provider.waitForVerificationCode("act-1", {
+      resendImmediately: true,
+      suppressImmediateResendAction: true,
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+    })).resolves.toEqual(expect.objectContaining({
+      code: "654321",
+    }));
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["setStatus", "getAllSms"]);
+  });
+
   it("continues waiting when SMS status polling hits a transport failure", async () => {
     jest.useFakeTimers();
     const logger = { info: jest.fn(), warn: jest.fn() } as any;

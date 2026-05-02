@@ -58,6 +58,7 @@ const integrationSettings = ref<IntegrationSettings>({
   smsPoolCountry: 1,
   smsPoolPool: "",
   smsPoolMaxPrice: 0.3,
+  smsPoolPricingOption: 1,
   smsPoolPollAttempts: 48,
   smsPoolPollIntervalMs: 5000,
   sub2apiApiUrl: "",

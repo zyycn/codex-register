@@ -20,6 +20,7 @@ export interface IntegrationSettings {
   smsPoolCountry: number;
   smsPoolPool: string;
   smsPoolMaxPrice: number;
+  smsPoolPricingOption: number;
   smsPoolPollAttempts: number;
   smsPoolPollIntervalMs: number;
   sub2apiApiUrl: string;

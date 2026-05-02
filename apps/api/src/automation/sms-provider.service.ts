@@ -112,6 +112,7 @@ export class SmsProviderService {
         country: config.sms.smsPoolCountry,
         pool: config.sms.smsPoolPool || null,
         maxPrice: config.sms.smsPoolMaxPrice,
+        pricingOption: config.sms.smsPoolPricingOption,
         maxSuccessfulUsesPerActivation: 3,
       });
       return cached.broker;
@@ -122,6 +123,7 @@ export class SmsProviderService {
       country: config.sms.smsPoolCountry,
       pool: config.sms.smsPoolPool || null,
       maxPrice: config.sms.smsPoolMaxPrice,
+      pricingOption: config.sms.smsPoolPricingOption,
       pollAttempts: config.sms.smsPoolPollAttempts,
       pollIntervalMs: config.sms.smsPoolPollIntervalMs,
       maxSuccessfulUsesPerActivation: 3,
@@ -138,6 +140,7 @@ export class SmsProviderService {
           country: config.sms.smsPoolCountry,
           pool: config.sms.smsPoolPool,
           maxPrice: config.sms.smsPoolMaxPrice,
+          pricingOption: config.sms.smsPoolPricingOption,
         },
         defaultWaitForCodeOptions: {
           completeOnCode: false,
@@ -279,6 +282,7 @@ function buildSmsPoolBrokerCacheKey(config: AutomationConfig): string {
     country: config.sms.smsPoolCountry,
     pool: config.sms.smsPoolPool,
     maxPrice: config.sms.smsPoolMaxPrice,
+    pricingOption: config.sms.smsPoolPricingOption,
     pollAttempts: config.sms.smsPoolPollAttempts,
     pollIntervalMs: config.sms.smsPoolPollIntervalMs,
   });

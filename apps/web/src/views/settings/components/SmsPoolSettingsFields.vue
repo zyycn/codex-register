@@ -43,6 +43,11 @@ const poolOptions = computed(() => props.pools.map(pool => ({
   disabled: pool.disabled,
 })));
 
+const pricingOptionOptions = [
+  { label: "最高成功率", value: "1" },
+  { label: "最低价格", value: "0" },
+];
+
 const countrySelectOptions = computed(() => {
   if (props.countriesLoading) {
     return [{ label: "正在读取国家...", value: String(props.modelValue.smsPoolCountry || 1), disabled: true }];
@@ -154,6 +159,17 @@ const poolSelectOptions = computed(() => {
             placeholder="0.3"
             size="sm"
             @update:model-value="updateField('smsPoolMaxPrice', Number($event))"
+          />
+        </div>
+      </div>
+      <div>
+        <label class="text-xs text-(--ui-text-muted)">定价选项</label>
+        <div class="mt-2">
+          <BaseSelect
+            :model-value="String(props.modelValue.smsPoolPricingOption ?? 1)"
+            :options="pricingOptionOptions"
+            size="sm"
+            @update:modelValue="updateField('smsPoolPricingOption', Number($event))"
           />
         </div>
       </div>

@@ -39,6 +39,7 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsPoolCountry",
   "smsPoolPool",
   "smsPoolMaxPrice",
+  "smsPoolPricingOption",
   "smsPoolPollAttempts",
   "smsPoolPollIntervalMs",
 ] as const;
@@ -90,6 +91,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       smsPoolCountry: 1,
       smsPoolPool: "",
       smsPoolMaxPrice: 0.3,
+      smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
     },
@@ -135,6 +137,7 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     smsPoolCountry: config.smsPoolCountry,
     smsPoolPool: config.smsPoolPool,
     smsPoolMaxPrice: config.smsPoolMaxPrice,
+    smsPoolPricingOption: config.smsPoolPricingOption,
     smsPoolPollAttempts: config.smsPoolPollAttempts,
     smsPoolPollIntervalMs: config.smsPoolPollIntervalMs,
   };
@@ -313,6 +316,7 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     smsPoolCountry: Math.round(resolvePositiveNumber(source.smsPoolCountry, 1)),
     smsPoolPool: String(source.smsPoolPool ?? "").trim(),
     smsPoolMaxPrice: resolveNonNegativeNumber(source.smsPoolMaxPrice, 0.3),
+    smsPoolPricingOption: normalizeSmsPoolPricingOption(source.smsPoolPricingOption),
     smsPoolPollAttempts: Math.round(resolvePositiveNumber(source.smsPoolPollAttempts, 48)),
     smsPoolPollIntervalMs: Math.round(resolvePositiveNumber(source.smsPoolPollIntervalMs, 5000)),
   };
@@ -375,6 +379,11 @@ function resolveNonNegativeNumber(value: unknown, fallback: number): number {
     return fallback;
   }
   return parsed;
+}
+
+function normalizeSmsPoolPricingOption(value: unknown): number {
+  const parsed = Math.round(Number(value));
+  return parsed === 0 ? 0 : 1;
 }
 
 function resolveOptionalPositiveInteger(value: unknown): number | undefined {
@@ -440,6 +449,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       smsPoolCountry: resolveNumberEnv(source.SMS_POOL_COUNTRY ?? source.SMSPOOL_COUNTRY, 1),
       smsPoolPool: source.SMS_POOL_POOL ?? source.SMSPOOL_POOL ?? "",
       smsPoolMaxPrice: resolveNumberEnv(source.SMS_POOL_MAX_PRICE ?? source.SMSPOOL_MAX_PRICE, 0.3),
+      smsPoolPricingOption: resolveNumberEnv(source.SMS_POOL_PRICING_OPTION ?? source.SMSPOOL_PRICING_OPTION, 1),
       smsPoolPollAttempts: resolveNumberEnv(source.SMS_POOL_POLL_ATTEMPTS ?? source.SMSPOOL_POLL_ATTEMPTS, 48),
       smsPoolPollIntervalMs: resolveNumberEnv(source.SMS_POOL_POLL_INTERVAL_MS ?? source.SMSPOOL_POLL_INTERVAL_MS, 5000),
     },

@@ -46,11 +46,13 @@ export interface SmsPoolNumberRequestOptions {
   country: string | number;
   pool?: string | number;
   maxPrice?: number;
+  pricingOption?: number;
 }
 
 export interface SmsPoolActivation extends SmsActivation {
   activationId: string;
   phoneNumber: string;
+  expiry?: number;
   expiresAt?: Date;
   countryName?: string;
   serviceName?: string;
@@ -250,6 +252,11 @@ function normalizePool(pool: unknown): string | undefined {
 function resolveMaxPrice(options: SmsPoolNumberRequestOptions): number | undefined {
   const maxPrice = Number(options.maxPrice);
   return Number.isFinite(maxPrice) && maxPrice >= 0 ? maxPrice : undefined;
+}
+
+function resolvePricingOption(options: SmsPoolNumberRequestOptions): number {
+  const parsed = Math.round(Number(options.pricingOption));
+  return parsed === 0 ? 0 : 1;
 }
 
 function parseOptionalNumber(value: unknown): number | undefined {
@@ -605,11 +612,14 @@ function normalizePurchasePayload(payload: unknown): SmsPoolActivation {
   if (!activationId || !phoneNumber) {
     throw new Error(`SMSPool /purchase/sms 返回缺少 order_id 或 number: ${formatPayload(payload)}`);
   }
-  const expiresAt = parseSmsPoolExpiry(raw.expiration)
-    ?? parseSmsPoolRelativeExpiry(raw.expires_in);
+  const absoluteExpiry = parseSmsPoolExpirySeconds(raw.expiration);
+  const expiresAt = absoluteExpiry != null
+    ? new Date(absoluteExpiry * 1000)
+    : parseSmsPoolRelativeExpiry(raw.expires_in);
   return {
     activationId,
     phoneNumber,
+    expiry: absoluteExpiry ?? getSmsPoolExpirySecondsFromDate(expiresAt),
     activationTime: new Date(),
     expiresAt,
     canRequestAnotherSms: true,
@@ -626,11 +636,13 @@ function normalizeActiveOrderPayload(payload: SmsPoolActiveOrderPayload): SmsPoo
   if (!activationId || !phoneNumber) {
     return null;
   }
+  const expiry = parseSmsPoolExpirySeconds(payload.expiry);
   return {
     activationId,
     phoneNumber,
+    expiry,
     activationTime: parseSmsPoolDate(payload.timestamp) ?? new Date(),
-    expiresAt: parseSmsPoolExpiry(payload.expiry),
+    expiresAt: expiry != null ? new Date(expiry * 1000) : undefined,
     canRequestAnotherSms: true,
     reusedExisting: true,
     countryName: String(payload.country ?? payload.short_name ?? "").trim() || undefined,
@@ -654,13 +666,26 @@ function normalizeActiveOrderPhoneNumber(payload: SmsPoolActiveOrderPayload): st
 }
 
 function parseSmsPoolExpiry(value: unknown): Date | undefined {
+  const expiry = parseSmsPoolExpirySeconds(value);
+  if (expiry == null) {
+    return undefined;
+  }
+  const date = new Date(expiry * 1000);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function parseSmsPoolExpirySeconds(value: unknown): number | undefined {
   const parsed = parseOptionalNumber(value);
   if (parsed == null) {
     return undefined;
   }
-  const timestamp = Math.abs(parsed) < 1e12 ? parsed * 1000 : parsed;
-  const date = new Date(timestamp);
-  return Number.isFinite(date.getTime()) ? date : undefined;
+  const seconds = Math.abs(parsed) < 1e12 ? parsed : parsed / 1000;
+  return Number.isFinite(seconds) ? Math.floor(seconds) : undefined;
+}
+
+function getSmsPoolExpirySecondsFromDate(expiresAt?: Date): number | undefined {
+  const timestamp = expiresAt?.getTime();
+  return timestamp != null && Number.isFinite(timestamp) ? Math.floor(timestamp / 1000) : undefined;
 }
 
 function parseSmsPoolRelativeExpiry(value: unknown): Date | undefined {
@@ -791,20 +816,20 @@ async function requestSmsPoolNumberWithRetry(
         country: ensureCountryConfigured(options),
         pool: normalizePool(options.pool) ?? null,
         maxPrice: resolveMaxPrice(options) ?? null,
+        pricingOption: resolvePricingOption(options),
       });
       const payload = await requestSmsPoolApi(config, "/purchase/sms", {
         key: ensureApiKeyConfigured(config),
         service: ensureServiceConfigured(options),
         country: ensureCountryConfigured(options),
         pool: normalizePool(options.pool),
+        max_price: resolveMaxPrice(options),
+        pricing_option: resolvePricingOption(options),
       });
       const activation = normalizePurchasePayload(payload);
       const maxPrice = resolveMaxPrice(options);
       if (activation.cost != null && maxPrice != null && activation.cost > maxPrice) {
-        await requestSmsPoolApi(config, "/sms/cancel", {
-          key: ensureApiKeyConfigured(config),
-          orderid: activation.activationId,
-        });
+        await requestSmsPoolCancel(config, activation.activationId, activation.expiry);
         throw createPriceExceededError(options, activation.cost, maxPrice);
       }
       return activation;
@@ -854,10 +879,39 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+async function requestSmsPoolCancel(
+  config: SmsPoolProviderConfig,
+  activationId: string | number,
+  expiry?: number,
+): Promise<string> {
+  const payload = await requestSmsPoolApi(config, "/sms/cancel", {
+    key: ensureApiKeyConfigured(config),
+    orderid: normalizeActivationId(activationId),
+    expiry,
+  });
+  return formatPayload(payload);
+}
+
+async function archiveSmsPoolInactiveOrders(config: SmsPoolProviderConfig): Promise<string> {
+  const payload = await requestSmsPoolApi(config, "/request/archive", {
+    key: ensureApiKeyConfigured(config),
+  });
+  return formatPayload(payload);
+}
+
 export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolProvider {
   ensureApiKeyConfigured(config);
   const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
   config.ignoredActivationIds = ignoredActivationIds;
+  const activationExpiryById = new Map<string, number>();
+
+  function rememberActivation(activation: SmsPoolActivation): SmsPoolActivation {
+    const expiry = activation.expiry ?? getSmsPoolExpirySecondsFromDate(activation.expiresAt);
+    if (expiry != null) {
+      activationExpiryById.set(normalizeActivationId(activation.activationId), expiry);
+    }
+    return activation;
+  }
 
   const provider: SmsPoolProvider = {
     async requestActivation(): Promise<SmsPoolActivation> {
@@ -867,9 +921,9 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
     async requestPhoneNumber(options: SmsPoolNumberRequestOptions): Promise<SmsPoolActivation> {
       const reusableActivation = await findReusableActiveActivation(config, options);
       if (reusableActivation) {
-        return reusableActivation;
+        return rememberActivation(reusableActivation);
       }
-      return requestSmsPoolNumberWithRetry(config, options);
+      return rememberActivation(await requestSmsPoolNumberWithRetry(config, options));
     },
 
     async requestAnotherSms(activationId: string | number): Promise<string> {
@@ -881,8 +935,29 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
     },
 
     async completeActivation(activationId: string | number): Promise<string> {
-      ignoredActivationIds.delete(normalizeActivationId(activationId));
-      return "completed";
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const expiry = activationExpiryById.get(normalizedActivationId);
+      try {
+        const cancelResult = await requestSmsPoolCancel(config, normalizedActivationId, expiry);
+        const archiveResult = await archiveSmsPoolInactiveOrders(config);
+        ignoredActivationIds.delete(normalizedActivationId);
+        activationExpiryById.delete(normalizedActivationId);
+        config.logger?.info("SMSPool activation 已释放并清理归档列表", {
+          activationId: normalizedActivationId,
+          expiry: expiry ?? null,
+          cancelResult,
+          archiveResult,
+        });
+        return `${cancelResult}; ${archiveResult}`;
+      } catch (error) {
+        ignoredActivationIds.add(normalizedActivationId);
+        config.logger?.warn("SMSPool activation 释放归档失败，保留本地忽略避免继续复用", {
+          activationId: normalizedActivationId,
+          expiry: expiry ?? null,
+          message: formatSmsPoolError(error),
+        });
+        return `archive_failed: ${formatSmsPoolError(error)}`;
+      }
     },
 
     ignoreActivation(activationId: string | number): void {
@@ -891,12 +966,14 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
 
     async cancelAndWithdraw(activationId: string | number): Promise<string> {
       const normalizedActivationId = normalizeActivationId(activationId);
-      const payload = await requestSmsPoolApi(config, "/sms/cancel", {
-        key: ensureApiKeyConfigured(config),
-        orderid: normalizedActivationId,
-      });
+      const result = await requestSmsPoolCancel(
+        config,
+        normalizedActivationId,
+        activationExpiryById.get(normalizedActivationId),
+      );
       ignoredActivationIds.delete(normalizedActivationId);
-      return formatPayload(payload);
+      activationExpiryById.delete(normalizedActivationId);
+      return result;
     },
 
     async cancelActivation(activationId: string | number): Promise<string> {
@@ -942,9 +1019,51 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       let resendAttempts = 0;
       let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
       let lastStatus: unknown;
+      let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
       for (let attempt = 1; attempt <= pollAttempts; attempt += 1) {
         try {
+          const current = Date.now();
+          if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
+            const shouldRunResendAction = !immediateResendPending || !waitOptions.suppressImmediateResendAction;
+            resendAttempts += 1;
+            immediateResendPending = false;
+            let providerReadyForAnotherSms = false;
+            try {
+              const result = await provider.requestAnotherSms(normalizedActivationId);
+              providerReadyForAnotherSms = true;
+              config.logger?.info("SMSPool 已请求下一条短信，开始等待新验证码", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                result,
+              });
+            } catch (resendError) {
+              config.logger?.warn("SMSPool 下一条短信请求失败，继续等待验证码", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                message: formatSmsPoolError(resendError),
+              });
+            }
+            if (providerReadyForAnotherSms && shouldRunResendAction) {
+              try {
+                await waitOptions.resendAction?.();
+              } catch (resendActionError) {
+                config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
+                  activationId: normalizedActivationId,
+                  attempt,
+                  resendAttempt: resendAttempts,
+                  maxResendAttempts,
+                  message: formatSmsPoolError(resendActionError),
+                });
+              }
+            }
+            nextResendAt = current + resendIntervalMs;
+          }
+
           const status = await provider.getActivationStatus(normalizedActivationId);
           lastStatus = status;
           const codeFromStatus = extractCodeFromCheckPayload(status);
@@ -971,44 +1090,6 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
             }
           }
 
-          const current = Date.now();
-          if (current >= nextResendAt && resendAttempts < maxResendAttempts) {
-            resendAttempts += 1;
-            let providerReadyForAnotherSms = false;
-            try {
-              const result = await provider.requestAnotherSms(normalizedActivationId);
-              providerReadyForAnotherSms = true;
-              config.logger?.info("SMSPool 60 秒未收到验证码，已请求下一条短信", {
-                activationId: normalizedActivationId,
-                attempt,
-                resendAttempt: resendAttempts,
-                maxResendAttempts,
-                result,
-              });
-            } catch (resendError) {
-              config.logger?.warn("SMSPool 下一条短信请求失败，继续等待验证码", {
-                activationId: normalizedActivationId,
-                attempt,
-                resendAttempt: resendAttempts,
-                maxResendAttempts,
-                message: formatSmsPoolError(resendError),
-              });
-            }
-            if (providerReadyForAnotherSms) {
-              try {
-                await waitOptions.resendAction?.();
-              } catch (resendActionError) {
-                config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
-                  activationId: normalizedActivationId,
-                  attempt,
-                  resendAttempt: resendAttempts,
-                  maxResendAttempts,
-                  message: formatSmsPoolError(resendActionError),
-                });
-              }
-            }
-            nextResendAt = current + resendIntervalMs;
-          }
         } catch (error) {
           if (!isRetryableSmsPoolApiError(error)) {
             throw error;

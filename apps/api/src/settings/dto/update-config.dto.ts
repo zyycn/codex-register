@@ -79,6 +79,9 @@ export class UpdateConfigDto {
   smsPoolMaxPrice?: number | string;
 
   @IsOptional()
+  smsPoolPricingOption?: number | string;
+
+  @IsOptional()
   smsPoolPollAttempts?: number | string;
 
   @IsOptional()

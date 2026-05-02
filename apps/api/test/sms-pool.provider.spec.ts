@@ -53,15 +53,17 @@ describe("createSmsPoolProvider", () => {
       country: 1,
       pool: "3",
       maxPrice: 0.1,
+      pricingOption: 1,
     });
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
     expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms"]);
     const purchaseInit = mockedFetch.mock.calls[2]?.[1] as any;
-    expect(String(purchaseInit.body)).toBe("key=key-1&service=671&country=1&pool=3");
+    expect(String(purchaseInit.body)).toBe("key=key-1&service=671&country=1&pool=3&max_price=0.1&pricing_option=1");
     expect(activation).toEqual(expect.objectContaining({
       activationId: "order-1",
       phoneNumber: "15551234567",
+      expiry: expect.any(Number),
       cost: 0.07,
     }));
   });
@@ -104,7 +106,50 @@ describe("createSmsPoolProvider", () => {
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
     expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms", "/sms/cancel"]);
-    expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toBe("key=key-1&orderid=order-1");
+    expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toContain("key=key-1&orderid=order-1");
+  });
+
+  it("archives a completed SMSPool activation with the known expiry", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "15551234567",
+        order_id: "order-1",
+        expiration: 1777715735,
+        cost: "0.07",
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        message: "The order has been successfully archived.",
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        message: "All your inactive orders have been archived.",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    await expect(provider.completeActivation("order-1")).resolves.toContain("inactive orders have been archived");
+
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual([
+      "/request/active",
+      "/request/price",
+      "/purchase/sms",
+      "/sms/cancel",
+      "/request/archive",
+    ]);
+    expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toBe(
+      "key=key-1&orderid=order-1&expiry=1777715735",
+    );
+    expect(String((mockedFetch.mock.calls[4]?.[1] as any).body)).toBe("key=key-1");
   });
 
   it("waits for verification codes from SMSPool check endpoint", async () => {
@@ -118,6 +163,23 @@ describe("createSmsPoolProvider", () => {
       code: "123456",
       text: "Your code is 123456",
     }));
+  });
+
+  it("requests another SMS before reading status when immediate resend is required", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ success: 1, message: "resend requested" }))
+      .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "654321", full_sms: "Your code is 654321" }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 1, pollIntervalMs: 1 });
+    await expect(provider.waitForVerificationCode("order-1", {
+      resendImmediately: true,
+      suppressImmediateResendAction: true,
+    })).resolves.toEqual(expect.objectContaining({
+      code: "654321",
+    }));
+
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/sms/resend", "/sms/check"]);
   });
 });
 

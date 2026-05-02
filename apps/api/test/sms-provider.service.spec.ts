@@ -22,6 +22,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       smsPoolCountry: 1,
       smsPoolPool: "",
       smsPoolMaxPrice: 0.3,
+      smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
       ...overrides,
@@ -124,6 +125,7 @@ describe("SmsProviderService", () => {
       smsPoolCountry: 1,
       smsPoolPool: "3",
       smsPoolMaxPrice: 0.1,
+      smsPoolPricingOption: 1,
       smsPoolPollAttempts: 3,
       smsPoolPollIntervalMs: 10,
     }), logger);
