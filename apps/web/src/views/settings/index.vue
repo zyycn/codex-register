@@ -4,14 +4,17 @@ import type { ComponentPublicInstance } from "vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
 import {
+  getHeroSmsCountries,
+  getHeroSmsOperators,
   getIntegrationSettings,
-  getSmsCountries,
-  getSmsOperators,
+  getSmsPoolCountries,
+  getSmsPoolPools,
+  getSmsPoolServices,
   updateIntegrationSettings,
   getScheduleSettings,
   updateScheduleSettings,
 } from "@/api/settings";
-import type { IntegrationSettings, ScheduleSettings, SmsCountry, SmsOperator } from "@/api/settings/type";
+import type { IntegrationSettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
 import MailSettingsCard from "./components/MailSettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
 import SmsSettingsCard from "./components/SmsSettingsCard.vue";
@@ -23,10 +26,16 @@ const savingSms = ref(false);
 const savingSub2Api = ref(false);
 const savingSchedule = ref(false);
 const notice = ref<SettingsNotice | null>(null);
-const smsCountries = ref<SmsCountry[]>([]);
-const smsOperators = ref<SmsOperator[]>([]);
-const smsCountriesLoading = shallowRef(false);
-const smsOperatorsLoading = shallowRef(false);
+const heroSmsCountries = ref<SmsCountry[]>([]);
+const heroSmsOperators = ref<SmsOperator[]>([]);
+const smsPoolCountries = ref<SmsCountry[]>([]);
+const smsPoolServices = ref<SmsPoolService[]>([]);
+const smsPoolPools = ref<SmsPoolPool[]>([]);
+const heroSmsCountriesLoading = shallowRef(false);
+const heroSmsOperatorsLoading = shallowRef(false);
+const smsPoolCountriesLoading = shallowRef(false);
+const smsPoolServicesLoading = shallowRef(false);
+const smsPoolPoolsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
   mailProvider: "mailpool",
   mailApiBase: "",
@@ -43,6 +52,14 @@ const integrationSettings = ref<IntegrationSettings>({
   heroSmsMaxPrice: 0.3,
   heroSmsPollAttempts: 48,
   heroSmsPollIntervalMs: 5000,
+  smsPoolApiKey: "",
+  smsPoolBaseUrl: "https://api.smspool.net",
+  smsPoolService: "671",
+  smsPoolCountry: 1,
+  smsPoolPool: "",
+  smsPoolMaxPrice: 0.3,
+  smsPoolPollAttempts: 48,
+  smsPoolPollIntervalMs: 5000,
   sub2apiApiUrl: "",
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
@@ -72,7 +89,8 @@ const masonrySpans = ref<Record<SettingsCardKey, number>>({
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let masonryRaf = 0;
-let smsOperatorsRequestId = 0;
+let heroSmsOperatorsRequestId = 0;
+let smsPoolServicesRequestId = 0;
 
 function hideNotice(): void {
   notice.value = null;
@@ -108,83 +126,176 @@ async function loadSettings(): Promise<void> {
 
 async function loadSmsMetadata(): Promise<void> {
   await Promise.all([
-    loadSmsCountries(),
-    loadSmsOperators(),
+    loadHeroSmsCountries(),
+    loadHeroSmsOperators(),
+    loadSmsPoolCountries(),
+    loadSmsPoolServices(),
+    loadSmsPoolPools(),
   ]);
 }
 
-async function loadSmsCountries(): Promise<void> {
-  if (!canLoadSmsMetadata()) {
-    smsCountries.value = [];
+async function loadHeroSmsCountries(): Promise<void> {
+  if (!canLoadHeroSmsMetadata()) {
+    heroSmsCountries.value = [];
     return;
   }
-  smsCountriesLoading.value = true;
+  heroSmsCountriesLoading.value = true;
   try {
-    const response = await getSmsCountries();
-    smsCountries.value = response.countries;
+    const response = await getHeroSmsCountries();
+    heroSmsCountries.value = response.countries;
   }
   catch {
-    smsCountries.value = [];
+    heroSmsCountries.value = [];
   }
   finally {
-    smsCountriesLoading.value = false;
+    heroSmsCountriesLoading.value = false;
   }
 }
 
-async function loadSmsOperators(): Promise<void> {
-  const requestId = smsOperatorsRequestId + 1;
-  smsOperatorsRequestId = requestId;
-  if (!canLoadSmsMetadata()) {
-    smsOperators.value = [];
+async function loadHeroSmsOperators(): Promise<void> {
+  const requestId = heroSmsOperatorsRequestId + 1;
+  heroSmsOperatorsRequestId = requestId;
+  if (!canLoadHeroSmsMetadata()) {
+    heroSmsOperators.value = [];
     return;
   }
-  smsOperatorsLoading.value = true;
+  heroSmsOperatorsLoading.value = true;
   try {
-    const response = await getSmsOperators({
+    const response = await getHeroSmsOperators({
       service: integrationSettings.value.heroSmsService || "dr",
       country: Number(integrationSettings.value.heroSmsCountry || 182),
     });
-    if (requestId !== smsOperatorsRequestId) {
+    if (requestId !== heroSmsOperatorsRequestId) {
       return;
     }
-    smsOperators.value = response.operators;
+    heroSmsOperators.value = response.operators;
   }
   catch {
-    if (requestId === smsOperatorsRequestId) {
-      smsOperators.value = [];
+    if (requestId === heroSmsOperatorsRequestId) {
+      heroSmsOperators.value = [];
     }
   }
   finally {
-    if (requestId === smsOperatorsRequestId) {
-      smsOperatorsLoading.value = false;
+    if (requestId === heroSmsOperatorsRequestId) {
+      heroSmsOperatorsLoading.value = false;
     }
   }
 }
 
-function canLoadSmsMetadata(): boolean {
+async function loadSmsPoolCountries(): Promise<void> {
+  if (!canLoadSmsPoolMetadata()) {
+    smsPoolCountries.value = [];
+    return;
+  }
+  smsPoolCountriesLoading.value = true;
+  try {
+    const response = await getSmsPoolCountries();
+    smsPoolCountries.value = response.countries;
+  }
+  catch {
+    smsPoolCountries.value = [];
+  }
+  finally {
+    smsPoolCountriesLoading.value = false;
+  }
+}
+
+async function loadSmsPoolServices(): Promise<void> {
+  const requestId = smsPoolServicesRequestId + 1;
+  smsPoolServicesRequestId = requestId;
+  if (!canLoadSmsPoolMetadata()) {
+    smsPoolServices.value = [];
+    return;
+  }
+  smsPoolServicesLoading.value = true;
+  try {
+    const response = await getSmsPoolServices({
+      country: Number(integrationSettings.value.smsPoolCountry || 1),
+    });
+    if (requestId !== smsPoolServicesRequestId) {
+      return;
+    }
+    smsPoolServices.value = response.services;
+  }
+  catch {
+    if (requestId === smsPoolServicesRequestId) {
+      smsPoolServices.value = [];
+    }
+  }
+  finally {
+    if (requestId === smsPoolServicesRequestId) {
+      smsPoolServicesLoading.value = false;
+    }
+  }
+}
+
+async function loadSmsPoolPools(): Promise<void> {
+  if (!canLoadSmsPoolMetadata()) {
+    smsPoolPools.value = [];
+    return;
+  }
+  smsPoolPoolsLoading.value = true;
+  try {
+    const response = await getSmsPoolPools();
+    smsPoolPools.value = response.pools;
+  }
+  catch {
+    smsPoolPools.value = [];
+  }
+  finally {
+    smsPoolPoolsLoading.value = false;
+  }
+}
+
+function canLoadHeroSmsMetadata(): boolean {
   return integrationSettings.value.smsProvider === "herosms"
     && Boolean(String(integrationSettings.value.heroSmsApiKey || "").trim());
 }
 
+function canLoadSmsPoolMetadata(): boolean {
+  return integrationSettings.value.smsProvider === "sms-pool";
+}
+
 function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): void {
   const currentSettings = integrationSettings.value;
-  const countriesSourceChanged = currentSettings.smsProvider !== nextSettings.smsProvider
-    || currentSettings.heroSmsApiKey !== nextSettings.heroSmsApiKey
-    || currentSettings.heroSmsBaseUrl !== nextSettings.heroSmsBaseUrl;
-  const operatorsSourceChanged = countriesSourceChanged
+  const providerChanged = currentSettings.smsProvider !== nextSettings.smsProvider;
+  const heroCountriesSourceChanged = currentSettings.smsProvider === "herosms"
+    && nextSettings.smsProvider === "herosms"
+    && (
+      currentSettings.heroSmsApiKey !== nextSettings.heroSmsApiKey
+      || currentSettings.heroSmsBaseUrl !== nextSettings.heroSmsBaseUrl
+    );
+  const heroOperatorsSourceChanged = (providerChanged || heroCountriesSourceChanged)
     || currentSettings.heroSmsService !== nextSettings.heroSmsService
     || Number(currentSettings.heroSmsCountry) !== Number(nextSettings.heroSmsCountry);
+  const smsPoolSourceChanged = currentSettings.smsProvider === "sms-pool"
+    && nextSettings.smsProvider === "sms-pool"
+    && currentSettings.smsPoolBaseUrl !== nextSettings.smsPoolBaseUrl;
+  const smsPoolServicesSourceChanged = providerChanged
+    || smsPoolSourceChanged
+    || Number(currentSettings.smsPoolCountry) !== Number(nextSettings.smsPoolCountry);
 
-  integrationSettings.value = operatorsSourceChanged
+  integrationSettings.value = heroOperatorsSourceChanged
     ? { ...nextSettings, heroSmsOperator: "" }
     : nextSettings;
 
-  if (countriesSourceChanged) {
+  if (providerChanged) {
     void loadSmsMetadata();
     return;
   }
-  if (operatorsSourceChanged) {
-    void loadSmsOperators();
+  if (heroCountriesSourceChanged) {
+    void Promise.all([loadHeroSmsCountries(), loadHeroSmsOperators()]);
+    return;
+  }
+  if (heroOperatorsSourceChanged) {
+    void loadHeroSmsOperators();
+  }
+  if (smsPoolSourceChanged) {
+    void Promise.all([loadSmsPoolCountries(), loadSmsPoolServices(), loadSmsPoolPools()]);
+    return;
+  }
+  if (smsPoolServicesSourceChanged) {
+    void Promise.all([loadSmsPoolCountries(), loadSmsPoolServices()]);
   }
 }
 
@@ -361,10 +472,16 @@ function refreshMasonry(): void {
         <SmsSettingsCard
           :ref="setMasonryContentRef('sms')"
           :model-value="integrationSettings"
-          :countries="smsCountries"
-          :operators="smsOperators"
-          :countries-loading="smsCountriesLoading"
-          :operators-loading="smsOperatorsLoading"
+          :hero-sms-countries="heroSmsCountries"
+          :hero-sms-operators="heroSmsOperators"
+          :sms-pool-countries="smsPoolCountries"
+          :sms-pool-services="smsPoolServices"
+          :sms-pool-pools="smsPoolPools"
+          :hero-sms-countries-loading="heroSmsCountriesLoading"
+          :hero-sms-operators-loading="heroSmsOperatorsLoading"
+          :sms-pool-countries-loading="smsPoolCountriesLoading"
+          :sms-pool-services-loading="smsPoolServicesLoading"
+          :sms-pool-pools-loading="smsPoolPoolsLoading"
           :saving="savingSms"
           @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('sms')"

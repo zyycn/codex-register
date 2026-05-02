@@ -16,6 +16,14 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
       heroSmsPollIntervalMs: 5000,
+      smsPoolApiKey: "",
+      smsPoolBaseUrl: "https://api.smspool.net",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "",
+      smsPoolMaxPrice: 0.3,
+      smsPoolPollAttempts: 48,
+      smsPoolPollIntervalMs: 5000,
       ...overrides,
     },
   } as AutomationConfig;
@@ -37,6 +45,13 @@ describe("SmsProviderService", () => {
 
     expect(() => service.create(buildConfig({ provider: "herosms" })))
       .toThrow("SMS_PROVIDER=herosms 时必须配置 HERO_SMS_API_KEY");
+  });
+
+  it("requires SMSPool API key when SMSPool is enabled", () => {
+    const service = createService();
+
+    expect(() => service.create(buildConfig({ provider: "sms-pool" })))
+      .toThrow("SMS_PROVIDER=sms-pool 时必须配置 SMS_POOL_API_KEY");
   });
 
   it("creates an activation broker for HeroSMS config", async () => {
@@ -92,6 +107,39 @@ describe("SmsProviderService", () => {
       operator: "lycamobile",
       minPrice: 0,
       maxPrice: 0.3,
+      maxSuccessfulUsesPerActivation: 3,
+    }));
+  });
+
+  it("creates an activation broker for SMSPool config", async () => {
+    const service = createService();
+    const logger = {
+      info: jest.fn(),
+    } as any;
+
+    const broker = service.create(buildConfig({
+      provider: "sms-pool",
+      smsPoolApiKey: "key-1",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "3",
+      smsPoolMaxPrice: 0.1,
+      smsPoolPollAttempts: 3,
+      smsPoolPollIntervalMs: 10,
+    }), logger);
+
+    expect(broker).toEqual(expect.objectContaining({
+      getActivation: expect.any(Function),
+      markAsSucceed: expect.any(Function),
+      markAsFailed: expect.any(Function),
+    }));
+    expect(logger.info).toHaveBeenCalledWith("SMSPool 接码 provider 已启用", expect.objectContaining({
+      service: "671",
+      country: 1,
+      pool: "3",
+      maxPrice: 0.1,
+      pollAttempts: 3,
+      pollIntervalMs: 10,
       maxSuccessfulUsesPerActivation: 3,
     }));
   });

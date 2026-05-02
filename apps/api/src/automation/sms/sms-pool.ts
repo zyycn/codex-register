@@ -1,0 +1,1136 @@
+import {
+  Agent,
+  ProxyAgent,
+  fetch as undiciFetch,
+  type Dispatcher,
+  type RequestInit as UndiciRequestInit,
+  type Response as UndiciResponse,
+} from "undici";
+
+import type { RunLogger } from "../automation.types";
+import type {
+  SmsActivation,
+  SmsProvider,
+  SmsVerificationCode,
+  SmsWaitForCodeOptions,
+} from "./provider";
+
+export const SMS_POOL_DEFAULT_BASE_URL = "https://api.smspool.net";
+const SMS_POOL_DEFAULT_SERVICE = "671";
+const SMS_POOL_DEFAULT_COUNTRY = 1;
+const SMS_POOL_DEFAULT_POLL_ATTEMPTS = 48;
+const SMS_POOL_DEFAULT_POLL_INTERVAL_MS = 5000;
+const SMS_POOL_NUMBER_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
+const SMS_POOL_NUMBER_RETRY_INTERVAL_MS = 5000;
+const SMS_POOL_REQUEST_RETRY_ATTEMPTS = 3;
+const SMS_POOL_REQUEST_RETRY_BASE_DELAY_MS = 1000;
+const SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS = 5000;
+const SMS_POOL_RESEND_INTERVAL_MS = 60 * 1000;
+const SMS_POOL_MAX_RESEND_ATTEMPTS = 3;
+const SMS_POOL_CODE_PATTERN = /(?<!\d)(\d{4,8})(?!\d)/;
+
+export interface SmsPoolProviderConfig {
+  apiKey: string;
+  baseUrl?: string;
+  proxyUrl?: string;
+  pollAttempts?: number;
+  pollIntervalMs?: number;
+  defaultRequestOptions?: SmsPoolNumberRequestOptions;
+  defaultWaitForCodeOptions?: SmsPoolWaitForCodeOptions;
+  ignoredActivationIds?: Set<string>;
+  logger?: RunLogger;
+}
+
+export interface SmsPoolNumberRequestOptions {
+  service: string | number;
+  country: string | number;
+  pool?: string | number;
+  maxPrice?: number;
+}
+
+export interface SmsPoolActivation extends SmsActivation {
+  activationId: string;
+  phoneNumber: string;
+  expiresAt?: Date;
+  countryName?: string;
+  serviceName?: string;
+  pool?: string | number;
+  cost?: number;
+}
+
+export interface SmsPoolVerificationCode extends SmsVerificationCode {
+  code: string;
+  source: "sms" | "status";
+  text?: string;
+  rawStatus: unknown;
+}
+
+export interface SmsPoolWaitForCodeOptions extends SmsWaitForCodeOptions {
+  completeOnCode?: boolean;
+  pollAttempts?: number;
+  pollIntervalMs?: number;
+  resendIntervalMs?: number;
+  maxResendAttempts?: number;
+}
+
+export interface SmsPoolProvider extends SmsProvider<
+  SmsPoolActivation,
+  SmsPoolVerificationCode
+> {
+  requestActivation(): Promise<SmsPoolActivation>;
+  requestPhoneNumber(options: SmsPoolNumberRequestOptions): Promise<SmsPoolActivation>;
+  getActivationStatus(activationId: string | number): Promise<SmsPoolCheckPayload>;
+  getBalance(): Promise<number | null>;
+}
+
+export interface SmsPoolCountryOption {
+  id: number;
+  chn: string;
+  eng: string;
+  rus: string;
+  name: string;
+  shortName: string;
+  cc: string;
+  region: string;
+  visible: boolean;
+  retry: boolean;
+  disabled: boolean;
+}
+
+export interface SmsPoolServiceOption {
+  id: number;
+  name: string;
+  favourite: boolean;
+  disabled: boolean;
+}
+
+export interface SmsPoolPoolOption {
+  id: number;
+  name: string;
+  disabled: boolean;
+}
+
+export class SmsPoolApiError extends Error {
+  readonly endpoint: string;
+  readonly httpStatus?: number;
+  readonly payload?: unknown;
+  readonly originalCause?: unknown;
+
+  constructor(
+    endpoint: string,
+    message: string,
+    options: { httpStatus?: number; payload?: unknown; cause?: unknown } = {},
+  ) {
+    super(message);
+    this.name = "SmsPoolApiError";
+    this.endpoint = endpoint;
+    this.httpStatus = options.httpStatus;
+    this.payload = options.payload;
+    this.originalCause = options.cause;
+  }
+}
+
+interface SmsPoolPurchasePayload {
+  success?: number | string | boolean;
+  number?: string | number;
+  phonenumber?: string | number;
+  cc?: string | number;
+  order_id?: string | number;
+  orderid?: string | number;
+  country?: string;
+  service?: string;
+  pool?: string | number;
+  expires_in?: string | number;
+  expiration?: string | number;
+  message?: string;
+  cost?: string | number;
+  current_balance?: string | number;
+}
+
+interface SmsPoolCheckPayload {
+  status?: string | number;
+  sms?: string | number;
+  full_sms?: string;
+  code?: string | number;
+  message?: string;
+  success?: number | string | boolean;
+  errors?: SmsPoolErrorItem[];
+}
+
+interface SmsPoolActiveOrderPayload {
+  timestamp?: string;
+  order_code?: string | number;
+  orderid?: string | number;
+  order_id?: string | number;
+  phonenumber?: string | number;
+  number?: string | number;
+  code?: string | number;
+  full_code?: string;
+  full_sms?: string;
+  short_name?: string;
+  service?: string;
+  status?: string;
+  expiry?: string | number;
+  country?: string;
+  pool?: string | number;
+}
+
+interface SmsPoolErrorItem {
+  message?: string;
+  param?: string;
+  description?: string;
+}
+
+type SmsPoolRequestBody = Record<string, string | number | boolean | undefined | null>;
+
+function ensureApiKeyConfigured(config: Pick<SmsPoolProviderConfig, "apiKey">): string {
+  const apiKey = String(config.apiKey ?? "").trim();
+  if (!apiKey) {
+    throw new Error("SMSPool apiKey 未配置");
+  }
+  return apiKey;
+}
+
+function ensureDefaultRequestOptionsConfigured(config: SmsPoolProviderConfig): SmsPoolNumberRequestOptions {
+  if (!config.defaultRequestOptions) {
+    throw new Error("SMSPool defaultRequestOptions 未配置，无法申请手机号");
+  }
+  return config.defaultRequestOptions;
+}
+
+function normalizeBaseUrl(config: Pick<SmsPoolProviderConfig, "baseUrl">): string {
+  const baseUrl = String(config.baseUrl ?? SMS_POOL_DEFAULT_BASE_URL).trim();
+  if (!baseUrl) {
+    throw new Error("SMSPool baseUrl 未配置");
+  }
+  return baseUrl.replace(/\/+$/, "");
+}
+
+function buildDispatcher(config: SmsPoolProviderConfig): Dispatcher {
+  const proxyUrl = String(config.proxyUrl ?? "").trim();
+  return proxyUrl
+    ? new ProxyAgent({
+      uri: proxyUrl,
+      requestTls: { rejectUnauthorized: false },
+    })
+    : new Agent({
+      connect: { rejectUnauthorized: false },
+    });
+}
+
+function ensureServiceConfigured(options: Pick<SmsPoolNumberRequestOptions, "service">): string {
+  const service = String(options.service ?? "").trim();
+  if (!service) {
+    throw new Error("SMSPool service 未配置");
+  }
+  return service;
+}
+
+function ensureCountryConfigured(options: Pick<SmsPoolNumberRequestOptions, "country">): string {
+  const country = String(options.country ?? "").trim();
+  if (!country) {
+    throw new Error("SMSPool country 未配置");
+  }
+  return country;
+}
+
+function normalizeActivationId(activationId: string | number): string {
+  const normalized = String(activationId ?? "").trim();
+  if (!normalized) {
+    throw new Error("SMSPool activationId 不能为空");
+  }
+  return normalized;
+}
+
+function normalizePool(pool: unknown): string | undefined {
+  const normalized = String(pool ?? "").trim();
+  return normalized || undefined;
+}
+
+function resolveMaxPrice(options: SmsPoolNumberRequestOptions): number | undefined {
+  const maxPrice = Number(options.maxPrice);
+  return Number.isFinite(maxPrice) && maxPrice >= 0 ? maxPrice : undefined;
+}
+
+function parseOptionalNumber(value: unknown): number | undefined {
+  if (value == null || value === "") {
+    return undefined;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseOptionalInteger(value: unknown): number | undefined {
+  if (value == null || value === "") {
+    return undefined;
+  }
+  const parsed = Number.parseInt(String(value).trim(), 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseOptionalBoolean(value: unknown): boolean | undefined {
+  if (value == null) {
+    return undefined;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return value !== 0;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (["1", "true", "yes"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no"].includes(normalized)) {
+    return false;
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, any> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isSuccessValue(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (typeof value === "number") {
+    return value === 1;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "success";
+}
+
+function formatPayload(payload: unknown): string {
+  if (typeof payload === "string") {
+    return payload;
+  }
+  if (isRecord(payload) && Array.isArray(payload.errors)) {
+    const details = payload.errors
+      .map((item: SmsPoolErrorItem) => [item.param, item.message, item.description].filter(Boolean).join(": "))
+      .filter(Boolean)
+      .join("; ");
+    if (details) {
+      return details;
+    }
+  }
+  if (isRecord(payload) && payload.message) {
+    return String(payload.message);
+  }
+  try {
+    return JSON.stringify(payload);
+  } catch {
+    return String(payload);
+  }
+}
+
+function createApiError(endpoint: string, payload: unknown, httpStatus?: number): SmsPoolApiError {
+  return new SmsPoolApiError(
+    endpoint,
+    `SMSPool ${endpoint} 请求失败: ${formatPayload(payload)}`,
+    { httpStatus, payload },
+  );
+}
+
+function createTransportError(endpoint: string, input: string | URL, error: unknown): SmsPoolApiError {
+  const url = new URL(String(input));
+  const causeMessage = error instanceof Error && error.message
+    ? error.message
+    : String(error || "unknown transport error");
+  return new SmsPoolApiError(
+    endpoint,
+    `SMSPool ${endpoint} 网络请求失败: ${causeMessage}; url=${url.toString()}`,
+    {
+      payload: {
+        reason: "transport_error",
+        message: causeMessage,
+        url: url.toString(),
+      },
+      cause: error,
+    },
+  );
+}
+
+async function smsPoolFetch(
+  config: SmsPoolProviderConfig,
+  endpoint: string,
+  input: string | URL,
+  init: UndiciRequestInit = {},
+) {
+  try {
+    return await undiciFetch(input, {
+      ...init,
+      dispatcher: buildDispatcher(config),
+    } satisfies UndiciRequestInit);
+  } catch (error) {
+    throw createTransportError(endpoint, input, error);
+  }
+}
+
+async function readResponseBody(response: UndiciResponse): Promise<unknown> {
+  const text = (await response.text()).trim();
+  if (!text) {
+    return "";
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function appendSearchParamValue(searchParams: URLSearchParams, key: string, value: unknown): void {
+  if (value == null) {
+    return;
+  }
+  const normalized = typeof value === "boolean" ? (value ? "1" : "0") : String(value).trim();
+  if (!normalized) {
+    return;
+  }
+  searchParams.set(key, normalized);
+}
+
+async function requestSmsPoolApi(
+  config: SmsPoolProviderConfig,
+  endpoint: string,
+  bodyValues: SmsPoolRequestBody = {},
+): Promise<unknown> {
+  const url = new URL(`${normalizeBaseUrl(config)}${endpoint}`);
+  const body = new URLSearchParams();
+  for (const [key, value] of Object.entries(bodyValues)) {
+    appendSearchParamValue(body, key, value);
+  }
+
+  for (let attempt = 1; attempt <= SMS_POOL_REQUEST_RETRY_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await smsPoolFetch(config, endpoint, url, {
+        method: "POST",
+        body,
+        headers: {
+          Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      });
+      const payload = await readResponseBody(response);
+      if (!response.ok) {
+        throw createApiError(endpoint, payload, response.status);
+      }
+      if (isSmsPoolFailurePayload(payload)) {
+        throw createApiError(endpoint, payload, response.status);
+      }
+      return payload;
+    } catch (error) {
+      if (!isRetryableSmsPoolApiError(error) || attempt >= SMS_POOL_REQUEST_RETRY_ATTEMPTS) {
+        throw error;
+      }
+      const delayMs = resolveSmsPoolRequestRetryDelayMs(attempt);
+      config.logger?.warn("SMSPool 请求失败，准备重试", {
+        endpoint,
+        attempt,
+        maxAttempts: SMS_POOL_REQUEST_RETRY_ATTEMPTS,
+        delayMs,
+        message: formatSmsPoolError(error),
+      });
+      await delay(delayMs);
+    }
+  }
+
+  throw new Error(`SMSPool ${endpoint} 请求失败: retry exhausted`);
+}
+
+async function requestSmsPoolPublicApi(
+  config: Pick<SmsPoolProviderConfig, "baseUrl" | "proxyUrl" | "logger">,
+  endpoint: string,
+  query: Record<string, unknown> = {},
+): Promise<unknown> {
+  const resolvedConfig = config as SmsPoolProviderConfig;
+  const url = new URL(`${normalizeBaseUrl(resolvedConfig)}${endpoint}`);
+  for (const [key, value] of Object.entries(query)) {
+    appendSearchParamValue(url.searchParams, key, value);
+  }
+  const response = await smsPoolFetch(resolvedConfig, endpoint, url, {
+    method: "GET",
+    headers: {
+      Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
+    },
+  });
+  const payload = await readResponseBody(response);
+  if (!response.ok) {
+    throw createApiError(endpoint, payload, response.status);
+  }
+  if (isSmsPoolFailurePayload(payload)) {
+    throw createApiError(endpoint, payload, response.status);
+  }
+  return payload;
+}
+
+function isSmsPoolFailurePayload(payload: unknown): boolean {
+  if (typeof payload === "string") {
+    const normalized = payload.trim();
+    return normalized.startsWith("ERROR")
+      || normalized.startsWith("NO_")
+      || normalized.startsWith("BAD_")
+      || normalized.startsWith("INVALID_");
+  }
+  if (!isRecord(payload)) {
+    return false;
+  }
+  if (Array.isArray(payload.errors) && payload.errors.length > 0) {
+    return true;
+  }
+  if (payload.success !== undefined && !isSuccessValue(payload.success)) {
+    return true;
+  }
+  return false;
+}
+
+function isRetryableSmsPoolApiError(error: unknown): error is SmsPoolApiError {
+  if (!(error instanceof SmsPoolApiError)) {
+    return false;
+  }
+  const status = error.httpStatus ?? 0;
+  if (status === 429 || status >= 500) {
+    return true;
+  }
+  const message = error.message.toLowerCase();
+  return message.includes("timeout")
+    || message.includes("network")
+    || message.includes("fetch failed")
+    || message.includes("econnreset")
+    || message.includes("temporarily");
+}
+
+function isNoNumbersError(error: unknown): boolean {
+  if (!(error instanceof SmsPoolApiError)) {
+    return false;
+  }
+  const message = formatPayload(error.payload).toLowerCase();
+  return message.includes("no numbers")
+    || message.includes("no number")
+    || message.includes("not found")
+    || message.includes("out of stock")
+    || message.includes("unavailable");
+}
+
+function formatSmsPoolError(error: unknown): string {
+  if (error instanceof SmsPoolApiError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function resolveSmsPoolRequestRetryDelayMs(attempt: number): number {
+  const delayMs = SMS_POOL_REQUEST_RETRY_BASE_DELAY_MS * Math.max(1, attempt);
+  return Math.min(delayMs, SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS);
+}
+
+function createNoNumbersTimeoutError(payload: unknown): SmsPoolApiError {
+  return new SmsPoolApiError(
+    "/purchase/sms",
+    `SMSPool 取号超时: ${SMS_POOL_NUMBER_RETRY_TIMEOUT_MS / 1000} 秒内仍无号码: ${formatPayload(payload)}`,
+    { payload },
+  );
+}
+
+function createPriceExceededError(options: SmsPoolNumberRequestOptions, price: number, maxPrice: number): SmsPoolApiError {
+  return new SmsPoolApiError(
+    "/request/price",
+    `SMSPool 当前价格超过最高单价: service=${ensureServiceConfigured(options)} country=${ensureCountryConfigured(options)} pool=${normalizePool(options.pool) ?? ""} price=${price} maxPrice=${maxPrice}`,
+    {
+      payload: {
+        service: ensureServiceConfigured(options),
+        country: ensureCountryConfigured(options),
+        pool: normalizePool(options.pool) ?? null,
+        price,
+        maxPrice,
+      },
+    },
+  );
+}
+
+function extractPrice(payload: unknown): number | undefined {
+  if (!isRecord(payload)) {
+    return undefined;
+  }
+  return parseOptionalNumber(payload.price)
+    ?? parseOptionalNumber(payload.high_price)
+    ?? parseOptionalNumber(payload.cost);
+}
+
+async function assertPriceWithinLimit(
+  config: SmsPoolProviderConfig,
+  options: SmsPoolNumberRequestOptions,
+): Promise<void> {
+  const maxPrice = resolveMaxPrice(options);
+  if (maxPrice == null) {
+    return;
+  }
+
+  const payload = await requestSmsPoolApi(config, "/request/price", {
+    key: ensureApiKeyConfigured(config),
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
+  });
+  const price = extractPrice(payload);
+  if (price == null) {
+    throw createApiError("/request/price", payload);
+  }
+  if (price > maxPrice) {
+    throw createPriceExceededError(options, price, maxPrice);
+  }
+  config.logger?.info("SMSPool 当前价格已确认", {
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
+    pool: normalizePool(options.pool) ?? null,
+    price,
+    maxPrice,
+  });
+}
+
+function normalizePurchasePayload(payload: unknown): SmsPoolActivation {
+  if (!isRecord(payload)) {
+    throw new Error(`SMSPool /purchase/sms 返回格式异常: ${formatPayload(payload)}`);
+  }
+  const raw = payload as SmsPoolPurchasePayload;
+  const activationId = String(raw.order_id ?? raw.orderid ?? "").trim();
+  const phoneNumber = normalizePhoneNumber(raw);
+  if (!activationId || !phoneNumber) {
+    throw new Error(`SMSPool /purchase/sms 返回缺少 order_id 或 number: ${formatPayload(payload)}`);
+  }
+  const expiresAt = parseSmsPoolExpiry(raw.expiration)
+    ?? parseSmsPoolRelativeExpiry(raw.expires_in);
+  return {
+    activationId,
+    phoneNumber,
+    activationTime: new Date(),
+    expiresAt,
+    canRequestAnotherSms: true,
+    countryName: String(raw.country ?? "").trim() || undefined,
+    serviceName: String(raw.service ?? "").trim() || undefined,
+    pool: raw.pool,
+    cost: parseOptionalNumber(raw.cost),
+  };
+}
+
+function normalizeActiveOrderPayload(payload: SmsPoolActiveOrderPayload): SmsPoolActivation | null {
+  const activationId = String(payload.order_code ?? payload.order_id ?? payload.orderid ?? "").trim();
+  const phoneNumber = normalizeActiveOrderPhoneNumber(payload);
+  if (!activationId || !phoneNumber) {
+    return null;
+  }
+  return {
+    activationId,
+    phoneNumber,
+    activationTime: parseSmsPoolDate(payload.timestamp) ?? new Date(),
+    expiresAt: parseSmsPoolExpiry(payload.expiry),
+    canRequestAnotherSms: true,
+    reusedExisting: true,
+    countryName: String(payload.country ?? payload.short_name ?? "").trim() || undefined,
+    serviceName: String(payload.service ?? "").trim() || undefined,
+    pool: payload.pool,
+  };
+}
+
+function normalizePhoneNumber(payload: SmsPoolPurchasePayload): string {
+  const number = String(payload.number ?? "").replace(/^\+/, "").trim();
+  if (number) {
+    return number;
+  }
+  const cc = String(payload.cc ?? "").replace(/^\+/, "").trim();
+  const local = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
+  return `${cc}${local}`.trim();
+}
+
+function normalizeActiveOrderPhoneNumber(payload: SmsPoolActiveOrderPayload): string {
+  return String(payload.number ?? payload.phonenumber ?? "").replace(/^\+/, "").trim();
+}
+
+function parseSmsPoolExpiry(value: unknown): Date | undefined {
+  const parsed = parseOptionalNumber(value);
+  if (parsed == null) {
+    return undefined;
+  }
+  const timestamp = Math.abs(parsed) < 1e12 ? parsed * 1000 : parsed;
+  const date = new Date(timestamp);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+function parseSmsPoolRelativeExpiry(value: unknown): Date | undefined {
+  const seconds = parseOptionalNumber(value);
+  if (seconds == null || seconds <= 0) {
+    return undefined;
+  }
+  return new Date(Date.now() + seconds * 1000);
+}
+
+function parseSmsPoolDate(value: unknown): Date | undefined {
+  const normalized = String(value ?? "").trim();
+  if (!normalized) {
+    return undefined;
+  }
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? new Date(parsed) : undefined;
+}
+
+function normalizeCheckPayload(payload: unknown): SmsPoolCheckPayload {
+  if (!isRecord(payload)) {
+    throw new Error(`SMSPool /sms/check 返回格式异常: ${formatPayload(payload)}`);
+  }
+  return payload as SmsPoolCheckPayload;
+}
+
+function extractCodeFromCheckPayload(payload: SmsPoolCheckPayload): SmsPoolVerificationCode | null {
+  const sms = String(payload.sms ?? payload.code ?? "").trim();
+  const fullSms = String(payload.full_sms ?? "").trim();
+  const code = sms && sms !== "0"
+    ? sms.match(SMS_POOL_CODE_PATTERN)?.[1] ?? sms
+    : fullSms.match(SMS_POOL_CODE_PATTERN)?.[1];
+  if (!code) {
+    return null;
+  }
+  return {
+    code,
+    source: "sms",
+    text: fullSms || sms,
+    rawStatus: payload,
+  };
+}
+
+function extractCodeFromActiveOrder(payload: SmsPoolActiveOrderPayload): SmsPoolVerificationCode | null {
+  const codeValue = String(payload.code ?? "").trim();
+  const text = String(payload.full_code ?? payload.full_sms ?? "").trim();
+  const code = codeValue && codeValue !== "0"
+    ? codeValue.match(SMS_POOL_CODE_PATTERN)?.[1] ?? codeValue
+    : text.match(SMS_POOL_CODE_PATTERN)?.[1];
+  if (!code) {
+    return null;
+  }
+  return {
+    code,
+    source: "sms",
+    text: text || codeValue,
+    rawStatus: payload,
+  };
+}
+
+async function fetchActiveOrders(config: SmsPoolProviderConfig): Promise<SmsPoolActiveOrderPayload[]> {
+  const payload = await requestSmsPoolApi(config, "/request/active", {
+    key: ensureApiKeyConfigured(config),
+  });
+  if (Array.isArray(payload)) {
+    return payload.filter(isRecord) as SmsPoolActiveOrderPayload[];
+  }
+  if (payload === "" || payload == null) {
+    return [];
+  }
+  if (isRecord(payload) && Array.isArray(payload.orders)) {
+    return payload.orders.filter(isRecord) as SmsPoolActiveOrderPayload[];
+  }
+  throw new Error(`SMSPool /request/active 返回格式异常: ${formatPayload(payload)}`);
+}
+
+async function findReusableActiveActivation(
+  config: SmsPoolProviderConfig,
+  options: SmsPoolNumberRequestOptions,
+): Promise<SmsPoolActivation | null> {
+  const activeOrders = await fetchActiveOrders(config);
+  const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
+  const requestedService = ensureServiceConfigured(options).toLowerCase();
+  const reusableOrder = activeOrders.find((order) => {
+    const activationId = String(order.order_code ?? order.order_id ?? order.orderid ?? "").trim();
+    if (!activationId || ignoredActivationIds.has(activationId)) {
+      return false;
+    }
+    const status = String(order.status ?? "").trim().toLowerCase();
+    if (status && !["pending", "waiting", "active", "0"].includes(status)) {
+      return false;
+    }
+    const service = String(order.service ?? "").trim().toLowerCase();
+    if (service && service !== requestedService && !service.includes(requestedService)) {
+      return false;
+    }
+    const expiresAt = parseSmsPoolExpiry(order.expiry);
+    return !expiresAt || Date.now() < expiresAt.getTime();
+  }) ?? null;
+
+  config.logger?.info("SMSPool 已购买 active 号码检查完成", {
+    activeCount: activeOrders.length,
+    ignoredActiveCount: activeOrders.filter((order) => {
+      const activationId = String(order.order_code ?? order.order_id ?? order.orderid ?? "").trim();
+      return ignoredActivationIds.has(activationId);
+    }).length,
+    reusable: Boolean(reusableOrder),
+    service: options.service,
+    country: options.country,
+    pool: normalizePool(options.pool) ?? null,
+  });
+
+  return reusableOrder ? normalizeActiveOrderPayload(reusableOrder) : null;
+}
+
+async function requestSmsPoolNumberWithRetry(
+  config: SmsPoolProviderConfig,
+  options: SmsPoolNumberRequestOptions,
+): Promise<SmsPoolActivation> {
+  const deadline = Date.now() + SMS_POOL_NUMBER_RETRY_TIMEOUT_MS;
+  let lastErrorPayload: unknown;
+
+  while (true) {
+    try {
+      await assertPriceWithinLimit(config, options);
+      config.logger?.info("SMSPool 准备购买手机号", {
+        service: ensureServiceConfigured(options),
+        country: ensureCountryConfigured(options),
+        pool: normalizePool(options.pool) ?? null,
+        maxPrice: resolveMaxPrice(options) ?? null,
+      });
+      const payload = await requestSmsPoolApi(config, "/purchase/sms", {
+        key: ensureApiKeyConfigured(config),
+        service: ensureServiceConfigured(options),
+        country: ensureCountryConfigured(options),
+        pool: normalizePool(options.pool),
+      });
+      const activation = normalizePurchasePayload(payload);
+      const maxPrice = resolveMaxPrice(options);
+      if (activation.cost != null && maxPrice != null && activation.cost > maxPrice) {
+        await requestSmsPoolApi(config, "/sms/cancel", {
+          key: ensureApiKeyConfigured(config),
+          orderid: activation.activationId,
+        });
+        throw createPriceExceededError(options, activation.cost, maxPrice);
+      }
+      return activation;
+    } catch (error) {
+      if (!isNoNumbersError(error)) {
+        throw error;
+      }
+      lastErrorPayload = error instanceof SmsPoolApiError ? error.payload : error;
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        throw createNoNumbersTimeoutError(lastErrorPayload);
+      }
+      await delay(Math.min(SMS_POOL_NUMBER_RETRY_INTERVAL_MS, remainingMs));
+    }
+  }
+}
+
+function resolvePollAttempts(
+  config: SmsPoolProviderConfig,
+  options?: SmsPoolWaitForCodeOptions,
+): number {
+  const attempts = options?.pollAttempts ?? config.pollAttempts ?? SMS_POOL_DEFAULT_POLL_ATTEMPTS;
+  return attempts > 0 ? Math.floor(attempts) : SMS_POOL_DEFAULT_POLL_ATTEMPTS;
+}
+
+function resolvePollIntervalMs(
+  config: SmsPoolProviderConfig,
+  options?: SmsPoolWaitForCodeOptions,
+): number {
+  const intervalMs = options?.pollIntervalMs ?? config.pollIntervalMs ?? SMS_POOL_DEFAULT_POLL_INTERVAL_MS;
+  return intervalMs > 0 ? Math.floor(intervalMs) : SMS_POOL_DEFAULT_POLL_INTERVAL_MS;
+}
+
+function resolveResendIntervalMs(options?: SmsPoolWaitForCodeOptions): number {
+  const intervalMs = options?.resendIntervalMs ?? SMS_POOL_RESEND_INTERVAL_MS;
+  return intervalMs > 0 ? Math.floor(intervalMs) : SMS_POOL_RESEND_INTERVAL_MS;
+}
+
+function resolveMaxResendAttempts(options?: SmsPoolWaitForCodeOptions): number {
+  const attempts = options?.maxResendAttempts ?? SMS_POOL_MAX_RESEND_ATTEMPTS;
+  return attempts > 0 ? Math.floor(attempts) : SMS_POOL_MAX_RESEND_ATTEMPTS;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolProvider {
+  ensureApiKeyConfigured(config);
+  const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
+  config.ignoredActivationIds = ignoredActivationIds;
+
+  const provider: SmsPoolProvider = {
+    async requestActivation(): Promise<SmsPoolActivation> {
+      return provider.requestPhoneNumber(ensureDefaultRequestOptionsConfigured(config));
+    },
+
+    async requestPhoneNumber(options: SmsPoolNumberRequestOptions): Promise<SmsPoolActivation> {
+      const reusableActivation = await findReusableActiveActivation(config, options);
+      if (reusableActivation) {
+        return reusableActivation;
+      }
+      return requestSmsPoolNumberWithRetry(config, options);
+    },
+
+    async requestAnotherSms(activationId: string | number): Promise<string> {
+      const payload = await requestSmsPoolApi(config, "/sms/resend", {
+        key: ensureApiKeyConfigured(config),
+        orderid: normalizeActivationId(activationId),
+      });
+      return formatPayload(payload);
+    },
+
+    async completeActivation(activationId: string | number): Promise<string> {
+      ignoredActivationIds.delete(normalizeActivationId(activationId));
+      return "completed";
+    },
+
+    ignoreActivation(activationId: string | number): void {
+      ignoredActivationIds.add(normalizeActivationId(activationId));
+    },
+
+    async cancelAndWithdraw(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const payload = await requestSmsPoolApi(config, "/sms/cancel", {
+        key: ensureApiKeyConfigured(config),
+        orderid: normalizedActivationId,
+      });
+      ignoredActivationIds.delete(normalizedActivationId);
+      return formatPayload(payload);
+    },
+
+    async cancelActivation(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      ignoredActivationIds.add(normalizedActivationId);
+      try {
+        return await provider.cancelAndWithdraw(normalizedActivationId);
+      } catch (error) {
+        ignoredActivationIds.delete(normalizedActivationId);
+        throw error;
+      }
+    },
+
+    async getActivationStatus(activationId: string | number): Promise<SmsPoolCheckPayload> {
+      const payload = await requestSmsPoolApi(config, "/sms/check", {
+        key: ensureApiKeyConfigured(config),
+        orderid: normalizeActivationId(activationId),
+      });
+      return normalizeCheckPayload(payload);
+    },
+
+    async getBalance(): Promise<number | null> {
+      const payload = await requestSmsPoolApi(config, "/request/balance", {
+        key: ensureApiKeyConfigured(config),
+      });
+      return isRecord(payload) ? parseOptionalNumber(payload.balance) ?? null : null;
+    },
+
+    async waitForVerificationCode(
+      activationId: string | number,
+      options: SmsPoolWaitForCodeOptions = {},
+    ): Promise<SmsPoolVerificationCode> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const waitOptions = {
+        ...config.defaultWaitForCodeOptions,
+        ...options,
+      };
+      const shouldCompleteOnCode = waitOptions.completeOnCode ?? false;
+      const pollAttempts = resolvePollAttempts(config, waitOptions);
+      const pollIntervalMs = resolvePollIntervalMs(config, waitOptions);
+      const resendIntervalMs = resolveResendIntervalMs(waitOptions);
+      const maxResendAttempts = resolveMaxResendAttempts(waitOptions);
+      let resendAttempts = 0;
+      let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
+      let lastStatus: unknown;
+
+      for (let attempt = 1; attempt <= pollAttempts; attempt += 1) {
+        try {
+          const status = await provider.getActivationStatus(normalizedActivationId);
+          lastStatus = status;
+          const codeFromStatus = extractCodeFromCheckPayload(status);
+          if (codeFromStatus) {
+            if (shouldCompleteOnCode) {
+              await provider.completeActivation(normalizedActivationId);
+            }
+            return codeFromStatus;
+          }
+
+          const activeOrders = await fetchActiveOrders(config);
+          const activeOrder = activeOrders.find((order) => {
+            const orderId = String(order.order_code ?? order.order_id ?? order.orderid ?? "").trim();
+            return orderId === normalizedActivationId;
+          });
+          if (activeOrder) {
+            lastStatus = activeOrder;
+            const codeFromActiveOrder = extractCodeFromActiveOrder(activeOrder);
+            if (codeFromActiveOrder) {
+              if (shouldCompleteOnCode) {
+                await provider.completeActivation(normalizedActivationId);
+              }
+              return codeFromActiveOrder;
+            }
+          }
+
+          const current = Date.now();
+          if (current >= nextResendAt && resendAttempts < maxResendAttempts) {
+            resendAttempts += 1;
+            let providerReadyForAnotherSms = false;
+            try {
+              const result = await provider.requestAnotherSms(normalizedActivationId);
+              providerReadyForAnotherSms = true;
+              config.logger?.info("SMSPool 60 秒未收到验证码，已请求下一条短信", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                result,
+              });
+            } catch (resendError) {
+              config.logger?.warn("SMSPool 下一条短信请求失败，继续等待验证码", {
+                activationId: normalizedActivationId,
+                attempt,
+                resendAttempt: resendAttempts,
+                maxResendAttempts,
+                message: formatSmsPoolError(resendError),
+              });
+            }
+            if (providerReadyForAnotherSms) {
+              try {
+                await waitOptions.resendAction?.();
+              } catch (resendActionError) {
+                config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
+                  activationId: normalizedActivationId,
+                  attempt,
+                  resendAttempt: resendAttempts,
+                  maxResendAttempts,
+                  message: formatSmsPoolError(resendActionError),
+                });
+              }
+            }
+            nextResendAt = current + resendIntervalMs;
+          }
+        } catch (error) {
+          if (!isRetryableSmsPoolApiError(error)) {
+            throw error;
+          }
+          lastStatus = error.message;
+          config.logger?.warn("SMSPool 状态轮询网络异常，继续等待短信验证码", {
+            activationId: normalizedActivationId,
+            endpoint: error.endpoint,
+            attempt,
+            pollAttempts,
+            message: error.message,
+          });
+        }
+
+        if (attempt < pollAttempts) {
+          await delay(pollIntervalMs);
+        }
+      }
+
+      throw new Error(
+        `SMSPool 长时间未收到验证码: activationId=${normalizedActivationId} lastStatus=${formatPayload(lastStatus)}`,
+      );
+    },
+  };
+
+  return provider;
+}
+
+export async function getSmsPoolCountries(
+  config: Pick<SmsPoolProviderConfig, "baseUrl" | "proxyUrl" | "logger"> = {},
+): Promise<SmsPoolCountryOption[]> {
+  const payload = await requestSmsPoolPublicApi(config, "/country/retrieve_all");
+  if (!Array.isArray(payload)) {
+    throw new Error(`SMSPool /country/retrieve_all 返回格式异常: ${formatPayload(payload)}`);
+  }
+  return payload
+    .map((item): SmsPoolCountryOption | null => {
+      if (!isRecord(item)) {
+        return null;
+      }
+      const id = parseOptionalInteger(item.ID ?? item.id);
+      if (id == null) {
+        return null;
+      }
+      return {
+        id,
+        chn: "",
+        eng: String(item.name ?? "").trim(),
+        rus: "",
+        name: String(item.name ?? "").trim(),
+        shortName: String(item.short_name ?? item.shortName ?? "").trim(),
+        cc: String(item.cc ?? "").trim(),
+        region: String(item.region ?? "").trim(),
+        visible: true,
+        retry: true,
+        disabled: false,
+      };
+    })
+    .filter((item): item is SmsPoolCountryOption => item != null)
+    .sort((left, right) => left.id - right.id);
+}
+
+export async function getSmsPoolServices(
+  config: Pick<SmsPoolProviderConfig, "baseUrl" | "proxyUrl" | "logger"> = {},
+  options: { country?: string | number } = {},
+): Promise<SmsPoolServiceOption[]> {
+  const payload = await requestSmsPoolPublicApi(config, "/service/retrieve_all", {
+    country: options.country,
+  });
+  if (!Array.isArray(payload)) {
+    throw new Error(`SMSPool /service/retrieve_all 返回格式异常: ${formatPayload(payload)}`);
+  }
+  return payload
+    .map((item): SmsPoolServiceOption | null => {
+      if (!isRecord(item)) {
+        return null;
+      }
+      const id = parseOptionalInteger(item.ID ?? item.id);
+      if (id == null) {
+        return null;
+      }
+      return {
+        id,
+        name: String(item.name ?? "").trim(),
+        favourite: Boolean(parseOptionalBoolean(item.favourite)),
+        disabled: false,
+      };
+    })
+    .filter((item): item is SmsPoolServiceOption => item != null)
+    .sort((left, right) => left.name.localeCompare(right.name) || left.id - right.id);
+}
+
+export async function getSmsPoolPools(
+  config: Pick<SmsPoolProviderConfig, "baseUrl" | "proxyUrl" | "logger"> = {},
+): Promise<SmsPoolPoolOption[]> {
+  const payload = await requestSmsPoolPublicApi(config, "/pool/retrieve_all");
+  if (!Array.isArray(payload)) {
+    throw new Error(`SMSPool /pool/retrieve_all 返回格式异常: ${formatPayload(payload)}`);
+  }
+  return payload
+    .map((item): SmsPoolPoolOption | null => {
+      if (!isRecord(item)) {
+        return null;
+      }
+      const id = parseOptionalInteger(item.ID ?? item.id);
+      if (id == null) {
+        return null;
+      }
+      return {
+        id,
+        name: String(item.name ?? "").trim(),
+        disabled: false,
+      };
+    })
+    .filter((item): item is SmsPoolPoolOption => item != null)
+    .sort((left, right) => left.id - right.id);
+}
+
+export const SMS_POOL_DEFAULTS = {
+  baseUrl: SMS_POOL_DEFAULT_BASE_URL,
+  service: SMS_POOL_DEFAULT_SERVICE,
+  country: SMS_POOL_DEFAULT_COUNTRY,
+  pollAttempts: SMS_POOL_DEFAULT_POLL_ATTEMPTS,
+  pollIntervalMs: SMS_POOL_DEFAULT_POLL_INTERVAL_MS,
+} as const;

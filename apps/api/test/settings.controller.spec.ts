@@ -1,13 +1,22 @@
 import { SettingsController } from "../src/settings/settings.controller";
 import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/hero-sms";
+import { getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../src/automation/sms/sms-pool";
 
 jest.mock("../src/automation/sms/hero-sms", () => ({
   getHeroSmsCountries: jest.fn(),
   getHeroSmsOperators: jest.fn(),
 }));
+jest.mock("../src/automation/sms/sms-pool", () => ({
+  getSmsPoolCountries: jest.fn(),
+  getSmsPoolPools: jest.fn(),
+  getSmsPoolServices: jest.fn(),
+}));
 
 const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
 const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
+const mockedGetSmsPoolCountries = jest.mocked(getSmsPoolCountries);
+const mockedGetSmsPoolPools = jest.mocked(getSmsPoolPools);
+const mockedGetSmsPoolServices = jest.mocked(getSmsPoolServices);
 
 describe("SettingsController", () => {
   afterEach(() => {
@@ -112,6 +121,46 @@ describe("SettingsController", () => {
     });
   });
 
+  it("persists SMSPool runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "sms-pool",
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: "1",
+      smsPoolPool: "3",
+      smsPoolMaxPrice: "0.1",
+      smsPoolPollAttempts: "9",
+      smsPoolPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "sms-pool",
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "3",
+      smsPoolMaxPrice: 0.1,
+      smsPoolPollAttempts: 9,
+      smsPoolPollIntervalMs: 1500,
+    });
+  });
+
   it("returns HeroSMS countries from the SMS provider", async () => {
     mockedGetHeroSmsCountries.mockResolvedValueOnce([{
       id: 52,
@@ -132,7 +181,7 @@ describe("SettingsController", () => {
       }),
     } as any);
 
-    await expect(controller.getSmsCountries()).resolves.toEqual({
+    await expect(controller.getHeroSmsCountries()).resolves.toEqual({
       countries: [expect.objectContaining({
         id: 52,
         chn: "泰国",
@@ -162,7 +211,7 @@ describe("SettingsController", () => {
       }),
     } as any);
 
-    await expect(controller.getSmsOperators("dr", "52")).resolves.toEqual({
+    await expect(controller.getHeroSmsOperators("dr", "52")).resolves.toEqual({
       operators: [
         { name: "any", localName: "任何操作员", availableCount: 761, disabled: false },
         { name: "ais", localName: "AIS", availableCount: 0, disabled: true },
@@ -174,6 +223,73 @@ describe("SettingsController", () => {
     }, {
       service: "dr",
       country: 52,
+    });
+  });
+
+  it("returns SMSPool countries, services and pools from SMSPool endpoints", async () => {
+    mockedGetSmsPoolCountries.mockResolvedValueOnce([{
+      id: 1,
+      chn: "",
+      eng: "United States",
+      rus: "",
+      name: "United States",
+      shortName: "US",
+      cc: "1",
+      region: "North America",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    mockedGetSmsPoolServices.mockResolvedValueOnce([{
+      id: 671,
+      name: "OpenAI / ChatGPT",
+      favourite: false,
+      disabled: false,
+    }]);
+    mockedGetSmsPoolPools.mockResolvedValueOnce([{
+      id: 3,
+      name: "Charlie",
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+          smsPoolCountry: 1,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 1,
+        eng: "United States",
+        disabled: false,
+      })],
+    });
+    await expect(controller.getSmsPoolServices("1")).resolves.toEqual({
+      services: [expect.objectContaining({
+        id: 671,
+        name: "OpenAI / ChatGPT",
+      })],
+    });
+    await expect(controller.getSmsPoolPools()).resolves.toEqual({
+      pools: [expect.objectContaining({
+        id: 3,
+        name: "Charlie",
+      })],
+    });
+    expect(mockedGetSmsPoolCountries).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
+    });
+    expect(mockedGetSmsPoolServices).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
+    }, {
+      country: 1,
+    });
+    expect(mockedGetSmsPoolPools).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
     });
   });
 

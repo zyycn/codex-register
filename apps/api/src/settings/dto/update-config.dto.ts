@@ -58,6 +58,34 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  smsPoolApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  smsPoolBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  smsPoolService?: string;
+
+  @IsOptional()
+  smsPoolCountry?: number | string;
+
+  @IsOptional()
+  @IsString()
+  smsPoolPool?: string;
+
+  @IsOptional()
+  smsPoolMaxPrice?: number | string;
+
+  @IsOptional()
+  smsPoolPollAttempts?: number | string;
+
+  @IsOptional()
+  smsPoolPollIntervalMs?: number | string;
+
+  @IsOptional()
+  @IsString()
   sub2apiApiUrl?: string;
 
   @IsOptional()

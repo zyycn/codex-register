@@ -5,6 +5,8 @@ import type {
   ScheduleSettings,
   SmsCountriesResponse,
   SmsOperatorsResponse,
+  SmsPoolPoolsResponse,
+  SmsPoolServicesResponse,
 } from "./type";
 
 export async function getIntegrationSettings(): Promise<IntegrationSettings> {
@@ -22,21 +24,45 @@ export async function updateIntegrationSettings(input: IntegrationSettings): Pro
   });
 }
 
-export async function getSmsCountries(): Promise<SmsCountriesResponse> {
+export async function getHeroSmsCountries(): Promise<SmsCountriesResponse> {
   return request<SmsCountriesResponse>({
     method: "get",
-    url: "/settings/sms/countries",
+    url: "/settings/hero-sms/countries",
   });
 }
 
-export async function getSmsOperators(input: {
+export async function getHeroSmsOperators(input: {
   service: string;
   country: number;
 }): Promise<SmsOperatorsResponse> {
   return request<SmsOperatorsResponse>({
     method: "get",
-    url: "/settings/sms/operators",
+    url: "/settings/hero-sms/operators",
     params: input,
+  });
+}
+
+export async function getSmsPoolCountries(): Promise<SmsCountriesResponse> {
+  return request<SmsCountriesResponse>({
+    method: "get",
+    url: "/settings/sms-pool/countries",
+  });
+}
+
+export async function getSmsPoolServices(input: {
+  country: number;
+}): Promise<SmsPoolServicesResponse> {
+  return request<SmsPoolServicesResponse>({
+    method: "get",
+    url: "/settings/sms-pool/services",
+    params: input,
+  });
+}
+
+export async function getSmsPoolPools(): Promise<SmsPoolPoolsResponse> {
+  return request<SmsPoolPoolsResponse>({
+    method: "get",
+    url: "/settings/sms-pool/pools",
   });
 }
 

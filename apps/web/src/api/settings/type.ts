@@ -14,6 +14,14 @@ export interface IntegrationSettings {
   heroSmsMaxPrice: number;
   heroSmsPollAttempts: number;
   heroSmsPollIntervalMs: number;
+  smsPoolApiKey: string;
+  smsPoolBaseUrl: string;
+  smsPoolService: string;
+  smsPoolCountry: number;
+  smsPoolPool: string;
+  smsPoolMaxPrice: number;
+  smsPoolPollAttempts: number;
+  smsPoolPollIntervalMs: number;
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
@@ -24,6 +32,10 @@ export interface SmsCountry {
   rus: string;
   eng: string;
   chn: string;
+  name?: string;
+  shortName?: string;
+  cc?: string;
+  region?: string;
   visible: boolean;
   retry: boolean;
   disabled: boolean;
@@ -42,6 +54,27 @@ export interface SmsCountriesResponse {
 
 export interface SmsOperatorsResponse {
   operators: SmsOperator[];
+}
+
+export interface SmsPoolService {
+  id: number;
+  name: string;
+  favourite: boolean;
+  disabled: boolean;
+}
+
+export interface SmsPoolPool {
+  id: number;
+  name: string;
+  disabled: boolean;
+}
+
+export interface SmsPoolServicesResponse {
+  services: SmsPoolService[];
+}
+
+export interface SmsPoolPoolsResponse {
+  pools: SmsPoolPool[];
 }
 
 export interface ScheduleSettings {

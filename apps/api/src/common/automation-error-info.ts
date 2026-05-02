@@ -78,7 +78,7 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
-  if (detail.includes("HeroSMS") && detail.includes("网络请求失败")) {
+  if ((detail.includes("HeroSMS") || detail.includes("SMSPool")) && detail.includes("网络请求失败")) {
     return {
       code: "sms_provider_transport_error",
       category: "provider",

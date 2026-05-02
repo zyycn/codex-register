@@ -94,6 +94,14 @@ HERO_SMS_MIN_PRICE=0
 HERO_SMS_MAX_PRICE=0.3
 HERO_SMS_POLL_ATTEMPTS=48
 HERO_SMS_POLL_INTERVAL_MS=5000
+SMS_POOL_API_KEY=
+SMS_POOL_BASE_URL=https://api.smspool.net
+SMS_POOL_SERVICE=671
+SMS_POOL_COUNTRY=1
+SMS_POOL_POOL=
+SMS_POOL_MAX_PRICE=0.3
+SMS_POOL_POLL_ATTEMPTS=48
+SMS_POOL_POLL_INTERVAL_MS=5000
 ```
 
 ARM64 最小浏览器配置改为：
@@ -109,7 +117,7 @@ CLOAKBROWSER_BINARY_PATH=
 - 上面的相对路径是按容器内 `/app` 解析的
 - 因为下面会把宿主机 `./runtime/...` 挂到容器内 `/app/runtime/...`
 - 这份最小 `env` 只保证服务本身能启动，不会自动补齐邮箱资源和集成设置
-- 如果需要自动处理 OAuth `add-phone`，把 `SMS_PROVIDER` 设为 `herosms` 并补齐 `HERO_SMS_API_KEY`；否则遇到手机号验证会按终态失败记录
+- 如果需要自动处理 OAuth `add-phone`，把 `SMS_PROVIDER` 设为 `herosms` 或 `sms-pool` 并补齐对应 API key；否则遇到手机号验证会按终态失败记录
 
 首次启动后，还需要补两类运行时配置，注册链路才真的可用：
 

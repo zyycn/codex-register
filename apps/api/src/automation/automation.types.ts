@@ -78,6 +78,14 @@ export interface SmsConfig {
   heroSmsMaxPrice: number;
   heroSmsPollAttempts: number;
   heroSmsPollIntervalMs: number;
+  smsPoolApiKey: string;
+  smsPoolBaseUrl: string;
+  smsPoolService: string;
+  smsPoolCountry: number;
+  smsPoolPool: string;
+  smsPoolMaxPrice: number;
+  smsPoolPollAttempts: number;
+  smsPoolPollIntervalMs: number;
 }
 
 export interface OAuthConfig {

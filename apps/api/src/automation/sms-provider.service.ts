@@ -10,6 +10,7 @@ import {
   type SmsBindingSuccess,
 } from "./sms/activation-broker";
 import { createHeroSmsProvider } from "./sms/hero-sms";
+import { createSmsPoolProvider } from "./sms/sms-pool";
 import type { SmsActivationBroker } from "./sms/provider";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
@@ -26,10 +27,19 @@ export class SmsProviderService {
   constructor(private readonly drizzle: DrizzleService) {}
 
   create(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker | null {
-    if (config.sms.provider !== "herosms") {
+    if (config.sms.provider === "none") {
       return null;
     }
+    if (config.sms.provider === "herosms") {
+      return this.createHeroSmsBroker(config, logger);
+    }
+    if (config.sms.provider === "sms-pool") {
+      return this.createSmsPoolBroker(config, logger);
+    }
+    return null;
+  }
 
+  private createHeroSmsBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
     const apiKey = String(config.sms.heroSmsApiKey || "").trim();
     if (!apiKey) {
       throw new Error("SMS_PROVIDER=herosms 时必须配置 HERO_SMS_API_KEY");
@@ -83,6 +93,61 @@ export class SmsProviderService {
       }),
       new SqliteSmsActivationBindingStore(this.drizzle),
       "herosms",
+    );
+    this.brokerCache.set(cacheKey, { broker });
+    return broker;
+  }
+
+  private createSmsPoolBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
+    const apiKey = String(config.sms.smsPoolApiKey || "").trim();
+    if (!apiKey) {
+      throw new Error("SMS_PROVIDER=sms-pool 时必须配置 SMS_POOL_API_KEY");
+    }
+
+    const cacheKey = buildSmsPoolBrokerCacheKey(config);
+    const cached = this.brokerCache.get(cacheKey);
+    if (cached) {
+      logger?.info("SMSPool 接码 broker 已复用", {
+        service: config.sms.smsPoolService,
+        country: config.sms.smsPoolCountry,
+        pool: config.sms.smsPoolPool || null,
+        maxPrice: config.sms.smsPoolMaxPrice,
+        maxSuccessfulUsesPerActivation: 3,
+      });
+      return cached.broker;
+    }
+
+    logger?.info("SMSPool 接码 provider 已启用", {
+      service: config.sms.smsPoolService,
+      country: config.sms.smsPoolCountry,
+      pool: config.sms.smsPoolPool || null,
+      maxPrice: config.sms.smsPoolMaxPrice,
+      pollAttempts: config.sms.smsPoolPollAttempts,
+      pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+      maxSuccessfulUsesPerActivation: 3,
+    });
+
+    const broker = new ActivationBroker(
+      createSmsPoolProvider({
+        apiKey,
+        baseUrl: config.sms.smsPoolBaseUrl,
+        pollAttempts: config.sms.smsPoolPollAttempts,
+        pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+        defaultRequestOptions: {
+          service: config.sms.smsPoolService,
+          country: config.sms.smsPoolCountry,
+          pool: config.sms.smsPoolPool,
+          maxPrice: config.sms.smsPoolMaxPrice,
+        },
+        defaultWaitForCodeOptions: {
+          completeOnCode: false,
+          pollAttempts: config.sms.smsPoolPollAttempts,
+          pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+        },
+        logger,
+      }),
+      new SqliteSmsActivationBindingStore(this.drizzle),
+      "sms-pool",
     );
     this.brokerCache.set(cacheKey, { broker });
     return broker;
@@ -202,5 +267,19 @@ function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {
     maxPrice: config.sms.heroSmsMaxPrice,
     pollAttempts: config.sms.heroSmsPollAttempts,
     pollIntervalMs: config.sms.heroSmsPollIntervalMs,
+  });
+}
+
+function buildSmsPoolBrokerCacheKey(config: AutomationConfig): string {
+  return JSON.stringify({
+    provider: config.sms.provider,
+    apiKey: config.sms.smsPoolApiKey,
+    baseUrl: config.sms.smsPoolBaseUrl,
+    service: config.sms.smsPoolService,
+    country: config.sms.smsPoolCountry,
+    pool: config.sms.smsPoolPool,
+    maxPrice: config.sms.smsPoolMaxPrice,
+    pollAttempts: config.sms.smsPoolPollAttempts,
+    pollIntervalMs: config.sms.smsPoolPollIntervalMs,
   });
 }

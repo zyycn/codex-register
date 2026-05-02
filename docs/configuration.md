@@ -139,7 +139,7 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
+| `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`、`sms-pool`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
 | `HERO_SMS_API_KEY` | 空 | HeroSMS API key；`SMS_PROVIDER=herosms` 时必填。 |
 | `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
 | `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
@@ -149,8 +149,18 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `HERO_SMS_MAX_PRICE` | `0.3` | HeroSMS 单号最高价格。系统会先读取当前 offer；指定运营商时读取该运营商的价格档，在区间内选择最低可用价格并用固定价格购买。 |
 | `HERO_SMS_POLL_ATTEMPTS` | `48` | 等待短信验证码的轮询次数。默认 5 秒轮询一次，覆盖 3 次 60 秒重发窗口。 |
 | `HERO_SMS_POLL_INTERVAL_MS` | `5000` | 等待短信验证码的轮询间隔，单位毫秒。 |
+| `SMS_POOL_API_KEY` | 空 | SMSPool API key；`SMS_PROVIDER=sms-pool` 时必填。 |
+| `SMS_POOL_BASE_URL` | `https://api.smspool.net` | SMSPool API 地址。 |
+| `SMS_POOL_SERVICE` | `671` | SMSPool 服务 ID；`671` 是 `OpenAI / ChatGPT`。 |
+| `SMS_POOL_COUNTRY` | `1` | SMSPool 国家 ID；`1` 是 `United States`。 |
+| `SMS_POOL_POOL` | 空 | SMSPool pool ID/name，留空表示自动选择。 |
+| `SMS_POOL_MAX_PRICE` | `0.3` | SMSPool 单号最高价格。系统会先读取 `/request/price`，超过该价格不会调用 `/purchase/sms`。 |
+| `SMS_POOL_POLL_ATTEMPTS` | `48` | 等待 SMSPool 短信验证码的轮询次数。 |
+| `SMS_POOL_POLL_INTERVAL_MS` | `5000` | 等待 SMSPool 短信验证码的轮询间隔，单位毫秒。 |
 
 HeroSMS broker 会按相同配置在服务进程内复用当前 activation；同一个手机号最多成功使用 3 次。第 2、3 次使用前会先调用 HeroSMS `setStatus=3` 请求下一条短信，单次等待验证码时每 60 秒最多重发 3 次，达到三次成功后调用 `setStatus=6` 完成并释放。
+
+SMSPool 使用独立 provider，走 SMSPool 原生 `/purchase/sms`、`/sms/check`、`/sms/resend`、`/sms/cancel` 和 `/request/active` 接口；国家、服务、pool 下拉分别来自 `/country/retrieve_all`、`/service/retrieve_all`、`/pool/retrieve_all`。
 
 ## 运行时配置
 

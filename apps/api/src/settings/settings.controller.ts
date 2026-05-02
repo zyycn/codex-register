@@ -1,6 +1,14 @@
 import { Body, Controller, Get, Put, Query } from "@nestjs/common";
 
-import { getHeroSmsCountries, getHeroSmsOperators } from "../automation/sms/hero-sms";
+import {
+  getHeroSmsCountries as fetchHeroSmsCountries,
+  getHeroSmsOperators as fetchHeroSmsOperators,
+} from "../automation/sms/hero-sms";
+import {
+  getSmsPoolCountries as fetchSmsPoolCountries,
+  getSmsPoolPools as fetchSmsPoolPools,
+  getSmsPoolServices as fetchSmsPoolServices,
+} from "../automation/sms/sms-pool";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
@@ -48,6 +56,14 @@ export class SettingsController {
       heroSmsMaxPrice: Number(runtimeSms.heroSmsMaxPrice ?? 0.3),
       heroSmsPollAttempts: Number(runtimeSms.heroSmsPollAttempts ?? 48),
       heroSmsPollIntervalMs: Number(runtimeSms.heroSmsPollIntervalMs ?? 5000),
+      smsPoolApiKey: String(runtimeSms.smsPoolApiKey ?? ""),
+      smsPoolBaseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
+      smsPoolService: String(runtimeSms.smsPoolService ?? "671"),
+      smsPoolCountry: Number(runtimeSms.smsPoolCountry ?? 1),
+      smsPoolPool: String(runtimeSms.smsPoolPool ?? ""),
+      smsPoolMaxPrice: Number(runtimeSms.smsPoolMaxPrice ?? 0.3),
+      smsPoolPollAttempts: Number(runtimeSms.smsPoolPollAttempts ?? 48),
+      smsPoolPollIntervalMs: Number(runtimeSms.smsPoolPollIntervalMs ?? 5000),
       sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
       sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
@@ -57,6 +73,11 @@ export class SettingsController {
 
   @Get("sms/countries")
   async getSmsCountries(): Promise<Record<string, unknown>> {
+    return this.getHeroSmsCountries();
+  }
+
+  @Get("hero-sms/countries")
+  async getHeroSmsCountries(): Promise<Record<string, unknown>> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
     const runtimeSms = runtimeOverrides.sms ?? {};
     if (normalizeSmsProvider(runtimeSms.provider) !== "herosms") {
@@ -66,7 +87,7 @@ export class SettingsController {
     if (!apiKey) {
       return { countries: [] };
     }
-    const countries = await getHeroSmsCountries({
+    const countries = await fetchHeroSmsCountries({
       apiKey,
       baseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
     });
@@ -78,9 +99,18 @@ export class SettingsController {
     @Query("service") serviceQuery?: string,
     @Query("country") countryQuery?: string,
   ): Promise<Record<string, unknown>> {
+    return this.getHeroSmsOperators(serviceQuery, countryQuery);
+  }
+
+  @Get("hero-sms/operators")
+  async getHeroSmsOperators(
+    @Query("service") serviceQuery?: string,
+    @Query("country") countryQuery?: string,
+  ): Promise<Record<string, unknown>> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
     const runtimeSms = runtimeOverrides.sms ?? {};
-    if (normalizeSmsProvider(runtimeSms.provider) !== "herosms") {
+    const provider = normalizeSmsProvider(runtimeSms.provider);
+    if (provider !== "herosms") {
       return { operators: [] };
     }
     const apiKey = String(runtimeSms.heroSmsApiKey ?? "").trim();
@@ -89,7 +119,7 @@ export class SettingsController {
     }
     const service = String(serviceQuery || runtimeSms.heroSmsService || "dr").trim() || "dr";
     const country = normalizePositiveNumber(countryQuery, Number(runtimeSms.heroSmsCountry ?? 182));
-    const operators = await getHeroSmsOperators({
+    const operators = await fetchHeroSmsOperators({
       apiKey,
       baseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
     }, {
@@ -97,6 +127,41 @@ export class SettingsController {
       country,
     });
     return { operators };
+  }
+
+  @Get("sms-pool/countries")
+  async getSmsPoolCountries(): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const countries = await fetchSmsPoolCountries({
+      baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
+    });
+    return { countries };
+  }
+
+  @Get("sms-pool/services")
+  async getSmsPoolServices(
+    @Query("country") countryQuery?: string,
+  ): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const country = normalizePositiveNumber(countryQuery, Number(runtimeSms.smsPoolCountry ?? 1));
+    const services = await fetchSmsPoolServices({
+      baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
+    }, {
+      country,
+    });
+    return { services };
+  }
+
+  @Get("sms-pool/pools")
+  async getSmsPoolPools(): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const pools = await fetchSmsPoolPools({
+      baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
+    });
+    return { pools };
   }
 
   @Put("integrations")
@@ -149,6 +214,30 @@ export class SettingsController {
     }
     if (body.heroSmsPollIntervalMs !== undefined) {
       runtimeSms.heroSmsPollIntervalMs = Math.round(normalizePositiveNumber(body.heroSmsPollIntervalMs, Number(runtimeSms.heroSmsPollIntervalMs ?? 5000)));
+    }
+    if (body.smsPoolApiKey !== undefined) {
+      runtimeSms.smsPoolApiKey = body.smsPoolApiKey;
+    }
+    if (body.smsPoolBaseUrl !== undefined) {
+      runtimeSms.smsPoolBaseUrl = String(body.smsPoolBaseUrl || "https://api.smspool.net").trim() || "https://api.smspool.net";
+    }
+    if (body.smsPoolService !== undefined) {
+      runtimeSms.smsPoolService = String(body.smsPoolService || "671").trim() || "671";
+    }
+    if (body.smsPoolCountry !== undefined) {
+      runtimeSms.smsPoolCountry = Math.round(normalizePositiveNumber(body.smsPoolCountry, Number(runtimeSms.smsPoolCountry ?? 1)));
+    }
+    if (body.smsPoolPool !== undefined) {
+      runtimeSms.smsPoolPool = String(body.smsPoolPool ?? "").trim();
+    }
+    if (body.smsPoolMaxPrice !== undefined) {
+      runtimeSms.smsPoolMaxPrice = normalizeNonNegativeNumber(body.smsPoolMaxPrice, Number(runtimeSms.smsPoolMaxPrice ?? 0.3));
+    }
+    if (body.smsPoolPollAttempts !== undefined) {
+      runtimeSms.smsPoolPollAttempts = Math.round(normalizePositiveNumber(body.smsPoolPollAttempts, Number(runtimeSms.smsPoolPollAttempts ?? 48)));
+    }
+    if (body.smsPoolPollIntervalMs !== undefined) {
+      runtimeSms.smsPoolPollIntervalMs = Math.round(normalizePositiveNumber(body.smsPoolPollIntervalMs, Number(runtimeSms.smsPoolPollIntervalMs ?? 5000)));
     }
     const nextSub2ApiUrl = body.sub2apiApiUrl !== undefined
       ? body.sub2apiApiUrl

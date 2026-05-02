@@ -33,6 +33,14 @@ export const DB_BACKED_SMS_FIELDS = [
   "heroSmsMaxPrice",
   "heroSmsPollAttempts",
   "heroSmsPollIntervalMs",
+  "smsPoolApiKey",
+  "smsPoolBaseUrl",
+  "smsPoolService",
+  "smsPoolCountry",
+  "smsPoolPool",
+  "smsPoolMaxPrice",
+  "smsPoolPollAttempts",
+  "smsPoolPollIntervalMs",
 ] as const;
 
 export type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
@@ -76,6 +84,14 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
       heroSmsPollIntervalMs: 5000,
+      smsPoolApiKey: "",
+      smsPoolBaseUrl: "https://api.smspool.net",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "",
+      smsPoolMaxPrice: 0.3,
+      smsPoolPollAttempts: 48,
+      smsPoolPollIntervalMs: 5000,
     },
     sub2apiEnabled: false,
     sub2apiApiUrl: "",
@@ -113,6 +129,14 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     heroSmsMaxPrice: config.heroSmsMaxPrice,
     heroSmsPollAttempts: config.heroSmsPollAttempts,
     heroSmsPollIntervalMs: config.heroSmsPollIntervalMs,
+    smsPoolApiKey: config.smsPoolApiKey,
+    smsPoolBaseUrl: config.smsPoolBaseUrl,
+    smsPoolService: config.smsPoolService,
+    smsPoolCountry: config.smsPoolCountry,
+    smsPoolPool: config.smsPoolPool,
+    smsPoolMaxPrice: config.smsPoolMaxPrice,
+    smsPoolPollAttempts: config.smsPoolPollAttempts,
+    smsPoolPollIntervalMs: config.smsPoolPollIntervalMs,
   };
 }
 
@@ -283,15 +307,26 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     heroSmsMaxPrice: resolveNonNegativeNumber(source.heroSmsMaxPrice, 0.3),
     heroSmsPollAttempts: Math.round(resolvePositiveNumber(source.heroSmsPollAttempts, 48)),
     heroSmsPollIntervalMs: Math.round(resolvePositiveNumber(source.heroSmsPollIntervalMs, 5000)),
+    smsPoolApiKey: String(source.smsPoolApiKey ?? "").trim(),
+    smsPoolBaseUrl: String(source.smsPoolBaseUrl ?? "https://api.smspool.net").trim(),
+    smsPoolService: String(source.smsPoolService ?? "671").trim() || "671",
+    smsPoolCountry: Math.round(resolvePositiveNumber(source.smsPoolCountry, 1)),
+    smsPoolPool: String(source.smsPoolPool ?? "").trim(),
+    smsPoolMaxPrice: resolveNonNegativeNumber(source.smsPoolMaxPrice, 0.3),
+    smsPoolPollAttempts: Math.round(resolvePositiveNumber(source.smsPoolPollAttempts, 48)),
+    smsPoolPollIntervalMs: Math.round(resolvePositiveNumber(source.smsPoolPollIntervalMs, 5000)),
   };
 }
 
 export function normalizeSmsProvider(value: unknown): string {
   const provider = String(value || "none").trim().toLowerCase();
-  if (provider === "none" || provider === "herosms") {
+  if (provider === "smspool") {
+    return "sms-pool";
+  }
+  if (provider === "none" || provider === "herosms" || provider === "sms-pool") {
     return provider;
   }
-  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms。`);
+  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool。`);
 }
 
 function normalizeOAuthConfig(oauth: Record<string, unknown> | undefined): OAuthConfig {
@@ -399,6 +434,14 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       heroSmsMaxPrice: resolveNumberEnv(source.HERO_SMS_MAX_PRICE, 0.3),
       heroSmsPollAttempts: resolveNumberEnv(source.HERO_SMS_POLL_ATTEMPTS, 48),
       heroSmsPollIntervalMs: resolveNumberEnv(source.HERO_SMS_POLL_INTERVAL_MS, 5000),
+      smsPoolApiKey: source.SMS_POOL_API_KEY ?? source.SMSPOOL_API_KEY ?? "",
+      smsPoolBaseUrl: source.SMS_POOL_BASE_URL ?? source.SMSPOOL_BASE_URL ?? "https://api.smspool.net",
+      smsPoolService: source.SMS_POOL_SERVICE ?? source.SMSPOOL_SERVICE ?? "671",
+      smsPoolCountry: resolveNumberEnv(source.SMS_POOL_COUNTRY ?? source.SMSPOOL_COUNTRY, 1),
+      smsPoolPool: source.SMS_POOL_POOL ?? source.SMSPOOL_POOL ?? "",
+      smsPoolMaxPrice: resolveNumberEnv(source.SMS_POOL_MAX_PRICE ?? source.SMSPOOL_MAX_PRICE, 0.3),
+      smsPoolPollAttempts: resolveNumberEnv(source.SMS_POOL_POLL_ATTEMPTS ?? source.SMSPOOL_POLL_ATTEMPTS, 48),
+      smsPoolPollIntervalMs: resolveNumberEnv(source.SMS_POOL_POLL_INTERVAL_MS ?? source.SMSPOOL_POLL_INTERVAL_MS, 5000),
     },
     oauth: {
       issuer: source.OAUTH_ISSUER ?? "https://auth.openai.com",

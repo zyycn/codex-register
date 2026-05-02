@@ -43,6 +43,14 @@ describe("automation config env loading", () => {
       HERO_SMS_MAX_PRICE: "0.08",
       HERO_SMS_POLL_ATTEMPTS: "9",
       HERO_SMS_POLL_INTERVAL_MS: "1500",
+      SMS_POOL_API_KEY: "sms-pool-key",
+      SMS_POOL_BASE_URL: "https://sms-pool.example",
+      SMS_POOL_SERVICE: "671",
+      SMS_POOL_COUNTRY: "1",
+      SMS_POOL_POOL: "3",
+      SMS_POOL_MAX_PRICE: "0.1",
+      SMS_POOL_POLL_ATTEMPTS: "11",
+      SMS_POOL_POLL_INTERVAL_MS: "2000",
       SUB2API_API_URL: "https://relay.example.com",
     });
 
@@ -73,6 +81,14 @@ describe("automation config env loading", () => {
       heroSmsMaxPrice: 0.08,
       heroSmsPollAttempts: 9,
       heroSmsPollIntervalMs: 1500,
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "3",
+      smsPoolMaxPrice: 0.1,
+      smsPoolPollAttempts: 11,
+      smsPoolPollIntervalMs: 2000,
     });
     expect(resolved.sub2apiApiUrl).toBe("");
   });
@@ -89,6 +105,14 @@ describe("automation config env loading", () => {
       HERO_SMS_MAX_PRICE: "0.12",
       HERO_SMS_POLL_ATTEMPTS: "17",
       HERO_SMS_POLL_INTERVAL_MS: "2500",
+      SMS_POOL_API_KEY: "sms-pool-key",
+      SMS_POOL_BASE_URL: "https://sms-pool.example",
+      SMS_POOL_SERVICE: "671",
+      SMS_POOL_COUNTRY: "1",
+      SMS_POOL_POOL: "3",
+      SMS_POOL_MAX_PRICE: "0.1",
+      SMS_POOL_POLL_ATTEMPTS: "11",
+      SMS_POOL_POLL_INTERVAL_MS: "2000",
     });
 
     expect(defaults.sms).toEqual({
@@ -102,6 +126,14 @@ describe("automation config env loading", () => {
       heroSmsMaxPrice: 0.12,
       heroSmsPollAttempts: 17,
       heroSmsPollIntervalMs: 2500,
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "3",
+      smsPoolMaxPrice: 0.1,
+      smsPoolPollAttempts: 11,
+      smsPoolPollIntervalMs: 2000,
     });
   });
 
@@ -115,6 +147,14 @@ describe("automation config env loading", () => {
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
       heroSmsPollIntervalMs: 5000,
+      smsPoolApiKey: "",
+      smsPoolBaseUrl: "https://api.smspool.net",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "",
+      smsPoolMaxPrice: 0.3,
+      smsPoolPollAttempts: 48,
+      smsPoolPollIntervalMs: 5000,
     }));
   });
 

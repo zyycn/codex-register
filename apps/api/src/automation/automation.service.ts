@@ -146,11 +146,7 @@ export class AutomationService {
       try {
         logger.info("SMS 已启用，启动浏览器前预先申请手机号", {
           provider: config.sms.provider,
-          service: config.sms.heroSmsService,
-          country: config.sms.heroSmsCountry,
-          operator: config.sms.heroSmsOperator || null,
-          minPrice: config.sms.heroSmsMinPrice,
-          maxPrice: config.sms.heroSmsMaxPrice,
+          ...buildSmsPreflightLogMeta(config),
         });
         identity.reservedSmsActivation = await smsActivationBroker.getActivation();
         logger.success("SMS 手机号预申请成功", {
@@ -876,6 +872,25 @@ async function finalizeAccountRegistration(
 
 function resolveStartUrl(config: AutomationConfig): string {
   return config.startUrl || "https://chatgpt.com";
+}
+
+function buildSmsPreflightLogMeta(config: AutomationConfig): Record<string, unknown> {
+  if (config.sms.provider === "sms-pool") {
+    return {
+      service: config.sms.smsPoolService,
+      country: config.sms.smsPoolCountry,
+      pool: config.sms.smsPoolPool || null,
+      maxPrice: config.sms.smsPoolMaxPrice,
+    };
+  }
+
+  return {
+    service: config.sms.heroSmsService,
+    country: config.sms.heroSmsCountry,
+    operator: config.sms.heroSmsOperator || null,
+    minPrice: config.sms.heroSmsMinPrice,
+    maxPrice: config.sms.heroSmsMaxPrice,
+  };
 }
 
 function shouldFinalizeWithOAuth(flowResult: { finalUrl: string; stepResults?: Array<{ name: string; skipped: boolean }> }): boolean {
