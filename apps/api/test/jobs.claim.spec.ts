@@ -733,7 +733,7 @@ describe("JobsService.claimNextJob", () => {
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
   });
 
-  it("marks pending jobs in the same batch as failed when a batch job fails", async () => {
+  it("keeps pending jobs runnable when one batch job fails", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
     await db.insert(schema.jobBatches).values({
@@ -813,9 +813,9 @@ describe("JobsService.claimNextJob", () => {
     const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
     const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b4"));
 
-    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
-    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["boom", "boom"]);
-    expect(batch?.status).toBe("failed");
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "pending"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual(["boom", null]);
+    expect(batch?.status).toBe("running");
 
     sqlite.close();
   });
@@ -1553,6 +1553,112 @@ describe("JobsService.claimNextJob", () => {
     expect(updatedBatch?.completedCount).toBe(0);
     expect(updatedBatch?.totalCount).toBe(1);
     expect(updatedBatch?.status).toBe("running");
+
+    sqlite.close();
+  });
+
+  it("confirms SMS binding before marking the job completed", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-sms-confirm-order",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-sms-confirm-order",
+      artifactsDir: "/tmp/run-sms-confirm-order",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const broker = {
+      confirmAccountSuccess: jest.fn(async () => {
+        const [job] = await db
+          .select()
+          .from(schema.jobs)
+          .where(eq(schema.jobs.id, "j-sms-confirm-order"));
+        expect(job?.status).toBe("running");
+        return true;
+      }),
+    };
+    const service = new JobsService(
+      { db } as any,
+      {} as any,
+      {
+        resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+      } as any,
+      {} as any,
+    );
+
+    await service.completeJob(
+      { id: "j-sms-confirm-order", batchId: null },
+      {
+        runId: "r-sms-confirm-order",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-sms-confirm-order",
+        finalUrl: "https://chatgpt.com/",
+        email: "sms-confirm@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        identity: {
+          email: "sms-confirm@example.com",
+          smsActivationBroker: broker,
+        },
+        accountSnapshot: {
+          id: "r-sms-confirm-order",
+          createdAt: now,
+          input: {
+            email: "sms-confirm@example.com",
+            password: "pw",
+            name: "Sms Confirm",
+            birthdate: "1990-01-01",
+          },
+          result: {
+            finalUrl: "https://chatgpt.com/",
+            refreshTokenPresent: true,
+          },
+          error: "",
+          artifacts: {
+            runJson: "/tmp/run-sms-confirm-order/run.json",
+            directory: "/tmp/run-sms-confirm-order",
+          },
+        },
+        tokenSnapshot: {
+          id: "r-sms-confirm-order",
+          createdAt: now,
+          email: "sms-confirm@example.com",
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc-sms-confirm",
+        },
+      } as any,
+    );
+
+    const [job] = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.id, "j-sms-confirm-order"));
+
+    expect(broker.confirmAccountSuccess).toHaveBeenCalledTimes(1);
+    expect(job?.status).toBe("completed");
 
     sqlite.close();
   });

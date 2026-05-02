@@ -114,6 +114,30 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayLevel: "warn",
     displayDetail: "按钮暂时躲起来了，先稳住页面，别把流程搅乱。",
   },
+  "短信验证码页面重发已触发": {
+    displayEmoji: "📨",
+    displayMessage: "短信验证码还没到，已触发页面重发",
+    displayLevel: "action",
+    displayDetail: "这是页面侧的重发动作，和接码平台轮询分开记录，方便判断到底卡在哪一层。",
+  },
+  "SMSPool 短信验证码轮询中": {
+    displayEmoji: "⏳",
+    displayMessage: "SMSPool 还在等短信验证码",
+    displayLevel: "wait",
+    displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+  },
+  "HeroSMS 短信验证码轮询中": {
+    displayEmoji: "⏳",
+    displayMessage: "HeroSMS 还在等短信验证码",
+    displayLevel: "wait",
+    displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+  },
+  "短信验证码等待超时，未绑定号码已取消，原地更换新号": {
+    displayEmoji: "🔁",
+    displayMessage: "短信一直没到，已取消这个号码并在当前页面换新号",
+    displayLevel: "warn",
+    displayDetail: "这个号码没有完成任何绑定，直接丢弃，不重跑前面的注册流程。",
+  },
   "5 分钟内仍未收到验证码，任务结束": {
     displayEmoji: "⌛",
     displayMessage: "等了 5 分钟还是没收到验证码，这轮先停下",

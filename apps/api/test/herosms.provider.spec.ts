@@ -639,6 +639,69 @@ describe("createHeroSmsProvider", () => {
     }));
   });
 
+  it("does not reuse a completed HeroSMS activation even if it still appears active", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: "success", data: [] }))
+      .mockResolvedValueOnce(offersResponse("dr", 52, { "0.0500": 3 }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-1",
+        phoneNumber: "15551234567",
+        activationEndTime: "2099-04-29 12:00:00",
+        canGetAnotherSms: "1",
+      }))
+      .mockResolvedValueOnce(jsonResponse("ACCESS_ACTIVATION"))
+      .mockResolvedValueOnce(jsonResponse({
+        status: "success",
+        data: [{
+          activationId: "act-1",
+          phoneNumber: "+15551234567",
+          serviceCode: "dr",
+          countryCode: 52,
+          activationStatus: "1",
+          activationEndTime: "2099-04-29 12:00:00",
+          canGetAnotherSms: "1",
+        }],
+      }))
+      .mockResolvedValueOnce(offersResponse("dr", 52, { "0.0500": 3 }))
+      .mockResolvedValueOnce(jsonResponse({
+        activationId: "act-2",
+        phoneNumber: "15557654321",
+        activationEndTime: "2099-04-29 12:00:00",
+        canGetAnotherSms: "1",
+      }));
+
+    const provider = createHeroSmsProvider({ apiKey: "key-1" });
+    await provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      maxPrice: 0.05,
+    });
+    await provider.completeActivation("act-1");
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 52,
+      maxPrice: 0.05,
+    });
+
+    const requestNames = mockedFetch.mock.calls.map(([input]) => {
+      const url = new URL(String(input));
+      return url.searchParams.get("action") ?? url.pathname;
+    });
+    expect(requestNames).toEqual([
+      "getActiveActivations",
+      "/api/v1/activations/offers",
+      "getNumberV2",
+      "setStatus",
+      "getActiveActivations",
+      "/api/v1/activations/offers",
+      "getNumberV2",
+    ]);
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-2",
+      phoneNumber: "15557654321",
+    }));
+  });
+
   it("reads verification codes from delivered active activations before status fallbacks", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ data: [] }))

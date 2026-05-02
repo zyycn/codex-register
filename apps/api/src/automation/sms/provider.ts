@@ -5,6 +5,7 @@ export interface SmsActivation {
   expiresAt?: Date;
   canRequestAnotherSms?: boolean;
   reusedExisting?: boolean;
+  requiresAnotherSms?: boolean;
 }
 
 export interface SmsVerificationCode {
@@ -17,10 +18,14 @@ export interface SmsVerificationCode {
 
 export interface SmsWaitForCodeOptions {
   resendAction?: () => Promise<unknown>;
+  waitTimeoutMs?: number;
+  pollAttempts?: number;
+  pollIntervalMs?: number;
   resendIntervalMs?: number;
   maxResendAttempts?: number;
   resendImmediately?: boolean;
   suppressImmediateResendAction?: boolean;
+  keepAttemptOpenOnFailure?: boolean;
 }
 
 export interface SmsProvider<
@@ -28,10 +33,17 @@ export interface SmsProvider<
   Verification extends SmsVerificationCode = SmsVerificationCode,
 > {
   requestActivation(): Promise<Activation>;
+  restoreActivation?(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<Activation | null>;
   requestAnotherSms(activationId: string): Promise<string>;
   waitForVerificationCode(activationId: string, options?: SmsWaitForCodeOptions): Promise<Verification>;
   completeActivation(activationId: string): Promise<string>;
   ignoreActivation?(activationId: string): void;
+  handleBackgroundCancelResult?(event: {
+    activationId: string;
+    reason: string;
+    result?: string;
+    error?: unknown;
+  }): void;
   cancelAndWithdraw(activationId: string): Promise<string>;
   cancelActivation(activationId: string): Promise<string>;
 }

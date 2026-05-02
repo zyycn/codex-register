@@ -1219,6 +1219,9 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (url.includes("/log-in") || url.includes("/log-in-or-create-account")) {
     return "email";
   }
+  if (isChatGptHomeUrl(url) && await isLoggedInChatGptPage(page)) {
+    return "about_you";
+  }
   if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
     return "otp";
   }
@@ -1232,6 +1235,51 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
     return "entry";
   }
   return "unknown";
+}
+
+function isChatGptHomeUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return url.hostname === "chatgpt.com" || url.hostname.endsWith(".chatgpt.com");
+  } catch (error) {
+    return String(rawUrl || "").includes("chatgpt.com");
+  }
+}
+
+async function isLoggedInChatGptPage(page: AutomationPage): Promise<boolean> {
+  if (await hasAnySelector(page, [
+    ...CHATGPT_EMAIL_INPUT,
+    ...CHATGPT_PASSWORD_SELECTORS,
+    CHATGPT_OTP_INPUT,
+  ])) {
+    return false;
+  }
+
+  return page.evaluate(() => {
+    const text = String(document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    if (!text) {
+      return false;
+    }
+    const loggedOutSignals = [
+      "登录 ChatGPT",
+      "登录以获取",
+      "免费注册",
+      "log in",
+      "sign up",
+    ];
+    if (loggedOutSignals.some((item) => text.toLowerCase().includes(item.toLowerCase()))) {
+      return false;
+    }
+    const loggedInSignals = [
+      "历史聊天记录",
+      "新聊天",
+      "搜索聊天",
+      "你今天在想些什么",
+      "what brings you to chatgpt",
+      "是什么促使你使用 chatgpt",
+    ];
+    return loggedInSignals.some((item) => text.toLowerCase().includes(item.toLowerCase()));
+  }).catch(() => false);
 }
 
 async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {

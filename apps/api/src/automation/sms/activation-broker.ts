@@ -35,6 +35,11 @@ export type SmsActivationBindingStore = {
     provider: string;
     activationId: string;
   }): Promise<{ successfulTokenBindings: number }>;
+  getReusableActivation?(
+    provider: string,
+    maxSuccessfulTokenBindings: number,
+    ignoredActivationIds?: readonly string[],
+  ): Promise<{ activationId: string; phoneNumber: string; successfulTokenBindings: number } | null>;
   recordAttempt?(binding: SmsBindingDraft): Promise<void>;
   confirmSuccess?(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }>;
 };
@@ -86,6 +91,7 @@ export class ActivationBroker<
   private round = 0;
   private usage: ActivationUsage | null = null;
   private readonly attemptRecords = new Map<string, AttemptRecord>();
+  private readonly ignoredRestoredActivationIds = new Set<string>();
   private acquisitionQueue = Promise.resolve();
   private attemptCompletionWaiters: Array<() => void> = [];
 
@@ -103,7 +109,7 @@ export class ActivationBroker<
         const activation = await this.requestUsableActivation();
         await this.activate(activation);
         this.startAttempt();
-        return this.buildLease(activation, !activation.reusedExisting, false);
+        return this.buildLease(activation, !activation.reusedExisting, Boolean(activation.requiresAnotherSms));
       }
 
       let requestedAnotherSms = false;
@@ -414,7 +420,20 @@ export class ActivationBroker<
     if (waitMs > 0) {
       await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
     }
-    await this.provider.cancelActivation(activationId).catch(() => undefined);
+    try {
+      const result = await this.provider.cancelActivation(activationId);
+      this.provider.handleBackgroundCancelResult?.({
+        activationId,
+        reason,
+        result,
+      });
+    } catch (error) {
+      this.provider.handleBackgroundCancelResult?.({
+        activationId,
+        reason,
+        error,
+      });
+    }
   }
 
   private async activate(activation: Activation): Promise<void> {
@@ -440,6 +459,11 @@ export class ActivationBroker<
   }
 
   private async requestUsableActivation(): Promise<Activation> {
+    const restoredActivation = await this.restoreReusableActivationFromStore();
+    if (restoredActivation) {
+      return restoredActivation;
+    }
+
     for (let attempt = 0; attempt < MAX_SUCCESSFUL_USES_PER_ACTIVATION; attempt += 1) {
       const activation = await this.provider.requestActivation();
       const successfulTokenBindings = await this.getSuccessfulTokenBindings(activation);
@@ -449,6 +473,38 @@ export class ActivationBroker<
       this.provider.ignoreActivation?.(activation.activationId);
     }
     throw new Error("SMS provider 连续返回已绑定满 3 个账号的号码");
+  }
+
+  private async restoreReusableActivationFromStore(): Promise<Activation | null> {
+    if (!this.provider.restoreActivation) {
+      return null;
+    }
+
+    while (true) {
+      const candidate = await this.bindingStore?.getReusableActivation?.(
+        this.providerName,
+        MAX_SUCCESSFUL_USES_PER_ACTIVATION,
+        Array.from(this.ignoredRestoredActivationIds),
+      );
+      if (!candidate) {
+        return null;
+      }
+
+      const restoredActivation = await this.provider.restoreActivation({
+        activationId: candidate.activationId,
+        phoneNumber: candidate.phoneNumber,
+      });
+      if (restoredActivation) {
+        return {
+          ...restoredActivation,
+          canRequestAnotherSms: restoredActivation.canRequestAnotherSms ?? true,
+          reusedExisting: true,
+          requiresAnotherSms: restoredActivation.requiresAnotherSms ?? true,
+        };
+      }
+
+      this.ignoredRestoredActivationIds.add(candidate.activationId);
+    }
   }
 
   private async getSuccessfulTokenBindings(activation: Activation): Promise<number> {
@@ -500,7 +556,9 @@ export class ActivationBroker<
             rawStatus: verification.rawStatus,
           };
         } catch (error) {
-          await this.markAsFailed().catch(() => undefined);
+          if (!options?.keepAttemptOpenOnFailure) {
+            await this.markAsFailed().catch(() => undefined);
+          }
           throw error;
         }
       },

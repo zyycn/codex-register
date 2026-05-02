@@ -90,6 +90,38 @@ describe("AppLoggerService", () => {
     ]);
   });
 
+  it("separates SMS polling logs from resend action logs", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "wait",
+        emoji: "⏳",
+        message: "SMSPool 短信验证码轮询中",
+        meta: { activationId: "order-1", attempt: 6 },
+      },
+      {
+        timestamp: "2026-04-16T04:00:40.000Z",
+        level: "action",
+        emoji: "👉",
+        message: "短信验证码页面重发已触发",
+        meta: { activationId: "order-1", resendAttempt: 1 },
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "SMSPool 短信验证码轮询中",
+        displayMessage: "SMSPool 还在等短信验证码",
+        displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+      }),
+      expect.objectContaining({
+        message: "短信验证码页面重发已触发",
+        displayMessage: "短信验证码还没到，已触发页面重发",
+        displayDetail: "这是页面侧的重发动作，和接码平台轮询分开记录，方便判断到底卡在哪一层。",
+      }),
+    ]);
+  });
+
   it("hides internal switch-to-otp step logs from frontend summaries", () => {
     const frontendLogs = buildFrontendLogEntries([
       {

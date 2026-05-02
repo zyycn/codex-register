@@ -68,6 +68,12 @@ const BIRTHDATE_SELECTORS = [
   "div[role='combobox'][aria-label*='出生']",
 ];
 
+const ABOUT_YOU_AGREE_ALL_PATTERNS = [
+  "我同意以下所有各项",
+  "i agree to all",
+  "agree to all",
+];
+
 const SUBMIT_SELECTORS = [
   "button[type='submit'][name='intent'][value='validate']",
   "button[type='submit']",
@@ -103,6 +109,28 @@ const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
 ];
 const OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE = "phone_max_usage_exceeded";
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
+const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 480000;
+const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 240000;
+const OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS = Math.floor(
+  OAUTH_SMS_CODE_WAIT_TIMEOUT_MS / OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+);
+const OAUTH_PHONE_COUNTRY_SELECTORS = [
+  "select",
+  "select[autocomplete='tel-country-code']",
+  "select[aria-label*='国家']",
+  "select[aria-label*='country']",
+];
+const OAUTH_DIALING_COUNTRY_BY_PREFIX = [
+  { prefix: "1", countryCode: "US", localLength: 10 },
+  { prefix: "33", countryCode: "FR" },
+  { prefix: "44", countryCode: "GB" },
+  { prefix: "52", countryCode: "MX" },
+  { prefix: "60", countryCode: "MY" },
+  { prefix: "66", countryCode: "TH" },
+  { prefix: "81", countryCode: "JP" },
+  { prefix: "82", countryCode: "KR" },
+  { prefix: "886", countryCode: "TW" },
+].sort((left, right) => right.prefix.length - left.prefix.length);
 const OAUTH_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
   "一次性验证码登录",
@@ -181,6 +209,7 @@ export async function completeAboutYou({
 
     let extraFieldResult = await fillAboutYouExtraFields(page, context, 4000);
     if (!extraFieldResult.submitted) {
+      await acceptAboutYouRequiredCheckboxes(page, logger);
       await submitPrimaryAction(page, timeoutMs);
     }
 
@@ -192,6 +221,7 @@ export async function completeAboutYou({
         });
         await saveScreenshot(page, artifactsDir, "09-about-you-extra");
         if (!extraFieldResult.submitted) {
+          await acceptAboutYouRequiredCheckboxes(page, logger);
           await submitPrimaryAction(page, timeoutMs);
         }
       }
@@ -486,6 +516,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       params.context.reservedSmsActivation = null;
     }
     const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+    const phoneInput = resolveOAuthPhoneInput(phoneNumber);
     if (params.context.runId && params.context.email) {
       await broker.recordAttempt?.({
         runId: params.context.runId,
@@ -506,7 +537,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
     });
 
     try {
-      await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_SELECTORS, phoneNumber, params.oauthTimeoutMs);
+      await fillOAuthPhoneNumber(params.oauthPage, phoneInput, params.oauthTimeoutMs, params.logger);
       await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
       await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
     } catch (error) {
@@ -576,6 +607,10 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       let verification = await lease.waitForVerificationCode({
         resendImmediately: lease.requestedAnotherSms,
         suppressImmediateResendAction: lease.requestedAnotherSms,
+        keepAttemptOpenOnFailure: true,
+        waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
+        resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+        maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
         },
@@ -619,6 +654,10 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         });
         verification = await lease.waitForVerificationCode({
           resendImmediately: true,
+          keepAttemptOpenOnFailure: true,
+          waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
+          resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+          maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
           resendAction: async () => {
             return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
           },
@@ -637,14 +676,25 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           .discardCurrentActivationIfUnused("sms_code_timeout_unused")
           .catch(() => false);
         if (discardedUnusedActivation) {
-          params.logger?.warn("短信验证码等待失败，未绑定号码已丢弃并等待释放", {
+          params.logger?.warn("短信验证码等待超时，未绑定号码已取消，原地更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          });
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = error;
+          continue;
+        } else {
+          params.logger?.warn("短信验证码等待失败，当前号码已有绑定历史，停止本地复用并结束本轮", {
             activationId: lease.activationId,
             phoneNumber: maskPhoneNumber(phoneNumber),
             message: errorMessage(error),
           });
         }
       }
-      await broker.markAsFailed().catch(() => undefined);
+      await broker.markAsFailed(!smsCodeReceived).catch(() => undefined);
       throw error;
     }
   }
@@ -657,6 +707,11 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
   await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-phone-${nextStepIndex}`).catch(() => {});
   return { action: "continue", stepIndex: nextStepIndex };
 }
+
+export const __test__ = {
+  handleOAuthAddPhoneState,
+  acceptAboutYouRequiredCheckboxes,
+};
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   await waitForOAuthPhoneOtpSubmissionTransition(
@@ -1339,6 +1394,70 @@ async function fillAboutYouExtraFields(
   return { filled: false, submitted: false };
 }
 
+async function acceptAboutYouRequiredCheckboxes(page: AutomationPage, logger?: RunLogger): Promise<number> {
+  if (!(await isStillOnAboutYou(page))) {
+    return 0;
+  }
+
+  const checked = await page.evaluate((agreeAllPatterns: string[]) => {
+    const normalize = (value: string) => String(value || "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const style = window.getComputedStyle(target);
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const clickCheckbox = (input: HTMLInputElement | null) => {
+      if (!input || input.disabled || input.checked || !isVisible(input)) {
+        return false;
+      }
+      input.click();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return input.checked;
+    };
+
+    const labels = Array.from(document.querySelectorAll("label"));
+    for (const label of labels) {
+      const text = normalize(label.textContent || "");
+      if (!agreeAllPatterns.some((pattern) => text.includes(normalize(pattern)))) {
+        continue;
+      }
+      const input = label.querySelector("input[type='checkbox']") as HTMLInputElement | null
+        || (label.getAttribute("for")
+          ? document.getElementById(label.getAttribute("for") || "") as HTMLInputElement | null
+          : null);
+      if (clickCheckbox(input)) {
+        return 1;
+      }
+    }
+
+    let checkedCount = 0;
+    const checkboxes = Array.from(document.querySelectorAll("input[type='checkbox']")) as HTMLInputElement[];
+    for (const input of checkboxes) {
+      if (clickCheckbox(input)) {
+        checkedCount += 1;
+      }
+    }
+    return checkedCount;
+  }, ABOUT_YOU_AGREE_ALL_PATTERNS).catch(() => 0);
+
+  if (checked > 0) {
+    logger?.action("about-you 已勾选必选复选框", {
+      url: page.url(),
+      checked,
+    });
+  }
+
+  return checked;
+}
+
 async function waitForAboutYouCompletion(
   page: AutomationPage,
   createAccountState: { status: number; continueUrl: string; responsePageType: string; error: string },
@@ -1745,6 +1864,94 @@ async function fillFirstVisibleSelector(page: AutomationPage, selectors: string[
   return selector;
 }
 
+type OAuthPhoneInput = {
+  countryCode: string;
+  fullNumber: string;
+  localNumber: string;
+};
+
+export function resolveOAuthPhoneInput(phoneNumber: string): OAuthPhoneInput {
+  const fullNumber = String(phoneNumber || "").replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "");
+  const digits = fullNumber.replace(/^\+/, "");
+  for (const candidate of OAUTH_DIALING_COUNTRY_BY_PREFIX) {
+    if (!digits.startsWith(candidate.prefix)) {
+      continue;
+    }
+    const localNumber = digits.slice(candidate.prefix.length);
+    if (candidate.localLength != null && localNumber.length !== candidate.localLength) {
+      continue;
+    }
+    return {
+      countryCode: candidate.countryCode,
+      fullNumber: `+${digits}`,
+      localNumber,
+    };
+  }
+  return {
+    countryCode: "",
+    fullNumber: digits ? `+${digits}` : "",
+    localNumber: digits,
+  };
+}
+
+async function fillOAuthPhoneNumber(
+  page: AutomationPage,
+  phoneInput: OAuthPhoneInput,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  const selectedCountry = phoneInput.countryCode
+    ? await selectOAuthPhoneCountry(page, phoneInput.countryCode)
+    : false;
+  const value = selectedCountry ? phoneInput.localNumber : phoneInput.fullNumber;
+  logger?.info("OAuth 手机号填写参数已解析", {
+    countryCode: phoneInput.countryCode || null,
+    selectedCountry,
+    valueLength: value.length,
+  });
+  await fillFirstVisibleSelector(page, OAUTH_PHONE_SELECTORS, value, timeoutMs);
+}
+
+async function selectOAuthPhoneCountry(page: AutomationPage, countryCode: string): Promise<boolean> {
+  const normalizedCountryCode = String(countryCode || "").trim().toUpperCase();
+  if (!normalizedCountryCode) {
+    return false;
+  }
+
+  return page.evaluate(({ selectors, countryCode: nextCountryCode }: { selectors: string[]; countryCode: string }) => {
+    const select = selectors
+      .flatMap(selector => Array.from(document.querySelectorAll(selector)))
+      .find((element): element is HTMLSelectElement => {
+        if (!(element instanceof HTMLSelectElement)) {
+          return false;
+        }
+        return Array.from(element.options).some(option => option.value.toUpperCase() === nextCountryCode);
+      });
+    if (!select) {
+      return false;
+    }
+    const option = Array.from(select.options).find(item => item.value.toUpperCase() === nextCountryCode);
+    if (!option) {
+      return false;
+    }
+
+    const prototype = Object.getPrototypeOf(select);
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
+    if (descriptor?.set) {
+      descriptor.set.call(select, option.value);
+    } else {
+      select.value = option.value;
+    }
+    option.selected = true;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return select.value.toUpperCase() === nextCountryCode;
+  }, {
+    selectors: OAUTH_PHONE_COUNTRY_SELECTORS,
+    countryCode: normalizedCountryCode,
+  }).catch(() => false);
+}
+
 export async function submitPrimaryAction(page: AutomationPage, timeoutMs: number): Promise<void> {
   const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
   if (!selector) {
@@ -1946,6 +2153,18 @@ async function retryAction(
         attempt,
         message: errorMessage(error),
       });
+      await recordPageSnapshot(page, {
+        label: "oauth-action-retry-failed",
+        level: "warn",
+        emoji: "🧾",
+        message: "OAuth 操作重试前页面快照",
+        bodyMaxLength: 1200,
+        meta: {
+          step: label,
+          attempt,
+          error: errorMessage(error),
+        },
+      }).catch(() => undefined);
       if (attempt < attempts) {
         await safeReload(page, timeoutMs, logger);
       }

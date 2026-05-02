@@ -1049,7 +1049,7 @@ async function clickCloudflareTextTarget(
   }
 
   const locator = scope.locator(selector).first();
-  const box = await locator.boundingBox().catch(() => null);
+  const box = await locator.boundingBox({ timeout: 500 }).catch(() => null);
   if (!box || box.width <= 0 || box.height <= 0) {
     return false;
   }
@@ -1099,16 +1099,17 @@ export async function isOpenAiErrorPage(
 }
 
 function getCloudflareScopes(page: AutomationPage): AutomationPageScope[] {
+  const scopes: AutomationPageScope[] = [page];
   try {
     const frames = typeof page.frames === "function" ? page.frames() : [];
     if (Array.isArray(frames) && frames.length > 0) {
-      return frames;
+      scopes.push(...frames.filter(Boolean));
     }
   } catch (error) {
     // Ignore frame discovery failures.
   }
 
-  return [page];
+  return scopes;
 }
 
 async function collectCloudflareIframeBoxes(page: AutomationPage): Promise<Array<{ x: number; y: number; width: number; height: number }>> {

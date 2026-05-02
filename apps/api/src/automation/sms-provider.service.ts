@@ -174,6 +174,50 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
     return { successfulTokenBindings: Number(count || 0) };
   }
 
+  async getReusableActivation(
+    provider: string,
+    maxSuccessfulTokenBindings: number,
+    ignoredActivationIds: readonly string[] = [],
+  ): Promise<{ activationId: string; phoneNumber: string; successfulTokenBindings: number } | null> {
+    const ignored = ignoredActivationIds
+      .map((item) => String(item || "").trim())
+      .filter(Boolean);
+    const rows = await this.drizzle.db
+      .select({
+        activationId: smsActivationBindings.activationId,
+        phoneNumber: smsActivationBindings.phoneNumber,
+        successfulTokenBindings: sql<number>`count(*)`,
+        lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
+      })
+      .from(smsActivationBindings)
+      .where(sql`${smsActivationBindings.provider} = ${provider}
+        and ${smsActivationBindings.tokenPresent} = 1
+        and ${smsActivationBindings.status} = 'completed'
+        and not exists (
+          select 1
+          from ${smsActivationBindings} pending
+          where pending.provider = ${smsActivationBindings.provider}
+            and pending.activation_id = ${smsActivationBindings.activationId}
+            and pending.status != 'completed'
+        )`)
+      .groupBy(smsActivationBindings.activationId, smsActivationBindings.phoneNumber)
+      .having(sql`count(*) < ${maxSuccessfulTokenBindings}`)
+      .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
+      .limit(Math.max(10, ignored.length + 1));
+
+    const ignoredSet = new Set(ignored);
+    const candidate = rows.find((row) => !ignoredSet.has(row.activationId));
+    if (!candidate?.activationId || !candidate.phoneNumber) {
+      return null;
+    }
+
+    return {
+      activationId: candidate.activationId,
+      phoneNumber: candidate.phoneNumber,
+      successfulTokenBindings: Number(candidate.successfulTokenBindings || 0),
+    };
+  }
+
   async recordAttempt(binding: SmsBindingDraft): Promise<void> {
     const now = nowIso();
     const insert = await this.drizzle.db

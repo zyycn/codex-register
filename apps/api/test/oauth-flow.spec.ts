@@ -16,9 +16,11 @@ jest.mock("../src/automation/browser.utils", () => ({
 }));
 
 import {
+  __test__ as oauthFlowTestExports,
   captureOAuthCallbackAfterActionError,
   detectOAuthPageState,
   generateOAuthStart,
+  resolveOAuthPhoneInput,
   setHiddenBirthdayInput,
   submitPrimaryAction,
   submitHiddenBirthdayInput,
@@ -562,6 +564,137 @@ describe("waitForOAuthPhoneCodeReady", () => {
   });
 });
 
+describe("handleOAuthAddPhoneState", () => {
+  it("cancels an unbound SMS timeout and retries on the add-phone page with a new number", async () => {
+    const firstLease = {
+      activationId: "act-timeout",
+      phoneNumber: "12566155128",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockRejectedValue(new Error("SMSPool 长时间未收到验证码")),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "13344835678",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(true),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let clickCount = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => clickCount >= 3
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : "https://auth.openai.com/add-phone"),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        clickCount += 1;
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "input[name='phone_number']"
+          || selector === "input[name='code']"
+          || selector === "button[type='submit']"
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
+      waitTimeoutMs: 480000,
+      resendIntervalMs: 240000,
+      maxResendAttempts: 2,
+      keepAttemptOpenOnFailure: true,
+    }));
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("sms_code_timeout_unused");
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
+    expect(broker.markAsFailed).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "短信验证码等待超时，未绑定号码已取消，原地更换新号",
+      expect.objectContaining({
+        activationId: "act-timeout",
+        phoneAttempt: 1,
+      }),
+    );
+  });
+});
+
+describe("resolveOAuthPhoneInput", () => {
+  it("splits SMSPool US numbers into country and local number", () => {
+    expect(resolveOAuthPhoneInput("+14197237021")).toEqual({
+      countryCode: "US",
+      fullNumber: "+14197237021",
+      localNumber: "4197237021",
+    });
+  });
+
+  it("keeps ambiguous numbers as a full international number", () => {
+    expect(resolveOAuthPhoneInput("+4197237021")).toEqual({
+      countryCode: "",
+      fullNumber: "+4197237021",
+      localNumber: "4197237021",
+    });
+  });
+});
+
 describe("submitPrimaryAction", () => {
   it("falls back to a visible form button when submit-specific selectors are absent", async () => {
     const page = {
@@ -582,6 +715,71 @@ describe("submitPrimaryAction", () => {
     await submitPrimaryAction(asOAuthPage(page), 500);
 
     expect(page.click).toHaveBeenCalledWith("form button");
+  });
+});
+
+describe("about-you checkbox handling", () => {
+  it("checks the agree-all checkbox before about-you submit", async () => {
+    const page = {
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='name']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, patterns: string[]) => {
+        const checkbox = {
+          checked: false,
+          disabled: false,
+          click() {
+            this.checked = true;
+          },
+          dispatchEvent: jest.fn(),
+        };
+        const label = {
+          textContent: "我同意以下所有各项",
+          querySelector: jest.fn(() => checkbox),
+          getAttribute: jest.fn(() => null),
+        };
+        const previousDocument = testGlobals.document;
+        const previousWindow = testGlobals.window;
+        testGlobals.document = {
+          querySelectorAll: jest.fn((selector: string) => selector === "label" ? [label] : []),
+          getElementById: jest.fn(() => null),
+        };
+        testGlobals.window = {
+          getComputedStyle: jest.fn(() => ({ display: "block", visibility: "visible" })),
+        };
+        (checkbox as unknown as { getBoundingClientRect: () => { width: number; height: number } }).getBoundingClientRect = () => ({
+          width: 10,
+          height: 10,
+        });
+
+        try {
+          return callback(patterns);
+        } finally {
+          testGlobals.document = previousDocument;
+          testGlobals.window = previousWindow;
+        }
+      }),
+    };
+    const logger = {
+      action: jest.fn(),
+    };
+
+    await expect(
+      oauthFlowTestExports.acceptAboutYouRequiredCheckboxes(asOAuthPage(page), logger as never),
+    ).resolves.toBe(1);
+
+    expect(logger.action).toHaveBeenCalledWith("about-you 已勾选必选复选框", {
+      url: "https://auth.openai.com/about-you",
+      checked: 1,
+    });
   });
 });
 

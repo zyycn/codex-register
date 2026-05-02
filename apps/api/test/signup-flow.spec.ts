@@ -64,6 +64,50 @@ describe("signup flow password step gating", () => {
     await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
+  it("treats logged-in ChatGPT onboarding as completed for the OTP step", async () => {
+    const page = {
+      url: () => "https://chatgpt.com/",
+      $: async () => null,
+      evaluate: async (fn: () => boolean) => {
+        const originalDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "是什么促使你使用 ChatGPT？ 学校 工作 个人任务 下一步 历史聊天记录 新聊天",
+          },
+        };
+        try {
+          return fn();
+        } finally {
+          testGlobals.document = originalDocument;
+        }
+      },
+    };
+
+    await expect(isSignupPasswordStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("does not treat the logged-out ChatGPT landing page as completed signup", async () => {
+    const page = {
+      url: () => "https://chatgpt.com/",
+      $: async () => null,
+      evaluate: async (fn: () => boolean) => {
+        const originalDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "历史聊天记录 新聊天 登录 ChatGPT 免费注册 准备好了，随时开始",
+          },
+        };
+        try {
+          return fn();
+        } finally {
+          testGlobals.document = originalDocument;
+        }
+      },
+    };
+
+    await expect(isSignupPasswordStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+  });
+
   it("treats the email form as already visible when the email input exists", async () => {
     const page = {
       url: () => "https://chatgpt.com",

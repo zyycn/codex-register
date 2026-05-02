@@ -1528,9 +1528,58 @@ function resolveMaxResendAttempts(options?: HeroSmsWaitForCodeOptions): number {
   return attempts > 0 ? Math.floor(attempts) : HERO_SMS_MAX_RESEND_ATTEMPTS;
 }
 
+function resolveWaitTimeoutMs(options?: HeroSmsWaitForCodeOptions): number | undefined {
+  const timeoutMs = Number(options?.waitTimeoutMs);
+  return Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : undefined;
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
+  });
+}
+
+function shouldContinueSmsPolling(attempt: number, pollAttempts: number, deadline?: number): boolean {
+  if (attempt > pollAttempts) {
+    return false;
+  }
+  return deadline == null || Date.now() <= deadline;
+}
+
+function resolveNextPollDelayMs(
+  nextAttempt: number,
+  pollAttempts: number,
+  deadline: number | undefined,
+  pollIntervalMs: number,
+): number {
+  if (nextAttempt > pollAttempts) {
+    return 0;
+  }
+  if (deadline == null) {
+    return pollIntervalMs;
+  }
+  return Math.max(0, Math.min(pollIntervalMs, deadline - Date.now()));
+}
+
+function logHeroSmsPolling(
+  config: HeroSmsProviderConfig,
+  meta: {
+    activationId: string;
+    attempt: number;
+    pollAttempts: number;
+    waitTimeoutMs?: number;
+    resendAttempts: number;
+  },
+): void {
+  if (meta.attempt !== 1 && meta.attempt % 6 !== 0) {
+    return;
+  }
+  config.logger?.wait?.("HeroSMS 短信验证码轮询中", {
+    activationId: meta.activationId,
+    attempt: meta.attempt,
+    pollAttempts: meta.pollAttempts,
+    waitTimeoutMs: meta.waitTimeoutMs ?? null,
+    resendAttempts: meta.resendAttempts,
   });
 }
 
@@ -1646,12 +1695,12 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
 
     async completeActivation(activationId: string | number): Promise<string> {
       const normalizedActivationId = normalizeActivationId(activationId);
+      ignoredActivationIds.add(normalizedActivationId);
       const payload = await requestHeroSmsApi(config, "setStatus", {
         id: normalizedActivationId,
         status: 6,
       });
       deliveredActivationSnapshotById.delete(normalizedActivationId);
-      ignoredActivationIds.delete(normalizedActivationId);
       return String(payload);
     },
 
@@ -1661,12 +1710,12 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
 
     async cancelAndWithdraw(activationId: string | number): Promise<string> {
       const normalizedActivationId = normalizeActivationId(activationId);
+      ignoredActivationIds.add(normalizedActivationId);
       const payload = await requestHeroSmsApi(config, "setStatus", {
         id: normalizedActivationId,
         status: 8,
       });
       deliveredActivationSnapshotById.delete(normalizedActivationId);
-      ignoredActivationIds.delete(normalizedActivationId);
       return String(payload);
     },
 
@@ -1682,6 +1731,22 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
         ignoredActivationIds.delete(normalizedActivationId);
         throw error;
       }
+    },
+
+    handleBackgroundCancelResult(event): void {
+      if (event.error) {
+        config.logger?.warn("HeroSMS 后台取消 activation 失败，保留本地忽略避免继续复用", {
+          activationId: event.activationId,
+          reason: event.reason,
+          message: formatHeroSmsError(event.error),
+        });
+        return;
+      }
+      config.logger?.info("HeroSMS 后台取消 activation 完成", {
+        activationId: event.activationId,
+        reason: event.reason,
+        result: event.result ?? "",
+      });
     },
 
     async getActivationStatus(activationId: string | number): Promise<string> {
@@ -1723,6 +1788,11 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
       const pollIntervalMs = resolvePollIntervalMs(config, waitOptions);
       const resendIntervalMs = resolveResendIntervalMs(waitOptions);
       const maxResendAttempts = resolveMaxResendAttempts(waitOptions);
+      const waitTimeoutMs = resolveWaitTimeoutMs(waitOptions);
+      const effectivePollAttempts = waitTimeoutMs != null
+        ? Math.max(pollAttempts, Math.ceil(waitTimeoutMs / pollIntervalMs) + 1)
+        : pollAttempts;
+      const deadline = waitTimeoutMs != null ? Date.now() + waitTimeoutMs : undefined;
       let resendAttempts = 0;
       let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
       let lastStatus: unknown;
@@ -1732,7 +1802,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
         await provider.markActivationReady(normalizedActivationId);
       }
 
-      for (let attempt = 1; attempt <= pollAttempts; attempt += 1) {
+      for (let attempt = 1; shouldContinueSmsPolling(attempt, effectivePollAttempts, deadline); attempt += 1) {
         try {
           const current = Date.now();
           if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
@@ -1761,6 +1831,13 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
             }
             if (providerReadyForAnotherSms && shouldRunResendAction) {
               try {
+                config.logger?.action("短信验证码页面重发已触发", {
+                  provider: "herosms",
+                  activationId: normalizedActivationId,
+                  attempt,
+                  resendAttempt: resendAttempts,
+                  maxResendAttempts,
+                });
                 await waitOptions.resendAction?.();
               } catch (resendActionError) {
                 config.logger?.warn("短信验证码页面重发动作失败，继续等待验证码", {
@@ -1775,6 +1852,13 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
             nextResendAt = current + resendIntervalMs;
           }
 
+          logHeroSmsPolling(config, {
+            activationId: normalizedActivationId,
+            attempt,
+            pollAttempts: effectivePollAttempts,
+            waitTimeoutMs,
+            resendAttempts,
+          });
           try {
             const allSms = await provider.getAllSms(normalizedActivationId, { size: 20, page: 1 });
             lastStatus = allSms;
@@ -1790,7 +1874,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
             config.logger?.warn("HeroSMS getAllSms 轮询失败，回退状态接口", {
               activationId: normalizedActivationId,
               attempt,
-              pollAttempts,
+              pollAttempts: effectivePollAttempts,
               message: formatHeroSmsError(allSmsError),
             });
           }
@@ -1853,13 +1937,14 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
             activationId: normalizedActivationId,
             action: error.action,
             attempt,
-            pollAttempts,
+            pollAttempts: effectivePollAttempts,
             message: error.message,
           });
         }
 
-        if (attempt < pollAttempts) {
-          await delay(pollIntervalMs);
+        const sleepMs = resolveNextPollDelayMs(attempt + 1, effectivePollAttempts, deadline, pollIntervalMs);
+        if (sleepMs > 0) {
+          await delay(sleepMs);
         }
       }
 

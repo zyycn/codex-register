@@ -2,7 +2,7 @@ import fs from "fs";
 import path from "path";
 import { Injectable } from "@nestjs/common";
 import { randomUUID } from "crypto";
-import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 
 import { AutomationService } from "../automation/automation.service";
 import { isDebugBrowserAlive } from "../automation/browser.utils";
@@ -388,7 +388,7 @@ export class JobsService {
                 and(
                   eq(jobs.batchId, job.batchId),
                   lt(jobs.sequenceIndex, job.sequenceIndex),
-                  ne(jobs.status, "completed"),
+                  notInArray(jobs.status, ["completed", "failed"]),
                 ),
               );
             if (earlier > 0) {
@@ -562,6 +562,7 @@ export class JobsService {
   }
 
   async completeJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
+    const smsBindingConfirmed = await this.confirmSmsBindingSuccess(result);
     this.drizzle.db.transaction((tx) => {
       tx
         .update(jobs)
@@ -608,7 +609,6 @@ export class JobsService {
     if (sub2apiStatus) {
       await this.persistUploadOutcome(result, sub2apiStatus);
     }
-    const smsBindingConfirmed = await this.confirmSmsBindingSuccess(result);
     if (job.batchId) {
       await this.replenishSmsBindingBatch(job.batchId, smsBindingConfirmed);
     }
@@ -677,22 +677,10 @@ export class JobsService {
         .where(eq(jobs.id, job.id))
         .run();
 
-      if (job.batchId) {
-        tx
-          .update(jobs)
-          .set({
-            status: "failed",
-            finishedAt: result.finishedAt,
-            errorText: persistedErrorText,
-          })
-          .where(and(eq(jobs.batchId, job.batchId), eq(jobs.status, "pending")))
-          .run();
-      }
-
       this.upsertRun(job.id, persistedResult, tx);
 
       if (job.batchId) {
-        tx.update(jobBatches).set({ status: "failed" }).where(eq(jobBatches.id, job.batchId)).run();
+        this.updateBatchProgress(job.batchId, tx);
       }
     });
     await syncRunLogEvents(this.drizzle.db, persistedResult.runId, persistedResult.logs ?? []);
@@ -737,22 +725,10 @@ export class JobsService {
         .where(eq(jobs.id, job.id))
         .run();
 
-      if (job.batchId) {
-        tx
-          .update(jobs)
-          .set({
-            status: "failed",
-            finishedAt,
-            errorText: message,
-          })
-          .where(and(eq(jobs.batchId, job.batchId), eq(jobs.status, "pending")))
-          .run();
-      }
-
       this.upsertRun(job.id, failedResult, tx);
 
       if (job.batchId) {
-        tx.update(jobBatches).set({ status: "failed", updatedAt: finishedAt }).where(eq(jobBatches.id, job.batchId)).run();
+        this.updateBatchProgress(job.batchId, tx);
       }
     });
     await syncRunLogEvents(this.drizzle.db, failedResult.runId, failedResult.logs ?? []);
