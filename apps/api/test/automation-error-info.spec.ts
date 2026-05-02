@@ -112,6 +112,19 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies existing OpenAI accounts as mailbox-continuation failures", () => {
+    expect(classifyAutomationError(JSON.stringify({
+      error: {
+        message: "An account already exists for this email address.",
+        code: "user_already_exists",
+      },
+    }))).toEqual(expect.objectContaining({
+      code: "openai_user_already_exists",
+      category: "mailbox",
+      retryable: true,
+    }));
+  });
+
   it("merges error info into a result payload", () => {
     expect(mergeErrorInfoIntoResult({ finalUrl: "https://chatgpt.com" }, "任务已停止")).toEqual({
       finalUrl: "https://chatgpt.com",

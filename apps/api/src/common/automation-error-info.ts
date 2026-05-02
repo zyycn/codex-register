@@ -132,6 +132,18 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (
+    detail.includes("user_already_exists")
+    || detail.toLowerCase().includes("an account already exists for this email address")
+  ) {
+    return {
+      code: "openai_user_already_exists",
+      category: "mailbox",
+      retryable: true,
+      detail,
+    };
+  }
+
   if (detail.includes("otp_page_unrecoverable")) {
     return {
       code: "otp_page_unrecoverable",

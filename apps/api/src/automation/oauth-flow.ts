@@ -103,6 +103,7 @@ const OAUTH_PHONE_CODE_INVALID_PATTERNS = [
   "incorrect code",
   "wrong code",
 ];
+const OPENAI_USER_ALREADY_EXISTS_CODE = "user_already_exists";
 const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
   "phone_number_in_use",
   "phone_max_usage_exceeded",
@@ -711,6 +712,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 export const __test__ = {
   handleOAuthAddPhoneState,
   acceptAboutYouRequiredCheckboxes,
+  waitForAboutYouCompletion,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -1491,6 +1493,20 @@ async function waitForAboutYouCompletion(
       };
     }
 
+    if (isOpenAIUserAlreadyExistsError(createAccountState.error)) {
+      logger?.warn("about-you 返回邮箱已存在，按已有账号继续 OAuth", {
+        url: currentUrl,
+        createStatus: createAccountState.status,
+      });
+      return {
+        success: true,
+        currentUrl,
+        continueUrl: currentUrl,
+        pageType: "existing_account",
+        existingAccount: true,
+      };
+    }
+
     if (containsCallbackCode(currentUrl) || currentUrl.includes(DEFAULT_OAUTH_CONSENT_URL_FRAGMENT)) {
       return {
         success: true,
@@ -1531,6 +1547,28 @@ async function waitForAboutYouCompletion(
     createAccountState.error
       || `about-you 提交后未进入下一步页面: ${page.url()}`,
   );
+}
+
+function isOpenAIUserAlreadyExistsError(value: string): boolean {
+  const normalized = String(value || "").trim();
+  if (!normalized) {
+    return false;
+  }
+  if (
+    normalized.includes(OPENAI_USER_ALREADY_EXISTS_CODE)
+    || normalized.toLowerCase().includes("an account already exists for this email address")
+  ) {
+    return true;
+  }
+  try {
+    const payload = JSON.parse(normalized) as { error?: { code?: unknown; message?: unknown } };
+    const code = String(payload?.error?.code || "").trim();
+    const message = String(payload?.error?.message || "").trim().toLowerCase();
+    return code === OPENAI_USER_ALREADY_EXISTS_CODE
+      || message.includes("an account already exists for this email address");
+  } catch {
+    return false;
+  }
 }
 
 async function exchangeCodeForTokens({

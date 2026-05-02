@@ -783,6 +783,50 @@ describe("about-you checkbox handling", () => {
   });
 });
 
+describe("waitForAboutYouCompletion", () => {
+  it("continues OAuth when about-you create_account reports the email already exists", async () => {
+    let now = 0;
+    const dateNow = jest.spyOn(Date, "now").mockImplementation(() => {
+      now += 100;
+      return now;
+    });
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      evaluate: jest.fn(async () => true),
+    };
+    const logger = {
+      warn: jest.fn(),
+    };
+
+    await expect(oauthFlowTestExports.waitForAboutYouCompletion(
+      asOAuthPage(page),
+      {
+        status: 400,
+        continueUrl: "",
+        responsePageType: "",
+        error: JSON.stringify({
+          error: {
+            message: "An account already exists for this email address.",
+            code: "user_already_exists",
+          },
+        }),
+      },
+      1000,
+      logger as never,
+    )).resolves.toEqual(expect.objectContaining({
+      success: true,
+      existingAccount: true,
+      pageType: "existing_account",
+    }));
+
+    expect(logger.warn).toHaveBeenCalledWith("about-you 返回邮箱已存在，按已有账号继续 OAuth", expect.objectContaining({
+      createStatus: 400,
+    }));
+    dateNow.mockRestore();
+  });
+});
+
 describe("captureOAuthCallbackAfterActionError", () => {
   it("treats a consent click error as success once the page has already reached the callback url", async () => {
     const state = {
