@@ -429,9 +429,6 @@ export class JobsService {
       const result = await this.automation.runOnce({
         config,
         oauthOnly: job.mode === "oauth-only" || Boolean(payload.oauthOnly),
-        keepBrowserOpenForDebug: Boolean(payload.debug),
-        browserVisible: Boolean(payload.debug),
-        waitForDebugOnError: Boolean(payload.debug),
         onStart: async (meta) => {
           activeRunId = meta.runId;
           await this.upsertRunningRun(job.id, meta);

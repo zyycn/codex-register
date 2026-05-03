@@ -427,7 +427,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     flowDelayMs: resolveNumberEnv(source.FLOW_DELAY_MS, 120),
     debugPort: resolveOptionalNumberEnv(source.DEBUG_PORT),
     debugKeepBrowserOpen: resolveBooleanEnv(source.DEBUG_KEEP_BROWSER_OPEN, false),
-    browserVisible: false,
+    browserVisible: resolveBooleanEnv(source.DEBUG_BROWSER_VISIBLE, false),
     navigationTimeoutMs: resolveNumberEnv(source.NAVIGATION_TIMEOUT_MS, 30000),
     artifactsDir: source.ARTIFACTS_DIR ?? "./runtime/artifacts",
     userDataDirBase: source.USER_DATA_DIR_BASE ?? "./runtime/profiles",

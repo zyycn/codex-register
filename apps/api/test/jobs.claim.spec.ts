@@ -465,7 +465,7 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("makes only debug jobs visible and keeps them open for takeover", async () => {
+  it("does not let payload debug override env-owned browser debug behavior", async () => {
     const automation = {
       runOnce: jest.fn().mockResolvedValue({
         runId: "run-1",
@@ -494,12 +494,12 @@ describe("JobsService.claimNextJob", () => {
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
     const options = automation.runOnce.mock.calls[0][0];
     expect(options.config).not.toHaveProperty("headless");
-    expect(options.browserVisible).toBe(true);
-    expect(options.keepBrowserOpenForDebug).toBe(true);
-    expect(options.waitForDebugOnError).toBe(true);
+    expect(options).not.toHaveProperty("browserVisible");
+    expect(options).not.toHaveProperty("keepBrowserOpenForDebug");
+    expect(options).not.toHaveProperty("waitForDebugOnError");
   });
 
-  it("keeps regular jobs invisible without debug takeover behavior", async () => {
+  it("does not pass per-job debug browser flags for regular jobs", async () => {
     const automation = {
       runOnce: jest.fn().mockResolvedValue({
         runId: "run-1",
@@ -526,9 +526,9 @@ describe("JobsService.claimNextJob", () => {
 
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
     const options = automation.runOnce.mock.calls[0][0];
-    expect(options.browserVisible).toBe(false);
-    expect(options.keepBrowserOpenForDebug).toBe(false);
-    expect(options.waitForDebugOnError).toBe(false);
+    expect(options).not.toHaveProperty("browserVisible");
+    expect(options).not.toHaveProperty("keepBrowserOpenForDebug");
+    expect(options).not.toHaveProperty("waitForDebugOnError");
   });
 
   it("persists live run logs into run_events during execution", async () => {
@@ -709,7 +709,7 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("reports debug failures without leaking a headless config flag", async () => {
+  it("reports automation failures without leaking a headless config flag", async () => {
     const automation = {
       runOnce: jest.fn().mockRejectedValue(new Error("boom")),
     };

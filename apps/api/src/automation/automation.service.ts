@@ -81,9 +81,6 @@ export class AutomationService {
   async runOnce(options: {
     config: AutomationConfig;
     oauthOnly?: boolean;
-    keepBrowserOpenForDebug?: boolean;
-    browserVisible?: boolean;
-    waitForDebugOnError?: boolean;
     onStart?: (meta: {
       runId: string;
       artifactsDir: string;
@@ -114,12 +111,9 @@ export class AutomationService {
     const {
       config,
       oauthOnly = false,
-      keepBrowserOpenForDebug: keepBrowserOpenRequested = false,
-      browserVisible: browserVisibleRequested = false,
-      waitForDebugOnError = false,
     } = options;
     const keepBrowserOpenFromConfig = Boolean(config.package.debugKeepBrowserOpen);
-    const waitForDebugOnErrorEnabled = Boolean(waitForDebugOnError || keepBrowserOpenFromConfig);
+    const browserVisibleFromConfig = Boolean(config.package.browserVisible);
     const logger = this.loggerService.createLogger({
       onEntry: options.onLog,
     });
@@ -208,7 +202,7 @@ export class AutomationService {
       identity.mailOtpTimeoutMs = config.mail.otpTimeoutMs;
       identity.email = identity.mailboxAccount.email;
     }
-    let keepBrowserOpenForDebug = Boolean(keepBrowserOpenRequested || keepBrowserOpenFromConfig);
+    let keepBrowserOpenForDebug = keepBrowserOpenFromConfig;
     const artifactState: Record<string, unknown> = {
       runId,
       startUrl: resolveStartUrl(config),
@@ -235,7 +229,7 @@ export class AutomationService {
         logger.info("准备启动浏览器", {
           startUrl: resolveStartUrl(config),
           headless: false,
-          browserVisible: browserVisibleRequested,
+          browserVisible: browserVisibleFromConfig,
           email: identity.email,
           signupScenario: config.signupScenario,
           launchAttempt: browserLaunchAttempt,
@@ -247,7 +241,7 @@ export class AutomationService {
             package: {
               ...config.package,
               debugKeepBrowserOpen: keepBrowserOpenForDebug,
-              browserVisible: browserVisibleRequested,
+              browserVisible: browserVisibleFromConfig,
             },
           },
           buildBrowserSessionPaths(config, {
@@ -625,9 +619,7 @@ export class AutomationService {
 
           const shouldReplayStartupFlow = isStartupNavigationReplayableError(error)
             && browserRestartReplayCount < maxBrowserRestartReplays
-            && !keepBrowserOpenRequested
-            && !keepBrowserOpenFromConfig
-            && !waitForDebugOnErrorEnabled;
+            && !keepBrowserOpenFromConfig;
 
           if (shouldReplayStartupFlow) {
             browserRestartReplayCount += 1;
@@ -658,9 +650,7 @@ export class AutomationService {
               error = normalizeStartupNavigationReplayError(error);
             }
             keepBrowserOpenForDebug = !stopState.stopped
-              && (keepBrowserOpenRequested
-              || keepBrowserOpenFromConfig
-              || waitForDebugOnErrorEnabled);
+              && keepBrowserOpenFromConfig;
             artifactState.status = "failed";
             artifactState.finishedAt = nowIso();
             artifactState.error = error.message;

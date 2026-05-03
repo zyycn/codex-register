@@ -296,5 +296,4 @@ export interface JobPayload {
   oauthOnly?: boolean;
   startUrl?: string;
   note?: string;
-  debug?: boolean;
 }

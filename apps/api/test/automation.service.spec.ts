@@ -1013,11 +1013,11 @@ describe("AutomationService.runOnce", () => {
       },
     } as any);
 
+    config.package.debugKeepBrowserOpen = true;
     const service = createService({ browserService });
     const result = await service.runOnce({
       config,
       oauthOnly: true,
-      keepBrowserOpenForDebug: true,
     });
 
     expect(result.status).toBe("completed");

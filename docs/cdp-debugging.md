@@ -1,78 +1,83 @@
-# CDP 调试与启动手册
+# 调试手册
 
-本文档是浏览器调试链路的单一说明。项目调试全面使用 Chrome DevTools Protocol（CDP）。
+这份文档给新对话接手调试用。先按顺序判断环境，再启动任务，再用 CDP、运行日志和 SMS 平台状态三边对齐。不要只看其中一边下结论。
 
-## 端口约定
+## 先看这 5 件事
 
-- `1455`：API 与构建后的控制台入口。
-- `5173`：本地 Vite 前端开发入口。
-- `9222`：宿主机真实任务浏览器 CDP 入口。
-- `9223`：宿主机 UI 调试浏览器 CDP 入口。
-- `19222`：Docker 容器内真实任务浏览器 CDP 目标端口。
-- `19223`：Docker 容器内 UI 调试浏览器 CDP 目标端口。
-- `6080`：noVNC 浏览器接管入口。
+1. 当前目录必须是仓库根目录。
 
-本地直接运行时，真实任务浏览器通常直接监听 `9222`。Docker 模式下，API 进程内的真实任务浏览器监听 `19222`，宿主机通过 `start-codex-cdp-debug run` 代理到 `9222`。
+```bash
+pwd
+```
 
-## 调试链路是否正确
+2. 确认 API 是否活着。
 
-### 本地开发链路
+```bash
+curl -s http://127.0.0.1:1455/health
+```
 
-1. `pnpm dev` 启动 API。
-2. API 读取 `DEBUG_PORT`，默认 `9222`。
-3. 真实任务启动后，CloakBrowser 带 `--remote-debugging-port=9222`。
-4. `pnpm cdp status --port=9222` 应能看到 `/json/version` 和页面列表。
+3. 判断是本地进程还是 Docker。
 
-### Docker 运行链路
+```bash
+docker ps --format '{{.Names}} {{.Status}}' | grep codex-register || true
+ps -ef | grep -E 'dist/main|start:dev|nest' | grep -v grep || true
+```
 
-1. `docker/start.sh` 启动 X 环境。
-2. `docker/start.sh` 设置 `DEBUG_PORT=$RUN_DEBUG_TARGET_PORT`，默认 `19222`。
-3. 真实任务浏览器监听容器内 `127.0.0.1:19222`。
-4. `start-codex-cdp-debug run` 启动 TCP 代理：宿主机 `9222 -> 容器内 19222`。
-5. 宿主机执行 `pnpm cdp status --port=9222` 应能看到真实任务浏览器。
+4. 看当前是否有任务在跑。
 
-### UI 调试链路
+```bash
+curl -s 'http://127.0.0.1:1455/api/jobs?status=starting,running' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(s),null,2)))"
+```
 
-1. 本地可直接用 `pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173` 启动 UI 调试浏览器。
-2. Docker 模式用 `docker exec -d codex-register start-codex-cdp-debug ui`。
-3. 容器内 UI 调试浏览器监听 `19223`，宿主机通过 `9223` 访问。
+5. 看最近运行和最新 `runId`。
 
-### noVNC 接管链路
+```bash
+curl -s 'http://127.0.0.1:1455/api/runs?limit=5' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(s),null,2)))"
+```
 
-1. 前端点击“接管”会调用 `POST /api/dashboard/takeover/start`。
-2. 后端查找 `CDP_DEBUG_SCRIPT`、`/usr/local/bin/start-codex-cdp-debug` 或 `docker/cdp-debug.sh`。
-3. 后端执行 `start-codex-cdp-debug takeover`。
-4. 脚本启动 `x11vnc + websockify + noVNC`。
-5. 前端打开 `http://<host>:6080/codex-takeover.html?path=websockify`。
+如果要确认当前到底用哪个底层浏览器，看配置和最近启动日志：
 
-## 本地启动
+```bash
+grep -E '^(BROWSER_PROFILE|BROWSER_PATH|CLOAKBROWSER_BINARY_PATH)=' apps/api/.env
+node - <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const root = 'runtime/artifacts';
+const id = fs.readdirSync(root).sort().reverse().find(name => fs.existsSync(path.join(root, name, 'run.json')));
+if (!id) process.exit(0);
+const run = JSON.parse(fs.readFileSync(path.join(root, id, 'run.json'), 'utf8'));
+const launch = (run.logs || []).findLast?.(item => item.message === '浏览器已启动') || (run.logs || []).reverse().find(item => item.message === '浏览器已启动');
+console.log(JSON.stringify({ runId: id, browser: run.browser, launch: launch?.meta }, null, 2));
+NODE
+```
 
-启动 API：
+## 启动方式
+
+本地开发启动 API 和前端：
 
 ```bash
 pnpm dev
-```
-
-普通本地开发仍建议走 `pnpm dev`，任务浏览器会开在 Xvfb 虚拟屏幕里，不会弹到真实桌面。
-
-如果需要直接使用当前 DISPLAY：
-
-```bash
-pnpm dev:visible
-```
-
-普通任务仍会被移到屏幕外；`payload.debug=true` 的任务才会放到屏幕内用于接管。
-
-如果 API 仍跑在 Xvfb，但你想让 debug 任务切到另一个真实 display，可设置：
-
-```bash
-DEBUG_BROWSER_DISPLAY=:0 pnpm dev
-```
-
-启动 Web：
-
-```bash
 pnpm web:dev
+```
+
+构建后用 API 托管前端：
+
+```bash
+pnpm web:build
+pnpm build
+pnpm start
+```
+
+Docker 启动：
+
+```bash
+pnpm docker:up
+```
+
+ARM64 Docker：
+
+```bash
+pnpm docker:up:arm
 ```
 
 健康检查：
@@ -81,126 +86,28 @@ pnpm web:dev
 curl -s http://127.0.0.1:1455/health
 ```
 
-## Docker 调试附件
+常用入口：
 
-容器默认只启动 API 和浏览器运行所需的 X 环境，不常驻 CDP 代理和 noVNC。需要时按需启动：
+- 本地前端开发：`http://127.0.0.1:5173`
+- API 和 Docker 前端：`http://127.0.0.1:1455`
+- 健康检查：`http://127.0.0.1:1455/health`
 
-```bash
-docker exec codex-register start-codex-cdp-debug status
-docker exec -d codex-register start-codex-cdp-debug run
-docker exec -d codex-register start-codex-cdp-debug ui
-docker exec -d codex-register start-codex-cdp-debug takeover
-```
+## 启动和停止任务
 
-停止：
-
-```bash
-docker exec codex-register start-codex-cdp-debug stop all
-```
-
-命令语义：
-
-- `run`：代理宿主机 `9222` 到容器内 `19222`；真实任务浏览器仍由 API runtime 按需启动。
-- `ui`：代理宿主机 `9223` 到容器内 `19223`；如果 UI 调试浏览器不存在，会启动一份。
-- `takeover`：启动 noVNC 接管链路。
-- `status`：输出 `run`、`ui`、`takeover` 的状态。
-- `stop all`：停止脚本托管的调试附件。
-
-`external` 表示端口已被其他进程占用，不代表当前脚本已经接管。
-
-## `pnpm cdp` 工具
-
-仓库内置 `scripts/cdp-browser.mjs`，用于直接连 CDP 端口观测和操作页面。
-
-查看帮助：
-
-```bash
-pnpm cdp help
-```
-
-等待端口可用：
-
-```bash
-pnpm cdp wait --port=9222 --timeout=30000
-```
-
-查看浏览器和页面：
-
-```bash
-pnpm cdp status --port=9222
-pnpm cdp list --port=9222
-```
-
-抓页面摘要：
-
-```bash
-pnpm cdp snapshot --port=9222
-pnpm cdp snapshot --port=9222 --url-match=chatgpt.com
-```
-
-截图：
-
-```bash
-pnpm cdp screenshot --port=9222 --output=runtime/artifacts/current.png --full-page
-```
-
-启动一份 UI 调试浏览器：
-
-```bash
-pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173 --viewport=1440x900
-```
-
-打开页面：
-
-```bash
-pnpm cdp goto --port=9223 --url=http://127.0.0.1:5173/settings
-```
-
-操作页面：
-
-```bash
-pnpm cdp click --port=9223 --selector='button'
-pnpm cdp fill --port=9223 --selector='input[type=password]' --text='secret'
-pnpm cdp type --port=9223 --selector='input' --text='hello'
-pnpm cdp press --port=9223 --key=Enter
-pnpm cdp wait-for --port=9223 --selector='main'
-```
-
-读取 DOM 或布局指标：
-
-```bash
-pnpm cdp html --port=9223 --selector='body'
-pnpm cdp metrics --port=9223
-pnpm cdp eval --port=9223 --expr='() => location.href'
-```
-
-选择页面：
-
-- `--page=0`：按 `/json/list` 的页面索引选择。
-- `--url-match=...`：按 URL 片段选择。
-- `--title-match=...`：按标题片段选择。
-
-## 调试真实注册链路
-
-启动一轮任务：
+启动 1 轮：
 
 ```bash
 curl -s -X POST http://127.0.0.1:1455/api/runtime/start \
   -H 'Content-Type: application/json' \
-  -d '{"count":1,"intervalMs":0}'
+  --data '{"count":1,"intervalMs":0}'
 ```
 
-Docker 模式先打开 `9222` 代理：
+启动 6 轮，每轮结束后间隔 10 秒：
 
 ```bash
-docker exec -d codex-register start-codex-cdp-debug run
-```
-
-等待真实任务浏览器：
-
-```bash
-pnpm cdp wait --port=9222 --timeout=30000
-pnpm cdp snapshot --port=9222
+curl -s -X POST http://127.0.0.1:1455/api/runtime/start \
+  -H 'Content-Type: application/json' \
+  --data '{"count":6,"intervalMs":10000}'
 ```
 
 停止当前运行：
@@ -209,68 +116,391 @@ pnpm cdp snapshot --port=9222
 curl -s -X POST http://127.0.0.1:1455/api/runtime/stop
 ```
 
-如果希望运行结束后保留浏览器现场，设置：
+如果要失败后保留浏览器现场，在 `apps/api/.env` 设置后重启 API：
 
 ```env
 DEBUG_KEEP_BROWSER_OPEN=true
 ```
 
-然后重启 API。默认情况下任务结束、失败或停止后，旧 `9222` 页面都不应继续复用。
+如果要把任务窗口放到真实屏幕内，同时设置：
 
-## 现场判断
+```env
+DEBUG_BROWSER_VISIBLE=true
+DEBUG_BROWSER_DISPLAY=
+```
 
-核心 API：
+`DEBUG_BROWSER_DISPLAY` 只填 `:0` 这类 X display 字符串；不要填 `true`/`false`。Docker 里要看画面仍使用 noVNC 或 CDP，不会弹到宿主机桌面。
 
-- `GET /api/dashboard/snapshot`：worker、active jobs、runs、stats、logs。
-- `GET /api/jobs?status=starting,running`：当前活跃任务。
-- `GET /api/runs?limit=5`：最近运行，含 `browserJson.debugPort`。
+调试完建议改回：
 
-运行产物：
+```env
+DEBUG_KEEP_BROWSER_OPEN=false
+DEBUG_BROWSER_VISIBLE=false
+```
 
-- `runtime/artifacts/<runId>/run.json`
-- `runtime/artifacts/<runId>/live.png`
-- `runtime/artifacts/<runId>/*.png`
+## CDP 端口
+
+- `9222`：真实任务浏览器，主要调试注册/OAuth 页面。
+- `9223`：单独 UI 调试浏览器，主要调试控制台前端。
+- `6080`：noVNC 接管页面。
+
+Docker 里真实任务浏览器在容器内监听 `19222`，需要先打开宿主机代理：
+
+```bash
+docker exec -d codex-register start-codex-cdp-debug run
+```
+
+Docker UI 调试浏览器：
+
+```bash
+docker exec -d codex-register start-codex-cdp-debug ui
+```
+
+Docker noVNC 接管：
+
+```bash
+docker exec -d codex-register start-codex-cdp-debug takeover
+```
+
+查看 Docker 调试附件状态：
+
+```bash
+docker exec codex-register start-codex-cdp-debug status
+```
+
+停止 Docker 调试附件：
+
+```bash
+docker exec codex-register start-codex-cdp-debug stop all
+```
+
+## 用 CDP 看页面
+
+仓库内置 `pnpm cdp`。
+
+等待真实任务浏览器：
+
+```bash
+pnpm cdp wait --port=9222 --timeout=30000
+```
+
+列出页面：
+
+```bash
+pnpm cdp list --port=9222
+```
+
+抓页面摘要：
+
+```bash
+pnpm cdp snapshot --port=9222
+pnpm cdp snapshot --port=9222 --url-match=auth.openai.com
+pnpm cdp snapshot --port=9222 --url-match=chatgpt.com
+```
+
+截图：
+
+```bash
+pnpm cdp screenshot --port=9222 --output=runtime/artifacts/cdp.png --full-page
+```
+
+读取 DOM：
+
+```bash
+pnpm cdp html --port=9222 --selector='body'
+```
+
+执行页面 JS：
+
+```bash
+pnpm cdp eval --port=9222 --expr='() => ({ href: location.href, title: document.title, text: document.body.innerText.slice(0, 1000) })'
+```
+
+调试前端控制台：
+
+```bash
+pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173 --viewport=1440x900
+pnpm cdp goto --port=9223 --url=http://127.0.0.1:5173/settings
+pnpm cdp snapshot --port=9223
+```
+
+## 运行产物怎么看
+
+每一轮都有一个目录：
+
+```text
+runtime/artifacts/<runId>/
+```
+
+常用文件：
+
+- `run.json`：状态、邮箱、错误、日志、结果。
+- `live.png`：运行中的最近截图。
+- `*.png`：关键步骤截图。
+
+看最近运行的摘要：
+
+```bash
+node - <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const root = 'runtime/artifacts';
+const ids = fs.readdirSync(root).sort().slice(-10);
+for (const id of ids) {
+  const file = path.join(root, id, 'run.json');
+  if (!fs.existsSync(file)) continue;
+  const run = JSON.parse(fs.readFileSync(file, 'utf8'));
+  console.log(JSON.stringify({
+    runId: id,
+    status: run.status,
+    email: run.email,
+    finalUrl: run.finalUrl,
+    error: run.error,
+  }, null, 2));
+}
+NODE
+```
+
+看某一轮最后 30 条日志：
+
+```bash
+RUN_ID=2026-05-03_04-26-30-g5xgzx
+node - <<'NODE'
+const fs = require('fs');
+const runId = process.env.RUN_ID;
+const run = JSON.parse(fs.readFileSync(`runtime/artifacts/${runId}/run.json`, 'utf8'));
+for (const item of (run.logs || []).slice(-30)) {
+  console.log(`${item.timestamp || item.t} ${item.level} ${item.message || item.msg} ${item.meta ? JSON.stringify(item.meta) : ''}`);
+}
+NODE
+```
+
+## 任务状态 API
+
+当前运行：
+
+```bash
+curl -s 'http://127.0.0.1:1455/api/jobs?status=starting,running' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(s),null,2)))"
+```
+
+最近任务：
+
+```bash
+curl -s 'http://127.0.0.1:1455/api/jobs?limit=20' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>{const jobs=JSON.parse(s); console.log(JSON.stringify(jobs.map(j=>({id:j.id,status:j.status,runId:j.runId,error:j.errorText||j.errorMessage||j.error,finishedAt:j.finishedAt})),null,2));})"
+```
+
+首页快照：
+
+```bash
+curl -s 'http://127.0.0.1:1455/api/dashboard/snapshot' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(s),null,2)))"
+```
+
+最近运行：
+
+```bash
+curl -s 'http://127.0.0.1:1455/api/runs?limit=5' | node -e "let s='';process.stdin.on('data',d=>s+=d);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(s),null,2)))"
+```
+
+## SMSPool 对照
+
+SMSPool 调试必须同时看本地日志和平台状态。
+
+查当前 active 订单：
+
+```bash
+SMS_POOL_API_KEY='填你的 key'
+node - <<'NODE'
+const key = process.env.SMS_POOL_API_KEY;
+async function post(path, body) {
+  const r = await fetch(`https://api.smspool.net${path}`, { method: 'POST', body: new URLSearchParams(body) });
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { return t; }
+}
+(async () => {
+  console.log(JSON.stringify(await post('/request/active', { key }), null, 2));
+})();
+NODE
+```
+
+查指定订单验证码：
+
+```bash
+SMS_POOL_API_KEY='填你的 key'
+ORDER_ID='填 activationId'
+node - <<'NODE'
+const key = process.env.SMS_POOL_API_KEY;
+const orderid = process.env.ORDER_ID;
+async function post(path, body) {
+  const r = await fetch(`https://api.smspool.net${path}`, { method: 'POST', body: new URLSearchParams(body) });
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { return t; }
+}
+(async () => {
+  const [active, check] = await Promise.all([
+    post('/request/active', { key }),
+    post('/sms/check', { key, orderid }),
+  ]);
+  console.log(JSON.stringify({ active, check }, null, 2));
+})();
+NODE
+```
+
+判断规则：
+
+- `/request/active` 为空：平台没有 active order，通常表示订单已归档/释放。
+- `/request/active` 有 `status=completed` 且 `code` 存在：平台已有验证码，本地应很快出现“短信验证码已获取”。
+- `/request/active` 是 `resend`：刚触发重发，继续看是否转 `completed`。
+- `/sms/check` 能查到历史验证码，不代表订单还 active；是否 active 以 `/request/active` 为准。
+
+本地数据库看 SMS 复用次数：
+
+```bash
+node - <<'NODE'
+const Database = require('./apps/api/node_modules/better-sqlite3');
+const db = new Database('runtime/data/data.db', { readonly: true });
+const rows = db.prepare(`
+  select activation_id activationId, phone_number phoneNumber,
+    count(*) total,
+    sum(case when status='completed' then 1 else 0 end) success,
+    group_concat(status || ':' || token_present) statuses,
+    max(updated_at) lastUpdatedAt
+  from sms_activation_bindings
+  group by activation_id, phone_number
+  order by max(updated_at) desc
+  limit 12
+`).all();
+console.log(JSON.stringify(rows, null, 2));
+db.close();
+NODE
+```
+
+## HeroSMS 对照
+
+HeroSMS 主要看本地日志里的：
+
+- `HeroSMS getNumberV2`
+- `NO_NUMBERS`
+- `setStatus`
+- `activationId`
+- `operator`
+- `price`
+
+配置入口见 [运行配置](./configuration.md) 的 `SMS 接码` 小节。指定运营商时，价格过滤和购买都应带同一个运营商参数。
+
+## 邮箱池对照
+
+看邮箱池状态：
+
+```bash
+node - <<'NODE'
+const Database = require('./apps/api/node_modules/better-sqlite3');
+const db = new Database('runtime/data/data.db', { readonly: true });
+const rows = db.prepare(`
+  select email,status,note,cooldown_until cooldownUntil,last_used_at lastUsedAt,updated_at updatedAt
+  from mailbox_pool_entries
+  order by updated_at desc
+  limit 20
+`).all();
+console.log(JSON.stringify(rows, null, 2));
+db.close();
+NODE
+```
 
 常见判断：
 
-1. `9222` 不通
-- 本地：确认任务已经启动，并查看 `GET /api/jobs?status=starting,running`。
-- Docker：先执行 `docker exec -d codex-register start-codex-cdp-debug run`。
-- 查看 `GET /api/runs?limit=5` 的 `browserJson.debugPort`。
+- `active`：可被后续任务抽取。
+- `used`：已成功使用，不会再次作为新邮箱注入。
+- `disabled`：被风控、验证码超时、不可用等原因停用。
+- `cooldown_until` 未过期：暂时不会被注入。
 
-2. `9223` 不通
-- 本地：用 `pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173`。
-- Docker：用 `docker exec -d codex-register start-codex-cdp-debug ui`。
-- 检查端口占用和 `start-codex-cdp-debug status`。
+如果 about-you 返回 `user_already_exists`，它是邮箱已经在 OpenAI 侧存在，不是姓名重复。当前逻辑会按已有账号继续 OAuth。
 
-3. noVNC 接管不可用
-- 检查 `POST /api/dashboard/takeover/start` 返回。
-- 检查 `docker exec codex-register start-codex-cdp-debug status`。
-- 确认 `6080` 没被占用。
+## 常见问题
 
-4. 页面状态不确定
-- 先 `pnpm cdp list --port=9222`。
-- 再 `pnpm cdp snapshot --port=9222 --page=0`。
-- 必要时 `pnpm cdp screenshot --port=9222 --full-page`。
-- 最后读 `run.json` 和 live screenshot。
+### 9222 连不上
 
-5. selector 漂移
-- 先用 `pnpm cdp html` 或 `pnpm cdp snapshot` 看真实 DOM。
-- 再改 `apps/api/src/automation/signup-flow.ts` 或 `apps/api/src/automation/oauth-flow.ts`。
+1. 确认任务正在 `starting` 或 `running`。
+2. Docker 模式先执行：
 
-## 代码位置
+```bash
+docker exec -d codex-register start-codex-cdp-debug run
+```
 
-- CDP 工具：`scripts/cdp-browser.mjs`
-- 浏览器启动与 CDP 端口：`apps/api/src/automation/browser.utils.ts`
-- runtime 启停入口：`apps/api/src/jobs/jobs.controller.ts`
-- worker 轮询：`apps/api/src/jobs/job-worker.service.ts`
-- dashboard 快照、SSE、takeover 启动：`apps/api/src/dashboard/dashboard.controller.ts`
-- Docker CDP 代理与 noVNC：`docker/cdp-debug.sh`、`docker/display-stack.sh`
-- 注册 / OAuth 流程：`apps/api/src/automation/signup-flow.ts`、`apps/api/src/automation/oauth-flow.ts`
+3. 等端口：
 
-## 原则
+```bash
+pnpm cdp wait --port=9222 --timeout=30000
+```
 
-- `9222` 只代表当前真实任务浏览器，不跨任务复用。
-- `9223` 只用于控制台 UI 调试。
-- Docker 容器内目标端口是 `19222` / `19223`，宿主机入口是 `9222` / `9223`。
-- 需要人工接管时用 noVNC `6080`，需要程序化观测和操作时用 `pnpm cdp`。
+4. 仍不通就看最近 `run.json` 里的 `browser.debugPort` 和浏览器启动日志。
+
+### 页面卡住但日志还在跑
+
+1. `pnpm cdp snapshot --port=9222`
+2. `pnpm cdp screenshot --port=9222 --output=runtime/artifacts/stuck.png --full-page`
+3. 看 `runtime/artifacts/<runId>/run.json` 最后 30 条日志。
+4. 如果是 SMS 阶段，同时查 SMSPool `/request/active` 和 `/sms/check`。
+
+### about-you 复选框问题
+
+先看页面是否有“我同意以下所有各项”。有的话逻辑应该先勾选，再走原来的提交按钮。
+
+调试命令：
+
+```bash
+pnpm cdp snapshot --port=9222 --url-match=about-you
+pnpm cdp html --port=9222 --url-match=about-you --selector='body'
+```
+
+相关代码：
+
+- `apps/api/src/automation/oauth-flow.ts`
+- `apps/api/src/automation/signup-flow.ts`
+
+### about-you 返回 user_already_exists
+
+这不是用户名重复。服务端返回的是：
+
+```json
+{
+  "error": {
+    "message": "An account already exists for this email address.",
+    "code": "user_already_exists"
+  }
+}
+```
+
+含义是邮箱在 OpenAI 侧已有账号。当前逻辑应继续 OAuth，而不是本轮失败。
+
+### 平台有短信验证码，本地没拿到
+
+1. 从日志找 `activationId`。
+2. 查 SMSPool `/request/active`。
+3. 查 SMSPool `/sms/check`。
+4. 对照本地日志是否有“短信验证码已获取”。
+5. 如果平台 `completed` 且本地长期轮询，重点看 `apps/api/src/automation/sms/sms-pool.ts` 的验证码边界判断、重发前快照和旧码过滤。
+
+### 3 次复用后没有释放
+
+1. 查 `sms_activation_bindings` 是否同一 `activationId` 有 `success=3`。
+2. 查 SMSPool `/request/active` 是否还包含该 order。
+3. 如果 `/request/active` 为空，只是 `/sms/check` 能查历史码，这是正常历史查询，不代表 active。
+
+### Docker 任务无法启动
+
+1. `docker logs -f codex-register`
+2. `curl -s http://127.0.0.1:1455/health`
+3. 检查 `BROWSER_PATH` 对应文件是否在宿主机 `runtime/browser` 里存在且可执行。
+4. ARM64 不要用 x86_64 AppImage，使用 `pnpm docker:up:arm`。
+
+## 调试闭环
+
+每次排查至少留下这些结论：
+
+- `runId`
+- 当前页面 URL 和页面摘要
+- 最近 20-30 条运行日志
+- 如果涉及 SMS：activationId、平台 `/request/active`、平台 `/sms/check`
+- 如果涉及邮箱：邮箱池状态
+- 判断是页面问题、接口问题、平台状态问题，还是本地状态机问题
+- 改完后跑过的测试命令

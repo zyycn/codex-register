@@ -36,8 +36,8 @@ pnpm web:dev
 
 说明：
 
-- `pnpm dev` 和 `pnpm start` 默认走 `xvfb-run`，本地开发不会把任务浏览器弹到真实桌面。
-- 如果 API 直接跑在真实桌面 DISPLAY 上，普通任务窗口会被移到屏幕外；只有 `payload.debug=true` 的任务会放到屏幕内用于接管。
+- `pnpm dev` 和 `pnpm start` 会委托 API 脚本，API 默认走 `xvfb-run`，本地开发不会把任务浏览器弹到真实桌面。
+- 调试开关只从 `apps/api/.env` 读取：`DEBUG_KEEP_BROWSER_OPEN=true` 保留浏览器现场，`DEBUG_BROWSER_VISIBLE=true` 把任务窗口放到屏幕内。任务 payload 里的 `debug` 不再控制浏览器行为。
 - 本地开发时前端入口是 `http://127.0.0.1:5173`，API 在 `http://127.0.0.1:1455`。
 - SMS 接码相关环境变量见 `apps/api/.env.example` 和 [运行配置](docs/configuration.md) 的 `SMS 接码` 小节；默认 `SMS_PROVIDER=none`。
 - `http://127.0.0.1:1455/` 只有在执行过 `pnpm web:build` 或使用 Docker 镜像后，才会由 API 托管构建后的控制台页面；未构建时会返回 `UI build not found`。
@@ -54,17 +54,28 @@ pnpm docker:up
 - ARM64 使用 `pnpm docker:up:arm`，会清空 `BROWSER_PATH` 并使用 CloakBrowser 安装到镜像内的内置浏览器。
 - 具体下载命令、SHA256 和 GitHub 链接见 [Docker 运行](docs/docker.md)
 
+## 调试入口
+
+新对话接手调试时先看 [调试手册](docs/cdp-debugging.md)。里面按顺序覆盖：
+
+- 判断当前是本地 API 还是 Docker。
+- 启动、停止 1 轮或多轮任务。
+- 用 `pnpm cdp` 连接真实任务页面。
+- 对齐 `run.json`、页面 DOM、截图、任务 API。
+- 对齐 SMSPool `/request/active`、`/sms/check` 和本地 SMS 绑定记录。
+- 处理 about-you、验证码、复用 3 次释放、Docker CDP 代理等常见问题。
+
 ## 常用命令
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm dev` | 使用 `xvfb-run` 启动 API 开发服务 |
-| `pnpm dev:visible` | 直接使用当前 DISPLAY 启动 API；普通任务仍移到屏幕外，debug 任务可见 |
+| `pnpm dev` | 启动 API 开发服务；API 子脚本默认使用 `xvfb-run` |
+| `pnpm dev:visible` | 直接使用当前 DISPLAY 启动 API；窗口是否放屏幕内由 `DEBUG_BROWSER_VISIBLE` 控制 |
 | `pnpm web:dev` | 启动 Vite 前端开发服务器 |
 | `pnpm build` | 构建 API |
 | `pnpm web:build` | 构建前端静态资源 |
-| `pnpm start` | 使用 `xvfb-run` 启动构建后的 API |
-| `pnpm start:visible` | 直接使用当前 DISPLAY 启动构建后的 API；普通任务仍移到屏幕外，debug 任务可见 |
+| `pnpm start` | 启动构建后的 API；API 子脚本默认使用 `xvfb-run` |
+| `pnpm start:visible` | 直接使用当前 DISPLAY 启动构建后的 API；窗口是否放屏幕内由 `DEBUG_BROWSER_VISIBLE` 控制 |
 | `pnpm typecheck` | 后端 TypeScript 检查 |
 | `pnpm --filter web exec vue-tsc --noEmit` | 前端 TypeScript 检查 |
 | `pnpm test` | API 单元测试 |
@@ -163,7 +174,7 @@ pnpm docker:up
 - [Docker Hub 镜像说明](docs/dockerhub.md)：直接基于现成镜像启动，含外挂浏览器下载、`docker run` / `docker compose` 示例。
 - [运行配置](docs/configuration.md)：`.env`、运行时配置、资源库存和配置入口。
 - [测试与校验](docs/testing.md)：测试命令、构建命令和验证边界。
-- [CDP 调试与启动手册](docs/cdp-debugging.md)：真实站点联调、CDP 端口、按需调试入口和排障原则。
+- [调试手册](docs/cdp-debugging.md)：新对话接手调试、CDP、运行产物、SMS 对照和常见问题。
 
 ## 约束
 

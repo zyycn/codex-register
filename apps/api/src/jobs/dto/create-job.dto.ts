@@ -12,8 +12,4 @@ export class CreateJobDto {
   @IsOptional()
   @IsString()
   note?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  debug?: boolean;
 }

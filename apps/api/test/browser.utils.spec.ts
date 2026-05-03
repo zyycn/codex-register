@@ -352,6 +352,15 @@ describe("waitForCloudflareClear", () => {
     expect(buildInvisibleBrowserEnv(baseEnv, "", { browserVisible: true }).DISPLAY).toBe(":0");
   });
 
+  it("ignores boolean-looking DEBUG_BROWSER_DISPLAY values", () => {
+    const baseEnv = {
+      DISPLAY: ":107",
+      DEBUG_BROWSER_DISPLAY: "true",
+    } as NodeJS.ProcessEnv;
+
+    expect(buildInvisibleBrowserEnv(baseEnv, "", { browserVisible: true }).DISPLAY).toBe(":107");
+  });
+
   it("moves regular browser windows offscreen while keeping debug windows onscreen", () => {
     const regularArgs = buildLaunchArgs(buildBrowserArgsConfig(false), 9222);
     const debugArgs = buildLaunchArgs(buildBrowserArgsConfig(true), 9222);

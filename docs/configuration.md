@@ -75,8 +75,9 @@
 | `NAVIGATION_TIMEOUT_MS` | `30000` | wrapper 使用的导航超时时间。 |
 | `FLOW_DELAY_MS` | `120` | 项目动作编排层的默认等待间隔。 |
 | `DEBUG_KEEP_BROWSER_OPEN` | `false` | 任务结束后不自动关闭浏览器，便于调试接管。 |
-| `DEBUG_BROWSER_DISPLAY` | 空 | 仅 debug 任务使用的真实 X display，例如 `:0`。留空时 debug 任务也运行在 API 所在 display。 |
-| `BROWSER_HIDDEN_WINDOW_LEFT` / `BROWSER_HIDDEN_WINDOW_TOP` | `32000` / `32000` | 非 debug 任务在真实 DISPLAY 上的屏幕外窗口位置。 |
+| `DEBUG_BROWSER_VISIBLE` | `false` | 是否把任务浏览器窗口放到屏幕内。Docker 里仍需要 noVNC/CDP 接管，不会弹到宿主机桌面。 |
+| `DEBUG_BROWSER_DISPLAY` | 空 | 可见窗口使用的真实 X display，例如 `:0`。不要填 `true`/`false`；留空表示使用 API 当前 DISPLAY。 |
+| `BROWSER_HIDDEN_WINDOW_LEFT` / `BROWSER_HIDDEN_WINDOW_TOP` | `32000` / `32000` | 不可见任务在真实 DISPLAY 上的屏幕外窗口位置。 |
 | `DEBUG_PORT` | `9222` | 自动化浏览器远程调试端口。本地直接运行时通常就是浏览器监听端口；Docker 模式下会在容器启动时被重定向到容器内目标端口 `19222`，宿主机仍通过 `9222` 附着。 |
 | `ARTIFACTS_DIR` | `./runtime/artifacts` | 运行产物目录。 |
 | `USER_DATA_DIR_BASE` | `./runtime/profiles` | 浏览器用户数据目录根路径。 |
@@ -155,10 +156,18 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `SMS_POOL_COUNTRY` | `1` | SMSPool 国家 ID；`1` 是 `United States`。 |
 | `SMS_POOL_POOL` | 空 | SMSPool pool ID/name，留空表示自动选择。 |
 | `SMS_POOL_MAX_PRICE` | `0.3` | SMSPool 单号最高价格。系统会先读取 `/request/price`，超过该价格不会调用 `/purchase/sms`。 |
-| `SMS_POOL_POLL_ATTEMPTS` | `48` | 等待 SMSPool 短信验证码的轮询次数。 |
-| `SMS_POOL_POLL_INTERVAL_MS` | `5000` | 等待 SMSPool 短信验证码的轮询间隔，单位毫秒。 |
+| `SMS_POOL_PRICING_OPTION` | `1` | SMSPool 定价选项。`1` 表示优先成功率，`0` 表示优先便宜。 |
+| `SMS_POOL_POLL_ATTEMPTS` | `120` | SMSPool 单次等待验证码的轮询次数。OAuth 手机验证码阶段会按 480 秒总等待扩展有效轮询次数，避免配置值过小提前退出。 |
+| `SMS_POOL_POLL_INTERVAL_MS` | `4000` | SMSPool 单次轮询验证码间隔，单位毫秒。 |
 
-HeroSMS broker 会按相同配置在服务进程内复用当前 activation；同一个手机号最多成功使用 3 次。第 2、3 次使用前会先调用 HeroSMS `setStatus=3` 请求下一条短信，单次等待验证码时每 60 秒最多重发 3 次，达到三次成功后调用 `setStatus=6` 完成并释放。
+OAuth 手机验证码阶段的统一行为：
+
+- 最长等待验证码 `480` 秒。
+- 页面重发短信间隔 `240` 秒。
+- 同一个手机号最多成功绑定 `3` 次。
+- 复用第 2、3 次时会先请求下一条短信，避免吃到上一次验证码。
+
+HeroSMS broker 会按相同配置在服务进程内复用当前 activation；达到三次成功后调用 `setStatus=6` 完成并释放。
 
 SMSPool 使用独立 provider，走 SMSPool 原生 `/purchase/sms`、`/sms/check`、`/sms/resend`、`/sms/cancel` 和 `/request/active` 接口；国家、服务、pool 下拉分别来自 `/country/retrieve_all`、`/service/retrieve_all`、`/pool/retrieve_all`。
 

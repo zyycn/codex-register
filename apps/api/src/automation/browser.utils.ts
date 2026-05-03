@@ -1292,7 +1292,7 @@ export function buildInvisibleBrowserEnv(
   }
 
   if (options.browserVisible) {
-    const visibleDisplay = String(baseEnv.DEBUG_BROWSER_DISPLAY || baseEnv.BROWSER_VISIBLE_DISPLAY || "").trim();
+    const visibleDisplay = normalizeVisibleDisplay(baseEnv.DEBUG_BROWSER_DISPLAY || baseEnv.BROWSER_VISIBLE_DISPLAY);
     if (visibleDisplay) {
       nextEnv.DISPLAY = visibleDisplay;
     }
@@ -1303,6 +1303,17 @@ export function buildInvisibleBrowserEnv(
   }
 
   return nextEnv;
+}
+
+function normalizeVisibleDisplay(value: unknown): string {
+  const normalized = String(value || "").trim();
+  if (!normalized) {
+    return "";
+  }
+  if (/^(?:true|false|1|0)$/i.test(normalized)) {
+    return "";
+  }
+  return normalized;
 }
 
 export async function resolveDebugPort(config: AutomationConfig): Promise<number> {

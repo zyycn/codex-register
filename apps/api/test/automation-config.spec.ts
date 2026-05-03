@@ -24,6 +24,8 @@ describe("automation config env loading", () => {
       FINGERPRINT_CHROMIUM_EXTRA_ARGS: "--disable-blink-features=AutomationControlled,--test-flag=value",
       FLOW_DELAY_MS: "120",
       DEBUG_PORT: "9222",
+      DEBUG_KEEP_BROWSER_OPEN: "true",
+      DEBUG_BROWSER_VISIBLE: "true",
       NAVIGATION_TIMEOUT_MS: "30000",
       ARTIFACTS_DIR: "./runtime/artifacts",
       USER_DATA_DIR_BASE: "./runtime/profiles",
@@ -69,6 +71,8 @@ describe("automation config env loading", () => {
       "--test-flag=value",
     ]);
     expect(resolved.package.debugPort).toBe(9222);
+    expect(resolved.package.debugKeepBrowserOpen).toBe(true);
+    expect(resolved.package.browserVisible).toBe(true);
     expect(resolved.oauth.clientId).toBe("client-id");
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.sms).toEqual({
