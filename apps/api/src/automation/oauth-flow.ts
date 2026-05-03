@@ -142,6 +142,7 @@ const OAUTH_OTP_LOGIN_TEXTS = [
   "验证码登录",
 ];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
+const OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS = 3;
 const OAUTH_CLOUDFLARE_WAIT_MS = 15000;
 
 export async function completeAboutYou({
@@ -282,6 +283,9 @@ export async function runOAuthFlow({
   let lastState = "";
   let stepIndex = 0;
   let completed = false;
+  const runtimeBudget: OAuthRuntimeBudget = {
+    passwordOtpSwitchAttempts: 0,
+  };
 
   configureOAuthPage(oauthPage, oauthTimeoutMs);
 
@@ -345,6 +349,7 @@ export async function runOAuthFlow({
         logger,
         callbackState,
         stepIndex,
+        runtimeBudget,
         consentPathFragment: oauthConfig.consentPathFragment,
       });
       stepIndex = next.stepIndex;
@@ -425,7 +430,12 @@ type OAuthStateHandlerParams = {
   logger: RunLogger;
   callbackState: { callbackUrl: string };
   stepIndex: number;
+  runtimeBudget: OAuthRuntimeBudget;
   consentPathFragment: string;
+};
+
+type OAuthRuntimeBudget = {
+  passwordOtpSwitchAttempts: number;
 };
 
 async function handleOAuthState(params: OAuthStateHandlerParams & {
@@ -717,6 +727,8 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
 export const __test__ = {
   handleOAuthAddPhoneState,
+  handleOAuthPasswordState,
+  switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
   waitForAboutYouCompletion,
 };
@@ -792,6 +804,7 @@ async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<O
       artifactsDir: params.artifactsDir,
       logger: params.logger,
       stepIndex: nextStepIndex,
+      runtimeBudget: params.runtimeBudget,
     });
     return { action: "continue", stepIndex: advancedStepIndex };
   }
@@ -805,6 +818,7 @@ async function handleOAuthPasswordEntryState(params: OAuthStateHandlerParams): P
     artifactsDir: params.artifactsDir,
     logger: params.logger,
     stepIndex: params.stepIndex,
+    runtimeBudget: params.runtimeBudget,
   });
   return { action: "continue", stepIndex: nextStepIndex };
 }
@@ -880,12 +894,33 @@ async function handleOAuthPasswordState(params: {
   artifactsDir: string;
   logger: RunLogger;
   stepIndex: number;
+  runtimeBudget: OAuthRuntimeBudget;
 }): Promise<number> {
   const { oauthPage, oauthTimeoutMs, artifactsDir, logger } = params;
   const nextStepIndex = params.stepIndex + 1;
+  params.runtimeBudget.passwordOtpSwitchAttempts += 1;
+
+  if (params.runtimeBudget.passwordOtpSwitchAttempts > OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS) {
+    await recordPageSnapshot(oauthPage, {
+      label: "oauth-password-otp-switch-exhausted",
+      level: "error",
+      emoji: "🔁",
+      message: "OAuth 密码页切换验证码登录次数耗尽",
+      bodyMaxLength: 1600,
+      meta: {
+        url: oauthPage.url(),
+        attempts: params.runtimeBudget.passwordOtpSwitchAttempts - 1,
+        maxAttempts: OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS,
+      },
+    }).catch(() => undefined);
+    await saveScreenshot(oauthPage, artifactsDir, `12-oauth-otp-switch-exhausted-${nextStepIndex}`).catch(() => {});
+    throw new Error(`OAuth 密码页无法切换到验证码登录，已重试 ${OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS} 次`);
+  }
 
   logger?.info("OAuth 密码页已进入，直接切换一次性验证码登录", {
     url: oauthPage.url(),
+    attempt: params.runtimeBudget.passwordOtpSwitchAttempts,
+    maxAttempts: OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS,
   });
   await retryAction(oauthPage, oauthTimeoutMs, logger, "OAuth 切换验证码登录", async () => {
     const readiness = await waitForOAuthPasswordOtpSwitchReady(oauthPage, oauthTimeoutMs);
@@ -1374,10 +1409,21 @@ async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): P
     throw new Error("OAuth 无法切到一次性验证码登录");
   }
 
-  await Promise.race([
-    page.waitForSelector(OAUTH_CODE_SELECTORS[0], { state: "visible", timeout: timeoutMs }).catch(() => null),
-    page.waitForFunction(() => window.location.href.includes("/email-verification"), undefined, { timeout: timeoutMs }).catch(() => null),
-  ]);
+  const deadline = Date.now() + Math.min(timeoutMs, 12000);
+  const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (
+      page.url().includes("/email-verification")
+      || page.url().includes("/email-otp")
+      || await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)
+    ) {
+      return;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error("OAuth 切换一次性验证码登录后页面未进入验证码页");
 }
 
 async function fillAboutYouExtraFields(

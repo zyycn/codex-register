@@ -534,6 +534,56 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
   });
 });
 
+describe("switchToEmailOtpLogin", () => {
+  it("fails instead of reporting success when the OTP switch click leaves the page on password", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/log-in/password"),
+      evaluate: jest.fn(async (fn: unknown, patterns?: string[]) => {
+        if (Array.isArray(patterns)) {
+          return true;
+        }
+        return false;
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (["input[name='password']", "input[name='new-password']", "input[type='password']"].includes(selector)) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 100),
+    ).rejects.toThrow("OAuth 切换一次性验证码登录后页面未进入验证码页");
+  });
+});
+
+describe("handleOAuthPasswordState", () => {
+  it("stops retrying the password OTP switch after the OAuth-level budget is exhausted", async () => {
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    const page = {
+      url: jest.fn(() => "https://auth.openai.com/log-in/password"),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthPasswordState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 100,
+      artifactsDir: "/tmp",
+      logger: logger as any,
+      stepIndex: 3,
+      runtimeBudget: { passwordOtpSwitchAttempts: 3 },
+    })).rejects.toThrow("OAuth 密码页无法切换到验证码登录，已重试 3 次");
+  });
+});
+
 describe("waitForOAuthPhoneCodeReady", () => {
   it("accepts a visible phone OTP input even when the phone input remains mounted", async () => {
     const page = buildPhoneCodeReadyPage();
@@ -653,6 +703,7 @@ describe("handleOAuthAddPhoneState", () => {
       logger: logger as any,
       callbackState: { callbackUrl: "" },
       stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
