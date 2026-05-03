@@ -26,6 +26,13 @@ describe("sqlite schema", () => {
         .map((row) => row.name);
       expect(columns.every((name) => !/[A-Z]/.test(name))).toBe(true);
     }
+    const accountColumns = (sqlite.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>)
+      .map((row) => row.name);
+    expect(accountColumns).toEqual(expect.arrayContaining([
+      "sub2api_status",
+      "sub2api_message",
+      "sub2api_updated_at",
+    ]));
 
     sqlite.close();
   });

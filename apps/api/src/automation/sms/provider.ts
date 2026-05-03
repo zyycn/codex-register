@@ -3,6 +3,8 @@ export interface SmsActivation {
   phoneNumber: string;
   activationTime?: Date;
   expiresAt?: Date;
+  countryIso?: string;
+  countryDialCode?: string;
   canRequestAnotherSms?: boolean;
   reusedExisting?: boolean;
   requiresAnotherSms?: boolean;
@@ -26,6 +28,7 @@ export interface SmsWaitForCodeOptions {
   resendImmediately?: boolean;
   suppressImmediateResendAction?: boolean;
   keepAttemptOpenOnFailure?: boolean;
+  assertNotStopped?: () => Promise<void>;
 }
 
 export interface SmsProvider<

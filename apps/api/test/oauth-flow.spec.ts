@@ -693,6 +693,25 @@ describe("resolveOAuthPhoneInput", () => {
       localNumber: "4197237021",
     });
   });
+
+  it("splits Argentina numbers into country and local number", () => {
+    expect(resolveOAuthPhoneInput("+5491123456789")).toEqual({
+      countryCode: "AR",
+      fullNumber: "+5491123456789",
+      localNumber: "91123456789",
+    });
+  });
+
+  it("uses provider country metadata before the fallback prefix table", () => {
+    expect(resolveOAuthPhoneInput("+5491123456789", {
+      countryIso: "AR",
+      countryDialCode: "54",
+    })).toEqual({
+      countryCode: "AR",
+      fullNumber: "+5491123456789",
+      localNumber: "91123456789",
+    });
+  });
 });
 
 describe("submitPrimaryAction", () => {

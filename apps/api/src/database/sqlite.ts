@@ -148,6 +148,9 @@ function ensureSchema(sqlite: Database.Database): void {
       final_url TEXT NOT NULL,
       refresh_token_present INTEGER NOT NULL,
       status TEXT NOT NULL,
+      sub2api_status TEXT,
+      sub2api_message TEXT,
+      sub2api_updated_at TEXT,
       logs_json TEXT NOT NULL,
       error_text TEXT,
       created_at TEXT NOT NULL,
@@ -193,4 +196,19 @@ function ensureSchema(sqlite: Database.Database): void {
       updated_at TEXT NOT NULL
     );
   `);
+  ensureColumn(sqlite, "accounts", "sub2api_status TEXT");
+  ensureColumn(sqlite, "accounts", "sub2api_message TEXT");
+  ensureColumn(sqlite, "accounts", "sub2api_updated_at TEXT");
+}
+
+function ensureColumn(sqlite: Database.Database, table: string, definition: string): void {
+  const column = definition.trim().split(/\s+/, 1)[0];
+  if (!column) {
+    return;
+  }
+  const rows = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (rows.some((row) => row.name === column)) {
+    return;
+  }
+  sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
 }

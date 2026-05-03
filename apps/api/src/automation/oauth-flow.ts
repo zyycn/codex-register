@@ -125,6 +125,7 @@ const OAUTH_DIALING_COUNTRY_BY_PREFIX = [
   { prefix: "1", countryCode: "US", localLength: 10 },
   { prefix: "33", countryCode: "FR" },
   { prefix: "44", countryCode: "GB" },
+  { prefix: "54", countryCode: "AR" },
   { prefix: "52", countryCode: "MX" },
   { prefix: "60", countryCode: "MY" },
   { prefix: "66", countryCode: "TH" },
@@ -517,7 +518,10 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       params.context.reservedSmsActivation = null;
     }
     const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
-    const phoneInput = resolveOAuthPhoneInput(phoneNumber);
+    const phoneInput = resolveOAuthPhoneInput(phoneNumber, {
+      countryIso: lease.countryIso,
+      countryDialCode: lease.countryDialCode,
+    });
     if (params.context.runId && params.context.email) {
       await broker.recordAttempt?.({
         runId: params.context.runId,
@@ -612,6 +616,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
         resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
         maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
+        assertNotStopped: params.context.assertNotStopped,
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
         },
@@ -659,6 +664,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
           resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
           maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
+          assertNotStopped: params.context.assertNotStopped,
           resendAction: async () => {
             return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
           },
@@ -1908,9 +1914,21 @@ type OAuthPhoneInput = {
   localNumber: string;
 };
 
-export function resolveOAuthPhoneInput(phoneNumber: string): OAuthPhoneInput {
+export function resolveOAuthPhoneInput(
+  phoneNumber: string,
+  countryMeta: { countryIso?: string | null; countryDialCode?: string | null } = {},
+): OAuthPhoneInput {
   const fullNumber = String(phoneNumber || "").replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "");
   const digits = fullNumber.replace(/^\+/, "");
+  const countryCode = normalizeOAuthCountryCode(countryMeta.countryIso);
+  const countryDialCode = normalizeOAuthDialCode(countryMeta.countryDialCode);
+  if (countryCode && countryDialCode && digits.startsWith(countryDialCode)) {
+    return {
+      countryCode,
+      fullNumber: digits ? `+${digits}` : "",
+      localNumber: digits.slice(countryDialCode.length),
+    };
+  }
   for (const candidate of OAUTH_DIALING_COUNTRY_BY_PREFIX) {
     if (!digits.startsWith(candidate.prefix)) {
       continue;
@@ -1930,6 +1948,14 @@ export function resolveOAuthPhoneInput(phoneNumber: string): OAuthPhoneInput {
     fullNumber: digits ? `+${digits}` : "",
     localNumber: digits,
   };
+}
+
+function normalizeOAuthCountryCode(countryCode: string | null | undefined): string {
+  return String(countryCode ?? "").trim().toUpperCase().replace(/_V$/, "");
+}
+
+function normalizeOAuthDialCode(countryDialCode: string | null | undefined): string {
+  return String(countryDialCode ?? "").replace(/\D/g, "");
 }
 
 async function fillOAuthPhoneNumber(

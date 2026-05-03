@@ -1,13 +1,11 @@
-import { randomUUID } from "crypto";
 import { Injectable } from "@nestjs/common";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
-import { accounts, runSyncRecords, smsActivationBindings, tokens } from "../database/schema";
+import { accounts, smsActivationBindings, tokens } from "../database/schema";
 
 type AccountRow = typeof accounts.$inferSelect;
-type RunSyncRecordRow = typeof runSyncRecords.$inferSelect;
 type TokenRow = typeof tokens.$inferSelect;
 
 export type AccountListItem = {
@@ -66,21 +64,7 @@ export class AccountsService {
       .orderBy(desc(accounts.createdAt), desc(accounts.id))
       .limit(pageSize)
       .offset(offset);
-    const accountIds = rows.map((item) => item.id).filter(Boolean);
     const runIds = rows.map((item) => item.runId).filter(Boolean);
-    const syncRows = accountIds.length
-      ? await this.drizzle.db
-        .select()
-        .from(runSyncRecords)
-        .where(inArray(runSyncRecords.accountId, accountIds))
-      : [];
-    const syncByAccountId = new Map<string, RunSyncRecordRow>();
-    for (const row of syncRows) {
-      const existing = syncByAccountId.get(row.accountId);
-      if (!existing || String(row.updatedAt || "") > String(existing.updatedAt || "")) {
-        syncByAccountId.set(row.accountId, row);
-      }
-    }
     const tokenRows = runIds.length
       ? await this.drizzle.db
         .select({
@@ -114,7 +98,6 @@ export class AccountsService {
 
     return {
       items: rows.map((account) => {
-        const sync = syncByAccountId.get(account.id);
         return {
           id: account.id,
           email: account.email,
@@ -123,9 +106,9 @@ export class AccountsService {
           updatedAt: account.updatedAt,
           phoneNumber: phoneNumberByRunId.get(account.runId) || null,
           refreshToken: refreshTokenByRunId.get(account.runId) || null,
-          sub2apiStatus: sync?.provider === "sub2api" ? sync.status : null,
-          sub2apiMessage: sync?.provider === "sub2api" ? sync.message : null,
-          sub2apiUpdatedAt: sync?.provider === "sub2api" ? sync.updatedAt : null,
+          sub2apiStatus: account.sub2apiStatus,
+          sub2apiMessage: account.sub2apiMessage,
+          sub2apiUpdatedAt: account.sub2apiUpdatedAt,
         };
       }),
       total,
@@ -140,39 +123,6 @@ export class AccountsService {
     return token ?? null;
   }
 
-  async upsertSyncRecord(
-    params: {
-      accountId: string;
-      runId: string;
-      provider: string;
-      status: string;
-      message: string;
-    },
-  ): Promise<void> {
-    const now = nowIso();
-    await this.drizzle.db
-      .insert(runSyncRecords)
-      .values({
-        id: randomUUID(),
-        runId: params.runId,
-        accountId: params.accountId,
-        provider: params.provider,
-        status: params.status,
-        message: params.message,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [runSyncRecords.accountId, runSyncRecords.provider],
-        set: {
-          runId: params.runId,
-          status: params.status,
-          message: params.message,
-          updatedAt: now,
-        },
-      });
-  }
-
   async updateSub2ApiStatus(
     id: string,
     params: { status: string; message: string },
@@ -181,12 +131,22 @@ export class AccountsService {
     if (!account) {
       return;
     }
-    await this.upsertSyncRecord({
-      accountId: id,
-      runId: account.runId,
-      provider: "sub2api",
-      status: params.status,
-      message: params.message,
-    });
+    await this.writeSub2ApiStatus(id, params);
+  }
+
+  async writeSub2ApiStatus(
+    id: string,
+    params: { status: string; message: string; updatedAt?: string },
+  ): Promise<void> {
+    const updatedAt = params.updatedAt || nowIso();
+    await this.drizzle.db
+      .update(accounts)
+      .set({
+        sub2apiStatus: params.status,
+        sub2apiMessage: params.message,
+        sub2apiUpdatedAt: updatedAt,
+        updatedAt,
+      })
+      .where(eq(accounts.id, id));
   }
 }

@@ -64,6 +64,8 @@ describe("createSmsPoolProvider", () => {
       activationId: "order-1",
       phoneNumber: "15551234567",
       expiry: expect.any(Number),
+      countryIso: "US",
+      countryDialCode: "1",
       cost: 0.07,
     }));
   });
@@ -105,10 +107,49 @@ describe("createSmsPoolProvider", () => {
     expect(activation).toEqual(expect.objectContaining({
       activationId: "order-active-1",
       phoneNumber: "15551234567",
+      countryIso: "US",
+      countryDialCode: "1",
       reusedExisting: true,
     }));
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
     expect(paths).toEqual(["/request/active"]);
+  });
+
+  it("does not reuse an active SMSPool order from another requested country", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([{
+        order_code: "order-active-us",
+        phonenumber: "15551234567",
+        short_name: "US",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      }]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07" }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "5491123456789",
+        order_id: "order-ar",
+        country: "Argentina",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 43,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-ar",
+      phoneNumber: "5491123456789",
+      countryIso: "AR",
+      countryDialCode: "54",
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms"]);
   });
 
   it("parses active SMSPool timestamps as UTC for cancellation delay calculations", async () => {

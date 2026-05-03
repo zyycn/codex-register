@@ -1539,6 +1539,20 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+async function delayWithStopCheck(ms: number, assertNotStopped?: () => Promise<void>): Promise<void> {
+  const totalMs = Math.max(0, Number(ms) || 0);
+  const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
+  let remainingMs = totalMs;
+
+  await assertNotStopped?.();
+  while (remainingMs > 0) {
+    const sleepMs = Math.min(chunkMs, remainingMs);
+    await delay(sleepMs);
+    remainingMs -= sleepMs;
+    await assertNotStopped?.();
+  }
+}
+
 function shouldContinueSmsPolling(attempt: number, pollAttempts: number, deadline?: number): boolean {
   if (attempt > pollAttempts) {
     return false;
@@ -1799,10 +1813,12 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
       let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
       if (shouldMarkReady) {
+        await waitOptions.assertNotStopped?.();
         await provider.markActivationReady(normalizedActivationId);
       }
 
       for (let attempt = 1; shouldContinueSmsPolling(attempt, effectivePollAttempts, deadline); attempt += 1) {
+        await waitOptions.assertNotStopped?.();
         try {
           const current = Date.now();
           if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
@@ -1944,7 +1960,7 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
 
         const sleepMs = resolveNextPollDelayMs(attempt + 1, effectivePollAttempts, deadline, pollIntervalMs);
         if (sleepMs > 0) {
-          await delay(sleepMs);
+          await delayWithStopCheck(sleepMs, waitOptions.assertNotStopped);
         }
       }
 

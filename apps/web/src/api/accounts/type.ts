@@ -8,4 +8,5 @@ export interface AccountRecord {
   updatedAt?: string;
   sub2apiStatus?: string;
   sub2apiMessage?: string;
+  sub2apiUpdatedAt?: string | null;
 }

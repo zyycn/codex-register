@@ -1,12 +1,27 @@
 import { SettingsController } from "../src/settings/settings.controller";
 import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/hero-sms";
-import { getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../src/automation/sms/sms-pool";
+import { getLocalSmsPoolCountries, getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../src/automation/sms/sms-pool";
 
 jest.mock("../src/automation/sms/hero-sms", () => ({
   getHeroSmsCountries: jest.fn(),
   getHeroSmsOperators: jest.fn(),
 }));
 jest.mock("../src/automation/sms/sms-pool", () => ({
+  getLocalSmsPoolCountries: jest.fn(() => [
+    {
+      id: 43,
+      chn: "",
+      eng: "Argentina",
+      rus: "",
+      name: "Argentina",
+      shortName: "AR",
+      cc: "54",
+      region: "South America",
+      visible: true,
+      retry: true,
+      disabled: false,
+    },
+  ]),
   getSmsPoolCountries: jest.fn(),
   getSmsPoolPools: jest.fn(),
   getSmsPoolServices: jest.fn(),
@@ -15,6 +30,7 @@ jest.mock("../src/automation/sms/sms-pool", () => ({
 const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
 const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
 const mockedGetSmsPoolCountries = jest.mocked(getSmsPoolCountries);
+const mockedGetLocalSmsPoolCountries = jest.mocked(getLocalSmsPoolCountries);
 const mockedGetSmsPoolPools = jest.mocked(getSmsPoolPools);
 const mockedGetSmsPoolServices = jest.mocked(getSmsPoolServices);
 
@@ -293,6 +309,28 @@ describe("SettingsController", () => {
     expect(mockedGetSmsPoolPools).toHaveBeenCalledWith({
       baseUrl: "https://sms-pool.example",
     });
+  });
+
+  it("falls back to local SMSPool countries when the public endpoint fails", async () => {
+    mockedGetSmsPoolCountries.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 43,
+        eng: "Argentina",
+        shortName: "AR",
+        cc: "54",
+      })],
+    });
+    expect(mockedGetLocalSmsPoolCountries).toHaveBeenCalled();
   });
 
   it("persists cfworker integration mail settings only", async () => {

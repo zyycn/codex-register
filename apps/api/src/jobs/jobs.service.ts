@@ -31,7 +31,7 @@ import { nowIso } from "../common/datetime";
 import { buildFrontendLogEntries } from "../common/logger.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { DrizzleService } from "../database/drizzle.service";
-import { accounts, jobBatches, jobs, runSyncRecords, runs, smsActivationBindings, tokens } from "../database/schema";
+import { accounts, jobBatches, jobs, runs, smsActivationBindings, tokens } from "../database/schema";
 import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "../runs/run-events";
 
 const ACTIVE_JOB_STATUSES = ["starting", "running"] as const;
@@ -1390,17 +1390,21 @@ export class JobsService {
       return;
     }
 
-    await this.upsertSyncRecord({
-      runId: result.runId,
-      accountId: result.accountSnapshot.id,
-      provider: "sub2api",
-      status: sub2api.status,
-      message: sub2api.message,
-    });
+    const now = nowIso();
+    await this.drizzle.db
+      .update(accounts)
+      .set({
+        sub2apiStatus: sub2api.status,
+        sub2apiMessage: sub2api.message,
+        sub2apiUpdatedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(accounts.id, result.accountSnapshot.id));
+
     await appendSequencedRunEvent(this.drizzle.db, {
       runId: result.runId,
       eventType: "integration",
-      timestamp: nowIso(),
+      timestamp: now,
       level: sub2api.status === "success" ? "success" : "warn",
       emoji: sub2api.status === "success" ? "🔗" : "⚠️",
       message: sub2api.status === "success" ? "Sub2API 同步成功" : "Sub2API 同步失败",
@@ -1411,37 +1415,6 @@ export class JobsService {
         accountId: result.accountSnapshot.id,
       },
     });
-  }
-
-  private async upsertSyncRecord(params: {
-    runId: string;
-    accountId: string;
-    provider: string;
-    status: string;
-    message: string;
-  }): Promise<void> {
-    const now = nowIso();
-    await this.drizzle.db
-      .insert(runSyncRecords)
-      .values({
-        id: randomUUID(),
-        runId: params.runId,
-        accountId: params.accountId,
-        provider: params.provider,
-        status: params.status,
-        message: params.message,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [runSyncRecords.accountId, runSyncRecords.provider],
-        set: {
-          runId: params.runId,
-          status: params.status,
-          message: params.message,
-          updatedAt: now,
-        },
-      });
   }
 
   private buildFailedResult(

@@ -30,6 +30,9 @@ describe("AccountsService.list", () => {
         runId: "run-1",
         email: "alpha@example.com",
         name: "Alpha",
+        sub2apiStatus: "success",
+        sub2apiMessage: "uploaded",
+        sub2apiUpdatedAt: "2024-01-03T01:00:00Z",
         createdAt: "2024-01-03T00:00:00Z",
         updatedAt: "2024-01-03T00:00:00Z",
       }),
@@ -58,16 +61,6 @@ describe("AccountsService.list", () => {
         updatedAt: "2024-01-04T00:00:00Z",
       }),
     ]);
-    await db.insert(schema.runSyncRecords).values({
-      id: "sync-1",
-      runId: "run-1",
-      accountId: "account-1",
-      provider: "sub2api",
-      status: "success",
-      message: "uploaded",
-      createdAt: "2024-01-03T01:00:00Z",
-      updatedAt: "2024-01-03T01:00:00Z",
-    });
     await db.insert(schema.tokens).values({
       id: "token-1",
       runId: "run-1",
@@ -109,6 +102,7 @@ describe("AccountsService.list", () => {
     expect(firstPage.items.some((account) => account.id === "account-4")).toBe(false);
     expect(firstPage.items[0]?.sub2apiStatus).toBe("success");
     expect(firstPage.items[0]?.sub2apiMessage).toBe("uploaded");
+    expect(firstPage.items[0]?.sub2apiUpdatedAt).toBe("2024-01-03T01:00:00Z");
     expect(firstPage.items[0]?.password).toBe("secret");
     expect(firstPage.items[0]?.phoneNumber).toBe("818024696504");
     expect(firstPage.items[0]?.refreshToken).toBe("rt_secret_123");

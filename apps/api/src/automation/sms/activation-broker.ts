@@ -541,6 +541,8 @@ export class ActivationBroker<
       phoneNumber: activation.phoneNumber,
       activationTime: activation.activationTime,
       expiresAt: activation.expiresAt,
+      countryIso: activation.countryIso,
+      countryDialCode: activation.countryDialCode,
       canRequestAnotherSms: activation.canRequestAnotherSms,
       isNewActivation,
       requestedAnotherSms,

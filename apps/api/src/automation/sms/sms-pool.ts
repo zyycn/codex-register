@@ -14,6 +14,13 @@ import type {
   SmsVerificationCode,
   SmsWaitForCodeOptions,
 } from "./provider";
+import {
+  SMS_POOL_LOCAL_COUNTRIES,
+  getSmsPoolLocalCountryById,
+  getSmsPoolLocalCountryByShortName,
+  normalizeSmsPoolShortName,
+  type SmsPoolLocalCountry,
+} from "./sms-pool-countries";
 
 export const SMS_POOL_DEFAULT_BASE_URL = "https://api.smspool.net";
 const SMS_POOL_DEFAULT_SERVICE = "671";
@@ -276,6 +283,19 @@ function isSmsPoolActiveOrderServiceCompatible(service: string, requestedService
   }
   const serviceDigits = normalizeComparableDigits(service);
   return serviceDigits ? serviceDigits === requestedServiceDigits : true;
+}
+
+function isSmsPoolActiveOrderCountryCompatible(order: SmsPoolActiveOrderPayload, requestedCountry: string | number): boolean {
+  const requestedMeta = getSmsPoolCountryMetaByRequestCountry(requestedCountry);
+  if (!requestedMeta) {
+    return true;
+  }
+  const orderMeta = getSmsPoolCountryMetaByPayload(order);
+  if (orderMeta) {
+    return orderMeta.id === requestedMeta.id;
+  }
+  const phoneNumber = normalizeActiveOrderPhoneNumber(order);
+  return normalizeComparableDigits(phoneNumber).startsWith(requestedMeta.cc);
 }
 
 function getSmsPoolActiveOrderId(order: SmsPoolActiveOrderPayload): string {
@@ -670,7 +690,7 @@ async function assertPriceWithinLimit(
   });
 }
 
-function normalizePurchasePayload(payload: unknown): SmsPoolActivation {
+function normalizePurchasePayload(payload: unknown, countryMeta: SmsPoolLocalCountry | null = null): SmsPoolActivation {
   if (!isRecord(payload)) {
     throw new Error(`SMSPool /purchase/sms 返回格式异常: ${formatPayload(payload)}`);
   }
@@ -684,7 +704,7 @@ function normalizePurchasePayload(payload: unknown): SmsPoolActivation {
   const expiresAt = absoluteExpiry != null
     ? new Date(absoluteExpiry * 1000)
     : parseSmsPoolRelativeExpiry(raw.expires_in);
-  return {
+  return applySmsPoolCountryMeta({
     activationId,
     phoneNumber,
     expiry: absoluteExpiry ?? getSmsPoolExpirySecondsFromDate(expiresAt),
@@ -695,17 +715,20 @@ function normalizePurchasePayload(payload: unknown): SmsPoolActivation {
     serviceName: String(raw.service ?? "").trim() || undefined,
     pool: raw.pool,
     cost: parseOptionalNumber(raw.cost),
-  };
+  }, countryMeta);
 }
 
-function normalizeActiveOrderPayload(payload: SmsPoolActiveOrderPayload): SmsPoolActivation | null {
+function normalizeActiveOrderPayload(
+  payload: SmsPoolActiveOrderPayload,
+  countryMeta: SmsPoolLocalCountry | null = null,
+): SmsPoolActivation | null {
   const activationId = String(payload.order_code ?? payload.order_id ?? payload.orderid ?? "").trim();
   const phoneNumber = normalizeActiveOrderPhoneNumber(payload);
   if (!activationId || !phoneNumber) {
     return null;
   }
   const expiry = parseSmsPoolExpirySeconds(payload.expiry);
-  return {
+  return applySmsPoolCountryMeta({
     activationId,
     phoneNumber,
     expiry,
@@ -716,7 +739,7 @@ function normalizeActiveOrderPayload(payload: SmsPoolActiveOrderPayload): SmsPoo
     countryName: String(payload.country ?? payload.short_name ?? "").trim() || undefined,
     serviceName: String(payload.service ?? "").trim() || undefined,
     pool: payload.pool,
-  };
+  }, countryMeta ?? getSmsPoolCountryMetaByPayload(payload));
 }
 
 function normalizePhoneNumber(payload: SmsPoolPurchasePayload): string {
@@ -727,6 +750,39 @@ function normalizePhoneNumber(payload: SmsPoolPurchasePayload): string {
   const cc = String(payload.cc ?? "").replace(/^\+/, "").trim();
   const local = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
   return `${cc}${local}`.trim();
+}
+
+function getSmsPoolCountryMetaByRequestCountry(country: string | number): SmsPoolLocalCountry | null {
+  return getSmsPoolLocalCountryById(country);
+}
+
+function getSmsPoolCountryMetaByPayload(payload: {
+  short_name?: unknown;
+  country?: unknown;
+}): SmsPoolLocalCountry | null {
+  const byShortName = getSmsPoolLocalCountryByShortName(String(payload.short_name ?? ""));
+  if (byShortName) {
+    return byShortName;
+  }
+  const countryName = normalizeComparableText(payload.country);
+  if (!countryName) {
+    return null;
+  }
+  return SMS_POOL_LOCAL_COUNTRIES.find(country => normalizeComparableText(country.name) === countryName) ?? null;
+}
+
+function applySmsPoolCountryMeta<T extends SmsPoolActivation>(
+  activation: T,
+  countryMeta: SmsPoolLocalCountry | null,
+): T {
+  if (!countryMeta) {
+    return activation;
+  }
+  return {
+    ...activation,
+    countryIso: normalizeSmsPoolShortName(countryMeta.shortName),
+    countryDialCode: countryMeta.cc,
+  };
 }
 
 function normalizeActiveOrderPhoneNumber(payload: SmsPoolActiveOrderPayload): string {
@@ -875,6 +931,9 @@ async function findReusableActiveActivation(
     if (!isSmsPoolActiveOrderServiceCompatible(service, requestedService)) {
       return false;
     }
+    if (!isSmsPoolActiveOrderCountryCompatible(order, options.country)) {
+      return false;
+    }
     return !isSmsPoolActiveOrderExpired(order);
   }) ?? null;
 
@@ -890,7 +949,9 @@ async function findReusableActiveActivation(
     pool: normalizePool(options.pool) ?? null,
   });
 
-  return reusableOrder ? normalizeActiveOrderPayload(reusableOrder) : null;
+  return reusableOrder
+    ? normalizeActiveOrderPayload(reusableOrder, getSmsPoolCountryMetaByRequestCountry(options.country))
+    : null;
 }
 
 async function requestSmsPoolNumberWithRetry(
@@ -918,7 +979,7 @@ async function requestSmsPoolNumberWithRetry(
         max_price: resolveMaxPrice(options),
         pricing_option: resolvePricingOption(options),
       });
-      const activation = normalizePurchasePayload(payload);
+      const activation = normalizePurchasePayload(payload, getSmsPoolCountryMetaByRequestCountry(options.country));
       const maxPrice = resolveMaxPrice(options);
       if (activation.cost != null && maxPrice != null && activation.cost > maxPrice) {
         await requestSmsPoolCancel(config, activation.activationId, activation.expiry);
@@ -974,6 +1035,20 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+async function delayWithStopCheck(ms: number, assertNotStopped?: () => Promise<void>): Promise<void> {
+  const totalMs = Math.max(0, Number(ms) || 0);
+  const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
+  let remainingMs = totalMs;
+
+  await assertNotStopped?.();
+  while (remainingMs > 0) {
+    const sleepMs = Math.min(chunkMs, remainingMs);
+    await delay(sleepMs);
+    remainingMs -= sleepMs;
+    await assertNotStopped?.();
+  }
 }
 
 function shouldContinueSmsPolling(attempt: number, pollAttempts: number, deadline?: number): boolean {
@@ -1219,6 +1294,7 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
       for (let attempt = 1; shouldContinueSmsPolling(attempt, effectivePollAttempts, deadline); attempt += 1) {
+        await waitOptions.assertNotStopped?.();
         try {
           const current = Date.now();
           if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
@@ -1395,7 +1471,7 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
 
         const sleepMs = resolveNextPollDelayMs(attempt + 1, effectivePollAttempts, deadline, pollIntervalMs);
         if (sleepMs > 0) {
-          await delay(sleepMs);
+          await delayWithStopCheck(sleepMs, waitOptions.assertNotStopped);
         }
       }
 
@@ -1440,6 +1516,22 @@ export async function getSmsPoolCountries(
     })
     .filter((item): item is SmsPoolCountryOption => item != null)
     .sort((left, right) => left.id - right.id);
+}
+
+export function getLocalSmsPoolCountries(): SmsPoolCountryOption[] {
+  return SMS_POOL_LOCAL_COUNTRIES.map(country => ({
+    id: country.id,
+    chn: "",
+    eng: country.name,
+    rus: "",
+    name: country.name,
+    shortName: country.shortName,
+    cc: country.cc,
+    region: country.region,
+    visible: true,
+    retry: true,
+    disabled: false,
+  })).sort((left, right) => left.id - right.id);
 }
 
 export async function getSmsPoolServices(

@@ -6,6 +6,7 @@ import {
 } from "../automation/sms/hero-sms";
 import {
   getSmsPoolCountries as fetchSmsPoolCountries,
+  getLocalSmsPoolCountries,
   getSmsPoolPools as fetchSmsPoolPools,
   getSmsPoolServices as fetchSmsPoolServices,
 } from "../automation/sms/sms-pool";
@@ -136,7 +137,7 @@ export class SettingsController {
     const runtimeSms = runtimeOverrides.sms ?? {};
     const countries = await fetchSmsPoolCountries({
       baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
-    });
+    }).catch(() => getLocalSmsPoolCountries());
     return { countries };
   }
 

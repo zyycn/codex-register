@@ -1426,16 +1426,17 @@ describe("JobsService.claimNextJob", () => {
     const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-sub2api"));
     const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-sub2api"));
     const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, "r-sub2api"));
-    const [syncRecord] = await db.select().from(schema.runSyncRecords).where(eq(schema.runSyncRecords.accountId, "r-sub2api"));
+    const syncRecords = await db.select().from(schema.runSyncRecords).where(eq(schema.runSyncRecords.accountId, "r-sub2api"));
     const logs = JSON.parse(String(run?.logsJson || "[]"));
     const events = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "r-sub2api"));
 
     expect(job?.status).toBe("completed");
     expect(run?.status).toBe("completed");
     expect(account?.status).toBe("completed");
-    expect(syncRecord?.status).toBe("failed");
-    expect(syncRecord?.message).toBe("upstream down");
-    expect(syncRecord?.provider).toBe("sub2api");
+    expect(account?.sub2apiStatus).toBe("failed");
+    expect(account?.sub2apiMessage).toBe("upstream down");
+    expect(account?.sub2apiUpdatedAt).toBeTruthy();
+    expect(syncRecords).toEqual([]);
     expect(logs.some((entry: any) => entry.message === "Sub2API 上传失败")).toBe(true);
     expect(events.some((event) => event.eventType === "integration" && event.message === "Sub2API 同步失败")).toBe(true);
 
