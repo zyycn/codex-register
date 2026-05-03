@@ -35,6 +35,10 @@ export type SmsActivationBindingStore = {
     provider: string;
     activationId: string;
   }): Promise<{ successfulTokenBindings: number }>;
+  getPendingActivation?(
+    provider: string,
+    ignoredActivationIds?: readonly string[],
+  ): Promise<{ activationId: string; phoneNumber: string; round: number } | null>;
   getReusableActivation?(
     provider: string,
     maxSuccessfulTokenBindings: number,
@@ -42,6 +46,11 @@ export type SmsActivationBindingStore = {
   ): Promise<{ activationId: string; phoneNumber: string; successfulTokenBindings: number } | null>;
   recordAttempt?(binding: SmsBindingDraft): Promise<void>;
   confirmSuccess?(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }>;
+  markActivationClosed?(binding: {
+    provider: string;
+    activationId: string;
+    status: "archived" | "cancelled";
+  }): Promise<void>;
 };
 
 type ActivationAttemptOutcome = "success" | "failed";
@@ -123,6 +132,12 @@ export class ActivationBroker<
 
         this.needsAnotherSms = false;
         this.round += 1;
+        if (this.round > MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
+          this.provider.ignoreActivation?.(this.currentActivation.activationId);
+          const activation = await this.replaceCurrentActivation();
+          this.startAttempt();
+          return this.buildLease(activation, !activation.reusedExisting, Boolean(activation.requiresAnotherSms));
+        }
         requestedAnotherSms = true;
       }
 
@@ -264,7 +279,9 @@ export class ActivationBroker<
   async completeCurrentActivation(): Promise<string> {
     const activation = this.requireCurrentActivation();
     try {
-      return await this.provider.completeActivation(activation.activationId);
+      const result = await this.provider.completeActivation(activation.activationId);
+      await this.markActivationClosed(activation.activationId, "archived");
+      return result;
     } finally {
       this.reset();
     }
@@ -273,7 +290,9 @@ export class ActivationBroker<
   async cancelCurrentActivation(): Promise<string> {
     const activation = this.requireCurrentActivation();
     try {
-      return await this.provider.cancelActivation(activation.activationId);
+      const result = await this.provider.cancelActivation(activation.activationId);
+      await this.markActivationClosed(activation.activationId, "cancelled");
+      return result;
     } finally {
       this.reset();
     }
@@ -301,7 +320,9 @@ export class ActivationBroker<
 
   private async completeActivation(activationId: string): Promise<string> {
     try {
-      return await this.provider.completeActivation(activationId);
+      const result = await this.provider.completeActivation(activationId);
+      await this.markActivationClosed(activationId, "archived");
+      return result;
     } finally {
       if (this.currentActivation?.activationId === activationId) {
         this.reset();
@@ -422,6 +443,7 @@ export class ActivationBroker<
     }
     try {
       const result = await this.provider.cancelActivation(activationId);
+      await this.markActivationClosed(activationId, "cancelled");
       this.provider.handleBackgroundCancelResult?.({
         activationId,
         reason,
@@ -434,6 +456,14 @@ export class ActivationBroker<
         error,
       });
     }
+  }
+
+  private async markActivationClosed(activationId: string, status: "archived" | "cancelled"): Promise<void> {
+    await this.bindingStore?.markActivationClosed?.({
+      provider: this.providerName,
+      activationId,
+      status,
+    });
   }
 
   private async activate(activation: Activation): Promise<void> {
@@ -459,6 +489,11 @@ export class ActivationBroker<
   }
 
   private async requestUsableActivation(): Promise<Activation> {
+    const pendingActivation = await this.restorePendingActivationFromStore();
+    if (pendingActivation) {
+      return pendingActivation;
+    }
+
     const restoredActivation = await this.restoreReusableActivationFromStore();
     if (restoredActivation) {
       return restoredActivation;
@@ -473,6 +508,38 @@ export class ActivationBroker<
       this.provider.ignoreActivation?.(activation.activationId);
     }
     throw new Error("SMS provider 连续返回已绑定满 3 个账号的号码");
+  }
+
+  private async restorePendingActivationFromStore(): Promise<Activation | null> {
+    if (!this.provider.restoreActivation) {
+      return null;
+    }
+
+    while (true) {
+      const candidate = await this.bindingStore?.getPendingActivation?.(
+        this.providerName,
+        Array.from(this.ignoredRestoredActivationIds),
+      );
+      if (!candidate) {
+        return null;
+      }
+
+      const restoredActivation = await this.provider.restoreActivation({
+        activationId: candidate.activationId,
+        phoneNumber: candidate.phoneNumber,
+      });
+      if (restoredActivation) {
+        return {
+          ...restoredActivation,
+          canRequestAnotherSms: restoredActivation.canRequestAnotherSms ?? true,
+          reusedExisting: true,
+          requiresAnotherSms: false,
+        };
+      }
+
+      await this.markActivationClosed(candidate.activationId, "cancelled");
+      this.ignoredRestoredActivationIds.add(candidate.activationId);
+    }
   }
 
   private async restoreReusableActivationFromStore(): Promise<Activation | null> {

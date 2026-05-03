@@ -1108,13 +1108,6 @@ async function requestSmsPoolCancel(
   return formatPayload(payload);
 }
 
-async function archiveSmsPoolInactiveOrders(config: SmsPoolProviderConfig): Promise<string> {
-  const payload = await requestSmsPoolApi(config, "/request/archive", {
-    key: ensureApiKeyConfigured(config),
-  });
-  return formatPayload(payload);
-}
-
 export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolProvider {
   ensureApiKeyConfigured(config);
   const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
@@ -1189,24 +1182,22 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       ignoredActivationIds.add(normalizedActivationId);
       try {
         const cancelResult = await requestSmsPoolCancel(config, normalizedActivationId, expiry);
-        const archiveResult = await archiveSmsPoolInactiveOrders(config);
         activationExpiryById.delete(normalizedActivationId);
         deliveredCodeSnapshotById.delete(normalizedActivationId);
-        config.logger?.info("SMSPool activation 已释放并清理归档列表", {
+        config.logger?.info("SMSPool activation 已按单个 orderid 归档", {
           activationId: normalizedActivationId,
           expiry: expiry ?? null,
           cancelResult,
-          archiveResult,
         });
-        return `${cancelResult}; ${archiveResult}`;
+        return cancelResult;
       } catch (error) {
         ignoredActivationIds.add(normalizedActivationId);
-        config.logger?.warn("SMSPool activation 释放归档失败，保留本地忽略避免继续复用", {
+        config.logger?.warn("SMSPool activation 按单个 orderid 归档失败，保留本地忽略避免继续复用", {
           activationId: normalizedActivationId,
           expiry: expiry ?? null,
           message: formatSmsPoolError(error),
         });
-        return `archive_failed: ${formatSmsPoolError(error)}`;
+        return `cancel_failed: ${formatSmsPoolError(error)}`;
       }
     },
 

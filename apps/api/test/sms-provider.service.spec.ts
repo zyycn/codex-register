@@ -1,4 +1,4 @@
-import { SmsProviderService } from "../src/automation/sms-provider.service";
+import { SmsProviderService, SqliteSmsActivationBindingStore } from "../src/automation/sms-provider.service";
 import type { AutomationConfig } from "../src/automation/automation.types";
 import { createInMemoryDb } from "../src/database/sqlite";
 import { smsActivationBindings } from "../src/database/schema";
@@ -220,5 +220,33 @@ describe("SmsProviderService", () => {
       round: 1,
       tokenPresent: true,
     }));
+  });
+
+  it("marks an activation closed locally so pending rows cannot be restored later", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-1",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-1",
+      round: 1,
+    });
+    await store.markActivationClosed({
+      provider: "sms-pool",
+      activationId: "order-1",
+      status: "archived",
+    });
+
+    const rows = await db.db.select().from(smsActivationBindings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(expect.objectContaining({
+      activationId: "order-1",
+      status: "archived",
+      tokenPresent: false,
+    }));
+    await expect(store.getPendingActivation("sms-pool")).resolves.toBeNull();
   });
 });

@@ -164,6 +164,52 @@ describe("ActivationBroker", () => {
     expect(lease.round).toBe(2);
   });
 
+  it("restores a pending activation before completed reuse candidates and before buying a new number", async () => {
+    const provider = buildProvider({
+      restoreActivation: jest.fn().mockResolvedValue({
+        activationId: "act-pending",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+        requiresAnotherSms: true,
+      }),
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-new",
+        phoneNumber: "15557654321",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+    });
+    const bindingStore = {
+      getPendingActivation: jest.fn().mockResolvedValue({
+        activationId: "act-pending",
+        phoneNumber: "15551234567",
+        round: 1,
+      }),
+      getReusableActivation: jest.fn().mockResolvedValue({
+        activationId: "act-bound",
+        phoneNumber: "15550001111",
+        successfulTokenBindings: 1,
+      }),
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    const lease = await broker.getActivation();
+
+    expect(provider.requestActivation).not.toHaveBeenCalled();
+    expect(bindingStore.getPendingActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(bindingStore.getReusableActivation).not.toHaveBeenCalled();
+    expect(provider.restoreActivation).toHaveBeenCalledWith({
+      activationId: "act-pending",
+      phoneNumber: "15551234567",
+    });
+    expect(lease.activationId).toBe("act-pending");
+    expect(lease.isNewActivation).toBe(false);
+    expect(lease.requestedAnotherSms).toBe(false);
+    expect(lease.round).toBe(1);
+  });
+
   it("skips stale DB reusable activations that are not restorable by the provider", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn()
@@ -245,6 +291,57 @@ describe("ActivationBroker", () => {
     expect(provider.requestActivation).toHaveBeenCalledTimes(1);
     expect(lease.activationId).toBe("act-new");
     expect(lease.isNewActivation).toBe(true);
+  });
+
+  it("closes stale pending DB activations when the provider no longer has the order active", async () => {
+    const provider = buildProvider({
+      restoreActivation: jest.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          activationId: "act-pending-active",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-new",
+        phoneNumber: "15550000000",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+    });
+    const bindingStore = {
+      getPendingActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-pending-stale",
+          phoneNumber: "15551234567",
+          round: 1,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-pending-active",
+          phoneNumber: "15557654321",
+          round: 1,
+        }),
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    const lease = await broker.getActivation();
+
+    expect(provider.requestActivation).not.toHaveBeenCalled();
+    expect(provider.restoreActivation).toHaveBeenNthCalledWith(1, {
+      activationId: "act-pending-stale",
+      phoneNumber: "15551234567",
+    });
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-pending-stale",
+      status: "cancelled",
+    });
+    expect(bindingStore.getPendingActivation).toHaveBeenNthCalledWith(2, "sms-pool", ["act-pending-stale"]);
+    expect(lease.activationId).toBe("act-pending-active");
+    expect(lease.isNewActivation).toBe(false);
   });
 
   it("skips provider-side reusable activations that already have three token bindings", async () => {
@@ -362,6 +459,57 @@ describe("ActivationBroker", () => {
     expect(provider.completeActivation).not.toHaveBeenCalled();
   });
 
+  it("marks a completed provider activation closed in the binding store", async () => {
+    const provider = buildProvider();
+    const bindingStore = {
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    await broker.getActivation();
+    await expect(broker.completeCurrentActivation()).resolves.toBe("ACCESS_ACTIVATION");
+
+    expect(provider.completeActivation).toHaveBeenCalledWith("act-1");
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-1",
+      status: "archived",
+    });
+  });
+
+  it("marks a cancelled provider activation closed in the binding store", async () => {
+    jest.useFakeTimers();
+    try {
+      const provider = buildProvider({
+        requestActivation: jest.fn()
+          .mockResolvedValueOnce({
+            activationId: "act-cancel",
+            phoneNumber: "15551234567",
+            activationTime: new Date(Date.now() - 125 * 1000),
+            expiresAt: new Date(Date.now() + 60_000),
+            canRequestAnotherSms: true,
+          }),
+      });
+      const bindingStore = {
+        markActivationClosed: jest.fn().mockResolvedValue(undefined),
+      };
+      const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+      await broker.getActivation();
+      await broker.discardAndCancelCurrentActivation("unused");
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(provider.cancelActivation).toHaveBeenCalledWith("act-cancel");
+      expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+        provider: "sms-pool",
+        activationId: "act-cancel",
+        status: "cancelled",
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("queues concurrent activation requests and reuses the current phone after the active attempt finishes", async () => {
     let resolveFirstCode!: () => void;
     const firstCodeReady = new Promise<void>((resolve) => {
@@ -429,6 +577,44 @@ describe("ActivationBroker", () => {
     expect(nextLease.activationId).toBe("act-1");
     expect(nextLease.requestedAnotherSms).toBe(true);
     expect(nextLease.round).toBe(2);
+  });
+
+  it("rotates instead of issuing a fourth attempt after a released third-round lease", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-1",
+          phoneNumber: "15551234567",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-2",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+    });
+    const broker = new ActivationBroker(provider);
+
+    const firstLease = await broker.getActivation();
+    expect(firstLease.round).toBe(1);
+    await broker.markAsSucceed();
+
+    const secondLease = await broker.getActivation();
+    expect(secondLease.round).toBe(2);
+    await broker.markAsSucceed();
+
+    const thirdLease = await broker.getActivation();
+    expect(thirdLease.round).toBe(3);
+    await broker.releaseAttempt();
+
+    const nextLease = await broker.getActivation();
+
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-1");
+    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+    expect(nextLease.activationId).toBe("act-2");
+    expect(nextLease.round).toBe(1);
   });
 
   it("discards the local activation without ending provider activation when rotation is forced", async () => {

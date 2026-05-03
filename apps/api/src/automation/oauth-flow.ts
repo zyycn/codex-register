@@ -53,7 +53,6 @@ const AGE_SELECTORS = [
 ];
 
 const BIRTHDATE_SELECTORS = [
-  "input[name='birthday']",
   "input[name='birthdate']",
   "input[name='date_of_birth']",
   "input[autocomplete='bday']",
@@ -66,6 +65,13 @@ const BIRTHDATE_SELECTORS = [
   "div[role='combobox'][aria-label*='生日']",
   "div[role='textbox'][aria-label*='出生']",
   "div[role='combobox'][aria-label*='出生']",
+];
+
+const BIRTHDAY_HIDDEN_SELECTOR = "input[name='birthday']";
+const BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS = [
+  "[role='spinbutton'][data-type='year']",
+  "[role='spinbutton'][data-type='month']",
+  "[role='spinbutton'][data-type='day']",
 ];
 
 const ABOUT_YOU_AGREE_ALL_PATTERNS = [
@@ -107,8 +113,20 @@ const OPENAI_USER_ALREADY_EXISTS_CODE = "user_already_exists";
 const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
   "phone_number_in_use",
   "phone_max_usage_exceeded",
+  "phone_number_invalid",
+  "invalid phone number",
+  "phone number is invalid",
+  "电话号码无效",
+  "手机号无效",
 ];
 const OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE = "phone_max_usage_exceeded";
+const OAUTH_PHONE_INVALID_ERROR_PATTERNS = [
+  "phone_number_invalid",
+  "invalid phone number",
+  "phone number is invalid",
+  "电话号码无效",
+  "手机号无效",
+];
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
 const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 480000;
 const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 240000;
@@ -213,6 +231,7 @@ export async function completeAboutYou({
     let extraFieldResult = await fillAboutYouExtraFields(page, context, 4000);
     if (!extraFieldResult.submitted) {
       await acceptAboutYouRequiredCheckboxes(page, logger);
+      await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
       await submitPrimaryAction(page, timeoutMs);
     }
 
@@ -225,6 +244,7 @@ export async function completeAboutYou({
         await saveScreenshot(page, artifactsDir, "09-about-you-extra");
         if (!extraFieldResult.submitted) {
           await acceptAboutYouRequiredCheckboxes(page, logger);
+          await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
           await submitPrimaryAction(page, timeoutMs);
         }
       }
@@ -585,17 +605,25 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         });
       }
 
-      if (isOAuthPhoneNumberInUseError(error)) {
+      if (isOAuthPhoneNumberInUseError(error) || isOAuthPhoneInvalidError(error)) {
         const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
         if (usage.successfulTokenBindings <= 0) {
-          params.logger?.warn("OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号", {
-            activationId: lease.activationId,
-            phoneNumber: maskPhoneNumber(phoneNumber),
-            successfulTokenBindings: usage.successfulTokenBindings,
-            phoneAttempt,
-            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
-          });
-          await broker.discardAndCancelCurrentActivation("phone_number_in_use_unbound").catch(() => undefined);
+          const reason = isOAuthPhoneInvalidError(error)
+            ? "phone_number_invalid_unbound"
+            : "phone_number_in_use_unbound";
+          params.logger?.warn(
+            reason === "phone_number_invalid_unbound"
+              ? "OAuth 判定未绑定手机号无效，取消当前号码并更换新号"
+              : "OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号",
+            {
+              activationId: lease.activationId,
+              phoneNumber: maskPhoneNumber(phoneNumber),
+              successfulTokenBindings: usage.successfulTokenBindings,
+              phoneAttempt,
+              maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            },
+          );
+          await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
           await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
           continue;
         }
@@ -711,7 +739,17 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           });
         }
       }
-      await broker.markAsFailed(!smsCodeReceived).catch(() => undefined);
+      if (smsCodeReceived) {
+        const result = await broker.completeCurrentActivation().catch(error => `failed: ${errorMessage(error)}`);
+        params.logger?.warn("短信验证码已收到但后续流程失败，当前 SMS 订单已单独归档", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          result,
+          message: errorMessage(error),
+        });
+      } else {
+        await broker.markAsFailed(true).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -730,6 +768,10 @@ export const __test__ = {
   handleOAuthPasswordState,
   switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
+  ensureAboutYouBirthdate,
+  fillBirthdayDateField,
+  fillAboutYouExtraFields,
+  parseBirthdateParts,
   waitForAboutYouCompletion,
 };
 
@@ -1256,6 +1298,11 @@ function isOAuthPhoneNumberInUseError(error: unknown): boolean {
   return message.includes("phone_number_in_use");
 }
 
+function isOAuthPhoneInvalidError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return OAUTH_PHONE_INVALID_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
+}
+
 async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
   await page.goto("https://auth.openai.com/add-phone", {
     waitUntil: "domcontentloaded",
@@ -1441,11 +1488,53 @@ async function fillAboutYouExtraFields(
     return { filled: true, submitted: false };
   }
 
-  if (await submitHiddenBirthdayInput(page, context.birthdate, timeoutMs)) {
-    return { filled: true, submitted: true };
+  if (await fillBirthdayDateField(page, context.birthdate, timeoutMs)) {
+    return { filled: true, submitted: false };
   }
 
   return { filled: false, submitted: false };
+}
+
+async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  if (!(await isStillOnAboutYou(page))) {
+    return true;
+  }
+
+  const current = await readHiddenBirthdayInputValue(page);
+  if (current === birthdate) {
+    return true;
+  }
+
+  if (await fillBirthdayDateField(page, birthdate, timeoutMs)) {
+    return true;
+  }
+
+  return setHiddenBirthdayInput(page, birthdate);
+}
+
+async function fillBirthdayDateField(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts) {
+    return false;
+  }
+
+  if (await hasVisibleSelector(page, BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS, Math.min(timeoutMs, 3000))) {
+    const segmentTimeoutMs = Math.min(timeoutMs, 10000);
+    await page.locator("[role='spinbutton'][data-type='year']").fill(parts.year, { timeout: segmentTimeoutMs });
+    await page.locator("[role='spinbutton'][data-type='month']").fill(parts.month, { timeout: segmentTimeoutMs });
+    await page.locator("[role='spinbutton'][data-type='day']").fill(parts.day, { timeout: segmentTimeoutMs });
+
+    const verified = await waitForHiddenBirthdayInputValue(page, birthdate, timeoutMs);
+    if (verified) {
+      return true;
+    }
+  }
+
+  if (await setHiddenBirthdayInput(page, birthdate)) {
+    return await waitForHiddenBirthdayInputValue(page, birthdate, Math.min(timeoutMs, 3000));
+  }
+
+  return false;
 }
 
 async function acceptAboutYouRequiredCheckboxes(page: AutomationPage, logger?: RunLogger): Promise<number> {
@@ -1559,6 +1648,20 @@ async function waitForAboutYouCompletion(
       };
     }
 
+    const pageText = await readPageInnerText(page, 1000);
+    if (isOpenAIUserAlreadyExistsError(pageText)) {
+      logger?.warn("about-you 页面提示邮箱已存在，按已有账号继续 OAuth", {
+        url: currentUrl,
+      });
+      return {
+        success: true,
+        currentUrl,
+        continueUrl: currentUrl,
+        pageType: "existing_account",
+        existingAccount: true,
+      };
+    }
+
     if (containsCallbackCode(currentUrl) || currentUrl.includes(DEFAULT_OAUTH_CONSENT_URL_FRAGMENT)) {
       return {
         success: true,
@@ -1621,6 +1724,11 @@ function isOpenAIUserAlreadyExistsError(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function readPageInnerText(page: AutomationPage, maxLength: number): Promise<string> {
+  return page.evaluate((limit: number) => String(document.body?.innerText || "").slice(0, limit), maxLength)
+    .catch(() => "");
 }
 
 async function exchangeCodeForTokens({
@@ -2160,8 +2268,8 @@ export async function setHiddenBirthdayInput(page: AutomationPage, birthdate: st
     return false;
   }
 
-  return page.evaluate((dateValue: string) => {
-    const input = document.querySelector("input[name='birthday']") as HTMLInputElement | null;
+  return page.evaluate(({ dateValue, selector }: { dateValue: string; selector: string }) => {
+    const input = document.querySelector(selector) as HTMLInputElement | null;
     if (!input) {
       return false;
     }
@@ -2175,7 +2283,38 @@ export async function setHiddenBirthdayInput(page: AutomationPage, birthdate: st
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     return input.value === dateValue;
-  }, value);
+  }, { dateValue: value, selector: BIRTHDAY_HIDDEN_SELECTOR });
+}
+
+async function readHiddenBirthdayInputValue(page: AutomationPage): Promise<string> {
+  return page.evaluate((selector: string) => {
+    const input = document.querySelector(selector) as HTMLInputElement | null;
+    return String(input?.value || "").trim();
+  }, BIRTHDAY_HIDDEN_SELECTOR).catch(() => "");
+}
+
+async function waitForHiddenBirthdayInputValue(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if ((await readHiddenBirthdayInputValue(page)) === birthdate) {
+      return true;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return false;
+}
+
+function parseBirthdateParts(birthdate: string): { year: string; month: string; day: string } | null {
+  const match = String(birthdate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) {
+    return null;
+  }
+  return {
+    year: match[1],
+    month: match[2],
+    day: match[3],
+  };
 }
 
 export async function submitHiddenBirthdayInput(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
@@ -2189,8 +2328,8 @@ export async function submitHiddenBirthdayInput(page: AutomationPage, birthdate:
     return false;
   }
 
-  return page.evaluate((dateValue: string) => {
-    const input = document.querySelector("input[name='birthday']") as HTMLInputElement | null;
+  return page.evaluate(({ dateValue, selector }: { dateValue: string; selector: string }) => {
+    const input = document.querySelector(selector) as HTMLInputElement | null;
     const form = document.querySelector("form") as HTMLFormElement | null;
     if (!input || !form) {
       return false;
@@ -2206,18 +2345,18 @@ export async function submitHiddenBirthdayInput(page: AutomationPage, birthdate:
     input.dispatchEvent(new Event("change", { bubbles: true }));
     form.requestSubmit();
     return input.value === dateValue;
-  }, value);
+  }, { dateValue: value, selector: BIRTHDAY_HIDDEN_SELECTOR });
 }
 
 async function waitForHiddenBirthdayInput(page: AutomationPage, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    const ready = await page.evaluate(() => {
-      const input = document.querySelector("input[name='birthday']");
+    const ready = await page.evaluate((selector: string) => {
+      const input = document.querySelector(selector);
       const form = document.querySelector("form");
       return Boolean(input && form);
-    }).catch(() => false);
+    }, BIRTHDAY_HIDDEN_SELECTOR).catch(() => false);
     if (ready) {
       return true;
     }

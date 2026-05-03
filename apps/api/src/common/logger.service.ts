@@ -54,6 +54,7 @@ const FRONTEND_HIDDEN_LOG_MESSAGES = new Set([
   "网络响应异常",
   "轮询邮箱收件箱",
   "邮箱收件箱已拉取",
+  "SMSPool DB 复用候选平台校验完成",
 ]);
 
 const FRONTEND_HIDDEN_STEP_NAMES = new Set([

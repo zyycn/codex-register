@@ -157,7 +157,7 @@ export class SmsProviderService {
   }
 }
 
-class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
+export class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
   constructor(private readonly drizzle: DrizzleService) {}
 
   async getUsage(binding: {
@@ -215,6 +215,41 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
       activationId: candidate.activationId,
       phoneNumber: candidate.phoneNumber,
       successfulTokenBindings: Number(candidate.successfulTokenBindings || 0),
+    };
+  }
+
+  async getPendingActivation(
+    provider: string,
+    ignoredActivationIds: readonly string[] = [],
+  ): Promise<{ activationId: string; phoneNumber: string; round: number } | null> {
+    const ignored = ignoredActivationIds
+      .map((item) => String(item || "").trim())
+      .filter(Boolean);
+    const rows = await this.drizzle.db
+      .select({
+        activationId: smsActivationBindings.activationId,
+        phoneNumber: smsActivationBindings.phoneNumber,
+        round: smsActivationBindings.round,
+        lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
+      })
+      .from(smsActivationBindings)
+      .where(sql`${smsActivationBindings.provider} = ${provider}
+        and ${smsActivationBindings.status} = 'pending'
+        and ${smsActivationBindings.tokenPresent} = 0`)
+      .groupBy(smsActivationBindings.activationId, smsActivationBindings.phoneNumber, smsActivationBindings.round)
+      .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
+      .limit(Math.max(10, ignored.length + 1));
+
+    const ignoredSet = new Set(ignored);
+    const candidate = rows.find((row) => !ignoredSet.has(row.activationId));
+    if (!candidate?.activationId || !candidate.phoneNumber) {
+      return null;
+    }
+
+    return {
+      activationId: candidate.activationId,
+      phoneNumber: candidate.phoneNumber,
+      round: Math.max(1, Math.floor(Number(candidate.round || 1))),
     };
   }
 
@@ -299,6 +334,24 @@ class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
       ...usage,
       confirmed: update.changes > 0,
     };
+  }
+
+  async markActivationClosed(binding: {
+    provider: string;
+    activationId: string;
+    status: "archived" | "cancelled";
+  }): Promise<void> {
+    const now = nowIso();
+    await this.drizzle.db
+      .update(smsActivationBindings)
+      .set({
+        status: binding.status,
+        updatedAt: now,
+      })
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}
+        and ${smsActivationBindings.status} != 'completed'`)
+      .run();
   }
 }
 

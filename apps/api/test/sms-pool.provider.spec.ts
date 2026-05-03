@@ -246,7 +246,7 @@ describe("createSmsPoolProvider", () => {
     expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toContain("key=key-1&orderid=order-1");
   });
 
-  it("archives a completed SMSPool activation with the known expiry", async () => {
+  it("releases a completed SMSPool activation by order id with the known expiry", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
@@ -260,10 +260,6 @@ describe("createSmsPoolProvider", () => {
       .mockResolvedValueOnce(jsonResponse({
         success: 1,
         message: "The order has been successfully archived.",
-      }))
-      .mockResolvedValueOnce(jsonResponse({
-        success: 1,
-        message: "All your inactive orders have been archived.",
       }));
 
     const provider = createSmsPoolProvider({ apiKey: "key-1" });
@@ -273,7 +269,7 @@ describe("createSmsPoolProvider", () => {
       maxPrice: 0.1,
     });
 
-    await expect(provider.completeActivation("order-1")).resolves.toContain("inactive orders have been archived");
+    await expect(provider.completeActivation("order-1")).resolves.toContain("successfully archived");
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
     expect(paths).toEqual([
@@ -281,12 +277,10 @@ describe("createSmsPoolProvider", () => {
       "/request/price",
       "/purchase/sms",
       "/sms/cancel",
-      "/request/archive",
     ]);
     expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toBe(
       "key=key-1&orderid=order-1&expiry=1777715735",
     );
-    expect(String((mockedFetch.mock.calls[4]?.[1] as any).body)).toBe("key=key-1");
   });
 
   it("does not reuse an archived SMSPool order even if it still appears in active orders", async () => {
@@ -303,10 +297,6 @@ describe("createSmsPoolProvider", () => {
       .mockResolvedValueOnce(jsonResponse({
         success: 1,
         message: "The order has been successfully archived.",
-      }))
-      .mockResolvedValueOnce(jsonResponse({
-        success: 1,
-        message: "All your inactive orders have been archived.",
       }))
       .mockResolvedValueOnce(jsonResponse([{
         order_code: "order-1",
@@ -347,7 +337,6 @@ describe("createSmsPoolProvider", () => {
       "/request/price",
       "/purchase/sms",
       "/sms/cancel",
-      "/request/archive",
       "/request/active",
       "/request/price",
       "/purchase/sms",
