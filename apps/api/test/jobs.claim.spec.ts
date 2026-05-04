@@ -1558,6 +1558,166 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("replenishes scheduled SMS batches when a job fails before SMS binding is confirmed", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const service = new JobsService(
+      { db } as any,
+      {} as any,
+      {
+        resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+      } as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    const batch = await service.createBatch({
+      name: "Schedule-sms-fail",
+      mode: "sequential",
+      count: 1,
+      worker: { intervalMs: 0 },
+      completionTarget: { kind: "sms-bindings", count: 1 },
+    });
+    const [firstJob] = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""));
+
+    await db
+      .update(schema.jobs)
+      .set({ status: "running", startedAt: now })
+      .where(eq(schema.jobs.id, firstJob.id));
+
+    await service.failJob(
+      { id: firstJob.id, batchId: batch?.id || "" },
+      {
+        runId: "run-failed-before-sms",
+        status: "failed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-failed-before-sms",
+        finalUrl: "https://auth.openai.com/email-verification/register",
+        email: "failed-before-sms@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        identity: {
+          email: "failed-before-sms@example.com",
+          password: "pw",
+          firstName: "Failed",
+          lastName: "BeforeSms",
+          name: "Failed BeforeSms",
+          birthdate: "1990-01-01",
+          age: "35",
+        },
+        error: "未找到可点击元素: button[type='submit'][name='intent'][value='validate']",
+      } as any,
+    );
+
+    const batchJobs = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""))
+      .orderBy(asc(schema.jobs.sequenceIndex));
+    const [updatedBatch] = await db
+      .select()
+      .from(schema.jobBatches)
+      .where(eq(schema.jobBatches.id, batch?.id || ""));
+
+    expect(batchJobs).toHaveLength(2);
+    expect(batchJobs[0]?.status).toBe("failed");
+    expect(batchJobs[1]?.status).toBe("pending");
+    expect(batchJobs[1]?.sequenceIndex).toBe(2);
+    expect(updatedBatch?.completedCount).toBe(0);
+    expect(updatedBatch?.totalCount).toBe(1);
+    expect(updatedBatch?.status).toBe("running");
+
+    sqlite.close();
+  });
+
+  it("marks a normal batch failed when all jobs are terminal but not all completed", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const service = createJobsService({
+      drizzle: { db },
+      sub2api: {
+        resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+      },
+      settings: { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) },
+    });
+
+    const batch = await service.createBatch({
+      name: "Manual-fail",
+      mode: "sequential",
+      count: 2,
+      worker: { intervalMs: 0 },
+    });
+    const batchJobs = await db
+      .select()
+      .from(schema.jobs)
+      .where(eq(schema.jobs.batchId, batch?.id || ""))
+      .orderBy(asc(schema.jobs.sequenceIndex));
+
+    await db
+      .update(schema.jobs)
+      .set({ status: "completed", startedAt: now, finishedAt: now, runId: "run-manual-ok" })
+      .where(eq(schema.jobs.id, batchJobs[0]?.id || ""));
+    await db
+      .update(schema.jobs)
+      .set({ status: "running", startedAt: now, runId: "run-manual-failed" })
+      .where(eq(schema.jobs.id, batchJobs[1]?.id || ""));
+
+    await service.failJob(
+      { id: batchJobs[1]?.id || "", batchId: batch?.id || "" },
+      {
+        runId: "run-manual-failed",
+        status: "failed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-manual-failed",
+        finalUrl: "https://auth.openai.com/email-verification/register",
+        email: "manual-failed@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        identity: {
+          email: "manual-failed@example.com",
+          password: "pw",
+          firstName: "Manual",
+          lastName: "Failed",
+          name: "Manual Failed",
+          birthdate: "1990-01-01",
+          age: "35",
+        },
+        error: "manual failure",
+      } as any,
+    );
+
+    const [updatedBatch] = await db
+      .select()
+      .from(schema.jobBatches)
+      .where(eq(schema.jobBatches.id, batch?.id || ""));
+
+    expect(updatedBatch?.completedCount).toBe(1);
+    expect(updatedBatch?.totalCount).toBe(2);
+    expect(updatedBatch?.status).toBe("failed");
+
+    sqlite.close();
+  });
+
   it("confirms SMS binding before marking the job completed", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();

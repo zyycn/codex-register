@@ -23,6 +23,12 @@ function buildProvider(overrides: Partial<SmsProvider> = {}): SmsProvider {
   };
 }
 
+async function flushPromises(count = 3): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await Promise.resolve();
+  }
+}
+
 describe("ActivationBroker", () => {
   it("reuses an activation and delays requesting another SMS until code wait starts", async () => {
     const provider = buildProvider();
@@ -579,6 +585,23 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(2);
   });
 
+  it("releases a preacquired unused attempt without consuming the next SMS round", async () => {
+    const provider = buildProvider();
+    const broker = new ActivationBroker(provider);
+
+    await broker.getActivation();
+    await broker.releaseUnusedAttempt();
+    const nextLease = await broker.getActivation();
+
+    expect(provider.completeActivation).not.toHaveBeenCalled();
+    expect(provider.cancelActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(provider.requestAnotherSms).not.toHaveBeenCalled();
+    expect(nextLease.activationId).toBe("act-1");
+    expect(nextLease.requestedAnotherSms).toBe(false);
+    expect(nextLease.round).toBe(1);
+  });
+
   it("rotates instead of issuing a fourth attempt after a released third-round lease", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()
@@ -734,11 +757,66 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(2);
   });
 
-  it("discards a timed-out activation with no successful bindings when the caller marks it unused", async () => {
+  it("cancels a timed-out activation before allowing a replacement number", async () => {
+    let resolveCancel!: (value: string) => void;
+    const cancelPromise = new Promise<string>((resolve) => {
+      resolveCancel = resolve;
+    });
+    const waitError = new Error("SMS code timeout");
+    const provider = buildProvider({
+      cancelActivation: jest.fn(() => cancelPromise),
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-timeout",
+          phoneNumber: "15551234567",
+          activationTime: new Date(Date.now() - 125 * 1000),
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-next",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+      waitForVerificationCode: jest.fn().mockRejectedValue(waitError),
+    });
+    const broker = new ActivationBroker(provider);
+
+    const lease = await broker.getActivation();
+    await expect(lease.waitForVerificationCode()).rejects.toThrow("SMS code timeout");
+    const discardPromise = broker.discardCurrentActivationIfUnused("sms_code_timeout_unused");
+    await flushPromises();
+
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-timeout");
+    expect(provider.cancelActivation).toHaveBeenCalledWith("act-timeout");
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+
+    const replacementBeforeCancel = broker.getActivation();
+    await flushPromises();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+
+    resolveCancel("ACCESS_CANCEL");
+    await expect(discardPromise).resolves.toBe(true);
+    expect(provider.completeActivation).not.toHaveBeenCalled();
+
+    const nextLease = await replacementBeforeCancel;
+    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+    expect(nextLease.activationId).toBe("act-next");
+    expect(nextLease.round).toBe(1);
+  });
+
+  it("does not restore a pending activation after it was cancelled for unused timeout", async () => {
     jest.useFakeTimers();
     try {
       const waitError = new Error("SMS code timeout");
       const provider = buildProvider({
+        restoreActivation: jest.fn().mockResolvedValue({
+          activationId: "act-timeout",
+          phoneNumber: "15551234567",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
         requestActivation: jest.fn()
           .mockResolvedValueOnce({
             activationId: "act-timeout",
@@ -754,22 +832,38 @@ describe("ActivationBroker", () => {
           }),
         waitForVerificationCode: jest.fn().mockRejectedValue(waitError),
       });
-      const broker = new ActivationBroker(provider);
+      let pendingLookupCount = 0;
+      const bindingStore = {
+        getPendingActivation: jest.fn(async (_provider: string, ignored: readonly string[] = []) => {
+          pendingLookupCount += 1;
+          if (pendingLookupCount === 1) {
+            return null;
+          }
+          if (ignored.includes("act-timeout")) {
+            return null;
+          }
+          return {
+            activationId: "act-timeout",
+            phoneNumber: "15551234567",
+            round: 1,
+          };
+        }),
+        getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      };
+      const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
       const lease = await broker.getActivation();
       await expect(lease.waitForVerificationCode()).rejects.toThrow("SMS code timeout");
-      await expect(broker.discardCurrentActivationIfUnused("sms_code_timeout_unused")).resolves.toBe(true);
+      const discardPromise = broker.discardCurrentActivationIfUnused("sms_code_timeout_unused");
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(125 * 1000);
+      await expect(discardPromise).resolves.toBe(true);
       const nextLease = await broker.getActivation();
 
-      expect(provider.ignoreActivation).toHaveBeenCalledWith("act-timeout");
-      expect(provider.cancelActivation).not.toHaveBeenCalled();
+      expect(bindingStore.getPendingActivation).toHaveBeenLastCalledWith("sms-pool", ["act-timeout"]);
+      expect(provider.restoreActivation).not.toHaveBeenCalled();
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(nextLease.activationId).toBe("act-next");
-      expect(nextLease.round).toBe(1);
-
-      await jest.advanceTimersByTimeAsync(125 * 1000);
-      expect(provider.cancelActivation).toHaveBeenCalledWith("act-timeout");
-      expect(provider.completeActivation).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
@@ -820,6 +914,7 @@ describe("ActivationBroker", () => {
       getUsage: jest.fn()
         .mockResolvedValueOnce({ successfulTokenBindings: 1 })
         .mockResolvedValueOnce({ successfulTokenBindings: 0 }),
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
@@ -831,10 +926,81 @@ describe("ActivationBroker", () => {
     expect(provider.ignoreActivation).toHaveBeenCalledWith("act-bound");
     expect(provider.cancelActivation).not.toHaveBeenCalled();
     expect(provider.completeActivation).not.toHaveBeenCalled();
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-bound",
+      status: "cancelled",
+    });
     expect(nextLease.activationId).toBe("act-next");
   });
 
-  it("discards a phone-in-use activation immediately and withdraws it after the minimum age", async () => {
+  it("cancels and replaces a timed-out activation with successful bindings when explicitly requested", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-bound",
+          phoneNumber: "15551234567",
+          activationTime: new Date(Date.now() - 126_000),
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+          reusedExisting: true,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-next",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    await broker.getActivation();
+    await broker.discardCurrentActivationForReplacement("sms_code_timeout_bound");
+    const nextLease = await broker.getActivation();
+
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-bound");
+    expect(provider.cancelActivation).toHaveBeenCalledWith("act-bound");
+    expect(provider.completeActivation).not.toHaveBeenCalled();
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-bound",
+      status: "cancelled",
+    });
+    expect(nextLease.activationId).toBe("act-next");
+  });
+
+  it("closes the local binding when a three-use activation is rotated after success", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-full",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+        reusedExisting: true,
+      }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 2 }),
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    await broker.getActivation();
+    await broker.markAsSucceed();
+
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-full");
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-full",
+      status: "archived",
+    });
+  });
+
+  it("discards a phone-in-use activation after cancelling it at the minimum age", async () => {
     jest.useFakeTimers();
     try {
       const provider = buildProvider({
@@ -855,17 +1021,20 @@ describe("ActivationBroker", () => {
       const broker = new ActivationBroker(provider);
 
       await broker.getActivation();
-      await broker.discardAndCancelCurrentActivation("phone_number_in_use");
-      const nextLease = await broker.getActivation();
+      const discardPromise = broker.discardAndCancelCurrentActivation("phone_number_in_use");
+      await Promise.resolve();
 
       expect(provider.ignoreActivation).toHaveBeenCalledWith("act-used");
-      expect(nextLease.activationId).toBe("act-next");
-      expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(provider.cancelActivation).not.toHaveBeenCalled();
+      expect(provider.requestActivation).toHaveBeenCalledTimes(1);
 
       await jest.advanceTimersByTimeAsync(125 * 1000);
+      await discardPromise;
 
       expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
+      const nextLease = await broker.getActivation();
+      expect(nextLease.activationId).toBe("act-next");
+      expect(provider.requestActivation).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
     }
@@ -897,30 +1066,34 @@ describe("ActivationBroker", () => {
       const broker = new ActivationBroker(provider);
 
       const lease = await broker.getActivation();
-      await broker.discardAndCancelCurrentActivation("phone_number_in_use");
-      const nextLease = await broker.getActivation();
+      const discardPromise = broker.discardAndCancelCurrentActivation("phone_number_in_use");
+      await Promise.resolve();
 
       expect(lease.activationTime).toEqual(new Date(now.getTime() - 120 * 1000));
-      expect(nextLease.activationId).toBe("act-next");
       expect(provider.ignoreActivation).toHaveBeenCalledWith("act-aged");
       expect(provider.cancelActivation).not.toHaveBeenCalled();
+      expect(provider.requestActivation).toHaveBeenCalledTimes(1);
 
       await jest.advanceTimersByTimeAsync(4_999);
       expect(provider.cancelActivation).not.toHaveBeenCalled();
 
       await jest.advanceTimersByTimeAsync(1);
+      await discardPromise;
       expect(provider.cancelActivation).toHaveBeenCalledWith("act-aged");
       expect(provider.handleBackgroundCancelResult).toHaveBeenCalledWith({
         activationId: "act-aged",
         reason: "phone_number_in_use",
         result: "ACCESS_CANCEL",
       });
+
+      const nextLease = await broker.getActivation();
+      expect(nextLease.activationId).toBe("act-next");
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it("reports delayed cancellation failures to the provider", async () => {
+  it("throws cancellation failures before a replacement number can be requested", async () => {
     jest.useFakeTimers();
     try {
       const cancelError = new Error("cancel failed");
@@ -945,15 +1118,11 @@ describe("ActivationBroker", () => {
       const broker = new ActivationBroker(provider);
 
       await broker.getActivation();
-      await broker.discardAndCancelCurrentActivation("sms_code_timeout_unused");
-      await broker.getActivation();
-      await jest.advanceTimersByTimeAsync(0);
+      await expect(broker.discardAndCancelCurrentActivation("sms_code_timeout_unused")).rejects.toThrow("cancel failed");
+      await expect(broker.getActivation()).rejects.toThrow("cancel failed");
 
-      expect(provider.handleBackgroundCancelResult).toHaveBeenCalledWith({
-        activationId: "act-cancel-fails",
-        reason: "sms_code_timeout_unused",
-        error: cancelError,
-      });
+      expect(provider.handleBackgroundCancelResult).not.toHaveBeenCalled();
+      expect(provider.requestActivation).toHaveBeenCalledTimes(1);
     } finally {
       jest.useRealTimers();
     }

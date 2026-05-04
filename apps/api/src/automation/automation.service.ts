@@ -748,7 +748,12 @@ export class AutomationService {
       }
     } finally {
       if (identity.reservedSmsActivation) {
-        await identity.smsActivationBroker?.releaseAttempt().catch(() => undefined);
+        const discardedUnusedActivation = await identity.smsActivationBroker
+          ?.discardCurrentActivationIfUnused("preacquired_run_failed_before_phone")
+          .catch(() => false);
+        if (!discardedUnusedActivation) {
+          await identity.smsActivationBroker?.releaseUnusedAttempt().catch(() => undefined);
+        }
         identity.reservedSmsActivation = null;
       }
       if (mailProvider && identity.mailboxAccount) {

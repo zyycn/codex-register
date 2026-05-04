@@ -695,6 +695,9 @@ export class JobsService {
       },
     });
     await this.pauseRuntimeForMailboxPoolExhausted(result.error);
+    if (job.batchId) {
+      await this.replenishSmsBindingBatch(job.batchId, false);
+    }
   }
 
   async failJobPersistence(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult, error: unknown): Promise<void> {
@@ -741,6 +744,9 @@ export class JobsService {
         error: message,
       },
     });
+    if (job.batchId) {
+      await this.replenishSmsBindingBatch(job.batchId, false);
+    }
   }
 
   private async pauseRuntimeForMailboxPoolExhausted(errorText: string | null | undefined): Promise<void> {
@@ -1286,7 +1292,19 @@ export class JobsService {
           .where(and(eq(jobs.batchId, batchId), eq(jobs.status, "completed")))
           .get()?.count ?? 0);
 
-    const status = completed >= total ? "completed" : "running";
+    const activeOrPending = db
+      .select({ count: sql<number>`count(*)` })
+      .from(jobs)
+      .where(and(
+        eq(jobs.batchId, batchId),
+        sql`${jobs.status} in ('pending', 'starting', 'running')`,
+      ))
+      .get()?.count ?? 0;
+    const status = completed >= total
+      ? "completed"
+      : target?.kind === "sms-bindings" || activeOrPending > 0
+        ? "running"
+        : "failed";
     db
       .update(jobBatches)
       .set({

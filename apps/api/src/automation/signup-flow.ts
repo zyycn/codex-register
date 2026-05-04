@@ -14,6 +14,11 @@ import { clickVerificationResendButton, waitForVerificationCodeWithResend } from
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
 const CHATGPT_EMAIL_LOGIN_BUTTON = ["text=/继续使用电子邮件地址登录/i"];
+const CHATGPT_LOGIN_MODAL_SELECTORS = [
+  "#modal-no-auth-login",
+  "[data-testid='login-form']",
+  "[role='dialog']",
+];
 const CHATGPT_COOKIE_BANNER_BUTTON_TEXTS = [
   "拒绝非必需",
   "全部接受",
@@ -36,6 +41,34 @@ const CHATGPT_PASSWORD_SELECTORS = [
 ];
 const CHATGPT_OTP_INPUT = "input[name='code']";
 const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
+const CHATGPT_CONTINUE_SUBMIT_BUTTONS = [
+  CHATGPT_OTP_SUBMIT,
+  "button[type='submit']:not([name='intent'][value='resend'])",
+  "button:not([name='intent'][value='resend'])",
+];
+const CHATGPT_SUBMIT_SELECTORS = [
+  CHATGPT_OTP_SUBMIT,
+  CHATGPT_PRIMARY_SUBMIT,
+];
+const CHATGPT_NAME_INPUT = [
+  "input[name='name']",
+  "input#name",
+  "input[autocomplete='name']",
+];
+const CHATGPT_AGE_INPUT = [
+  "input[name='age']",
+  "input#age",
+  "input[aria-label*='年龄']",
+  "input[placeholder*='年龄']",
+  "input[aria-label*='Age']",
+  "input[placeholder*='Age']",
+];
+const CHATGPT_AGREE_ALL_TEXTS = [
+  "我同意以下所有各项",
+  "i agree to all",
+  "agree to all",
+];
+const SIGNUP_OTP_INVALID_RESEND_ATTEMPTS = 2;
 export const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
 const SWITCH_TO_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
@@ -176,6 +209,7 @@ async function runChatgptSignup({
       await runOptionalNamedStep({
         ...shared,
         shouldRun: step.shouldRun,
+        isAlreadyComplete: step.isAlreadyComplete,
       });
       continue;
     }
@@ -217,7 +251,7 @@ function buildChatgptSignupSteps(params: {
       isAlreadyComplete: async () => isSignupEntryStepAlreadyComplete(page),
       reloadOnRetry: false,
       execute: async () => {
-        await ensureSignupEmailForm(page, timeoutMs, logger);
+        await ensureSignupEntryOpened(page, timeoutMs);
       },
     },
     {
@@ -323,11 +357,11 @@ function buildChatgptSignupSteps(params: {
     {
       name: "submit-verification-code",
       action: "click",
-      selector: CHATGPT_OTP_SUBMIT,
-      shouldRun: async () => hasAnySelector(page, [CHATGPT_OTP_INPUT]),
+      selector: CHATGPT_CONTINUE_SUBMIT_BUTTONS,
+      shouldRun: async () => hasVisibleSignupOtpControls(page),
       isAlreadyComplete: async () => isSignupOtpStepAlreadyComplete(page),
       execute: async () => {
-        await clickSelector(page, CHATGPT_OTP_SUBMIT, timeoutMs);
+        await submitSignupOtpAndInlineProfile(page, context, timeoutMs, logger);
         await waitForAnySuccess({
           page,
           timeoutMs,
@@ -505,12 +539,16 @@ async function shouldRunOptionalStep(params: {
   return shouldRun();
 }
 
-async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: boolean): Promise<boolean> {
+export async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: boolean): Promise<boolean> {
   const state = await detectSignupPageState(page);
   if (state === "otp") {
-    return true;
+    return hasAnySelector(page, [CHATGPT_OTP_INPUT]);
   }
   return !hasPassword && state === "password";
+}
+
+async function hasVisibleSignupOtpControls(page: AutomationPage): Promise<boolean> {
+  return (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) && (await hasAnySelector(page, CHATGPT_SUBMIT_SELECTORS));
 }
 
 async function ensureSignupOtpStepReady(
@@ -795,6 +833,278 @@ async function typeIntoSelector(
   );
 }
 
+async function submitSignupOtpAndInlineProfile(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  for (let attempt = 1; attempt <= SIGNUP_OTP_INVALID_RESEND_ATTEMPTS + 1; attempt += 1) {
+    await ensureSignupOtpCodeEnteredFromContext(page, context, timeoutMs);
+    await fillInlineSignupAboutYouFields(page, context, timeoutMs, logger);
+    await ensureInlineSignupRequiredFieldsReady(page, timeoutMs);
+    if (await hasInvalidSignupOtpError(page)) {
+      if (attempt > SIGNUP_OTP_INVALID_RESEND_ATTEMPTS) {
+        throw new Error("signup_email_otp_invalid");
+      }
+      await resendSignupOtpAndRefreshContext(page, context, timeoutMs, logger);
+      continue;
+    }
+
+    await clickSignupContinueSubmit(page, timeoutMs);
+    if (await hasInvalidSignupOtpError(page)) {
+      if (attempt > SIGNUP_OTP_INVALID_RESEND_ATTEMPTS) {
+        throw new Error("signup_email_otp_invalid");
+      }
+      await resendSignupOtpAndRefreshContext(page, context, timeoutMs, logger);
+      continue;
+    }
+    return;
+  }
+}
+
+async function clickSignupContinueSubmit(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const clicked = await page.evaluate(() => {
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const style = window.getComputedStyle(target);
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const isResendButton = (button: HTMLButtonElement) => {
+      const text = String(button.innerText || button.textContent || "").trim().toLowerCase();
+      const name = String(button.getAttribute("name") || "").toLowerCase();
+      const value = String(button.getAttribute("value") || "").toLowerCase();
+      return text.includes("重新发送")
+        || text.includes("resend")
+        || (name === "intent" && value === "resend");
+    };
+    const buttons = Array.from(document.querySelectorAll("button[type='submit'], button")) as HTMLButtonElement[];
+    const target = buttons.find((button) => {
+      const text = String(button.innerText || button.textContent || "").trim().toLowerCase();
+      return !button.disabled
+        && !button.matches(":disabled")
+        && isVisible(button)
+        && !isResendButton(button)
+        && (text.includes("继续") || text.includes("continue"));
+    }) || buttons.find((button) => !button.disabled && !button.matches(":disabled") && isVisible(button) && !isResendButton(button));
+    if (!target) {
+      return false;
+    }
+    target.click();
+    return true;
+  }).catch(() => false);
+
+  if (clicked) {
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+    return;
+  }
+
+  await clickSelector(page, CHATGPT_CONTINUE_SUBMIT_BUTTONS, timeoutMs);
+}
+
+async function resendSignupOtpAndRefreshContext(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  logger?.warn("Signup 邮箱验证码未通过，触发页面重发并重新拉取", {
+    email: context.email,
+    url: String(page.url?.() || ""),
+  });
+  const resendResult = await clickVerificationResendButton(page, timeoutMs);
+  if (!resendResult.clicked) {
+    throw new Error("signup_email_otp_invalid_resend_missing");
+  }
+  context.mailVerificationRequestedAtMs = Date.now();
+  const code = await waitForVerificationCodeWithResend({
+    context,
+    logger: logger as RunLogger,
+    page,
+    timeoutMs: 300000,
+    resendAfterMs: 60000,
+    resendAction: async () => {
+      return clickVerificationResendButton(page, timeoutMs);
+    },
+  });
+  await typeIntoSelector(page, CHATGPT_OTP_INPUT, code, timeoutMs);
+}
+
+async function ensureInlineSignupRequiredFieldsReady(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const readyHandle = await page.waitForFunction(() => {
+    const visibleValue = (selector: string) => {
+      const input = document.querySelector<HTMLInputElement>(selector);
+      if (!input) {
+        return true;
+      }
+      const rect = input.getBoundingClientRect();
+      const style = window.getComputedStyle(input);
+      if (
+        rect.width <= 0
+        || rect.height <= 0
+        || style.display === "none"
+        || style.visibility === "hidden"
+      ) {
+        return true;
+      }
+      return Boolean(input.value.trim());
+    };
+    const codeOk = visibleValue("input[name='code']");
+    const nameOk = visibleValue("input[name='name']");
+    const ageOk = visibleValue("input[name='age']");
+    const requiredCheckboxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='checkbox']"))
+      .filter(input => !input.disabled);
+    const checkboxOk = requiredCheckboxes.every(input => input.checked);
+    const continueButton = Array.from(document.querySelectorAll("button[type='submit'], button"))
+      .find((button) => {
+        const text = String(button.textContent || "").toLowerCase();
+        const name = String(button.getAttribute("name") || "").toLowerCase();
+        const value = String(button.getAttribute("value") || "").toLowerCase();
+        return !text.includes("resend")
+          && !text.includes("重新发送")
+          && !(name === "intent" && value === "resend")
+          && (text.includes("continue") || text.includes("继续"));
+      }) as HTMLButtonElement | undefined;
+    const submitReady = Boolean(continueButton && !continueButton.disabled && !continueButton.matches(":disabled"));
+    return codeOk && nameOk && ageOk && checkboxOk && submitReady;
+  }, undefined, { timeout: Math.max(1000, Math.min(timeoutMs, 15000)) }).catch(() => null);
+
+  if (!readyHandle) {
+    throw new Error("signup_inline_required_fields_not_ready");
+  }
+}
+
+async function ensureSignupOtpCodeEnteredFromContext(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+): Promise<void> {
+  const code = String(context.verificationCode || "").trim();
+  if (!code) {
+    return;
+  }
+  await ensureInputValue(page, CHATGPT_OTP_INPUT, code, timeoutMs);
+}
+
+async function fillInlineSignupAboutYouFields(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  let changed = false;
+
+  if (await hasAnySelector(page, CHATGPT_NAME_INPUT)) {
+    await ensureInputValue(page, CHATGPT_NAME_INPUT, context.name, timeoutMs);
+    changed = true;
+  }
+
+  if (await hasAnySelector(page, CHATGPT_AGE_INPUT)) {
+    await ensureInputValue(page, CHATGPT_AGE_INPUT, context.age, timeoutMs);
+    changed = true;
+  }
+
+  const checked = await acceptInlineSignupRequiredCheckboxes(page);
+  if (checked > 0) {
+    changed = true;
+  }
+
+  if (changed) {
+    logger?.action("Signup 同屏资料字段已补填", {
+      url: String(page.url?.() || ""),
+      checked,
+    });
+  }
+}
+
+async function hasInvalidSignupOtpError(page: AutomationPage): Promise<boolean> {
+  return Boolean(await page.evaluate(() => {
+    const text = String(document.body?.innerText || "").toLowerCase();
+    return text.includes("代码不正确")
+      || text.includes("验证码不正确")
+      || text.includes("验证码无效")
+      || text.includes("code is incorrect")
+      || text.includes("invalid code");
+  }).catch(() => false));
+}
+
+async function ensureInputValue(
+  page: AutomationPage,
+  selector: string | string[],
+  value: unknown,
+  timeoutMs: number,
+): Promise<void> {
+  const targetSelector = await findFirstVisibleSelector(page, toArray(selector), timeoutMs);
+  if (!targetSelector) {
+    return;
+  }
+
+  const current = await readInputValue(page, targetSelector);
+  if (current.trim() === String(value ?? "").trim()) {
+    return;
+  }
+
+  await typeIntoSelector(page, targetSelector, value, timeoutMs);
+}
+
+async function acceptInlineSignupRequiredCheckboxes(page: AutomationPage): Promise<number> {
+  return Number(await page.evaluate((agreeAllTexts: string[]) => {
+    const normalize = (value: string) => String(value || "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const style = window.getComputedStyle(target);
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const clickCheckbox = (input: HTMLInputElement | null) => {
+      if (!input || input.disabled || input.checked || !isVisible(input)) {
+        return false;
+      }
+      input.click();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return input.checked;
+    };
+
+    const labels = Array.from(document.querySelectorAll("label"));
+    for (const label of labels) {
+      const text = normalize(label.textContent || "");
+      if (!agreeAllTexts.some((pattern) => text.includes(normalize(pattern)))) {
+        continue;
+      }
+      const input = label.querySelector("input[type='checkbox']") as HTMLInputElement | null
+        || (label.getAttribute("for")
+          ? document.getElementById(label.getAttribute("for") || "") as HTMLInputElement | null
+          : null);
+      if (clickCheckbox(input)) {
+        return 1;
+      }
+    }
+
+    let checkedCount = 0;
+    const checkboxes = Array.from(document.querySelectorAll("input[type='checkbox']")) as HTMLInputElement[];
+    for (const input of checkboxes) {
+      if (clickCheckbox(input)) {
+        checkedCount += 1;
+      }
+    }
+    return checkedCount;
+  }, CHATGPT_AGREE_ALL_TEXTS).catch(() => 0));
+}
+
 export async function waitForAnySuccess({
   page,
   timeoutMs,
@@ -977,8 +1287,9 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
         );
         continue;
       }
-      await clickSelector(page, CHATGPT_SIGNUP_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+      await clickChatgptSignupEntryButton(page, timeoutMs);
       lastEntryOpenAttemptAt = Date.now();
+      await waitForSignupEntryTransition(page, deadline).catch(() => undefined);
       continue;
     }
 
@@ -986,6 +1297,104 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
   }
 
   throw new Error(`未找到目标元素: ${formatForLog(CHATGPT_EMAIL_INPUT)}`);
+}
+
+async function ensureSignupEntryOpened(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastEntryOpenAttemptAt = 0;
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (await isSignupEntryStepAlreadyComplete(page)) {
+      return;
+    }
+    if (await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])) {
+      return;
+    }
+
+    await dismissChatgptCookieBanner(page).catch(() => undefined);
+
+    if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+      if (
+        lastEntryOpenAttemptAt > 0
+        && Date.now() - lastEntryOpenAttemptAt < Math.min(timeoutMs, SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS)
+      ) {
+        await delayWithPageStopCheck(
+          page,
+          Math.min(
+            SIGNUP_MODAL_CHECK_INTERVAL_MS,
+            Math.max(40, deadline - Date.now()),
+          ),
+        );
+        continue;
+      }
+      await clickChatgptSignupEntryButton(page, timeoutMs);
+      lastEntryOpenAttemptAt = Date.now();
+      await waitForSignupEntryTransition(page, deadline).catch(() => undefined);
+      continue;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error(`未打开注册入口: ${formatForLog(CHATGPT_SIGNUP_BUTTON)}`);
+}
+
+async function clickChatgptSignupEntryButton(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const clickedByDom = await clickVisibleElementInPage(page, "[data-testid='signup-button']");
+  if (clickedByDom) {
+    await delayWithPageStopCheck(page, SIGNUP_ENTRY_CLICK_TIMING.postSettleMs);
+    return;
+  }
+
+  await clickSelector(page, CHATGPT_SIGNUP_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+}
+
+async function clickVisibleElementInPage(page: AutomationPage, selector: string): Promise<boolean> {
+  return Boolean(await page.evaluate((targetSelector: string) => {
+    const element = document.querySelector(targetSelector) as HTMLElement | null;
+    if (!element) {
+      return false;
+    }
+    const rect = element.getBoundingClientRect();
+    const style = window.getComputedStyle(element);
+    if (
+      rect.width <= 0
+      || rect.height <= 0
+      || style.display === "none"
+      || style.visibility === "hidden"
+      || element.hasAttribute("disabled")
+      || element.getAttribute("aria-disabled") === "true"
+    ) {
+      return false;
+    }
+    element.scrollIntoView({ block: "center", inline: "center" });
+    element.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+    element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+    element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+    element.click();
+    return true;
+  }, selector).catch(() => false));
+}
+
+async function waitForSignupEntryTransition(page: AutomationPage, deadline: number): Promise<void> {
+  const transitionDeadline = Math.min(deadline, Date.now() + SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS);
+  while (Date.now() < transitionDeadline) {
+    await assertPageNotStopped(page);
+    if (
+      await isSignupEntryStepAlreadyComplete(page)
+      || await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])
+    ) {
+      return;
+    }
+    await delayWithPageStopCheck(
+      page,
+      Math.min(
+        SIGNUP_MODAL_CHECK_INTERVAL_MS,
+        Math.max(40, transitionDeadline - Date.now()),
+      ),
+    );
+  }
 }
 
 export async function ensureSignupPasswordStepReady(
@@ -1157,7 +1566,13 @@ async function shouldRunSignupEntryStep(page: AutomationPage): Promise<boolean> 
 
 async function isSignupEntryStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
-  return state === "email" || state === "password" || state === "otp" || state === "about_you" || state === "oauth_handoff";
+  return state === "email"
+    || state === "password"
+    || state === "otp"
+    || state === "about_you"
+    || state === "oauth_handoff"
+    || await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])
+    || await isChatgptSignupModalOpen(page);
 }
 
 async function shouldRunSignupEmailStep(page: AutomationPage): Promise<boolean> {
@@ -1182,7 +1597,7 @@ export async function isSignupPasswordStepAlreadyComplete(page: AutomationPage):
   return state === "otp" || state === "about_you" || state === "oauth_handoff";
 }
 
-async function isSignupOtpStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
+export async function isSignupOtpStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
   return state === "about_you" || state === "oauth_handoff";
 }
@@ -1201,13 +1616,22 @@ export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
 
 async function detectSignupPageState(page: AutomationPage): Promise<SignupPageState> {
   const url = String(page.url?.() || "");
+  if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return "otp";
+  }
   if (url.includes("/about-you")) {
+    return "about_you";
+  }
+  if (await hasAnySelector(page, CHATGPT_NAME_INPUT)) {
     return "about_you";
   }
   if (url.includes("/log-in/password")) {
     return "oauth_handoff";
   }
   if (url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize") || url.includes("/sign-in-with-chatgpt")) {
+    return "oauth_handoff";
+  }
+  if (await isSignupEmailVerifiedConfirmationPage(page)) {
     return "oauth_handoff";
   }
   if (url.includes("/email-verification")) {
@@ -1222,19 +1646,58 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (isChatGptHomeUrl(url) && await isLoggedInChatGptPage(page)) {
     return "about_you";
   }
-  if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
-    return "otp";
-  }
   if (await hasAnySelector(page, CHATGPT_PASSWORD_SELECTORS)) {
     return "password";
   }
   if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT)) {
     return "email";
   }
+  if (await isChatgptSignupModalOpen(page)) {
+    return "entry";
+  }
   if (await hasAnySelector(page, [...CHATGPT_SIGNUP_BUTTON, ...CHATGPT_EMAIL_LOGIN_BUTTON])) {
     return "entry";
   }
   return "unknown";
+}
+
+async function isSignupEmailVerifiedConfirmationPage(page: AutomationPage): Promise<boolean> {
+  const url = String(page.url?.() || "");
+  if (!url.includes("/email-verification") && !url.includes("/email-otp")) {
+    return false;
+  }
+  if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return false;
+  }
+
+  if (typeof page.evaluate !== "function") {
+    return false;
+  }
+
+  const text = await page.evaluate(() => String(document.body?.innerText || ""))
+    .catch(() => "");
+  const normalized = String(text || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  return normalized.includes("电子邮件地址已验证")
+    || normalized.includes("email verified")
+    || (normalized.includes("email address") && normalized.includes("verified"))
+    || (normalized.includes("your email") && normalized.includes("verified"));
+}
+
+async function isChatgptSignupModalOpen(page: AutomationPage): Promise<boolean> {
+  if (!(await hasAnySelector(page, CHATGPT_LOGIN_MODAL_SELECTORS))) {
+    return false;
+  }
+
+  return Boolean(await page.evaluate(() => {
+    const text = String(document.body?.innerText || "");
+    return text.includes("登录或注册")
+      || text.toLowerCase().includes("log in or sign up")
+      || text.includes("继续使用 Google")
+      || text.toLowerCase().includes("continue with google");
+  }).catch(() => false));
 }
 
 function isChatGptHomeUrl(rawUrl: string): boolean {
@@ -1283,6 +1746,9 @@ async function isLoggedInChatGptPage(page: AutomationPage): Promise<boolean> {
 }
 
 async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {
+  if (typeof page.$ !== "function") {
+    return false;
+  }
   const handle = await page.$(selector).catch(() => null);
   if (!handle) {
     return false;
@@ -1437,3 +1903,14 @@ function errorMessage(error: unknown): string {
     ? String(error.message || "")
     : String(error || "");
 }
+
+export const __test__ = {
+  clickSignupContinueSubmit,
+  ensureSignupOtpCodeEnteredFromContext,
+  ensureInlineSignupRequiredFieldsReady,
+  ensureSignupEntryOpened,
+  hasInvalidSignupOtpError,
+  isSignupEmailVerifiedConfirmationPage,
+  runChatgptSignup,
+  submitSignupOtpAndInlineProfile,
+};

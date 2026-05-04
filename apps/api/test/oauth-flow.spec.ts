@@ -29,15 +29,22 @@ import {
   waitForOAuthOtpSubmissionTransition,
   waitForOAuthPhoneCodeReady,
 } from "../src/automation/oauth-flow";
-import { resolveFlowDelayMs } from "../src/automation/browser.utils";
+import { resolveFlowDelayMs, typeLikeHuman } from "../src/automation/browser.utils";
 
 const asOAuthPage = <T extends object>(page: T) => {
   return page as Parameters<typeof detectOAuthPageState>[0];
 };
 
 const mockedResolveFlowDelayMs = jest.mocked(resolveFlowDelayMs);
+const mockedTypeLikeHuman = jest.mocked(typeLikeHuman);
 
 const testGlobals = globalThis as Record<string, unknown>;
+
+async function flushPromises(count = 3): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await Promise.resolve();
+  }
+}
 
 function buildPage(
   url: string,
@@ -160,6 +167,34 @@ function buildPhoneCodeReadyPage() {
         };
       }
       return null;
+    }),
+  };
+}
+
+function buildPhoneCodeSlowTransitionPage() {
+  let loopCount = 0;
+
+  return {
+    __flowDelayMs: 1,
+    url: jest.fn(() => {
+      loopCount += 1;
+      return loopCount >= 35
+        ? "https://chatgpt.com/"
+        : "https://auth.openai.com/phone-verification";
+    }),
+    evaluate: jest.fn(async () => false),
+    $: jest.fn(async (selector: string) => {
+      if (
+        !["input[name='code']", "input[autocomplete='one-time-code']", "input[inputmode='numeric']"].includes(selector)
+        || loopCount >= 35
+      ) {
+        return null;
+      }
+      return {
+        boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+        isVisible: async () => true,
+        dispose: async () => undefined,
+      };
     }),
   };
 }
@@ -495,6 +530,81 @@ describe("submitHiddenBirthdayInput", () => {
 });
 
 describe("fillAboutYouExtraFields", () => {
+  it("fills age and rewrites the hidden birthday field when the page keeps today's default", async () => {
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
+
+    const dispatchEvent = jest.fn();
+    let storedValue = "2026-05-04";
+    const input: Record<string, unknown> & { dispatchEvent: typeof dispatchEvent } = {
+      dispatchEvent,
+    };
+
+    class FakeInputElement {}
+    Object.defineProperty(FakeInputElement.prototype, "value", {
+      configurable: true,
+      get() {
+        return storedValue;
+      },
+      set(next: string) {
+        storedValue = next;
+      },
+    });
+
+    Object.setPrototypeOf(input, FakeInputElement.prototype);
+    testGlobals.HTMLInputElement = FakeInputElement as unknown as typeof HTMLInputElement;
+    testGlobals.document = {
+      querySelector: (selector: string) => selector === "input[name='birthday']" ? input : null,
+    };
+
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='age']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, value?: string) => {
+        if (value !== undefined) {
+          return callback(value);
+        }
+        return callback();
+      }),
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.fillAboutYouExtraFields(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1991-07-17",
+        }, 1000),
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "age" });
+
+      expect(mockedTypeLikeHuman).toHaveBeenCalledWith(
+        page,
+        "input[name='age']",
+        "32",
+        1000,
+        expect.objectContaining({ charDelayMs: expect.any(Number) }),
+      );
+      expect(storedValue).toBe("1991-07-17");
+      expect(dispatchEvent).toHaveBeenCalledTimes(2);
+    } finally {
+      testGlobals.document = originalDocument;
+      testGlobals.HTMLInputElement = originalInput;
+    }
+  });
+
   it("fills React Aria birthday date field segments before submit", async () => {
     const originalInput = testGlobals.HTMLInputElement;
     testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
@@ -517,6 +627,7 @@ describe("fillAboutYouExtraFields", () => {
         };
       }),
       locator: jest.fn((selector: string) => ({
+        click: jest.fn(async () => undefined),
         fill: jest.fn(async (value: string) => {
           filled[selector] = value;
           if (
@@ -533,6 +644,25 @@ describe("fillAboutYouExtraFields", () => {
         }),
       })),
       evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async (value: string) => {
+          const calls = page.locator.mock.calls;
+          const selector = calls[calls.length - 1]?.[0] || "";
+          filled[selector] = value;
+          if (
+            filled["[role='spinbutton'][data-type='year']"]
+            && filled["[role='spinbutton'][data-type='month']"]
+            && filled["[role='spinbutton'][data-type='day']"]
+          ) {
+            hiddenValue = [
+              filled["[role='spinbutton'][data-type='year']"],
+              filled["[role='spinbutton'][data-type='month']"],
+              filled["[role='spinbutton'][data-type='day']"],
+            ].join("-");
+          }
+        }),
+      },
     };
     const previousDocument = testGlobals.document;
     const hiddenInput = {
@@ -545,9 +675,18 @@ describe("fillAboutYouExtraFields", () => {
       dispatchEvent: jest.fn(),
     };
     testGlobals.document = {
-      querySelector: (selector: string) => selector === "input[name='birthday']"
-        ? hiddenInput
-        : null,
+      querySelector: (selector: string) => {
+        if (selector === "input[name='birthday']") {
+          return hiddenInput;
+        }
+        if (selector in filled) {
+          return {
+            value: filled[selector],
+            textContent: filled[selector],
+          };
+        }
+        return null;
+      },
     };
 
     try {
@@ -561,13 +700,181 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1991-07-17",
         }, 1000),
-      ).resolves.toEqual({ filled: true, submitted: false });
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "birthday-segments" });
       expect(filled["[role='spinbutton'][data-type='year']"]).toBe("1991");
       expect(filled["[role='spinbutton'][data-type='month']"]).toBe("07");
       expect(filled["[role='spinbutton'][data-type='day']"]).toBe("17");
       expect(hiddenValue).toBe("1991-07-17");
+      expect(page.keyboard.type).toHaveBeenCalledWith("1991");
+      expect(page.keyboard.type).toHaveBeenCalledWith("07");
+      expect(page.keyboard.type).toHaveBeenCalledWith("17");
     } finally {
       testGlobals.document = previousDocument;
+      testGlobals.HTMLInputElement = originalInput;
+    }
+  });
+
+  it("accepts the age variant when the page derives a safe hidden birthday from age", async () => {
+    const originalDocument = testGlobals.document;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='age']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector === "input[name='age']") {
+          return { value: "27" };
+        }
+        if (selector === "input[name='birthday']") {
+          return { value: "1999-05-05" };
+        }
+        return null;
+      },
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.ensureAboutYouBirthdateBeforeSubmit(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "27",
+          birthdate: "1999-01-09",
+        }, 50, { action: jest.fn() } as never),
+      ).resolves.toBeUndefined();
+    } finally {
+      testGlobals.document = originalDocument;
+    }
+  });
+
+  it("fails before submit when the age variant keeps an underage hidden birthday", async () => {
+    const originalDocument = testGlobals.document;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='age']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector === "input[name='age']") {
+          return { value: "32" };
+        }
+        if (selector === "input[name='birthday']") {
+          return { value: "2022-08-26" };
+        }
+        return null;
+      },
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.ensureAboutYouBirthdateBeforeSubmit(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1994-01-09",
+        }, 50, { action: jest.fn() } as never),
+      ).rejects.toThrow("about-you 年龄控件未写入目标值");
+    } finally {
+      testGlobals.document = originalDocument;
+    }
+  });
+
+  it("fails before submit when the birthday date segments keep a different visible value", async () => {
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
+    testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
+    const visibleSegments: Record<string, string> = {
+      "[role='spinbutton'][data-type='year']": "2022",
+      "[role='spinbutton'][data-type='month']": "08",
+      "[role='spinbutton'][data-type='day']": "26",
+    };
+    const hiddenInput = {
+      value: "2022-08-26",
+      dispatchEvent: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      $: jest.fn(async (selector: string) => {
+        if (![
+          "[role='spinbutton'][data-type='year']",
+          "[role='spinbutton'][data-type='month']",
+          "[role='spinbutton'][data-type='day']",
+        ].includes(selector)) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      locator: jest.fn((_selector: string) => ({
+        click: jest.fn(async () => undefined),
+        fill: jest.fn(async () => undefined),
+      })),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async () => undefined),
+      },
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector === "input[name='birthday']") {
+          return hiddenInput;
+        }
+        if (selector in visibleSegments) {
+          return {
+            value: visibleSegments[selector],
+            textContent: visibleSegments[selector],
+          };
+        }
+        return null;
+      },
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.ensureAboutYouBirthdateBeforeSubmit(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1991-07-17",
+        }, 50, { action: jest.fn() } as never),
+      ).rejects.toThrow("about-you 生日控件未写入目标值");
+    } finally {
+      testGlobals.document = originalDocument;
       testGlobals.HTMLInputElement = originalInput;
     }
   });
@@ -627,7 +934,7 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1991-07-17",
         }, 1000),
-      ).resolves.toEqual({ filled: true, submitted: false });
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "hidden-birthday" });
       expect(storedValue).toBe("1991-07-17");
       expect(dispatchEvent).toHaveBeenCalledTimes(2);
       expect(requestSubmit).not.toHaveBeenCalled();
@@ -635,6 +942,47 @@ describe("fillAboutYouExtraFields", () => {
       testGlobals.document = originalDocument;
       testGlobals.HTMLInputElement = originalInput;
     }
+  });
+
+  it("uses slash formatted value for visible masked birthday text input", async () => {
+    mockedTypeLikeHuman.mockClear();
+    const birthdaySelector = "input[aria-label*='生日日期']";
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== birthdaySelector) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      $eval: jest.fn(async (_selector: string, callback: (element: { type: string }) => unknown) => {
+        return callback({ type: "text" });
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.fillAboutYouExtraFields(asOAuthPage(page), {
+        email: "test@example.com",
+        password: "secret",
+        firstName: "Test",
+        lastName: "User",
+        name: "Test User",
+        age: "32",
+        birthdate: "1991-07-17",
+      }, 1000),
+    ).resolves.toEqual({ filled: true, submitted: false, kind: "birthdate" });
+
+    expect(mockedTypeLikeHuman).toHaveBeenCalledWith(
+      page,
+      birthdaySelector,
+      "1991/07/17",
+      1000,
+      expect.objectContaining({ charDelayMs: expect.any(Number) }),
+    );
   });
 });
 
@@ -819,6 +1167,21 @@ describe("waitForOAuthPhoneCodeReady", () => {
     };
 
     await expect(waitForOAuthPhoneCodeReady(asOAuthPage(page), 500)).rejects.toThrow("OAuth 手机号不可继续使用");
+  });
+});
+
+describe("waitForOAuthPhoneOtpSubmissionTransition", () => {
+  it("waits longer than the old 30 second cutoff when phone code submission is slow", async () => {
+    const page = buildPhoneCodeSlowTransitionPage();
+
+    await expect(
+      oauthFlowTestExports.waitForOAuthPhoneOtpSubmissionTransition(
+        asOAuthPage(page),
+        "/sign-in-with-chatgpt/codex/consent",
+        120000,
+      ),
+    ).resolves.toBe("advanced");
+    expect(page.url).toHaveBeenCalledTimes(35);
   });
 });
 
@@ -1032,9 +1395,9 @@ describe("handleOAuthAddPhoneState", () => {
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 480000,
+      waitTimeoutMs: 60000,
       resendIntervalMs: 240000,
-      maxResendAttempts: 2,
+      maxResendAttempts: 0,
       keepAttemptOpenOnFailure: true,
     }));
     expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("sms_code_timeout_unused");
@@ -1049,6 +1412,229 @@ describe("handleOAuthAddPhoneState", () => {
         phoneAttempt: 1,
       }),
     );
+  });
+
+  it("cancels a reused SMS timeout and retries on the add-phone page with a new number", async () => {
+    const firstLease = {
+      activationId: "act-reused-timeout",
+      phoneNumber: "19382986580",
+      isNewActivation: false,
+      requestedAnotherSms: true,
+      round: 2,
+      waitForVerificationCode: jest.fn().mockRejectedValue(new Error("SMSPool 长时间未收到验证码")),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "13344835678",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(false),
+      discardCurrentActivationForReplacement: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let clickCount = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => clickCount >= 3
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : "https://auth.openai.com/add-phone"),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        clickCount += 1;
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "input[name='phone_number']"
+          || selector === "input[name='code']"
+          || selector === "button[type='submit']"
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
+      waitTimeoutMs: 480000,
+      resendIntervalMs: 240000,
+      maxResendAttempts: 2,
+      resendImmediately: true,
+      suppressImmediateResendAction: true,
+      keepAttemptOpenOnFailure: true,
+    }));
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("sms_code_timeout_unused");
+    expect(broker.discardCurrentActivationForReplacement).toHaveBeenCalledWith("sms_code_timeout_bound");
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
+    expect(broker.markAsFailed).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "短信验证码等待超时，已绑定历史号码已取消，原地更换新号",
+      expect.objectContaining({
+        activationId: "act-reused-timeout",
+        phoneAttempt: 1,
+      }),
+    );
+  });
+
+  it("waits for SMS timeout cancellation to finish before reloading and buying a new number", async () => {
+    let resolveCancel!: (value: boolean) => void;
+    const cancelPromise = new Promise<boolean>((resolve) => {
+      resolveCancel = resolve;
+    });
+    const firstLease = {
+      activationId: "act-timeout",
+      phoneNumber: "12566155128",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockRejectedValue(new Error("SMSPool 长时间未收到验证码")),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "13344835678",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationIfUnused: jest.fn(() => cancelPromise),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let clickCount = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => clickCount >= 3
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : "https://auth.openai.com/add-phone"),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        clickCount += 1;
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "input[name='phone_number']"
+          || selector === "input[name='code']"
+          || selector === "button[type='submit']"
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    const runPromise = oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("sms_code_timeout_unused");
+    expect(page.goto).not.toHaveBeenCalled();
+    expect(broker.getActivation).toHaveBeenCalledTimes(1);
+
+    resolveCancel(true);
+    await expect(runPromise).resolves.toEqual({ action: "continue", stepIndex: 1 });
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(broker.getActivation).toHaveBeenCalledTimes(2);
   });
 
   it("archives the current SMS order when a received phone code fails later in the OAuth flow", async () => {

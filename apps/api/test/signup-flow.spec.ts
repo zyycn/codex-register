@@ -1,11 +1,14 @@
 import {
+  __test__ as signupFlowTestExports,
   ensureSignupEmailForm,
   ensureSignupEmailEntered,
   ensureSignupPasswordEntered,
   ensureSignupPasswordStepReady,
   isSignupEmailStepAlreadyComplete,
   isSignupEntryAlreadyVisible,
+  isSignupOtpStepAlreadyComplete,
   isSignupPasswordStepAlreadyComplete,
+  shouldRunSignupOtpStep,
   shouldRunSignupPasswordStep,
   switchToSignupEmailOtpLogin,
   waitForAnySuccess,
@@ -53,6 +56,178 @@ describe("signup flow password step gating", () => {
     };
 
     await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("treats an inline about-you form on the email-verification page as completed for the OTP step", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification/register",
+      $: async (selector: string) => {
+        if (selector !== "input[name='name']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("treats the verified email confirmation page as an OTP handoff instead of an inline failure", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification",
+      $: async () => null,
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (source.includes("innerText")) {
+          return "电子邮件地址已验证\n你的电子邮件地址 (user@example.com) 已验证\n使用条款隐私政策";
+        }
+        return "";
+      },
+    };
+
+    await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+    await expect(signupFlowTestExports.isSignupEmailVerifiedConfirmationPage(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("still runs the OTP step when code and about-you fields are visible together", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification/register",
+      $: async (selector: string) => {
+        if (selector !== "input[name='code']" && selector !== "input[name='name']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+    await expect(shouldRunSignupOtpStep(asSignupPage(page), true)).resolves.toBe(true);
+  });
+
+  it("clicks the continue submit button instead of the resend submit button", async () => {
+    const clicked: string[] = [];
+    const page = {
+      waitForLoadState: async () => undefined,
+      evaluate: async (fn: Function) => {
+        const originalDocument = testGlobals.document;
+        const originalWindow = testGlobals.window;
+        const buildButton = (text: string, name = "", value = "") => ({
+          disabled: false,
+          innerText: text,
+          textContent: text,
+          getAttribute: (key: string) => {
+            if (key === "name") {
+              return name;
+            }
+            if (key === "value") {
+              return value;
+            }
+            return "";
+          },
+          matches: () => false,
+          getBoundingClientRect: () => ({ width: 100, height: 20 }),
+          click: () => clicked.push(text),
+        });
+        testGlobals.document = {
+          querySelectorAll: (selector: string) => selector.includes("button")
+            ? [
+                buildButton("重新发送电子邮件", "intent", "resend"),
+                buildButton("继续"),
+              ]
+            : [],
+        };
+        testGlobals.window = {
+          getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+        };
+        try {
+          return fn();
+        } finally {
+          testGlobals.document = originalDocument;
+          testGlobals.window = originalWindow;
+        }
+      },
+    };
+
+    await expect(signupFlowTestExports.clickSignupContinueSubmit(asSignupPage(page), 1000)).resolves.toBeUndefined();
+    expect(clicked).toEqual(["继续"]);
+  });
+
+  it("rewrites the OTP input from context after a retry reload clears it", async () => {
+    let codeValue = "";
+    const type = jest.fn(async (_selector: string, text: string) => {
+      codeValue += text;
+    });
+    const page = {
+      waitForLoadState: async () => undefined,
+      evaluate: async () => undefined,
+      waitForSelector: async () => undefined,
+      keyboard: {
+        press: async (key: string) => {
+          if (key === "Backspace") {
+            codeValue = "";
+          }
+        },
+      },
+      type,
+      focus: async () => undefined,
+      click: async () => undefined,
+      $eval: async (_selector: string, fn: (element: HTMLInputElement) => unknown) => {
+        const source = String(fn);
+        if (source.includes("document.activeElement")) {
+          return true;
+        }
+        return codeValue;
+      },
+      $: async (selector: string) => {
+        if (selector === "input[name='code']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      },
+    };
+
+    await expect(
+      signupFlowTestExports.ensureSignupOtpCodeEnteredFromContext(
+        asSignupPage(page),
+        { verificationCode: "123456" } as any,
+        1000,
+      ),
+    ).resolves.toBeUndefined();
+    expect(type).toHaveBeenCalledWith("input[name='code']", "123456", expect.anything());
+    expect(codeValue).toBe("123456");
+  });
+
+  it("waits until inline signup required fields are ready before submit", async () => {
+    const page = {
+      waitForFunction: jest.fn(async () => ({
+        jsonValue: async () => true,
+      })),
+    };
+
+    await expect(signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(asSignupPage(page), 1000)).resolves.toBeUndefined();
+    expect(page.waitForFunction).toHaveBeenCalled();
+  });
+
+  it("fails when inline signup required fields never become ready", async () => {
+    const page = {
+      waitForFunction: jest.fn(async () => null),
+    };
+
+    await expect(signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(asSignupPage(page), 1000)).rejects.toThrow(
+      "signup_inline_required_fields_not_ready",
+    );
   });
 
   it("treats the authorize page as a completed signup handoff for the submit-email step", async () => {
@@ -120,6 +295,55 @@ describe("signup flow password step gating", () => {
           };
         }
         return null;
+      },
+    };
+
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("treats the email modal as already visible even when the signup button is still visible", async () => {
+    const page = {
+      url: () => "https://chatgpt.com",
+      $: async (selector: string) => {
+        if (["[data-testid='signup-button']", "input[type='email']"].includes(selector)) {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+        return null;
+      },
+    };
+
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("treats the opened login/signup modal as visible before the email input settles", async () => {
+    const page = {
+      url: () => "https://chatgpt.com",
+      $: async (selector: string) => {
+        if (selector === "#modal-no-auth-login") {
+          return {
+            boundingBox: async () => ({ width: 388, height: 560 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+        return null;
+      },
+      evaluate: async (fn: () => boolean) => {
+        const originalDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "登录或注册 继续使用 Google 登录 继续使用 Apple 登录 继续使用手机登录 或 继续",
+          },
+        };
+        try {
+          return fn();
+        } finally {
+          testGlobals.document = originalDocument;
+        }
       },
     };
 
@@ -475,6 +699,97 @@ describe("signup flow password step gating", () => {
 
     await expect(ensureSignupEmailForm(asSignupPage(page), 2000)).resolves.toBeUndefined();
     expect(clickCount).toBe(1);
+  });
+
+  it("treats a delayed email input after the signup click as entry success", async () => {
+    let clickCount = 0;
+    let firstClickAt = 0;
+    const page = {
+      url: () => "https://chatgpt.com",
+      waitForLoadState: async () => undefined,
+      evaluate: async () => undefined,
+      $: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        if (
+          selector === "input[name='email']"
+          && firstClickAt > 0
+          && Date.now() - firstClickAt >= 700
+        ) {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        return null;
+      },
+      click: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']") {
+          clickCount += 1;
+          if (!firstClickAt) {
+            firstClickAt = Date.now();
+          }
+        }
+      },
+    };
+
+    await expect(signupFlowTestExports.ensureSignupEntryOpened(asSignupPage(page), 2000)).resolves.toBeUndefined();
+    expect(clickCount).toBe(1);
+  });
+
+  it("skips the entry step when the signup email input is already present", async () => {
+    const stepResults: unknown[] = [];
+    const logger = {
+      success: jest.fn(),
+      step: jest.fn(),
+      warn: jest.fn(),
+    };
+    const page = {
+      url: () => "https://chatgpt.com",
+      waitForLoadState: async () => undefined,
+      evaluate: async () => undefined,
+      $: async (selector: string) => {
+        if (selector === "input[name='email']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+
+        return null;
+      },
+      click: jest.fn(),
+      fill: jest.fn(),
+    };
+
+    await signupFlowTestExports.runChatgptSignup({
+      page: asSignupPage(page),
+      context: {
+        email: "user@example.com",
+        password: "",
+      } as any,
+      artifactsDir: "/tmp",
+      timeoutMs: 1000,
+      logger: asRunLogger(logger),
+      stepResults: stepResults as any,
+    }).catch(() => undefined);
+
+    expect(logger.success).toHaveBeenCalledWith(
+      "步骤跳过: open-signup-modal",
+      expect.objectContaining({
+        reason: "run-condition-not-met",
+      }),
+    );
+    expect(page.click).not.toHaveBeenCalledWith("[data-testid='signup-button']", expect.anything());
   });
 
   it("waits for Cloudflare to clear before continuing the password step", async () => {

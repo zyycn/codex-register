@@ -922,7 +922,7 @@ describe("AutomationService.runOnce", () => {
     expect(runJson.email).toBe("");
   });
 
-  it("releases a pre-acquired SMS attempt without rotating it when the run fails before phone usage", async () => {
+  it("cancels a pre-acquired SMS attempt when the run fails before phone usage", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = {
       ...buildConfig(baseDir),
@@ -962,6 +962,8 @@ describe("AutomationService.runOnce", () => {
       }),
       markAsFailed: jest.fn(),
       releaseAttempt: jest.fn().mockResolvedValue(undefined),
+      releaseUnusedAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(true),
     };
     jest.spyOn(signupFlow, "runSignupFlow").mockRejectedValue(new Error("dev reload"));
 
@@ -975,7 +977,9 @@ describe("AutomationService.runOnce", () => {
 
     expect(result.status).toBe("failed");
     expect(result.error).toBe("dev reload");
-    expect(broker.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("preacquired_run_failed_before_phone");
+    expect(broker.releaseAttempt).not.toHaveBeenCalled();
+    expect(broker.releaseUnusedAttempt).not.toHaveBeenCalled();
     expect(broker.markAsFailed).not.toHaveBeenCalled();
   });
 

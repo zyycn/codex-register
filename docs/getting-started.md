@@ -10,8 +10,8 @@
 
 补充说明：
 
-- 根脚本 `pnpm dev`、`pnpm start` 会委托 API 子脚本；API 子脚本默认通过 `xvfb-run` 启动，本地开发不会把任务浏览器弹到真实桌面。
-- 如果本机没有 `xvfb-run`，可使用 `pnpm dev:visible` / `pnpm start:visible`；窗口是否放屏幕内只由 `apps/api/.env` 的 `DEBUG_BROWSER_VISIBLE` 控制。
+- 根脚本 `pnpm dev`、`pnpm start` 会委托 API 子脚本读取 `apps/api/.env`；`DEBUG_BROWSER_VISIBLE=true` 时直接使用当前 `DISPLAY`，否则自动通过 `xvfb-run` 启动。
+- 窗口是否放屏幕内只由 `apps/api/.env` 的 `DEBUG_BROWSER_VISIBLE` 控制。
 
 ## 安装依赖
 
@@ -38,12 +38,6 @@ cp apps/api/.env.example apps/api/.env
 
 ```bash
 pnpm dev
-```
-
-如果需要直接看到浏览器窗口：
-
-```bash
-pnpm dev:visible
 ```
 
 启动 Web：

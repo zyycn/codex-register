@@ -6,10 +6,8 @@
   "main": "dist/main.js",
   "type": "commonjs",
   "scripts": {
-    "start": "xvfb-run -a node dist/main.js",
-    "start:visible": "node dist/main.js",
-    "start:dev": "xvfb-run -a nest start --watch",
-    "start:dev:visible": "nest start --watch",
+    "start": "node scripts/run-api.mjs start",
+    "start:dev": "node scripts/run-api.mjs dev",
     "build": "nest build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",

@@ -588,6 +588,9 @@ function isRetryableSmsPoolApiError(error: unknown): error is SmsPoolApiError {
   if (!(error instanceof SmsPoolApiError)) {
     return false;
   }
+  if (isSmsPoolResendUnavailableError(error)) {
+    return false;
+  }
   const status = error.httpStatus ?? 0;
   if (status === 429 || status >= 500) {
     return true;
@@ -598,6 +601,18 @@ function isRetryableSmsPoolApiError(error: unknown): error is SmsPoolApiError {
     || message.includes("fetch failed")
     || message.includes("econnreset")
     || message.includes("temporarily");
+}
+
+function isSmsPoolResendUnavailableError(error: unknown): boolean {
+  if (!(error instanceof SmsPoolApiError)) {
+    return false;
+  }
+  if (error.endpoint !== "/sms/resend") {
+    return false;
+  }
+  const message = formatPayload(error.payload).toLowerCase();
+  return message.includes("phonenumber is not available")
+    && message.includes("try again later");
 }
 
 function isNoNumbersError(error: unknown): boolean {
@@ -696,7 +711,7 @@ function normalizePurchasePayload(payload: unknown, countryMeta: SmsPoolLocalCou
   }
   const raw = payload as SmsPoolPurchasePayload;
   const activationId = String(raw.order_id ?? raw.orderid ?? "").trim();
-  const phoneNumber = normalizePhoneNumber(raw);
+  const phoneNumber = normalizePhoneNumber(raw, countryMeta);
   if (!activationId || !phoneNumber) {
     throw new Error(`SMSPool /purchase/sms 返回缺少 order_id 或 number: ${formatPayload(payload)}`);
   }
@@ -728,11 +743,14 @@ function normalizeActiveOrderPayload(
     return null;
   }
   const expiry = parseSmsPoolExpirySeconds(payload.expiry);
+  const activationTime = parseSmsPoolDate(payload.timestamp);
   return applySmsPoolCountryMeta({
     activationId,
     phoneNumber,
     expiry,
-    activationTime: parseSmsPoolDate(payload.timestamp) ?? new Date(),
+    activationTime: activationTime && activationTime.getTime() <= Date.now()
+      ? activationTime
+      : new Date(),
     expiresAt: expiry != null ? new Date(expiry * 1000) : undefined,
     canRequestAnotherSms: true,
     reusedExisting: true,
@@ -742,14 +760,23 @@ function normalizeActiveOrderPayload(
   }, countryMeta ?? getSmsPoolCountryMetaByPayload(payload));
 }
 
-function normalizePhoneNumber(payload: SmsPoolPurchasePayload): string {
-  const number = String(payload.number ?? "").replace(/^\+/, "").trim();
-  if (number) {
-    return number;
+function normalizePhoneNumber(
+  payload: SmsPoolPurchasePayload,
+  countryMeta: SmsPoolLocalCountry | null = null,
+): string {
+  const phoneNumber = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
+  const countryCode = String(countryMeta?.cc ?? payload.cc ?? "").replace(/^\+/, "").trim();
+  if (phoneNumber && (!countryCode || phoneNumber.startsWith(countryCode))) {
+    return phoneNumber;
   }
-  const cc = String(payload.cc ?? "").replace(/^\+/, "").trim();
-  const local = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
-  return `${cc}${local}`.trim();
+  const localNumber = String(payload.number ?? phoneNumber ?? "").replace(/^\+/, "").trim();
+  if (countryCode && localNumber) {
+    if (localNumber.startsWith(countryCode) && localNumber.length > countryCode.length + 8) {
+      return localNumber;
+    }
+    return `${countryCode}${localNumber}`.trim();
+  }
+  return localNumber;
 }
 
 function getSmsPoolCountryMetaByRequestCountry(country: string | number): SmsPoolLocalCountry | null {
@@ -954,6 +981,42 @@ async function findReusableActiveActivation(
     : null;
 }
 
+async function findActiveActivationById(
+  config: SmsPoolProviderConfig,
+  options: SmsPoolNumberRequestOptions,
+  activationId: string,
+): Promise<SmsPoolActivation | null> {
+  const normalizedActivationId = String(activationId || "").trim();
+  if (!normalizedActivationId) {
+    return null;
+  }
+  let activeOrders: SmsPoolActiveOrderPayload[];
+  try {
+    activeOrders = await fetchActiveOrders(config);
+  } catch (error) {
+    config.logger?.warn("SMSPool 购买后 active 回查失败，使用购买响应号码", {
+      activationId: normalizedActivationId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+  const order = activeOrders.find(order => getSmsPoolActiveOrderId(order) === normalizedActivationId) ?? null;
+  if (!order) {
+    config.logger?.warn("SMSPool 购买后 active 回查未找到订单", {
+      activationId: normalizedActivationId,
+      activeCount: activeOrders.length,
+    });
+    return null;
+  }
+  const activation = normalizeActiveOrderPayload(order, getSmsPoolCountryMetaByRequestCountry(options.country));
+  config.logger?.info("SMSPool 购买后 active 回查完成", {
+    activationId: normalizedActivationId,
+    activePhoneNumber: activation?.phoneNumber ?? null,
+    activeStatus: getSmsPoolActiveOrderStatus(order),
+  });
+  return activation;
+}
+
 async function requestSmsPoolNumberWithRetry(
   config: SmsPoolProviderConfig,
   options: SmsPoolNumberRequestOptions,
@@ -985,7 +1048,7 @@ async function requestSmsPoolNumberWithRetry(
         await requestSmsPoolCancel(config, activation.activationId, activation.expiry);
         throw createPriceExceededError(options, activation.cost, maxPrice);
       }
-      return activation;
+      return await findActiveActivationById(config, options, activation.activationId) ?? activation;
     } catch (error) {
       if (!isNoNumbersError(error)) {
         throw error;
@@ -1023,7 +1086,7 @@ function resolveResendIntervalMs(options?: SmsPoolWaitForCodeOptions): number {
 
 function resolveMaxResendAttempts(options?: SmsPoolWaitForCodeOptions): number {
   const attempts = options?.maxResendAttempts ?? SMS_POOL_MAX_RESEND_ATTEMPTS;
-  return attempts > 0 ? Math.floor(attempts) : SMS_POOL_MAX_RESEND_ATTEMPTS;
+  return attempts >= 0 ? Math.floor(attempts) : SMS_POOL_MAX_RESEND_ATTEMPTS;
 }
 
 function resolveWaitTimeoutMs(options?: SmsPoolWaitForCodeOptions): number | undefined {
@@ -1371,6 +1434,17 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
                   result,
                 });
               } catch (resendError) {
+                if (isSmsPoolResendUnavailableError(resendError)) {
+                  const message = formatSmsPoolError(resendError);
+                  config.logger?.warn("SMSPool 下一条短信当前不可用，停止等待验证码", {
+                    activationId: normalizedActivationId,
+                    attempt,
+                    resendAttempt: resendAttempts,
+                    maxResendAttempts,
+                    message,
+                  });
+                  throw new Error(`SMSPool 下一条短信当前不可用: ${message}`);
+                }
                 config.logger?.warn("SMSPool 下一条短信请求失败，继续等待验证码", {
                   activationId: normalizedActivationId,
                   attempt,

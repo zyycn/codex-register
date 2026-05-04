@@ -57,7 +57,7 @@ describe("createSmsPoolProvider", () => {
     });
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
-    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms"]);
+    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms", "/request/active"]);
     const purchaseInit = mockedFetch.mock.calls[2]?.[1] as any;
     expect(String(purchaseInit.body)).toBe("key=key-1&service=671&country=1&pool=3&max_price=0.1&pricing_option=1");
     expect(activation).toEqual(expect.objectContaining({
@@ -67,6 +67,191 @@ describe("createSmsPoolProvider", () => {
       countryIso: "US",
       countryDialCode: "1",
       cost: 0.07,
+    }));
+  });
+
+  it("normalizes purchased SMSPool numbers to the full phonenumber when both local and full numbers are returned", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        cc: "1",
+        number: "4106088995",
+        phonenumber: "14106088995",
+        order_id: "order-full-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-full-phone",
+      phoneNumber: "14106088995",
+      countryIso: "US",
+      countryDialCode: "1",
+    }));
+  });
+
+  it("prefixes purchased local SMSPool numbers with the country code when phonenumber is missing", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        cc: "1",
+        number: "4106088995",
+        order_id: "order-local-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation.phoneNumber).toBe("14106088995");
+  });
+
+  it("prefixes purchased local SMSPool numbers with the requested country code when cc is also missing", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "5187052654",
+        order_id: "order-country-meta-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-country-meta-phone",
+      phoneNumber: "15187052654",
+      countryIso: "US",
+      countryDialCode: "1",
+    }));
+  });
+
+  it("prefers the requested country code over ambiguous purchase cc when phonenumber is missing", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        cc: "44",
+        number: "4423607705",
+        order_id: "order-ambiguous-cc-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-ambiguous-cc-phone",
+      phoneNumber: "14423607705",
+      countryIso: "US",
+      countryDialCode: "1",
+    }));
+  });
+
+  it("prefixes purchased SMSPool phonenumber when the purchase phonenumber is only local", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "4233503142",
+        phonenumber: "4233503142",
+        order_id: "order-local-phonenumber",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }))
+      .mockResolvedValueOnce(jsonResponse([]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-local-phonenumber",
+      phoneNumber: "14233503142",
+      countryIso: "US",
+      countryDialCode: "1",
+    }));
+  });
+
+  it("uses active order phonenumber after purchase when active has the full phone number", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "4233503142",
+        phonenumber: "4233503142",
+        order_id: "order-active-full-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }))
+      .mockResolvedValueOnce(jsonResponse([{
+        order_code: "order-active-full-phone",
+        number: "4233503142",
+        phonenumber: "14233503142",
+        short_name: "US",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-active-full-phone",
+      phoneNumber: "14233503142",
+      countryIso: "US",
+      countryDialCode: "1",
     }));
   });
 
@@ -133,7 +318,8 @@ describe("createSmsPoolProvider", () => {
         country: "Argentina",
         service: "OpenAI / ChatGPT",
         expires_in: 1200,
-      }));
+      }))
+      .mockResolvedValueOnce(jsonResponse([]));
 
     const provider = createSmsPoolProvider({ apiKey: "key-1" });
     const activation = await provider.requestPhoneNumber({
@@ -149,7 +335,7 @@ describe("createSmsPoolProvider", () => {
       countryDialCode: "54",
     }));
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
-    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms"]);
+    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms", "/request/active"]);
   });
 
   it("parses active SMSPool timestamps as UTC for cancellation delay calculations", async () => {
@@ -172,6 +358,36 @@ describe("createSmsPoolProvider", () => {
     });
 
     expect(activation.activationTime?.toISOString()).toBe("2026-05-02T20:04:08.000Z");
+  });
+
+  it("ignores future active SMSPool timestamps for cancellation delay calculations", async () => {
+    const now = new Date("2026-05-04T13:20:03.000Z");
+    jest.useFakeTimers();
+    jest.setSystemTime(now);
+    try {
+      mockedFetch.mockResolvedValueOnce(jsonResponse([{
+        timestamp: "2026-05-04 15:20:02",
+        order_code: "order-future-active",
+        cc: "1",
+        number: "2694539567",
+        phonenumber: "12694539567",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      }]));
+
+      const provider = createSmsPoolProvider({ apiKey: "key-1" });
+      const activation = await provider.requestPhoneNumber({
+        service: "671",
+        country: 1,
+        maxPrice: 0.1,
+      });
+
+      expect(activation.activationId).toBe("order-future-active");
+      expect(activation.activationTime?.toISOString()).toBe(now.toISOString());
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("restores a completed non-expired SMSPool order from the active list", async () => {
@@ -257,6 +473,7 @@ describe("createSmsPoolProvider", () => {
         expiration: 1777715735,
         cost: "0.07",
       }))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({
         success: 1,
         message: "The order has been successfully archived.",
@@ -276,9 +493,10 @@ describe("createSmsPoolProvider", () => {
       "/request/active",
       "/request/price",
       "/purchase/sms",
+      "/request/active",
       "/sms/cancel",
     ]);
-    expect(String((mockedFetch.mock.calls[3]?.[1] as any).body)).toBe(
+    expect(String((mockedFetch.mock.calls[4]?.[1] as any).body)).toBe(
       "key=key-1&orderid=order-1&expiry=1777715735",
     );
   });
@@ -294,6 +512,7 @@ describe("createSmsPoolProvider", () => {
         expiration: 1777715735,
         cost: "0.07",
       }))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({
         success: 1,
         message: "The order has been successfully archived.",
@@ -312,7 +531,8 @@ describe("createSmsPoolProvider", () => {
         order_id: "order-2",
         expiration: 1777716735,
         cost: "0.08",
-      }));
+      }))
+      .mockResolvedValueOnce(jsonResponse([]));
 
     const provider = createSmsPoolProvider({ apiKey: "key-1" });
     await provider.requestPhoneNumber({
@@ -336,10 +556,12 @@ describe("createSmsPoolProvider", () => {
       "/request/active",
       "/request/price",
       "/purchase/sms",
+      "/request/active",
       "/sms/cancel",
       "/request/active",
       "/request/price",
       "/purchase/sms",
+      "/request/active",
     ]);
   });
 
@@ -449,6 +671,57 @@ describe("createSmsPoolProvider", () => {
     expect(paths).not.toContain("/sms/resend");
   });
 
+  it("honors zero resend attempts for first-use SMSPool numbers", async () => {
+    jest.useFakeTimers();
+    const logger = {
+      wait: jest.fn(),
+      action: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    mockedFetch.mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/request/active") {
+        return jsonResponse([{
+          order_code: "JWXMTSKN",
+          cc: "1",
+          number: "3182672350",
+          phonenumber: "13182672350",
+          code: "0",
+          full_code: "",
+          short_name: "US",
+          service: "OpenAI / ChatGPT",
+          status: "pending",
+          time_left: 697,
+        }]);
+      }
+      return jsonResponse({ status: 1, sms: "0", full_sms: "" });
+    });
+    const resendAction = jest.fn().mockResolvedValue(undefined);
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1", logger: logger as any });
+    const verificationPromise = provider.waitForVerificationCode("JWXMTSKN", {
+      pollAttempts: 48,
+      pollIntervalMs: 5000,
+      waitTimeoutMs: 240000,
+      resendIntervalMs: 240000,
+      maxResendAttempts: 0,
+      resendAction,
+    });
+    const verificationExpectation = expect(verificationPromise).rejects.toThrow("SMSPool 长时间未收到验证码");
+
+    await jest.advanceTimersByTimeAsync(240000);
+    await verificationExpectation;
+
+    expect(resendAction).not.toHaveBeenCalled();
+    expect(logger.action).not.toHaveBeenCalledWith(
+      "短信验证码页面重发已触发",
+      expect.anything(),
+    );
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).not.toContain("/sms/resend");
+  });
+
   it("returns a code that arrives at the scheduled page resend boundary instead of requesting another SMS", async () => {
     jest.useFakeTimers();
     mockedFetch.mockImplementation(async (input) => {
@@ -491,15 +764,13 @@ describe("createSmsPoolProvider", () => {
     expect(paths).not.toContain("/sms/resend");
   });
 
-  it("does not return the same SMSPool code again when resend is rejected", async () => {
+  it("stops waiting when SMSPool rejects resend because the phone number is temporarily unavailable", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "654321", full_sms: "Your code is 654321" }))
       .mockResolvedValueOnce(jsonResponse({
         success: 0,
         message: "This phonenumber is not available at the moment, please try again later in 1786 seconds!",
-      }))
-      .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "654321", full_sms: "Your code is 654321" }))
-      .mockResolvedValueOnce(jsonResponse([]));
+      }));
 
     const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 1, pollIntervalMs: 1 });
     await expect(provider.waitForVerificationCode("order-1")).resolves.toEqual(expect.objectContaining({
@@ -508,10 +779,10 @@ describe("createSmsPoolProvider", () => {
     await expect(provider.waitForVerificationCode("order-1", {
       resendImmediately: true,
       suppressImmediateResendAction: true,
-    })).rejects.toThrow("SMSPool 长时间未收到验证码");
+    })).rejects.toThrow("SMSPool 下一条短信当前不可用");
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
-    expect(paths).toEqual(["/sms/check", "/sms/resend", "/sms/check", "/request/active"]);
+    expect(paths).toEqual(["/sms/check", "/sms/resend"]);
   });
 
   it("returns a fresh SMSPool code after resend is accepted", async () => {

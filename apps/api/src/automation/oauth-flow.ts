@@ -73,6 +73,17 @@ const BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS = [
   "[role='spinbutton'][data-type='month']",
   "[role='spinbutton'][data-type='day']",
 ];
+const BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE = {
+  year: "[role='spinbutton'][data-type='year']",
+  month: "[role='spinbutton'][data-type='month']",
+  day: "[role='spinbutton'][data-type='day']",
+} as const;
+type AboutYouExtraFieldKind = "age" | "birthdate" | "birthday-segments" | "hidden-birthday";
+type AboutYouExtraFieldResult = {
+  filled: boolean;
+  submitted: boolean;
+  kind?: AboutYouExtraFieldKind;
+};
 
 const ABOUT_YOU_AGREE_ALL_PATTERNS = [
   "我同意以下所有各项",
@@ -128,11 +139,13 @@ const OAUTH_PHONE_INVALID_ERROR_PATTERNS = [
   "手机号无效",
 ];
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
+const OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 60000;
 const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 480000;
 const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 240000;
 const OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS = Math.floor(
   OAUTH_SMS_CODE_WAIT_TIMEOUT_MS / OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
 );
+const OAUTH_PHONE_CODE_SUBMISSION_TRANSITION_TIMEOUT_MS = 90000;
 const OAUTH_PHONE_COUNTRY_SELECTORS = [
   "select",
   "select[autocomplete='tel-country-code']",
@@ -230,8 +243,8 @@ export async function completeAboutYou({
 
     let extraFieldResult = await fillAboutYouExtraFields(page, context, 4000);
     if (!extraFieldResult.submitted) {
+      await ensureAboutYouBirthdateBeforeSubmit(page, context, timeoutMs, logger);
       await acceptAboutYouRequiredCheckboxes(page, logger);
-      await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
       await submitPrimaryAction(page, timeoutMs);
     }
 
@@ -243,8 +256,8 @@ export async function completeAboutYou({
         });
         await saveScreenshot(page, artifactsDir, "09-about-you-extra");
         if (!extraFieldResult.submitted) {
+          await ensureAboutYouBirthdateBeforeSubmit(page, context, timeoutMs, logger);
           await acceptAboutYouRequiredCheckboxes(page, logger);
-          await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
           await submitPrimaryAction(page, timeoutMs);
         }
       }
@@ -647,13 +660,12 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
     let smsCodeReceived = false;
     try {
+      const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
       let verification = await lease.waitForVerificationCode({
         resendImmediately: lease.requestedAnotherSms,
         suppressImmediateResendAction: lease.requestedAnotherSms,
         keepAttemptOpenOnFailure: true,
-        waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
-        resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
-        maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
+        ...smsWaitOptions,
         assertNotStopped: params.context.assertNotStopped,
         resendAction: async () => {
           return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
@@ -717,9 +729,27 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       break;
     } catch (error) {
       if (!smsCodeReceived) {
-        const discardedUnusedActivation = await broker
-          .discardCurrentActivationIfUnused("sms_code_timeout_unused")
-          .catch(() => false);
+        params.logger?.warn("短信验证码等待超时，准备先取消当前号码再换号", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          phoneAttempt,
+          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          message: errorMessage(error),
+        });
+        let discardedUnusedActivation = false;
+        try {
+          discardedUnusedActivation = await broker.discardCurrentActivationIfUnused("sms_code_timeout_unused");
+        } catch (cancelError) {
+          params.logger?.warn("短信验证码等待超时，但当前号码取消失败，停止换号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+            cancelMessage: errorMessage(cancelError),
+          });
+          throw cancelError;
+        }
         if (discardedUnusedActivation) {
           params.logger?.warn("短信验证码等待超时，未绑定号码已取消，原地更换新号", {
             activationId: lease.activationId,
@@ -731,13 +761,30 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
           lastError = error;
           continue;
-        } else {
-          params.logger?.warn("短信验证码等待失败，当前号码已有绑定历史，停止本地复用并结束本轮", {
+        }
+        params.logger?.warn("短信验证码等待超时，已绑定历史号码已取消，原地更换新号", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          phoneAttempt,
+          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          message: errorMessage(error),
+        });
+        try {
+          await broker.discardCurrentActivationForReplacement?.("sms_code_timeout_bound");
+        } catch (cancelError) {
+          params.logger?.warn("短信验证码等待超时，但已绑定历史号码取消失败，停止换号", {
             activationId: lease.activationId,
             phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
             message: errorMessage(error),
+            cancelMessage: errorMessage(cancelError),
           });
+          throw cancelError;
         }
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        lastError = error;
+        continue;
       }
       if (smsCodeReceived) {
         const result = await broker.completeCurrentActivation().catch(error => `failed: ${errorMessage(error)}`);
@@ -763,16 +810,33 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
   return { action: "continue", stepIndex: nextStepIndex };
 }
 
+function resolveOAuthSmsWaitOptions(lease: { round: number; requestedAnotherSms: boolean }) {
+  if (lease.round <= 1 && !lease.requestedAnotherSms) {
+    return {
+      waitTimeoutMs: OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS,
+      resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+      maxResendAttempts: 0,
+    };
+  }
+  return {
+    waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
+    resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+    maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
+  };
+}
+
 export const __test__ = {
   handleOAuthAddPhoneState,
   handleOAuthPasswordState,
   switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
+  ensureAboutYouBirthdateBeforeSubmit,
   ensureAboutYouBirthdate,
   fillBirthdayDateField,
   fillAboutYouExtraFields,
   parseBirthdateParts,
   waitForAboutYouCompletion,
+  waitForOAuthPhoneOtpSubmissionTransition,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -1205,7 +1269,7 @@ async function waitForOAuthPhoneOtpSubmissionTransition(
   consentPathFragment: string,
   timeoutMs: number,
 ): Promise<"advanced" | "invalid" | "stalled"> {
-  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  const deadline = Date.now() + Math.min(timeoutMs, OAUTH_PHONE_CODE_SUBMISSION_TRANSITION_TIMEOUT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   while (Date.now() < deadline) {
@@ -1477,22 +1541,83 @@ async function fillAboutYouExtraFields(
   page: AutomationPage,
   context: AutomationIdentity,
   timeoutMs: number,
-): Promise<{ filled: boolean; submitted: boolean }> {
+): Promise<AboutYouExtraFieldResult> {
   if (await hasVisibleSelector(page, AGE_SELECTORS, timeoutMs)) {
     await fillFirstVisibleSelector(page, AGE_SELECTORS, context.age, timeoutMs);
-    return { filled: true, submitted: false };
+    await syncHiddenBirthdayInputIfPresent(page, context.birthdate);
+    return { filled: true, submitted: false, kind: "age" };
   }
 
-  if (await hasVisibleSelector(page, BIRTHDATE_SELECTORS, timeoutMs)) {
-    await fillFirstVisibleSelector(page, BIRTHDATE_SELECTORS, context.birthdate, timeoutMs);
-    return { filled: true, submitted: false };
+  const birthdateSelector = await findFirstVisibleSelector(page, BIRTHDATE_SELECTORS, timeoutMs);
+  if (birthdateSelector) {
+    await fillVisibleBirthdateSelector(page, birthdateSelector, context.birthdate, timeoutMs);
+    return { filled: true, submitted: false, kind: "birthdate" };
   }
 
-  if (await fillBirthdayDateField(page, context.birthdate, timeoutMs)) {
-    return { filled: true, submitted: false };
+  if (await fillBirthdayDateSegments(page, context.birthdate, timeoutMs)) {
+    return { filled: true, submitted: false, kind: "birthday-segments" };
+  }
+
+  if (await setHiddenBirthdayInput(page, context.birthdate)) {
+    return { filled: true, submitted: false, kind: "hidden-birthday" };
   }
 
   return { filled: false, submitted: false };
+}
+
+async function ensureAboutYouBirthdateBeforeSubmit(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  const hasVisibleBirthdateControl = await hasVisibleAboutYouBirthdateControl(page, Math.min(timeoutMs, 3000));
+  if (!hasVisibleBirthdateControl && await hasVisibleSelector(page, AGE_SELECTORS, Math.min(timeoutMs, 1000))) {
+    const ageState = await readAboutYouAgeState(page);
+    const hiddenBirthdayAge = calculateBirthdateAge(ageState.hiddenBirthday);
+    const ageValid = ageState.ageValue === context.age
+      && hiddenBirthdayAge !== null
+      && hiddenBirthdayAge >= 18;
+
+    logger?.action("about-you 年龄提交前校验", {
+      targetAge: context.age,
+      ageValue: ageState.ageValue,
+      hiddenBirthday: ageState.hiddenBirthday,
+      hiddenBirthdayAge,
+      ageValid,
+    });
+
+    if (!ageValid) {
+      throw new Error(`about-you 年龄控件未写入目标值: target=${context.age}, actual=${ageState.ageValue || "empty"}, birthday=${ageState.hiddenBirthday || "empty"}`);
+    }
+    return;
+  }
+
+  if (!hasVisibleBirthdateControl && !(await readHiddenBirthdayInputValue(page))) {
+    return;
+  }
+
+  const ensured = await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
+  const state = await readAboutYouBirthdayState(page);
+  const visibleSegmentsMatched = areBirthdayDateSegmentsMatched(state.visibleSegments, context.birthdate);
+  logger?.action("about-you 生日提交前校验", {
+    targetBirthdate: context.birthdate,
+    targetAge: context.age,
+    ensured,
+    visibleSegmentsMatched,
+    ...state,
+  });
+
+  if (!ensured || state.hiddenBirthday !== context.birthdate || !visibleSegmentsMatched) {
+    throw new Error(`about-you 生日控件未写入目标值: target=${context.birthdate}, actual=${state.hiddenBirthday || "empty"}`);
+  }
+}
+
+async function hasVisibleAboutYouBirthdateControl(page: AutomationPage, timeoutMs: number): Promise<boolean> {
+  if (await findFirstVisibleSelector(page, BIRTHDATE_SELECTORS, timeoutMs)) {
+    return true;
+  }
+  return hasVisibleSelector(page, BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS, timeoutMs);
 }
 
 async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
@@ -1501,7 +1626,8 @@ async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, 
   }
 
   const current = await readHiddenBirthdayInputValue(page);
-  if (current === birthdate) {
+  const currentSegments = await readBirthdayDateSegments(page);
+  if (current === birthdate && areBirthdayDateSegmentsMatched(currentSegments, birthdate)) {
     return true;
   }
 
@@ -1513,21 +1639,8 @@ async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, 
 }
 
 async function fillBirthdayDateField(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
-  const parts = parseBirthdateParts(birthdate);
-  if (!parts) {
-    return false;
-  }
-
-  if (await hasVisibleSelector(page, BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS, Math.min(timeoutMs, 3000))) {
-    const segmentTimeoutMs = Math.min(timeoutMs, 10000);
-    await page.locator("[role='spinbutton'][data-type='year']").fill(parts.year, { timeout: segmentTimeoutMs });
-    await page.locator("[role='spinbutton'][data-type='month']").fill(parts.month, { timeout: segmentTimeoutMs });
-    await page.locator("[role='spinbutton'][data-type='day']").fill(parts.day, { timeout: segmentTimeoutMs });
-
-    const verified = await waitForHiddenBirthdayInputValue(page, birthdate, timeoutMs);
-    if (verified) {
-      return true;
-    }
+  if (await fillBirthdayDateSegments(page, birthdate, timeoutMs)) {
+    return true;
   }
 
   if (await setHiddenBirthdayInput(page, birthdate)) {
@@ -1535,6 +1648,93 @@ async function fillBirthdayDateField(page: AutomationPage, birthdate: string, ti
   }
 
   return false;
+}
+
+async function syncHiddenBirthdayInputIfPresent(page: AutomationPage, birthdate: string): Promise<boolean> {
+  const current = await readHiddenBirthdayInputValue(page);
+  if (!current) {
+    return false;
+  }
+  if (current === birthdate) {
+    return true;
+  }
+  return setHiddenBirthdayInput(page, birthdate);
+}
+
+async function fillBirthdayDateSegments(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts) {
+    return false;
+  }
+
+  if (await hasVisibleSelector(page, BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS, Math.min(timeoutMs, 3000))) {
+    const segmentTimeoutMs = Math.min(timeoutMs, 10000);
+    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.year, parts.year, segmentTimeoutMs);
+    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.month, parts.month, segmentTimeoutMs);
+    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.day, parts.day, segmentTimeoutMs);
+
+    const verified = await waitForBirthdayDateFieldValue(page, birthdate, timeoutMs);
+    if (verified) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+async function fillBirthdayDateSegment(
+  page: AutomationPage,
+  selector: string,
+  value: string,
+  timeoutMs: number,
+): Promise<void> {
+  const locator = page.locator(selector);
+  await locator.click({ timeout: timeoutMs });
+  await page.keyboard.press("Control+A");
+  await page.keyboard.press("Backspace").catch(() => undefined);
+  await page.keyboard.type(value);
+
+  const deadline = Date.now() + Math.min(timeoutMs, 3000);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+      return;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  await locator.fill(value, { timeout: timeoutMs });
+}
+
+async function fillVisibleBirthdateSelector(
+  page: AutomationPage,
+  selector: string,
+  birthdate: string,
+  timeoutMs: number,
+): Promise<void> {
+  const targetValue = await resolveVisibleBirthdateInputValue(page, selector, birthdate);
+  await fillFirstVisibleSelector(page, [selector], targetValue, timeoutMs);
+}
+
+async function resolveVisibleBirthdateInputValue(
+  page: AutomationPage,
+  selector: string,
+  birthdate: string,
+): Promise<string> {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts) {
+    return birthdate;
+  }
+
+  const inputType = await page.$eval(selector, (element: HTMLElement & { type?: string }) => {
+    return String(element.type || "").toLowerCase();
+  }).catch(() => "");
+
+  if (inputType === "date") {
+    return birthdate;
+  }
+
+  return `${parts.year}/${parts.month}/${parts.day}`;
 }
 
 async function acceptAboutYouRequiredCheckboxes(page: AutomationPage, logger?: RunLogger): Promise<number> {
@@ -2293,6 +2493,48 @@ async function readHiddenBirthdayInputValue(page: AutomationPage): Promise<strin
   }, BIRTHDAY_HIDDEN_SELECTOR).catch(() => "");
 }
 
+async function readAboutYouAgeState(page: AutomationPage): Promise<{ ageValue: string; hiddenBirthday: string }> {
+  const [ageValue, hiddenBirthday] = await Promise.all([
+    page.evaluate((selectors: string[]) => {
+      for (const selector of selectors) {
+        const input = document.querySelector(selector) as HTMLInputElement | null;
+        const value = String(input?.value || "").trim();
+        if (value) {
+          return value;
+        }
+      }
+      return "";
+    }, AGE_SELECTORS).catch(() => ""),
+    readHiddenBirthdayInputValue(page),
+  ]);
+  return { ageValue, hiddenBirthday };
+}
+
+async function readAboutYouBirthdayState(page: AutomationPage): Promise<{ hiddenBirthday: string; visibleSegments: Record<string, string> }> {
+  const hiddenBirthday = await readHiddenBirthdayInputValue(page);
+  const visibleSegments = await readBirthdayDateSegments(page);
+
+  return { hiddenBirthday, visibleSegments };
+}
+
+async function readBirthdayDateSegments(page: AutomationPage): Promise<Record<string, string>> {
+  return page.evaluate((selectors: typeof BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE) => {
+    return Object.fromEntries(
+      Object.entries(selectors).map(([key, selector]) => {
+        const element = document.querySelector(selector) as HTMLInputElement | HTMLElement | null;
+        return [key, String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim()];
+      }),
+    );
+  }, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE).catch(() => ({} as Record<string, string>));
+}
+
+async function readDateSegmentValue(page: AutomationPage, selector: string): Promise<string> {
+  return page.evaluate((targetSelector: string) => {
+    const element = document.querySelector(targetSelector) as HTMLInputElement | HTMLElement | null;
+    return String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim();
+  }, selector).catch(() => "");
+}
+
 async function waitForHiddenBirthdayInputValue(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -2303,6 +2545,61 @@ async function waitForHiddenBirthdayInputValue(page: AutomationPage, birthdate: 
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
   return false;
+}
+
+async function waitForBirthdayDateFieldValue(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const [hiddenBirthday, visibleSegments] = await Promise.all([
+      readHiddenBirthdayInputValue(page),
+      readBirthdayDateSegments(page),
+    ]);
+    if (hiddenBirthday === birthdate && areBirthdayDateSegmentsMatched(visibleSegments, birthdate)) {
+      return true;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return false;
+}
+
+function areBirthdayDateSegmentsMatched(segments: Record<string, string>, birthdate: string): boolean {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts || !Object.keys(segments).length) {
+    return true;
+  }
+
+  return normalizeDateSegmentValue(segments.year, 4) === parts.year
+    && normalizeDateSegmentValue(segments.month, 2) === parts.month
+    && normalizeDateSegmentValue(segments.day, 2) === parts.day;
+}
+
+function isSingleDateSegmentMatched(actual: string, expected: string): boolean {
+  return normalizeDateSegmentValue(actual, expected.length) === expected;
+}
+
+function normalizeDateSegmentValue(value: string | undefined, size: number): string {
+  const digits = String(value || "").replace(/\D+/g, "");
+  if (!digits) {
+    return "";
+  }
+  return digits.padStart(size, "0").slice(-size);
+}
+
+function calculateBirthdateAge(birthdate: string): number | null {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts) {
+    return null;
+  }
+
+  const today = new Date();
+  let age = today.getFullYear() - Number(parts.year);
+  const monthDelta = today.getMonth() + 1 - Number(parts.month);
+  const dayDelta = today.getDate() - Number(parts.day);
+  if (monthDelta < 0 || (monthDelta === 0 && dayDelta < 0)) {
+    age -= 1;
+  }
+  return age;
 }
 
 function parseBirthdateParts(birthdate: string): { year: string; month: string; day: string } | null {

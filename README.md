@@ -36,7 +36,7 @@ pnpm web:dev
 
 说明：
 
-- `pnpm dev` 和 `pnpm start` 会委托 API 脚本，API 默认走 `xvfb-run`，本地开发不会把任务浏览器弹到真实桌面。
+- `pnpm dev` 和 `pnpm start` 会委托 API 脚本读取 `apps/api/.env`；`DEBUG_BROWSER_VISIBLE=true` 时直接使用当前 `DISPLAY`，否则自动包一层 `xvfb-run`。
 - 调试开关只从 `apps/api/.env` 读取：`DEBUG_KEEP_BROWSER_OPEN=true` 保留浏览器现场，`DEBUG_BROWSER_VISIBLE=true` 把任务窗口放到屏幕内。任务 payload 里的 `debug` 不再控制浏览器行为。
 - 本地开发时前端入口是 `http://127.0.0.1:5173`，API 在 `http://127.0.0.1:1455`。
 - SMS 接码相关环境变量见 `apps/api/.env.example` 和 [运行配置](docs/configuration.md) 的 `SMS 接码` 小节；默认 `SMS_PROVIDER=none`。
@@ -69,13 +69,11 @@ pnpm docker:up
 
 | 命令 | 说明 |
 | --- | --- |
-| `pnpm dev` | 启动 API 开发服务；API 子脚本默认使用 `xvfb-run` |
-| `pnpm dev:visible` | 直接使用当前 DISPLAY 启动 API；窗口是否放屏幕内由 `DEBUG_BROWSER_VISIBLE` 控制 |
+| `pnpm dev` | 启动 API 开发服务；是否使用真实 DISPLAY 由 `apps/api/.env` 的 `DEBUG_BROWSER_VISIBLE` 决定 |
 | `pnpm web:dev` | 启动 Vite 前端开发服务器 |
 | `pnpm build` | 构建 API |
 | `pnpm web:build` | 构建前端静态资源 |
-| `pnpm start` | 启动构建后的 API；API 子脚本默认使用 `xvfb-run` |
-| `pnpm start:visible` | 直接使用当前 DISPLAY 启动构建后的 API；窗口是否放屏幕内由 `DEBUG_BROWSER_VISIBLE` 控制 |
+| `pnpm start` | 启动构建后的 API；是否使用真实 DISPLAY 由 `apps/api/.env` 的 `DEBUG_BROWSER_VISIBLE` 决定 |
 | `pnpm typecheck` | 后端 TypeScript 检查 |
 | `pnpm --filter web exec vue-tsc --noEmit` | 前端 TypeScript 检查 |
 | `pnpm test` | API 单元测试 |
