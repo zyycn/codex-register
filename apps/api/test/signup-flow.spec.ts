@@ -8,6 +8,7 @@ import {
   isSignupEntryAlreadyVisible,
   isSignupOtpStepAlreadyComplete,
   isSignupPasswordStepAlreadyComplete,
+  shouldRunSignupEmailStep,
   shouldRunSignupOtpStep,
   shouldRunSignupPasswordStep,
   switchToSignupEmailOtpLogin,
@@ -58,7 +59,42 @@ describe("signup flow password step gating", () => {
     await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
-  it("treats an inline about-you form on the email-verification page as completed for the OTP step", async () => {
+  it("runs the email step from the ChatGPT phone login modal when the email switch is visible", async () => {
+    const page = {
+      url: () => "https://chatgpt.com/",
+      $: async (selector: string) => {
+        if (
+          selector !== "[role='dialog']"
+          && selector !== "text=/继续使用电子邮件地址|continue with email/i"
+          && selector !== "text=/继续使用电子邮件地址登录|continue with email/i"
+        ) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
+      evaluate: async (fn: Function) => {
+        const originalDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "登录或注册\n继续使用 Google\n继续使用电子邮件地址登录",
+          },
+        };
+        try {
+          return fn();
+        } finally {
+          testGlobals.document = originalDocument;
+        }
+      },
+    };
+
+    await expect(shouldRunSignupEmailStep(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("treats an inline about-you form without a code input as completed for the OTP step", async () => {
     const page = {
       url: () => "https://auth.openai.com/email-verification/register",
       $: async (selector: string) => {
@@ -74,6 +110,25 @@ describe("signup flow password step gating", () => {
     };
 
     await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("runs the OTP step on the email-verification register page when code and profile fields are visible together", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification/register",
+      $: async (selector: string) => {
+        if (selector !== "input[name='code']" && selector !== "input[name='name']" && selector !== "input[name='age']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+    await expect(shouldRunSignupOtpStep(asSignupPage(page), true)).resolves.toBe(true);
   });
 
   it("treats the verified email confirmation page as an OTP handoff instead of an inline failure", async () => {

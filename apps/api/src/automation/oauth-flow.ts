@@ -99,7 +99,15 @@ const SUBMIT_SELECTORS = [
 ];
 const OAUTH_EMAIL_SELECTORS = ["#email", "input[name='email']"];
 const OAUTH_PASSWORD_SELECTORS = ["input[name='password']", "input[name='new-password']", "input[type='password']"];
-const OAUTH_CODE_SELECTORS = ["input[name='code']"];
+const OAUTH_CODE_SELECTORS = [
+  "input[name='code']",
+  "input[autocomplete='one-time-code']",
+  "input[inputmode='numeric']",
+  "input[aria-label*='验证码']",
+  "input[aria-label*='code' i]",
+  "input[placeholder*='验证码']",
+  "input[placeholder*='code' i]",
+];
 const OAUTH_PHONE_SELECTORS = [
   "input[name='phone_number']",
   "input[name='phone']",
@@ -554,6 +562,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
   }
 
   let lastError: unknown = null;
+  phoneAttemptLoop:
   for (let phoneAttempt = 1; phoneAttempt <= OAUTH_MAX_PHONE_NUMBER_ATTEMPTS; phoneAttempt += 1) {
     const reservedLease = params.context.reservedSmsActivation ?? null;
     const lease = reservedLease ?? await broker.getActivation();
@@ -702,23 +711,57 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           throw new Error(`OAuth 手机验证码提交未通过: ${transition}`);
         }
 
+        if (attempt >= 2 && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+          params.logger?.warn("OAuth 手机验证码连续无效，归档当前 SMS 订单并原地更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            attempt,
+            maxPhoneCodeAttempts,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          });
+          await broker.discardCurrentActivationForReplacement?.("sms_code_repeated_invalid");
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = new Error("OAuth 手机验证码连续无效，已更换新号");
+          continue phoneAttemptLoop;
+        }
+
         params.logger?.warn("OAuth 手机验证码被页面判定无效，重新请求下一条短信", {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
           attempt,
           maxPhoneCodeAttempts,
         });
-        verification = await lease.waitForVerificationCode({
-          resendImmediately: true,
-          keepAttemptOpenOnFailure: true,
-          waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
-          resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
-          maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
-          assertNotStopped: params.context.assertNotStopped,
-          resendAction: async () => {
-            return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
-          },
-        });
+        try {
+          verification = await lease.waitForVerificationCode({
+            resendImmediately: true,
+            keepAttemptOpenOnFailure: true,
+            waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
+            resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
+            maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
+            assertNotStopped: params.context.assertNotStopped,
+            resendAction: async () => {
+              return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
+            },
+          });
+        } catch (smsWaitError) {
+          if (phoneAttempt >= OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+            throw smsWaitError;
+          }
+          params.logger?.warn("OAuth 手机验证码无效后下一条短信超时，归档当前 SMS 订单并原地更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            attempt,
+            maxPhoneCodeAttempts,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(smsWaitError),
+          });
+          await broker.discardCurrentActivationForReplacement?.("sms_code_invalid_next_timeout");
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = smsWaitError;
+          continue phoneAttemptLoop;
+        }
         smsCodeReceived = true;
       }
       if (!phoneCodeAccepted) {
@@ -1174,7 +1217,7 @@ export async function detectOAuthPageState(
     return "authorize";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
+  if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
     return "email_otp";
   }
 
@@ -1225,7 +1268,7 @@ export async function waitForOAuthOtpSubmissionTransition(
       return;
     }
 
-    if (!(await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs))) {
+    if (!(await isOAuthEmailOtpPage(page, probeTimeoutMs))) {
       return;
     }
 
@@ -1422,7 +1465,7 @@ export async function waitForOAuthEmailSubmissionTransition(
     if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs)) {
       return "password";
     }
-    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
+    if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
       return "email_otp";
     }
 
@@ -1448,7 +1491,7 @@ export async function waitForOAuthPasswordOtpSwitchReady(
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
 
-    if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
+    if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
       return "email_otp";
     }
 
@@ -1472,10 +1515,29 @@ export async function waitForOAuthPasswordOtpSwitchReady(
 }
 
 async function readOAuthPageText(page: AutomationPage): Promise<string> {
+  if (typeof page.evaluate !== "function") {
+    return "";
+  }
   const value = await page
     .evaluate(() => String(document.body?.innerText || ""))
     .catch(() => "");
   return String(value || "").toLowerCase();
+}
+
+async function isOAuthEmailOtpPage(page: AutomationPage, probeTimeoutMs: number): Promise<boolean> {
+  const currentUrl = String(page.url?.() || "").trim();
+  if (currentUrl.includes("/email-verification") || currentUrl.includes("/email-otp")) {
+    return true;
+  }
+  if (await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)) {
+    return true;
+  }
+
+  const pageText = await readOAuthPageText(page);
+  return (
+    (pageText.includes("检查您的收件箱") || pageText.includes("check your inbox"))
+    && (pageText.includes("验证码") || pageText.includes("code"))
+  );
 }
 
 async function hasReadyEmailOtpSwitch(page: AutomationPage): Promise<boolean> {
@@ -1524,11 +1586,7 @@ async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): P
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    if (
-      page.url().includes("/email-verification")
-      || page.url().includes("/email-otp")
-      || await hasVisibleSelector(page, OAUTH_CODE_SELECTORS, probeTimeoutMs)
-    ) {
+    if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
       return;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));

@@ -13,7 +13,11 @@ import type { AutomationConfig, AutomationIdentity, AutomationPage, AutomationRe
 import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
-const CHATGPT_EMAIL_LOGIN_BUTTON = ["text=/继续使用电子邮件地址登录/i"];
+const CHATGPT_EMAIL_LOGIN_BUTTON = [
+  "text=/继续使用电子邮件地址|continue with email/i",
+  "text=/继续使用电子邮件地址登录/i",
+  "text=/继续使用电子邮件地址登录|continue with email/i",
+];
 const CHATGPT_LOGIN_MODAL_SELECTORS = [
   "#modal-no-auth-login",
   "[data-testid='login-form']",
@@ -543,6 +547,9 @@ export async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: 
   const state = await detectSignupPageState(page);
   if (state === "otp") {
     return hasAnySelector(page, [CHATGPT_OTP_INPUT]);
+  }
+  if (state === "about_you" && await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return true;
   }
   return !hasPassword && state === "password";
 }
@@ -1267,7 +1274,7 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
 
     await dismissChatgptCookieBanner(page).catch(() => undefined);
 
-    if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
+    if (await hasEmailLoginButton(page)) {
       await clickSelector(page, CHATGPT_EMAIL_LOGIN_BUTTON, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
       lastEntryOpenAttemptAt = Date.now();
       continue;
@@ -1308,7 +1315,7 @@ async function ensureSignupEntryOpened(page: AutomationPage, timeoutMs: number):
     if (await isSignupEntryStepAlreadyComplete(page)) {
       return;
     }
-    if (await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])) {
+    if (await hasAnySelector(page, CHATGPT_EMAIL_INPUT) || await hasEmailLoginButton(page)) {
       return;
     }
 
@@ -1383,7 +1390,8 @@ async function waitForSignupEntryTransition(page: AutomationPage, deadline: numb
     await assertPageNotStopped(page);
     if (
       await isSignupEntryStepAlreadyComplete(page)
-      || await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])
+      || await hasAnySelector(page, CHATGPT_EMAIL_INPUT)
+      || await hasEmailLoginButton(page)
     ) {
       return;
     }
@@ -1571,12 +1579,15 @@ async function isSignupEntryStepAlreadyComplete(page: AutomationPage): Promise<b
     || state === "otp"
     || state === "about_you"
     || state === "oauth_handoff"
-    || await hasAnySelector(page, [...CHATGPT_EMAIL_INPUT, ...CHATGPT_EMAIL_LOGIN_BUTTON])
+    || await hasAnySelector(page, CHATGPT_EMAIL_INPUT)
+    || await hasEmailLoginButton(page)
     || await isChatgptSignupModalOpen(page);
 }
 
-async function shouldRunSignupEmailStep(page: AutomationPage): Promise<boolean> {
-  return (await detectSignupPageState(page)) === "email";
+export async function shouldRunSignupEmailStep(page: AutomationPage): Promise<boolean> {
+  const state = await detectSignupPageState(page);
+  return state === "email"
+    || (state === "entry" && await hasEmailLoginButton(page));
 }
 
 export async function shouldRunSignupPasswordStep(page: AutomationPage): Promise<boolean> {
@@ -1599,6 +1610,9 @@ export async function isSignupPasswordStepAlreadyComplete(page: AutomationPage):
 
 export async function isSignupOtpStepAlreadyComplete(page: AutomationPage): Promise<boolean> {
   const state = await detectSignupPageState(page);
+  if (state === "about_you" && await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
+    return false;
+  }
   return state === "about_you" || state === "oauth_handoff";
 }
 
@@ -1655,7 +1669,7 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (await isChatgptSignupModalOpen(page)) {
     return "entry";
   }
-  if (await hasAnySelector(page, [...CHATGPT_SIGNUP_BUTTON, ...CHATGPT_EMAIL_LOGIN_BUTTON])) {
+  if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON) || await hasEmailLoginButton(page)) {
     return "entry";
   }
   return "unknown";
@@ -1765,6 +1779,21 @@ async function isSelectorVisible(page: AutomationPage, selector: string): Promis
   } finally {
     await handle.dispose().catch(() => {});
   }
+}
+
+async function hasEmailLoginButton(page: AutomationPage): Promise<boolean> {
+  if (await hasAnySelector(page, CHATGPT_EMAIL_LOGIN_BUTTON)) {
+    return true;
+  }
+  if (typeof page.evaluate !== "function") {
+    return false;
+  }
+
+  return Boolean(await page.evaluate(() => {
+    const text = String(document.body?.innerText || "").toLowerCase();
+    return text.includes("继续使用电子邮件地址")
+      || text.includes("continue with email");
+  }).catch(() => false));
 }
 
 async function readInputValue(page: AutomationPage, selector: string): Promise<string> {

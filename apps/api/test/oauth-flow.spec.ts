@@ -29,7 +29,7 @@ import {
   waitForOAuthOtpSubmissionTransition,
   waitForOAuthPhoneCodeReady,
 } from "../src/automation/oauth-flow";
-import { resolveFlowDelayMs, typeLikeHuman } from "../src/automation/browser.utils";
+import { isCloudflareChallengePage, resolveFlowDelayMs, typeLikeHuman } from "../src/automation/browser.utils";
 
 const asOAuthPage = <T extends object>(page: T) => {
   return page as Parameters<typeof detectOAuthPageState>[0];
@@ -206,6 +206,34 @@ describe("detectOAuthPageState", () => {
 
   it("prefers email_otp when the code input is visible on the password page", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password", ["input[name='code']"]);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("email_otp");
+  });
+
+  it("recognizes the check-inbox email OTP page when the input only exposes one-time-code attributes", async () => {
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(false);
+    const page = {
+      url: () => "https://auth.openai.com/log-in/password",
+      evaluate: jest.fn(async () => "检查您的收件箱\n输入验证码以继续"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[autocomplete='one-time-code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
 
     await expect(
       detectOAuthPageState(asOAuthPage(page), {
@@ -1106,6 +1134,37 @@ describe("switchToEmailOtpLogin", () => {
       oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 100),
     ).rejects.toThrow("OAuth 切换一次性验证码登录后页面未进入验证码页");
   });
+
+  it("succeeds when the OTP switch opens the check-inbox code page with a one-time-code input", async () => {
+    let switched = false;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => switched
+        ? "https://auth.openai.com/email-verification"
+        : "https://auth.openai.com/log-in/password"),
+      evaluate: jest.fn(async (_fn: unknown, patterns?: string[]) => {
+        if (Array.isArray(patterns)) {
+          switched = true;
+          return true;
+        }
+        return switched ? "检查您的收件箱\n输入验证码以继续" : "";
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (!switched || selector !== "input[autocomplete='one-time-code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 100),
+    ).resolves.toBeUndefined();
+  });
 });
 
 describe("handleOAuthPasswordState", () => {
@@ -1526,6 +1585,127 @@ describe("handleOAuthAddPhoneState", () => {
       expect.objectContaining({
         activationId: "act-reused-timeout",
         phoneAttempt: 1,
+      }),
+    );
+  });
+
+  it("archives the current SMS order and changes number after repeated invalid phone OTP codes", async () => {
+    const firstLease = {
+      activationId: "act-invalid-code",
+      phoneNumber: "19382986580",
+      isNewActivation: false,
+      requestedAnotherSms: true,
+      round: 2,
+      waitForVerificationCode: jest.fn()
+        .mockResolvedValueOnce({ code: "111111", source: "sms" })
+        .mockResolvedValueOnce({ code: "222222", source: "sms" }),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "13344835678",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "333333",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationForReplacement: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
+    let codeSubmissions = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => stage === "consent"
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : `https://auth.openai.com/${stage}`),
+      goto: jest.fn(async () => {
+        stage = "add-phone";
+      }),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          codeSubmissions += 1;
+          if (codeSubmissions >= 3) {
+            stage = "consent";
+          }
+        }
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => codeSubmissions > 0 && codeSubmissions <= 2 ? "验证码无效" : ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "button[type='submit']"
+          || (stage === "add-phone" && selector === "input[name='phone_number']")
+          || (stage === "phone-verification" && selector === "input[name='code']")
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledTimes(2);
+    expect(broker.discardCurrentActivationForReplacement).toHaveBeenCalledWith("sms_code_repeated_invalid");
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
+    expect(broker.markAsFailed).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "OAuth 手机验证码连续无效，归档当前 SMS 订单并原地更换新号",
+      expect.objectContaining({
+        activationId: "act-invalid-code",
+        attempt: 2,
       }),
     );
   });
