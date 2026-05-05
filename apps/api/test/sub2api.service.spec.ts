@@ -44,9 +44,13 @@ describe("Sub2ApiService", () => {
         }),
         extra: expect.objectContaining({
           plan_type: "free",
+          openai_oauth_responses_websockets_v2_mode: "ctx_pool",
+          openai_oauth_responses_websockets_v2_enabled: true,
         }),
       }),
     );
+    expect(payload).not.toHaveProperty("openai_oauth_responses_websockets_v2_mode");
+    expect(payload).not.toHaveProperty("openai_oauth_responses_websockets_v2_enabled");
     expect(payload).not.toHaveProperty("plan_type");
   });
 });

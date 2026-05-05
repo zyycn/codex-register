@@ -6,6 +6,7 @@ const DEFAULT_UPLOAD_RETRY_ATTEMPTS = 3;
 const DEFAULT_UPLOAD_RETRY_DELAY_MS = 2000;
 const DEFAULT_EXPIRES_IN = 863999;
 const DEFAULT_PLAN_TYPE = "free";
+const OPENAI_OAUTH_RESPONSES_WEBSOCKETS_V2_MODE = "ctx_pool";
 
 export type Sub2ApiConfig = {
   enabled: boolean;
@@ -145,6 +146,8 @@ function buildSub2ApiPayload(params: {
     extra: {
       email: params.token.email,
       plan_type: DEFAULT_PLAN_TYPE,
+      openai_oauth_responses_websockets_v2_mode: OPENAI_OAUTH_RESPONSES_WEBSOCKETS_V2_MODE,
+      openai_oauth_responses_websockets_v2_enabled: true,
     },
     group_ids: params.groupIds,
     concurrency: 10,
