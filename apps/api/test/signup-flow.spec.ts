@@ -264,6 +264,72 @@ describe("signup flow password step gating", () => {
     expect(codeValue).toBe("123456");
   });
 
+  it("fetches and fills the OTP during submit when the fill step skipped before the code input appeared", async () => {
+    let codeValue = "";
+    const type = jest.fn(async (_selector: string, text: string) => {
+      codeValue += text;
+    });
+    const context = {
+      email: "user@example.com",
+      mailboxAccount: { id: "mailbox-1" },
+      mailProvider: {
+        getVerificationCode: jest.fn(async () => "654321"),
+      },
+    } as any;
+    const page = {
+      url: () => "https://auth.openai.com/email-verification",
+      waitForLoadState: async () => undefined,
+      waitForSelector: async () => undefined,
+      keyboard: {
+        press: async (key: string) => {
+          if (key === "Backspace") {
+            codeValue = "";
+          }
+        },
+      },
+      type,
+      focus: async () => undefined,
+      click: async () => undefined,
+      $eval: async (_selector: string, fn: (element: HTMLInputElement) => unknown) => {
+        const source = String(fn);
+        if (source.includes("document.activeElement")) {
+          return true;
+        }
+        return codeValue;
+      },
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (source.includes("document.body?.innerText")) {
+          return "";
+        }
+        return false;
+      },
+      $: async (selector: string) => {
+        if (selector === "input[name='code']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      },
+    };
+
+    await expect(
+      signupFlowTestExports.ensureSignupOtpCodeEntered(
+        asSignupPage(page),
+        context,
+        1000,
+        asRunLogger({ mail: jest.fn() }),
+      ),
+    ).resolves.toBeUndefined();
+    expect(context.mailProvider.getVerificationCode).toHaveBeenCalled();
+    expect(context.verificationCode).toBe("654321");
+    expect(type).toHaveBeenCalledWith("input[name='code']", "654321", expect.anything());
+    expect(codeValue).toBe("654321");
+  });
+
   it("waits until inline signup required fields are ready before submit", async () => {
     const page = {
       waitForFunction: jest.fn(async () => ({

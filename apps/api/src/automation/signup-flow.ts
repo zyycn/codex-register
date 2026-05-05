@@ -345,16 +345,7 @@ function buildChatgptSignupSteps(params: {
       isAlreadyComplete: async () => isSignupOtpStepAlreadyComplete(page),
       execute: async () => {
         await ensureSignupOtpStepReady(page, timeoutMs, logger, hasPassword);
-        const code = await waitForVerificationCodeWithResend({
-          context,
-          logger,
-          page,
-          timeoutMs: 300000,
-          resendAfterMs: 60000,
-          resendAction: async () => {
-            return clickVerificationResendButton(page, timeoutMs);
-          },
-        });
+        const code = await waitForSignupEmailVerificationCode(page, context, timeoutMs, logger);
         await typeIntoSelector(page, CHATGPT_OTP_INPUT, code, timeoutMs);
       },
     },
@@ -847,7 +838,7 @@ async function submitSignupOtpAndInlineProfile(
   logger?: RunLogger,
 ): Promise<void> {
   for (let attempt = 1; attempt <= SIGNUP_OTP_INVALID_RESEND_ATTEMPTS + 1; attempt += 1) {
-    await ensureSignupOtpCodeEnteredFromContext(page, context, timeoutMs);
+    await ensureSignupOtpCodeEntered(page, context, timeoutMs, logger);
     await fillInlineSignupAboutYouFields(page, context, timeoutMs, logger);
     await ensureInlineSignupRequiredFieldsReady(page, timeoutMs);
     if (await hasInvalidSignupOtpError(page)) {
@@ -916,6 +907,24 @@ async function clickSignupContinueSubmit(page: AutomationPage, timeoutMs: number
   await clickSelector(page, CHATGPT_CONTINUE_SUBMIT_BUTTONS, timeoutMs);
 }
 
+async function waitForSignupEmailVerificationCode(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<string> {
+  return waitForVerificationCodeWithResend({
+    context,
+    logger: logger as RunLogger,
+    page,
+    timeoutMs: 300000,
+    resendAfterMs: 60000,
+    resendAction: async () => {
+      return clickVerificationResendButton(page, timeoutMs);
+    },
+  });
+}
+
 async function resendSignupOtpAndRefreshContext(
   page: AutomationPage,
   context: AutomationIdentity,
@@ -969,16 +978,43 @@ async function ensureInlineSignupRequiredFieldsReady(page: AutomationPage, timeo
     const requiredCheckboxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='checkbox']"))
       .filter(input => !input.disabled);
     const checkboxOk = requiredCheckboxes.every(input => input.checked);
-    const continueButton = Array.from(document.querySelectorAll("button[type='submit'], button"))
-      .find((button) => {
-        const text = String(button.textContent || "").toLowerCase();
-        const name = String(button.getAttribute("name") || "").toLowerCase();
-        const value = String(button.getAttribute("value") || "").toLowerCase();
-        return !text.includes("resend")
-          && !text.includes("重新发送")
-          && !(name === "intent" && value === "resend")
-          && (text.includes("continue") || text.includes("继续"));
-      }) as HTMLButtonElement | undefined;
+    const isVisibleButton = (button: HTMLButtonElement) => {
+      const rect = button.getBoundingClientRect();
+      const style = window.getComputedStyle(button);
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const isResendButton = (button: HTMLButtonElement) => {
+      const text = String(button.textContent || "").toLowerCase();
+      const name = String(button.getAttribute("name") || "").toLowerCase();
+      const value = String(button.getAttribute("value") || "").toLowerCase();
+      return text.includes("resend")
+        || text.includes("重新发送")
+        || text.includes("重发")
+        || (name === "intent" && value === "resend");
+    };
+    const buttons = Array.from(document.querySelectorAll("button[type='submit'], button")) as HTMLButtonElement[];
+    const continueButton = buttons.find((button) => {
+      const text = String(button.textContent || "").toLowerCase();
+      return !button.disabled
+        && !button.matches(":disabled")
+        && isVisibleButton(button)
+        && !isResendButton(button)
+        && (
+          text.includes("continue")
+          || text.includes("继续")
+          || text.includes("完成")
+          || text.includes("创建")
+          || text.includes("create")
+        );
+    }) || buttons.find((button) => {
+      return !button.disabled
+        && !button.matches(":disabled")
+        && isVisibleButton(button)
+        && !isResendButton(button);
+    });
     const submitReady = Boolean(continueButton && !continueButton.disabled && !continueButton.matches(":disabled"));
     return codeOk && nameOk && ageOk && checkboxOk && submitReady;
   }, undefined, { timeout: Math.max(1000, Math.min(timeoutMs, 15000)) }).catch(() => null);
@@ -998,6 +1034,27 @@ async function ensureSignupOtpCodeEnteredFromContext(
     return;
   }
   await ensureInputValue(page, CHATGPT_OTP_INPUT, code, timeoutMs);
+}
+
+async function ensureSignupOtpCodeEntered(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  if (!(await hasAnySelector(page, [CHATGPT_OTP_INPUT]))) {
+    return;
+  }
+
+  if (!String(context.verificationCode || "").trim()) {
+    logger?.mail("Signup 验证码框已出现，开始拉取邮箱验证码", {
+      email: context.email,
+      url: String(page.url?.() || ""),
+    });
+    await waitForSignupEmailVerificationCode(page, context, timeoutMs, logger);
+  }
+
+  await ensureSignupOtpCodeEnteredFromContext(page, context, timeoutMs);
 }
 
 async function fillInlineSignupAboutYouFields(
@@ -1935,6 +1992,7 @@ function errorMessage(error: unknown): string {
 
 export const __test__ = {
   clickSignupContinueSubmit,
+  ensureSignupOtpCodeEntered,
   ensureSignupOtpCodeEnteredFromContext,
   ensureInlineSignupRequiredFieldsReady,
   ensureSignupEntryOpened,
