@@ -69,14 +69,14 @@ const BIRTHDATE_SELECTORS = [
 
 const BIRTHDAY_HIDDEN_SELECTOR = "input[name='birthday']";
 const BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS = [
-  "[role='spinbutton'][data-type='year']",
-  "[role='spinbutton'][data-type='month']",
-  "[role='spinbutton'][data-type='day']",
+  "[role='spinbutton'][data-type='year'], [role='spinbutton'][aria-label*='年'], [role='spinbutton'][aria-label*='Year'], [role='spinbutton'][aria-label*='year']",
+  "[role='spinbutton'][data-type='month'], [role='spinbutton'][aria-label*='月'], [role='spinbutton'][aria-label*='Month'], [role='spinbutton'][aria-label*='month']",
+  "[role='spinbutton'][data-type='day'], [role='spinbutton'][aria-label*='日'], [role='spinbutton'][aria-label*='Day'], [role='spinbutton'][aria-label*='day']",
 ];
 const BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE = {
-  year: "[role='spinbutton'][data-type='year']",
-  month: "[role='spinbutton'][data-type='month']",
-  day: "[role='spinbutton'][data-type='day']",
+  year: "[role='spinbutton'][data-type='year'], [role='spinbutton'][aria-label*='年'], [role='spinbutton'][aria-label*='Year'], [role='spinbutton'][aria-label*='year']",
+  month: "[role='spinbutton'][data-type='month'], [role='spinbutton'][aria-label*='月'], [role='spinbutton'][aria-label*='Month'], [role='spinbutton'][aria-label*='month']",
+  day: "[role='spinbutton'][data-type='day'], [role='spinbutton'][aria-label*='日'], [role='spinbutton'][aria-label*='Day'], [role='spinbutton'][aria-label*='day']",
 } as const;
 type AboutYouExtraFieldKind = "age" | "birthdate" | "birthday-segments" | "hidden-birthday";
 type AboutYouExtraFieldResult = {
@@ -1646,7 +1646,7 @@ async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): P
     throw new Error("OAuth 无法切到一次性验证码登录");
   }
 
-  const deadline = Date.now() + Math.min(timeoutMs, 12000);
+  const deadline = Date.now() + Math.min(timeoutMs, 25000);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1848,6 +1848,61 @@ async function fillBirthdayDateSegment(
   }
 
   await locator.fill(value, { timeout: timeoutMs });
+  const fillDeadline = Date.now() + Math.min(timeoutMs, 3000);
+  while (Date.now() < fillDeadline) {
+    await assertPageNotStopped(page);
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+      return;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  await setDateSegmentValueWithDom(page, selector, value);
+  const domDeadline = Date.now() + Math.min(timeoutMs, 3000);
+  while (Date.now() < domDeadline) {
+    await assertPageNotStopped(page);
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+      return;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+}
+
+async function setDateSegmentValueWithDom(
+  page: AutomationPage,
+  selector: string,
+  value: string,
+): Promise<boolean> {
+  return Boolean(await page.evaluate(({ targetSelector, targetValue }) => {
+    const element = document.querySelector(targetSelector) as (HTMLElement & { value?: string }) | null;
+    if (!element) {
+      return false;
+    }
+
+    if ("value" in element) {
+      element.value = targetValue;
+    } else {
+      element.textContent = targetValue;
+    }
+    element.setAttribute("data-value", targetValue);
+    element.setAttribute("aria-valuetext", targetValue);
+    const buildInputEvent = (type: string) => {
+      if (typeof InputEvent === "function") {
+        return new InputEvent(type, {
+          bubbles: true,
+          cancelable: type === "beforeinput",
+          data: targetValue,
+          inputType: "insertText",
+        });
+      }
+      return new Event(type, { bubbles: true, cancelable: type === "beforeinput" });
+    };
+    element.dispatchEvent(buildInputEvent("beforeinput"));
+    element.dispatchEvent(buildInputEvent("input"));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new Event("blur", { bubbles: true }));
+    return true;
+  }, { targetSelector: selector, targetValue: value }).catch(() => false));
 }
 
 async function fillVisibleBirthdateSelector(

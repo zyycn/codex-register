@@ -853,19 +853,27 @@ describe("fillAboutYouExtraFields", () => {
     Object.setPrototypeOf(hiddenInput, FakeInputElement.prototype);
     testGlobals.HTMLInputElement = FakeInputElement as unknown as typeof HTMLInputElement;
     const visibleSegments: Record<string, string> = {
-      "[role='spinbutton'][data-type='year']": "",
-      "[role='spinbutton'][data-type='month']": "",
-      "[role='spinbutton'][data-type='day']": "",
+      year: "",
+      month: "",
+      day: "",
+    };
+    const segmentTypeFromSelector = (selector: string) => {
+      if (selector.includes("data-type='year'") || selector.includes("aria-label*='年'")) {
+        return "year";
+      }
+      if (selector.includes("data-type='month'") || selector.includes("aria-label*='月'")) {
+        return "month";
+      }
+      if (selector.includes("data-type='day'") || selector.includes("aria-label*='日'")) {
+        return "day";
+      }
+      return "";
     };
     const page = {
       __flowDelayMs: 1,
       url: jest.fn(() => "https://auth.openai.com/about-you"),
       $: jest.fn(async (selector: string) => {
-        if (![
-          "[role='spinbutton'][data-type='year']",
-          "[role='spinbutton'][data-type='month']",
-          "[role='spinbutton'][data-type='day']",
-        ].includes(selector)) {
+        if (!segmentTypeFromSelector(selector)) {
           return null;
         }
         return {
@@ -889,10 +897,11 @@ describe("fillAboutYouExtraFields", () => {
         if (selector === "input[name='birthday']") {
           return hiddenInput;
         }
-        if (selector in visibleSegments) {
+        const type = segmentTypeFromSelector(selector);
+        if (type) {
           return {
-            value: visibleSegments[selector],
-            textContent: visibleSegments[selector],
+            value: visibleSegments[type],
+            textContent: visibleSegments[type],
           };
         }
         return null;
@@ -925,18 +934,26 @@ describe("fillAboutYouExtraFields", () => {
     testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
     const filled: Record<string, string> = {};
     const visibleSegments: Record<string, string> = {
-      "[role='spinbutton'][data-type='year']": "",
-      "[role='spinbutton'][data-type='month']": "",
-      "[role='spinbutton'][data-type='day']": "",
+      year: "",
+      month: "",
+      day: "",
+    };
+    const segmentTypeFromSelector = (selector: string) => {
+      if (selector.includes("data-type='year'") || selector.includes("aria-label*='年'")) {
+        return "year";
+      }
+      if (selector.includes("data-type='month'") || selector.includes("aria-label*='月'")) {
+        return "month";
+      }
+      if (selector.includes("data-type='day'") || selector.includes("aria-label*='日'")) {
+        return "day";
+      }
+      return "";
     };
     const page = {
       __flowDelayMs: 1,
       $: jest.fn(async (selector: string) => {
-        if (![
-          "[role='spinbutton'][data-type='year']",
-          "[role='spinbutton'][data-type='month']",
-          "[role='spinbutton'][data-type='day']",
-        ].includes(selector)) {
+        if (!segmentTypeFromSelector(selector)) {
           return null;
         }
         return {
@@ -948,8 +965,11 @@ describe("fillAboutYouExtraFields", () => {
       locator: jest.fn((selector: string) => ({
         click: jest.fn(async () => undefined),
         fill: jest.fn(async (value: string) => {
-          filled[selector] = value;
-          visibleSegments[selector] = value;
+          const type = segmentTypeFromSelector(selector);
+          filled[type || selector] = value;
+          if (type) {
+            visibleSegments[type] = value;
+          }
         }),
       })),
       keyboard: {
@@ -957,18 +977,22 @@ describe("fillAboutYouExtraFields", () => {
         type: jest.fn(async (value: string) => {
           const calls = page.locator.mock.calls;
           const selector = calls[calls.length - 1]?.[0] || "";
-          filled[selector] = value;
-          visibleSegments[selector] = value;
+          const type = segmentTypeFromSelector(selector);
+          filled[type || selector] = value;
+          if (type) {
+            visibleSegments[type] = value;
+          }
         }),
       },
       evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
     };
     testGlobals.document = {
       querySelector: (selector: string) => {
-        if (selector in visibleSegments) {
+        const type = segmentTypeFromSelector(selector);
+        if (type) {
           return {
-            value: visibleSegments[selector],
-            textContent: visibleSegments[selector],
+            value: visibleSegments[type],
+            textContent: visibleSegments[type],
           };
         }
         return null;
@@ -987,9 +1011,9 @@ describe("fillAboutYouExtraFields", () => {
           birthdate: "1991-07-17",
         }, 1000),
       ).resolves.toEqual({ filled: true, submitted: false, kind: "birthday-segments" });
-      expect(filled["[role='spinbutton'][data-type='year']"]).toBe("1991");
-      expect(filled["[role='spinbutton'][data-type='month']"]).toBe("07");
-      expect(filled["[role='spinbutton'][data-type='day']"]).toBe("17");
+      expect(filled.year).toBe("1991");
+      expect(filled.month).toBe("07");
+      expect(filled.day).toBe("17");
     } finally {
       testGlobals.document = originalDocument;
       testGlobals.HTMLInputElement = originalInput;
