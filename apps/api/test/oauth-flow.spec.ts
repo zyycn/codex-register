@@ -633,7 +633,7 @@ describe("fillAboutYouExtraFields", () => {
     }
   });
 
-  it("fills React Aria birthday date field segments before submit", async () => {
+  it("prefers hidden birthday over React Aria birthday date field segments", async () => {
     const originalInput = testGlobals.HTMLInputElement;
     testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
     let hiddenValue = "2026-05-04";
@@ -728,14 +728,10 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1991-07-17",
         }, 1000),
-      ).resolves.toEqual({ filled: true, submitted: false, kind: "birthday-segments" });
-      expect(filled["[role='spinbutton'][data-type='year']"]).toBe("1991");
-      expect(filled["[role='spinbutton'][data-type='month']"]).toBe("07");
-      expect(filled["[role='spinbutton'][data-type='day']"]).toBe("17");
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "hidden-birthday" });
+      expect(filled).toEqual({});
       expect(hiddenValue).toBe("1991-07-17");
-      expect(page.keyboard.type).toHaveBeenCalledWith("1991");
-      expect(page.keyboard.type).toHaveBeenCalledWith("07");
-      expect(page.keyboard.type).toHaveBeenCalledWith("17");
+      expect(page.keyboard.type).not.toHaveBeenCalled();
     } finally {
       testGlobals.document = previousDocument;
       testGlobals.HTMLInputElement = originalInput;
@@ -834,18 +830,32 @@ describe("fillAboutYouExtraFields", () => {
     }
   });
 
-  it("fails before submit when the birthday date segments keep a different visible value", async () => {
+  it("uses hidden birthday when birthday date segments stay empty", async () => {
     const originalDocument = testGlobals.document;
     const originalInput = testGlobals.HTMLInputElement;
-    testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
-    const visibleSegments: Record<string, string> = {
-      "[role='spinbutton'][data-type='year']": "2022",
-      "[role='spinbutton'][data-type='month']": "08",
-      "[role='spinbutton'][data-type='day']": "26",
+    const dispatchEvent = jest.fn();
+    let storedValue = "";
+    const hiddenInput: Record<string, unknown> & { dispatchEvent: typeof dispatchEvent } = {
+      dispatchEvent,
     };
-    const hiddenInput = {
-      value: "2022-08-26",
-      dispatchEvent: jest.fn(),
+
+    class FakeInputElement {}
+    Object.defineProperty(FakeInputElement.prototype, "value", {
+      configurable: true,
+      get() {
+        return storedValue;
+      },
+      set(next: string) {
+        storedValue = next;
+      },
+    });
+
+    Object.setPrototypeOf(hiddenInput, FakeInputElement.prototype);
+    testGlobals.HTMLInputElement = FakeInputElement as unknown as typeof HTMLInputElement;
+    const visibleSegments: Record<string, string> = {
+      "[role='spinbutton'][data-type='year']": "",
+      "[role='spinbutton'][data-type='month']": "",
+      "[role='spinbutton'][data-type='day']": "",
     };
     const page = {
       __flowDelayMs: 1,
@@ -900,7 +910,86 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1991-07-17",
         }, 50, { action: jest.fn() } as never),
-      ).rejects.toThrow("about-you 生日控件未写入目标值");
+      ).resolves.toBeUndefined();
+      expect(storedValue).toBe("1991-07-17");
+      expect(dispatchEvent).toHaveBeenCalledTimes(2);
+    } finally {
+      testGlobals.document = originalDocument;
+      testGlobals.HTMLInputElement = originalInput;
+    }
+  });
+
+  it("falls back to birthday date segments when hidden birthday is unavailable", async () => {
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
+    testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
+    const filled: Record<string, string> = {};
+    const visibleSegments: Record<string, string> = {
+      "[role='spinbutton'][data-type='year']": "",
+      "[role='spinbutton'][data-type='month']": "",
+      "[role='spinbutton'][data-type='day']": "",
+    };
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (![
+          "[role='spinbutton'][data-type='year']",
+          "[role='spinbutton'][data-type='month']",
+          "[role='spinbutton'][data-type='day']",
+        ].includes(selector)) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      locator: jest.fn((selector: string) => ({
+        click: jest.fn(async () => undefined),
+        fill: jest.fn(async (value: string) => {
+          filled[selector] = value;
+          visibleSegments[selector] = value;
+        }),
+      })),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async (value: string) => {
+          const calls = page.locator.mock.calls;
+          const selector = calls[calls.length - 1]?.[0] || "";
+          filled[selector] = value;
+          visibleSegments[selector] = value;
+        }),
+      },
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector in visibleSegments) {
+          return {
+            value: visibleSegments[selector],
+            textContent: visibleSegments[selector],
+          };
+        }
+        return null;
+      },
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.fillAboutYouExtraFields(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1991-07-17",
+        }, 1000),
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "birthday-segments" });
+      expect(filled["[role='spinbutton'][data-type='year']"]).toBe("1991");
+      expect(filled["[role='spinbutton'][data-type='month']"]).toBe("07");
+      expect(filled["[role='spinbutton'][data-type='day']"]).toBe("17");
     } finally {
       testGlobals.document = originalDocument;
       testGlobals.HTMLInputElement = originalInput;
@@ -990,6 +1079,7 @@ describe("fillAboutYouExtraFields", () => {
       $eval: jest.fn(async (_selector: string, callback: (element: { type: string }) => unknown) => {
         return callback({ type: "text" });
       }),
+      evaluate: jest.fn(async () => ""),
     };
 
     await expect(

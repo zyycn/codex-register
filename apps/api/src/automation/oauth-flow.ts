@@ -84,6 +84,11 @@ type AboutYouExtraFieldResult = {
   submitted: boolean;
   kind?: AboutYouExtraFieldKind;
 };
+type AboutYouBirthdayState = {
+  hiddenBirthday: string;
+  visibleBirthdateValue: string;
+  visibleSegments: Record<string, string>;
+};
 
 const ABOUT_YOU_AGREE_ALL_PATTERNS = [
   "我同意以下所有各项",
@@ -1612,12 +1617,12 @@ async function fillAboutYouExtraFields(
     return { filled: true, submitted: false, kind: "birthdate" };
   }
 
-  if (await fillBirthdayDateSegments(page, context.birthdate, timeoutMs)) {
-    return { filled: true, submitted: false, kind: "birthday-segments" };
-  }
-
   if (await setHiddenBirthdayInput(page, context.birthdate)) {
     return { filled: true, submitted: false, kind: "hidden-birthday" };
+  }
+
+  if (await fillBirthdayDateSegments(page, context.birthdate, timeoutMs)) {
+    return { filled: true, submitted: false, kind: "birthday-segments" };
   }
 
   return { filled: false, submitted: false };
@@ -1656,18 +1661,23 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   }
 
   const ensured = await ensureAboutYouBirthdate(page, context.birthdate, timeoutMs);
+  if (!(await isStillOnAboutYou(page))) {
+    return;
+  }
   const state = await readAboutYouBirthdayState(page);
+  const birthdayMatched = isAboutYouBirthdayStateMatched(state, context.birthdate);
   const visibleSegmentsMatched = areBirthdayDateSegmentsMatched(state.visibleSegments, context.birthdate);
   logger?.action("about-you 生日提交前校验", {
     targetBirthdate: context.birthdate,
     targetAge: context.age,
     ensured,
+    birthdayMatched,
     visibleSegmentsMatched,
     ...state,
   });
 
-  if (!ensured || state.hiddenBirthday !== context.birthdate || !visibleSegmentsMatched) {
-    throw new Error(`about-you 生日控件未写入目标值: target=${context.birthdate}, actual=${state.hiddenBirthday || "empty"}`);
+  if (!ensured || !birthdayMatched) {
+    throw new Error(`about-you 生日控件未写入目标值: target=${context.birthdate}, actual=${formatAboutYouBirthdayActual(state)}`);
   }
 }
 
@@ -1683,9 +1693,8 @@ async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, 
     return true;
   }
 
-  const current = await readHiddenBirthdayInputValue(page);
-  const currentSegments = await readBirthdayDateSegments(page);
-  if (current === birthdate && areBirthdayDateSegmentsMatched(currentSegments, birthdate)) {
+  const state = await readAboutYouBirthdayState(page);
+  if (isAboutYouBirthdayStateMatched(state, birthdate)) {
     return true;
   }
 
@@ -1693,16 +1702,28 @@ async function ensureAboutYouBirthdate(page: AutomationPage, birthdate: string, 
     return true;
   }
 
+  if (!(await isStillOnAboutYou(page))) {
+    return true;
+  }
+
   return setHiddenBirthdayInput(page, birthdate);
 }
 
 async function fillBirthdayDateField(page: AutomationPage, birthdate: string, timeoutMs: number): Promise<boolean> {
+  if (await setHiddenBirthdayInput(page, birthdate)) {
+    return await waitForHiddenBirthdayInputValue(page, birthdate, Math.min(timeoutMs, 3000));
+  }
+
   if (await fillBirthdayDateSegments(page, birthdate, timeoutMs)) {
     return true;
   }
 
-  if (await setHiddenBirthdayInput(page, birthdate)) {
-    return await waitForHiddenBirthdayInputValue(page, birthdate, Math.min(timeoutMs, 3000));
+  const visibleSelector = await findFirstVisibleSelector(page, BIRTHDATE_SELECTORS, Math.min(timeoutMs, 1500));
+  if (visibleSelector) {
+    await fillVisibleBirthdateSelector(page, visibleSelector, birthdate, timeoutMs);
+    if (await waitForBirthdayDateFieldValue(page, birthdate, Math.min(timeoutMs, 3000))) {
+      return true;
+    }
   }
 
   return false;
@@ -1733,6 +1754,12 @@ async function fillBirthdayDateSegments(page: AutomationPage, birthdate: string,
 
     const verified = await waitForBirthdayDateFieldValue(page, birthdate, timeoutMs);
     if (verified) {
+      return true;
+    }
+
+    const hiddenWritten = await setHiddenBirthdayInput(page, birthdate);
+    const currentSegments = await readBirthdayDateSegments(page);
+    if (hiddenWritten && !hasBirthdayDateSegmentEvidence(currentSegments)) {
       return true;
     }
   }
@@ -1772,6 +1799,7 @@ async function fillVisibleBirthdateSelector(
 ): Promise<void> {
   const targetValue = await resolveVisibleBirthdateInputValue(page, selector, birthdate);
   await fillFirstVisibleSelector(page, [selector], targetValue, timeoutMs);
+  await waitForBirthdayDateFieldValue(page, birthdate, Math.min(timeoutMs, 3000));
 }
 
 async function resolveVisibleBirthdateInputValue(
@@ -2568,11 +2596,27 @@ async function readAboutYouAgeState(page: AutomationPage): Promise<{ ageValue: s
   return { ageValue, hiddenBirthday };
 }
 
-async function readAboutYouBirthdayState(page: AutomationPage): Promise<{ hiddenBirthday: string; visibleSegments: Record<string, string> }> {
-  const hiddenBirthday = await readHiddenBirthdayInputValue(page);
-  const visibleSegments = await readBirthdayDateSegments(page);
+async function readAboutYouBirthdayState(page: AutomationPage): Promise<AboutYouBirthdayState> {
+  const [hiddenBirthday, visibleBirthdateValue, visibleSegments] = await Promise.all([
+    readHiddenBirthdayInputValue(page),
+    readVisibleBirthdateInputValue(page),
+    readBirthdayDateSegments(page),
+  ]);
 
-  return { hiddenBirthday, visibleSegments };
+  return { hiddenBirthday, visibleBirthdateValue, visibleSegments };
+}
+
+async function readVisibleBirthdateInputValue(page: AutomationPage): Promise<string> {
+  return page.evaluate((selectors: string[]) => {
+    for (const selector of selectors) {
+      const element = document.querySelector(selector) as HTMLInputElement | HTMLElement | null;
+      const value = String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim();
+      if (value) {
+        return value;
+      }
+    }
+    return "";
+  }, BIRTHDATE_SELECTORS).catch(() => "");
 }
 
 async function readBirthdayDateSegments(page: AutomationPage): Promise<Record<string, string>> {
@@ -2609,11 +2653,7 @@ async function waitForBirthdayDateFieldValue(page: AutomationPage, birthdate: st
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    const [hiddenBirthday, visibleSegments] = await Promise.all([
-      readHiddenBirthdayInputValue(page),
-      readBirthdayDateSegments(page),
-    ]);
-    if (hiddenBirthday === birthdate && areBirthdayDateSegmentsMatched(visibleSegments, birthdate)) {
+    if (isAboutYouBirthdayStateMatched(await readAboutYouBirthdayState(page), birthdate)) {
       return true;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
@@ -2623,13 +2663,46 @@ async function waitForBirthdayDateFieldValue(page: AutomationPage, birthdate: st
 
 function areBirthdayDateSegmentsMatched(segments: Record<string, string>, birthdate: string): boolean {
   const parts = parseBirthdateParts(birthdate);
-  if (!parts || !Object.keys(segments).length) {
+  if (!parts || !hasBirthdayDateSegmentEvidence(segments)) {
     return true;
   }
 
   return normalizeDateSegmentValue(segments.year, 4) === parts.year
     && normalizeDateSegmentValue(segments.month, 2) === parts.month
     && normalizeDateSegmentValue(segments.day, 2) === parts.day;
+}
+
+function isAboutYouBirthdayStateMatched(state: AboutYouBirthdayState, birthdate: string): boolean {
+  return state.hiddenBirthday === birthdate
+    || isBirthdateValueMatched(state.visibleBirthdateValue, birthdate)
+    || (hasBirthdayDateSegmentEvidence(state.visibleSegments) && areBirthdayDateSegmentsMatched(state.visibleSegments, birthdate));
+}
+
+function hasBirthdayDateSegmentEvidence(segments: Record<string, string>): boolean {
+  return Object.values(segments).some(value => Boolean(String(value || "").trim()));
+}
+
+function isBirthdateValueMatched(value: string, birthdate: string): boolean {
+  const parts = parseBirthdateParts(birthdate);
+  if (!parts) {
+    return String(value || "").trim() === birthdate;
+  }
+
+  const digits = String(value || "").replace(/\D+/g, "");
+  return digits === `${parts.year}${parts.month}${parts.day}`;
+}
+
+function formatAboutYouBirthdayActual(state: AboutYouBirthdayState): string {
+  if (state.hiddenBirthday) {
+    return state.hiddenBirthday;
+  }
+  if (state.visibleBirthdateValue) {
+    return state.visibleBirthdateValue;
+  }
+  if (hasBirthdayDateSegmentEvidence(state.visibleSegments)) {
+    return JSON.stringify(state.visibleSegments);
+  }
+  return "empty";
 }
 
 function isSingleDateSegmentMatched(actual: string, expected: string): boolean {
