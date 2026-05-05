@@ -638,10 +638,9 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           const reason = isOAuthPhoneInvalidError(error)
             ? "phone_number_invalid_unbound"
             : "phone_number_in_use_unbound";
+          const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
           params.logger?.warn(
-            reason === "phone_number_invalid_unbound"
-              ? "OAuth 判定未绑定手机号无效，取消当前号码并更换新号"
-              : "OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号",
+            formatUnboundPhoneUnavailableMessage(reason, canReplacePhone),
             {
               activationId: lease.activationId,
               phoneNumber: maskPhoneNumber(phoneNumber),
@@ -651,6 +650,9 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
             },
           );
           await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+          if (!canReplacePhone) {
+            throw error;
+          }
           await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
           continue;
         }
@@ -667,6 +669,22 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           phoneNumber: lease.phoneNumber,
           successfulTokenBindings: usage.successfulTokenBindings,
         });
+      }
+      if (isOAuthPhoneCodeInputMissingError(error)) {
+        const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+        if (usage.successfulTokenBindings <= 0 && hasRemainingOAuthPhoneAttempts(phoneAttempt)) {
+          params.logger?.warn("OAuth 手机号提交后验证码输入框未出现，取消当前号码并更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            successfulTokenBindings: usage.successfulTokenBindings,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          });
+          await broker.discardAndCancelCurrentActivation("phone_code_input_missing_unbound").catch(() => undefined);
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          continue;
+        }
       }
       await broker.markAsFailed(true).catch(() => undefined);
       throw error;
@@ -777,13 +795,19 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       break;
     } catch (error) {
       if (!smsCodeReceived) {
-        params.logger?.warn("短信验证码等待超时，准备先取消当前号码再换号", {
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          canReplacePhone
+            ? "短信验证码等待超时，准备先取消当前号码再换号"
+            : "短信验证码等待超时，已到最大换号次数，准备取消当前号码并结束本轮",
+          {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
           phoneAttempt,
           maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
           message: errorMessage(error),
-        });
+          },
+        );
         let discardedUnusedActivation = false;
         try {
           discardedUnusedActivation = await broker.discardCurrentActivationIfUnused("sms_code_timeout_unused");
@@ -799,24 +823,37 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           throw cancelError;
         }
         if (discardedUnusedActivation) {
-          params.logger?.warn("短信验证码等待超时，未绑定号码已取消，原地更换新号", {
+          params.logger?.warn(
+            canReplacePhone
+              ? "短信验证码等待超时，未绑定号码已取消，原地更换新号"
+              : "短信验证码等待超时，未绑定号码已取消，但已到最大换号次数",
+            {
             activationId: lease.activationId,
             phoneNumber: maskPhoneNumber(phoneNumber),
             phoneAttempt,
             maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
             message: errorMessage(error),
-          });
+            },
+          );
+          if (!canReplacePhone) {
+            throw error;
+          }
           await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
           lastError = error;
           continue;
         }
-        params.logger?.warn("短信验证码等待超时，已绑定历史号码已取消，原地更换新号", {
+        params.logger?.warn(
+          canReplacePhone
+            ? "短信验证码等待超时，已绑定历史号码已取消，原地更换新号"
+            : "短信验证码等待超时，已绑定历史号码已取消，但已到最大换号次数",
+          {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
           phoneAttempt,
           maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
           message: errorMessage(error),
-        });
+          },
+        );
         try {
           await broker.discardCurrentActivationForReplacement?.("sms_code_timeout_bound");
         } catch (cancelError) {
@@ -829,6 +866,9 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
             cancelMessage: errorMessage(cancelError),
           });
           throw cancelError;
+        }
+        if (!canReplacePhone) {
+          throw error;
         }
         await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
         lastError = error;
@@ -1413,6 +1453,25 @@ function isOAuthPhoneNumberInUseError(error: unknown): boolean {
 function isOAuthPhoneInvalidError(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
   return OAUTH_PHONE_INVALID_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
+}
+
+function isOAuthPhoneCodeInputMissingError(error: unknown): boolean {
+  return errorMessage(error).includes("手机号验证码输入框未出现");
+}
+
+function hasRemainingOAuthPhoneAttempts(phoneAttempt: number): boolean {
+  return phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS;
+}
+
+function formatUnboundPhoneUnavailableMessage(reason: string, canReplacePhone: boolean): string {
+  if (reason === "phone_number_invalid_unbound") {
+    return canReplacePhone
+      ? "OAuth 判定未绑定手机号无效，取消当前号码并更换新号"
+      : "OAuth 判定未绑定手机号无效，已到最大换号次数";
+  }
+  return canReplacePhone
+    ? "OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号"
+    : "OAuth 判定未绑定手机号已被使用，已到最大换号次数";
 }
 
 async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
