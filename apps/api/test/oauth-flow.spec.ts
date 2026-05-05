@@ -1020,6 +1020,84 @@ describe("fillAboutYouExtraFields", () => {
     }
   });
 
+  it("targets birthday segments by visible order when aria labels are ambiguous", async () => {
+    const originalDocument = testGlobals.document;
+    const originalInput = testGlobals.HTMLInputElement;
+    testGlobals.HTMLInputElement = class FakeInputElement {} as unknown as typeof HTMLInputElement;
+    const visibleSegments: Record<string, string> = {
+      year: "年",
+      month: "月",
+      day: "日",
+    };
+    const elements = [
+      { value: visibleSegments.year, textContent: visibleSegments.year, getAttribute: () => "", setAttribute: (_name: string, value: string) => { visibleSegments.year = value; elements[0].value = value; elements[0].textContent = value; }, dispatchEvent: jest.fn(), getBoundingClientRect: () => ({ width: 10, height: 10 }) },
+      { value: visibleSegments.month, textContent: visibleSegments.month, getAttribute: () => "", setAttribute: (_name: string, value: string) => { visibleSegments.month = value; elements[1].value = value; elements[1].textContent = value; }, dispatchEvent: jest.fn(), getBoundingClientRect: () => ({ width: 10, height: 10 }) },
+      { value: visibleSegments.day, textContent: visibleSegments.day, getAttribute: () => "", setAttribute: (_name: string, value: string) => { visibleSegments.day = value; elements[2].value = value; elements[2].textContent = value; }, dispatchEvent: jest.fn(), getBoundingClientRect: () => ({ width: 10, height: 10 }) },
+    ];
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (!selector.includes("[role='spinbutton']") || selector.includes("年龄") || selector.includes("Age")) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      locator: jest.fn(() => ({
+        click: jest.fn(async () => undefined),
+        fill: jest.fn(async () => undefined),
+      })),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async () => undefined),
+      },
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const originalWindow = testGlobals.window;
+        testGlobals.window = {
+          getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.window = originalWindow;
+        }
+      }),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector.includes("[data-type=")) {
+          return null;
+        }
+        if (selector.includes("[aria-label*='日']")) {
+          return elements[0];
+        }
+        return null;
+      },
+      querySelectorAll: (selector: string) => selector === "[role='spinbutton']" ? elements : [],
+    };
+
+    try {
+      await expect(
+        oauthFlowTestExports.fillAboutYouExtraFields(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1990-09-28",
+        }, 1000),
+      ).resolves.toEqual({ filled: true, submitted: false, kind: "birthday-segments" });
+      expect(visibleSegments).toEqual({ year: "1990", month: "09", day: "28" });
+    } finally {
+      testGlobals.document = originalDocument;
+      testGlobals.HTMLInputElement = originalInput;
+    }
+  });
+
   it("fills hidden birthday without submitting before required consent is accepted", async () => {
     const originalDocument = testGlobals.document;
     const originalInput = testGlobals.HTMLInputElement;

@@ -78,6 +78,8 @@ const BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE = {
   month: "[role='spinbutton'][data-type='month'], [role='spinbutton'][aria-label*='月'], [role='spinbutton'][aria-label*='Month'], [role='spinbutton'][aria-label*='month']",
   day: "[role='spinbutton'][data-type='day'], [role='spinbutton'][aria-label*='日'], [role='spinbutton'][aria-label*='Day'], [role='spinbutton'][aria-label*='day']",
 } as const;
+const BIRTHDAY_DATE_FIELD_SEGMENT_KEYS = ["year", "month", "day"] as const;
+type BirthdayDateFieldSegmentKey = typeof BIRTHDAY_DATE_FIELD_SEGMENT_KEYS[number];
 type AboutYouExtraFieldKind = "age" | "birthdate" | "birthday-segments" | "hidden-birthday";
 type AboutYouExtraFieldResult = {
   filled: boolean;
@@ -1877,9 +1879,9 @@ async function fillBirthdayDateSegments(page: AutomationPage, birthdate: string,
 
   if (await hasVisibleSelector(page, BIRTHDAY_DATE_FIELD_SEGMENT_SELECTORS, Math.min(timeoutMs, 3000))) {
     const segmentTimeoutMs = Math.min(timeoutMs, 10000);
-    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.year, parts.year, segmentTimeoutMs);
-    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.month, parts.month, segmentTimeoutMs);
-    await fillBirthdayDateSegment(page, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE.day, parts.day, segmentTimeoutMs);
+    await fillBirthdayDateSegment(page, "year", parts.year, segmentTimeoutMs);
+    await fillBirthdayDateSegment(page, "month", parts.month, segmentTimeoutMs);
+    await fillBirthdayDateSegment(page, "day", parts.day, segmentTimeoutMs);
 
     const verified = await waitForStableBirthdayDateFieldValue(page, birthdate, timeoutMs);
     if (verified) {
@@ -1900,10 +1902,22 @@ async function fillBirthdayDateSegments(page: AutomationPage, birthdate: string,
 
 async function fillBirthdayDateSegment(
   page: AutomationPage,
-  selector: string,
+  segmentKey: BirthdayDateFieldSegmentKey,
   value: string,
   timeoutMs: number,
 ): Promise<void> {
+  const selector = BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE[segmentKey];
+  if (await setDateSegmentValueWithDom(page, segmentKey, value)) {
+    const domDeadline = Date.now() + Math.min(timeoutMs, 3000);
+    while (Date.now() < domDeadline) {
+      await assertPageNotStopped(page);
+      if (isSingleDateSegmentMatched(await readDateSegmentValue(page, segmentKey), value)) {
+        return;
+      }
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+    }
+  }
+
   const locator = page.locator(selector);
   await locator.click({ timeout: timeoutMs });
   await page.keyboard.press("Control+A");
@@ -1913,7 +1927,7 @@ async function fillBirthdayDateSegment(
   const deadline = Date.now() + Math.min(timeoutMs, 3000);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, segmentKey), value)) {
       return;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
@@ -1923,17 +1937,17 @@ async function fillBirthdayDateSegment(
   const fillDeadline = Date.now() + Math.min(timeoutMs, 3000);
   while (Date.now() < fillDeadline) {
     await assertPageNotStopped(page);
-    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, segmentKey), value)) {
       return;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
-  await setDateSegmentValueWithDom(page, selector, value);
+  await setDateSegmentValueWithDom(page, segmentKey, value);
   const domDeadline = Date.now() + Math.min(timeoutMs, 3000);
   while (Date.now() < domDeadline) {
     await assertPageNotStopped(page);
-    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, selector), value)) {
+    if (isSingleDateSegmentMatched(await readDateSegmentValue(page, segmentKey), value)) {
       return;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
@@ -1942,11 +1956,47 @@ async function fillBirthdayDateSegment(
 
 async function setDateSegmentValueWithDom(
   page: AutomationPage,
-  selector: string,
+  segmentKey: BirthdayDateFieldSegmentKey,
   value: string,
 ): Promise<boolean> {
-  return Boolean(await page.evaluate(({ targetSelector, targetValue }) => {
-    const element = document.querySelector(targetSelector) as (HTMLElement & { value?: string }) | null;
+  return Boolean(await page.evaluate(({ targetKey, targetValue, selectors }) => {
+    const read = (element: Element | null) => String(
+      (element as HTMLInputElement | null)?.value
+      || (typeof element?.getAttribute === "function" ? element.getAttribute("aria-valuetext") : "")
+      || (typeof element?.getAttribute === "function" ? element.getAttribute("aria-valuenow") : "")
+      || element?.textContent
+      || "",
+    ).trim();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const rect = typeof target.getBoundingClientRect === "function"
+        ? target.getBoundingClientRect()
+        : { width: 1, height: 1 };
+      const style = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? window.getComputedStyle(target)
+        : { display: "block", visibility: "visible" };
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const findSegment = () => {
+      const byDataType = document.querySelector(`[role='spinbutton'][data-type='${targetKey}']`);
+      if (byDataType && isVisible(byDataType)) {
+        return byDataType;
+      }
+
+      const visibleSegments = Array.from(typeof document.querySelectorAll === "function" ? document.querySelectorAll("[role='spinbutton']") : [])
+        .filter(isVisible);
+      const index = targetKey === "year" ? 0 : targetKey === "month" ? 1 : 2;
+      if (visibleSegments[index]) {
+        return visibleSegments[index];
+      }
+
+      const direct = document.querySelector(selectors[targetKey as keyof typeof selectors]);
+      return direct && isVisible(direct) ? direct : null;
+    };
+    const element = findSegment() as (HTMLElement & { value?: string }) | null;
     if (!element) {
       return false;
     }
@@ -1956,8 +2006,11 @@ async function setDateSegmentValueWithDom(
     } else {
       element.textContent = targetValue;
     }
-    element.setAttribute("data-value", targetValue);
-    element.setAttribute("aria-valuetext", targetValue);
+    if (typeof element.setAttribute === "function") {
+      element.setAttribute("data-value", targetValue);
+      element.setAttribute("aria-valuetext", targetValue);
+      element.setAttribute("aria-valuenow", targetValue);
+    }
     const buildInputEvent = (type: string) => {
       if (typeof InputEvent === "function") {
         return new InputEvent(type, {
@@ -1969,12 +2022,14 @@ async function setDateSegmentValueWithDom(
       }
       return new Event(type, { bubbles: true, cancelable: type === "beforeinput" });
     };
-    element.dispatchEvent(buildInputEvent("beforeinput"));
-    element.dispatchEvent(buildInputEvent("input"));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-    element.dispatchEvent(new Event("blur", { bubbles: true }));
-    return true;
-  }, { targetSelector: selector, targetValue: value }).catch(() => false));
+    if (typeof element.dispatchEvent === "function") {
+      element.dispatchEvent(buildInputEvent("beforeinput"));
+      element.dispatchEvent(buildInputEvent("input"));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      element.dispatchEvent(new Event("blur", { bubbles: true }));
+    }
+    return read(element).replace(/\D+/g, "") === targetValue.replace(/\D+/g, "");
+  }, { targetKey: segmentKey, targetValue: value, selectors: BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE }).catch(() => false));
 }
 
 async function fillVisibleBirthdateSelector(
@@ -2805,20 +2860,44 @@ async function readVisibleBirthdateInputValue(page: AutomationPage): Promise<str
 
 async function readBirthdayDateSegments(page: AutomationPage): Promise<Record<string, string>> {
   return page.evaluate((selectors: typeof BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE) => {
+    const read = (element: Element | null) => String(
+      (element as HTMLInputElement | null)?.value
+      || (typeof element?.getAttribute === "function" ? element.getAttribute("aria-valuetext") : "")
+      || (typeof element?.getAttribute === "function" ? element.getAttribute("aria-valuenow") : "")
+      || element?.textContent
+      || "",
+    ).trim();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const rect = typeof target.getBoundingClientRect === "function"
+        ? target.getBoundingClientRect()
+        : { width: 1, height: 1 };
+      const style = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+        ? window.getComputedStyle(target)
+        : { display: "block", visibility: "visible" };
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const visibleSegments = Array.from(typeof document.querySelectorAll === "function" ? document.querySelectorAll("[role='spinbutton']") : []).filter(isVisible);
     return Object.fromEntries(
-      Object.entries(selectors).map(([key, selector]) => {
-        const element = document.querySelector(selector) as HTMLInputElement | HTMLElement | null;
-        return [key, String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim()];
+      Object.entries(selectors).map(([key, selector], index) => {
+        const byDataType = document.querySelector(`[role='spinbutton'][data-type='${key}']`);
+        const direct = document.querySelector(selector);
+        const element = (byDataType && isVisible(byDataType) ? byDataType : null)
+          || visibleSegments[index]
+          || (direct && isVisible(direct) ? direct : null)
+          || null;
+        return [key, read(element)];
       }),
     );
   }, BIRTHDAY_DATE_FIELD_SEGMENT_BY_TYPE).catch(() => ({} as Record<string, string>));
 }
 
-async function readDateSegmentValue(page: AutomationPage, selector: string): Promise<string> {
-  return page.evaluate((targetSelector: string) => {
-    const element = document.querySelector(targetSelector) as HTMLInputElement | HTMLElement | null;
-    return String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim();
-  }, selector).catch(() => "");
+async function readDateSegmentValue(page: AutomationPage, segmentKey: BirthdayDateFieldSegmentKey): Promise<string> {
+  const segments = await readBirthdayDateSegments(page);
+  return segments[segmentKey] || "";
 }
 
 function areBirthdayDateSegmentsMatched(segments: Record<string, string>, birthdate: string): boolean {
