@@ -337,8 +337,57 @@ describe("signup flow password step gating", () => {
       })),
     };
 
-    await expect(signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(asSignupPage(page), 1000)).resolves.toBeUndefined();
+    await expect(
+      signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(
+        asSignupPage(page),
+        { birthdate: "1991-07-17" } as any,
+        1000,
+      ),
+    ).resolves.toBeUndefined();
     expect(page.waitForFunction).toHaveBeenCalled();
+  });
+
+  it("requires the inline signup birthdate field to match the generated identity", async () => {
+    const page = {
+      waitForFunction: jest.fn(async (fn: Function, birthdate: string) => {
+        const originalDocument = testGlobals.document;
+        const originalWindow = testGlobals.window;
+        const fields: Record<string, { value: string }> = {
+          "input[name='code']": { value: "693363" },
+          "input[name='name']": { value: "Lydia Rutherford" },
+          "input[aria-label*='生日日期']": { value: "2026/05/06" },
+        };
+        testGlobals.document = {
+          querySelector: (selector: string) => fields[selector] ?? null,
+          querySelectorAll: (selector: string) => selector.includes("button")
+            ? [{
+                disabled: false,
+                matches: () => false,
+                textContent: "继续",
+                getAttribute: () => "",
+                getBoundingClientRect: () => ({ width: 100, height: 20 }),
+              }]
+            : [],
+        };
+        testGlobals.window = {
+          getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+        };
+        try {
+          return fn(birthdate) ? { jsonValue: async () => true } : null;
+        } finally {
+          testGlobals.document = originalDocument;
+          testGlobals.window = originalWindow;
+        }
+      }),
+    };
+
+    await expect(
+      signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(
+        asSignupPage(page),
+        { birthdate: "1991-07-17" } as any,
+        1000,
+      ),
+    ).rejects.toThrow("signup_inline_required_fields_not_ready");
   });
 
   it("fails when inline signup required fields never become ready", async () => {
@@ -346,9 +395,13 @@ describe("signup flow password step gating", () => {
       waitForFunction: jest.fn(async () => null),
     };
 
-    await expect(signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(asSignupPage(page), 1000)).rejects.toThrow(
-      "signup_inline_required_fields_not_ready",
-    );
+    await expect(
+      signupFlowTestExports.ensureInlineSignupRequiredFieldsReady(
+        asSignupPage(page),
+        { birthdate: "1991-07-17" } as any,
+        1000,
+      ),
+    ).rejects.toThrow("signup_inline_required_fields_not_ready");
   });
 
   it("treats the authorize page as a completed signup handoff for the submit-email step", async () => {

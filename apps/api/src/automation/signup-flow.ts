@@ -67,6 +67,17 @@ const CHATGPT_AGE_INPUT = [
   "input[aria-label*='Age']",
   "input[placeholder*='Age']",
 ];
+const CHATGPT_BIRTHDATE_INPUT = [
+  "input[name='birthdate']",
+  "input[name='birthday']",
+  "input[name='date_of_birth']",
+  "input[autocomplete='bday']",
+  "input[aria-label*='生日日期']",
+  "input[aria-label*='生日']",
+  "input[placeholder*='生日日期']",
+  "input[placeholder*='生日']",
+  "input[placeholder*='出生']",
+];
 const CHATGPT_AGREE_ALL_TEXTS = [
   "我同意以下所有各项",
   "i agree to all",
@@ -840,7 +851,7 @@ async function submitSignupOtpAndInlineProfile(
   for (let attempt = 1; attempt <= SIGNUP_OTP_INVALID_RESEND_ATTEMPTS + 1; attempt += 1) {
     await ensureSignupOtpCodeEntered(page, context, timeoutMs, logger);
     await fillInlineSignupAboutYouFields(page, context, timeoutMs, logger);
-    await ensureInlineSignupRequiredFieldsReady(page, timeoutMs);
+    await ensureInlineSignupRequiredFieldsReady(page, context, timeoutMs);
     if (await hasInvalidSignupOtpError(page)) {
       if (attempt > SIGNUP_OTP_INVALID_RESEND_ATTEMPTS) {
         throw new Error("signup_email_otp_invalid");
@@ -953,8 +964,12 @@ async function resendSignupOtpAndRefreshContext(
   await typeIntoSelector(page, CHATGPT_OTP_INPUT, code, timeoutMs);
 }
 
-async function ensureInlineSignupRequiredFieldsReady(page: AutomationPage, timeoutMs: number): Promise<void> {
-  const readyHandle = await page.waitForFunction(() => {
+async function ensureInlineSignupRequiredFieldsReady(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+): Promise<void> {
+  const readyHandle = await page.waitForFunction((targetBirthdate: string) => {
     const visibleValue = (selector: string) => {
       const input = document.querySelector<HTMLInputElement>(selector);
       if (!input) {
@@ -972,9 +987,41 @@ async function ensureInlineSignupRequiredFieldsReady(page: AutomationPage, timeo
       }
       return Boolean(input.value.trim());
     };
+    const normalizeDate = (value: string) => String(value || "").replace(/\D+/g, "");
+    const visibleBirthdate = (selectors: string[]) => {
+      for (const selector of selectors) {
+        const input = document.querySelector<HTMLInputElement>(selector);
+        if (!input) {
+          continue;
+        }
+        const rect = input.getBoundingClientRect();
+        const style = window.getComputedStyle(input);
+        if (
+          rect.width <= 0
+          || rect.height <= 0
+          || style.display === "none"
+          || style.visibility === "hidden"
+        ) {
+          continue;
+        }
+        return normalizeDate(input.value) === normalizeDate(targetBirthdate);
+      }
+      return true;
+    };
     const codeOk = visibleValue("input[name='code']");
     const nameOk = visibleValue("input[name='name']");
     const ageOk = visibleValue("input[name='age']");
+    const birthdateOk = visibleBirthdate([
+      "input[name='birthdate']",
+      "input[name='birthday']",
+      "input[name='date_of_birth']",
+      "input[autocomplete='bday']",
+      "input[aria-label*='生日日期']",
+      "input[aria-label*='生日']",
+      "input[placeholder*='生日日期']",
+      "input[placeholder*='生日']",
+      "input[placeholder*='出生']",
+    ]);
     const requiredCheckboxes = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='checkbox']"))
       .filter(input => !input.disabled);
     const checkboxOk = requiredCheckboxes.every(input => input.checked);
@@ -1016,8 +1063,8 @@ async function ensureInlineSignupRequiredFieldsReady(page: AutomationPage, timeo
         && !isResendButton(button);
     });
     const submitReady = Boolean(continueButton && !continueButton.disabled && !continueButton.matches(":disabled"));
-    return codeOk && nameOk && ageOk && checkboxOk && submitReady;
-  }, undefined, { timeout: Math.max(1000, Math.min(timeoutMs, 15000)) }).catch(() => null);
+    return codeOk && nameOk && ageOk && birthdateOk && checkboxOk && submitReady;
+  }, context.birthdate, { timeout: Math.max(1000, Math.min(timeoutMs, 15000)) }).catch(() => null);
 
   if (!readyHandle) {
     throw new Error("signup_inline_required_fields_not_ready");
@@ -1075,6 +1122,11 @@ async function fillInlineSignupAboutYouFields(
     changed = true;
   }
 
+  if (await hasAnySelector(page, CHATGPT_BIRTHDATE_INPUT)) {
+    await ensureInputValue(page, CHATGPT_BIRTHDATE_INPUT, formatSignupBirthdateForVisibleInput(context.birthdate), timeoutMs);
+    changed = true;
+  }
+
   const checked = await acceptInlineSignupRequiredCheckboxes(page);
   if (checked > 0) {
     changed = true;
@@ -1086,6 +1138,14 @@ async function fillInlineSignupAboutYouFields(
       checked,
     });
   }
+}
+
+function formatSignupBirthdateForVisibleInput(birthdate: string): string {
+  const parts = String(birthdate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!parts) {
+    return String(birthdate || "").trim();
+  }
+  return `${parts[1]}/${parts[2]}/${parts[3]}`;
 }
 
 async function hasInvalidSignupOtpError(page: AutomationPage): Promise<boolean> {
