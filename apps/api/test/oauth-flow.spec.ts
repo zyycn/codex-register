@@ -1088,6 +1088,7 @@ describe("fillAboutYouExtraFields", () => {
   it("uses slash formatted value for visible masked birthday text input", async () => {
     mockedTypeLikeHuman.mockClear();
     const birthdaySelector = "input[aria-label*='生日日期']";
+    let visibleBirthday = "";
     const page = {
       __flowDelayMs: 1,
       $: jest.fn(async (selector: string) => {
@@ -1103,8 +1104,26 @@ describe("fillAboutYouExtraFields", () => {
       $eval: jest.fn(async (_selector: string, callback: (element: { type: string }) => unknown) => {
         return callback({ type: "text" });
       }),
-      evaluate: jest.fn(async () => ""),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const originalDocument = testGlobals.document;
+        testGlobals.document = {
+          querySelector: (selector: string) => {
+            if (selector === birthdaySelector) {
+              return { value: visibleBirthday, textContent: visibleBirthday };
+            }
+            return null;
+          },
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = originalDocument;
+        }
+      }),
     };
+    mockedTypeLikeHuman.mockImplementationOnce(async (_page, _selector, value) => {
+      visibleBirthday = String(value || "");
+    });
 
     await expect(
       oauthFlowTestExports.fillAboutYouExtraFields(asOAuthPage(page), {
@@ -1125,6 +1144,79 @@ describe("fillAboutYouExtraFields", () => {
       1000,
       expect.objectContaining({ charDelayMs: expect.any(Number) }),
     );
+    mockedTypeLikeHuman.mockClear();
+    mockedTypeLikeHuman.mockImplementation(async () => undefined);
+  });
+
+  it("retries visible birthday input formats before relying on hidden birthday", async () => {
+    mockedTypeLikeHuman.mockClear();
+    const originalDocument = testGlobals.document;
+    const birthdaySelector = "input[placeholder*='生日']";
+    let visibleBirthday = "";
+    let hiddenBirthday = "2026-05-06";
+    const typedValues: string[] = [];
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== birthdaySelector) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      $eval: jest.fn(async (_selector: string, callback: (element: { type: string }) => unknown) => {
+        return callback({ type: "text" });
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
+    };
+    testGlobals.document = {
+      querySelector: (selector: string) => {
+        if (selector === birthdaySelector) {
+          return { value: visibleBirthday, textContent: visibleBirthday };
+        }
+        if (selector === "input[name='birthday']") {
+          return { value: hiddenBirthday };
+        }
+        if (selector.includes("[role='spinbutton']")) {
+          const type = selector.includes("year")
+            ? "年"
+            : selector.includes("month")
+              ? "月"
+              : "日";
+          return { value: type, textContent: type };
+        }
+        return null;
+      },
+    };
+    mockedTypeLikeHuman.mockImplementation(async (_page, _selector, value) => {
+      const nextValue = String(value || "");
+      typedValues.push(nextValue);
+      visibleBirthday = nextValue === "19910717" ? "1991/07/17" : "";
+      hiddenBirthday = "";
+    });
+
+    try {
+      await expect(
+        oauthFlowTestExports.ensureAboutYouBirthdateBeforeSubmit(asOAuthPage(page), {
+          email: "test@example.com",
+          password: "secret",
+          firstName: "Test",
+          lastName: "User",
+          name: "Test User",
+          age: "32",
+          birthdate: "1991-07-17",
+        }, 1000, { action: jest.fn() } as never),
+      ).resolves.toBeUndefined();
+      expect(typedValues).toEqual(["1991/07/17", "1991-07-17", "19910717"]);
+    } finally {
+      testGlobals.document = originalDocument;
+      mockedTypeLikeHuman.mockClear();
+      mockedTypeLikeHuman.mockImplementation(async () => undefined);
+    }
   });
 });
 
