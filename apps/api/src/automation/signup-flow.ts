@@ -44,6 +44,10 @@ const CHATGPT_PASSWORD_SELECTORS = [
   "input[type='password']",
 ];
 const CHATGPT_OTP_INPUT = "input[name='code']";
+const CHATGPT_EMAIL_VERIFICATION_URL_MARKERS = [
+  "/email-verification",
+  "/email-otp",
+];
 const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
 const CHATGPT_CONTINUE_SUBMIT_BUTTONS = [
   CHATGPT_OTP_SUBMIT,
@@ -303,7 +307,7 @@ function buildChatgptSignupSteps(params: {
           page,
           timeoutMs,
           selectors: [CHATGPT_PASSWORD_INPUT, "input[name='current-password']", CHATGPT_OTP_INPUT],
-          urls: ["/create-account/password", "/log-in/password", "/email-verification", "/oauth/authorize", "/api/accounts/authorize"],
+          urls: ["/create-account/password", "/log-in/password", "/oauth/authorize", "/api/accounts/authorize"],
           logger,
         });
       },
@@ -339,7 +343,7 @@ function buildChatgptSignupSteps(params: {
             page,
             timeoutMs,
             selectors: [CHATGPT_OTP_INPUT, "input[name='name']"],
-            urls: ["/email-verification", "/about-you"],
+            urls: ["/about-you"],
             logger,
             abortWhen: () => buildSignupRegisterAbortError(registerResponse),
           });
@@ -578,7 +582,6 @@ async function ensureSignupOtpStepReady(
       page,
       timeoutMs,
       selectors: [CHATGPT_OTP_INPUT],
-      urls: ["/email-verification"],
       logger,
     });
     return;
@@ -1266,9 +1269,13 @@ export async function waitForAnySuccess({
       return;
     }
 
+    if (expectsEmailVerificationReady(urls) && await hasEmailVerificationReadySignal(page)) {
+      return;
+    }
+
     if (urls.length) {
       const currentUrl = String(page.url() || "");
-      if (urls.some((url) => currentUrl.includes(url))) {
+      if (urls.some((url) => isSuccessUrlMatch(currentUrl, url))) {
         return;
       }
     }
@@ -1667,12 +1674,15 @@ export async function switchToSignupEmailOtpLogin(page: AutomationPage, timeoutM
     return;
   }
 
-  const url = String(page.url?.() || "");
-  if (url.includes("/email-verification")) {
-    return;
+  try {
+    await waitForAnySuccess({
+      page,
+      timeoutMs,
+      selectors: [CHATGPT_OTP_INPUT],
+    });
+  } catch {
+    throw new Error("未提供密码，且当前页面无法切到一次性验证码登录");
   }
-
-  throw new Error("未提供密码，且当前页面无法切到一次性验证码登录");
 }
 
 async function hasAnySelector(page: AutomationPage, selectors: string[]): Promise<boolean> {
@@ -1765,9 +1775,6 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (await isSignupEmailVerifiedConfirmationPage(page)) {
     return "oauth_handoff";
   }
-  if (url.includes("/email-verification")) {
-    return "otp";
-  }
   if (url.includes("/create-account/password")) {
     return "password";
   }
@@ -1792,9 +1799,35 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   return "unknown";
 }
 
+async function hasEmailVerificationReadySignal(page: AutomationPage): Promise<boolean> {
+  const url = String(page.url?.() || "");
+  if (!CHATGPT_EMAIL_VERIFICATION_URL_MARKERS.some((marker) => url.includes(marker))) {
+    return false;
+  }
+  return (await hasAnySelector(page, [CHATGPT_OTP_INPUT]))
+    || await isSignupEmailVerifiedConfirmationPage(page);
+}
+
+function expectsEmailVerificationReady(urls: string[]): boolean {
+  return urls.some((url) => {
+    return CHATGPT_EMAIL_VERIFICATION_URL_MARKERS.some((marker) => String(url || "").includes(marker));
+  });
+}
+
+function isSuccessUrlMatch(currentUrl: string, expectedUrl: string): boolean {
+  const expected = String(expectedUrl || "");
+  if (!expected) {
+    return false;
+  }
+  if (CHATGPT_EMAIL_VERIFICATION_URL_MARKERS.some((marker) => expected.includes(marker))) {
+    return false;
+  }
+  return currentUrl.includes(expected);
+}
+
 async function isSignupEmailVerifiedConfirmationPage(page: AutomationPage): Promise<boolean> {
   const url = String(page.url?.() || "");
-  if (!url.includes("/email-verification") && !url.includes("/email-otp")) {
+  if (!CHATGPT_EMAIL_VERIFICATION_URL_MARKERS.some((marker) => url.includes(marker))) {
     return false;
   }
   if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {

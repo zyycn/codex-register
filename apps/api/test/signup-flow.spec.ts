@@ -51,9 +51,29 @@ describe("signup flow password step gating", () => {
     await expect(isSignupPasswordStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
   });
 
-  it("treats the email-verification page as already complete for the submit-email step", async () => {
+  it("does not treat a blank email-verification URL as already complete for the submit-email step", async () => {
     const page = {
       url: () => "https://auth.openai.com/email-verification",
+      $: async () => null,
+      evaluate: async () => "",
+    };
+
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+  });
+
+  it("treats email-verification with a visible code input as complete for the submit-email step", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification",
+      $: async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
     };
 
     await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
@@ -145,6 +165,7 @@ describe("signup flow password step gating", () => {
     };
 
     await expect(isSignupOtpStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
     await expect(signupFlowTestExports.isSignupEmailVerifiedConfirmationPage(asSignupPage(page))).resolves.toBe(true);
   });
 
@@ -1173,6 +1194,33 @@ describe("signup flow password step gating", () => {
       }),
     ).resolves.toBeUndefined();
     expect(state).toBe("otp");
+  });
+
+  it("does not finish success waits on a blank email-verification URL", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/email-verification",
+      title: async () => "OpenAI",
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (source.includes("document.body?.innerText")) {
+          return "";
+        }
+        return undefined;
+      },
+      isVisible: async () => false,
+      waitForLoadState: async () => undefined,
+      $: async () => null,
+    };
+
+    await expect(
+      waitForAnySuccess({
+        page: asSignupPage(page),
+        timeoutMs: 100,
+        selectors: ["input[name='code']"],
+        urls: ["/email-verification"],
+        logger: asRunLogger({ warn: jest.fn() }),
+      }),
+    ).rejects.toThrow("未找到目标元素");
   });
 
   it("fails with a dedicated error after repeated unrecoverable route-error pages", async () => {
