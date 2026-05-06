@@ -16,19 +16,19 @@ describe("AppLoggerService", () => {
     expect(logger.entries[0].displayDetail).toBe("「填写邮箱」已经开工，先稳稳做完，再接下一棒。");
   });
 
-  it("marks skipped steps as success-style human logs", () => {
+  it("marks skipped steps as not executed", () => {
     const logger = new AppLoggerService().createLogger();
 
-    logger.success("步骤跳过: fill-password", {
+    logger.info("步骤跳过: fill-password", {
       reason: "run-condition-not-met",
     });
 
     expect(logger.entries).toHaveLength(1);
     expect(logger.entries[0].message).toBe("步骤跳过: fill-password");
-    expect(logger.entries[0].displayMessage).toBe("「填写密码」这一步不用做，直接略过");
-    expect(logger.entries[0].displayEmoji).toBe("🌿");
-    expect(logger.entries[0].displayLevel).toBe("success");
-    expect(logger.entries[0].displayDetail).toBe("「填写密码」今天不用出场，流程直接抄近路往下走。");
+    expect(logger.entries[0].displayMessage).toBe("「填写密码」未执行");
+    expect(logger.entries[0].displayEmoji).toBe("⏭️");
+    expect(logger.entries[0].displayLevel).toBe("info");
+    expect(logger.entries[0].displayDetail).toBe("「填写密码」的运行条件不满足，所以没有执行这个动作。");
   });
 
   it("makes resend logs readable without losing resend attempts", () => {
@@ -150,8 +150,8 @@ describe("AppLoggerService", () => {
     expect(frontendLogs).toEqual([
       expect.objectContaining({
         message: "OAuth 密码页已进入，直接切换一次性验证码登录",
-        displayMessage: "OAuth 直接走邮箱验证码登录",
-        displayDetail: "这轮不跟密码纠缠了，直接换到验证码这条更顺的路。",
+        displayMessage: "OAuth 密码页出现，准备切到邮箱验证码",
+        displayDetail: "这里只是切换前的决策记录，真正进入验证码页会有后续状态日志确认。",
       }),
     ]);
   });
@@ -204,8 +204,40 @@ describe("AppLoggerService", () => {
     expect(frontendLogs).toEqual([
       expect.objectContaining({
         message: "Signup 页面状态: otp",
-        displayMessage: "注册流程已进入注册验证码页",
-        displayDetail: "页面已经切到注册验证码页，后面的动作会按当前页面状态重新对齐。",
+        displayMessage: "观察到注册验证码页",
+        displayDetail: "这是注册页状态观察，不代表刚刚执行了该页面动作。",
+      }),
+    ]);
+  });
+
+  it("separates OAuth switch click from email OTP readiness", () => {
+    const frontendLogs = buildFrontendLogEntries([
+      {
+        timestamp: "2026-04-16T04:00:00.000Z",
+        level: "action",
+        emoji: "👉",
+        message: "OAuth 已点击一次性验证码登录",
+        meta: {},
+      },
+      {
+        timestamp: "2026-04-16T04:00:01.000Z",
+        level: "success",
+        emoji: "✅",
+        message: "OAuth 已进入邮箱验证码页",
+        meta: {},
+      },
+    ]);
+
+    expect(frontendLogs).toEqual([
+      expect.objectContaining({
+        message: "OAuth 已点击一次性验证码登录",
+        displayMessage: "已点击 OAuth 一次性验证码登录",
+        displayDetail: "这是页面上的切换点击动作，后面还要等页面真正进入验证码页。",
+      }),
+      expect.objectContaining({
+        message: "OAuth 已进入邮箱验证码页",
+        displayMessage: "OAuth 邮箱验证码页已就绪",
+        displayDetail: "页面已经确认在邮箱验证码输入页，下一步才会去收件箱取码。",
       }),
     ]);
   });

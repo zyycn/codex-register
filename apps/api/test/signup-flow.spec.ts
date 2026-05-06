@@ -942,10 +942,11 @@ describe("signup flow password step gating", () => {
 
   it("skips the entry step when the signup email input is already present", async () => {
     const stepResults: unknown[] = [];
-    const logger = {
-      success: jest.fn(),
-      step: jest.fn(),
-      warn: jest.fn(),
+      const logger = {
+        info: jest.fn(),
+        success: jest.fn(),
+        step: jest.fn(),
+        warn: jest.fn(),
     };
     const page = {
       url: () => "https://chatgpt.com",
@@ -978,10 +979,10 @@ describe("signup flow password step gating", () => {
       stepResults: stepResults as any,
     }).catch(() => undefined);
 
-    expect(logger.success).toHaveBeenCalledWith(
-      "步骤跳过: open-signup-modal",
-      expect.objectContaining({
-        reason: "run-condition-not-met",
+      expect(logger.info).toHaveBeenCalledWith(
+        "步骤跳过: open-signup-modal",
+        expect.objectContaining({
+          reason: "run-condition-not-met",
       }),
     );
     expect(page.click).not.toHaveBeenCalledWith("[data-testid='signup-button']", expect.anything());

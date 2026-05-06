@@ -434,7 +434,7 @@ async function runNamedStep({
 
   if (outcome === "advanced") {
     stepResults.push(createStepResult(page, { name, action }, true));
-    logger?.success(`步骤跳过: ${name}`, {
+    logger?.info(`步骤跳过: ${name}`, {
       url: page.url(),
       reason: "page-state-already-advanced",
     });
@@ -493,7 +493,7 @@ async function runOptionalNamedStep({
   });
   if (!allowed) {
     stepResults.push(createStepResult(page, { name, action }, true));
-    logger?.success(`步骤跳过: ${name}`, {
+    logger?.info(`步骤跳过: ${name}`, {
       url: page.url(),
       reason: "run-condition-not-met",
       selector: selector || text || "",

@@ -1118,9 +1118,17 @@ async function handleOAuthPasswordState(params: {
   await retryAction(oauthPage, oauthTimeoutMs, logger, "OAuth 切换验证码登录", async () => {
     const readiness = await waitForOAuthPasswordOtpSwitchReady(oauthPage, oauthTimeoutMs);
     if (readiness === "email_otp") {
+      logger?.success("OAuth 已进入邮箱验证码页", {
+        url: oauthPage.url(),
+        source: "already-on-email-otp",
+      });
       return;
     }
-    await switchToEmailOtpLogin(oauthPage, oauthTimeoutMs);
+    await switchToEmailOtpLogin(oauthPage, oauthTimeoutMs, logger);
+    logger?.success("OAuth 已进入邮箱验证码页", {
+      url: oauthPage.url(),
+      source: "switch-click",
+    });
   });
   await saveScreenshot(oauthPage, artifactsDir, `12-oauth-otp-switch-${nextStepIndex}`);
   return nextStepIndex;
@@ -1625,7 +1633,11 @@ async function hasReadyEmailOtpSwitch(page: AutomationPage): Promise<boolean> {
   }, OAUTH_OTP_LOGIN_TEXTS).catch(() => false));
 }
 
-async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): Promise<void> {
+async function switchToEmailOtpLogin(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
   const switched = await page.evaluate((patterns: string[]) => {
     const candidates = Array.from(document.querySelectorAll("button, a"));
     for (const element of candidates) {
@@ -1644,6 +1656,9 @@ async function switchToEmailOtpLogin(page: AutomationPage, timeoutMs: number): P
   if (!switched) {
     throw new Error("OAuth 无法切到一次性验证码登录");
   }
+  logger?.action("OAuth 已点击一次性验证码登录", {
+    url: page.url(),
+  });
 
   const deadline = Date.now() + Math.min(timeoutMs, 25000);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);

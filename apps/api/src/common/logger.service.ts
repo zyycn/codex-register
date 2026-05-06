@@ -231,15 +231,27 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
   },
   "OAuth 密码页已进入，直接切换一次性验证码登录": {
     displayEmoji: "🔐",
-    displayMessage: "OAuth 直接走邮箱验证码登录",
+    displayMessage: "OAuth 密码页出现，准备切到邮箱验证码",
     displayLevel: "info",
-    displayDetail: "这轮不跟密码纠缠了，直接换到验证码这条更顺的路。",
+    displayDetail: "这里只是切换前的决策记录，真正进入验证码页会有后续状态日志确认。",
+  },
+  "OAuth 已进入邮箱验证码页": {
+    displayEmoji: "🔐",
+    displayMessage: "OAuth 邮箱验证码页已就绪",
+    displayLevel: "success",
+    displayDetail: "页面已经确认在邮箱验证码输入页，下一步才会去收件箱取码。",
+  },
+  "OAuth 已点击一次性验证码登录": {
+    displayEmoji: "👉",
+    displayMessage: "已点击 OAuth 一次性验证码登录",
+    displayLevel: "action",
+    displayDetail: "这是页面上的切换点击动作，后面还要等页面真正进入验证码页。",
   },
   "未检测到 about-you 页面，跳过资料填写": {
-    displayEmoji: "🌿",
-    displayMessage: "这轮没有资料页，直接往下走",
-    displayLevel: "success",
-    displayDetail: "这一站没要求补资料，算是一路绿灯，直接通过。",
+    displayEmoji: "🧭",
+    displayMessage: "未看到资料页，继续 OAuth",
+    displayLevel: "info",
+    displayDetail: "这里只是页面检查结果，不代表执行了资料填写动作。",
   },
   "开始填写 about-you": {
     displayEmoji: "🪪",
@@ -255,9 +267,9 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
   },
   "about-you 提交后页面仍未跳转": {
     displayEmoji: "⏳",
-    displayMessage: "资料已经提交，正在等页面进入下一步",
+    displayMessage: "资料提交后仍停在当前页",
     displayLevel: "warn",
-    displayDetail: "表单已经交上去了，先盯着页面，看它什么时候肯松口放行。",
+    displayDetail: "提交动作已经发出，但没有观察到下一页或 create_account 响应，需要按现场继续判断。",
   },
 };
 
@@ -356,9 +368,9 @@ function buildLogPresentation(
   meta: Record<string, unknown>,
 ): LogPresentation {
   const rawMessage = String(message || "").trim();
-  const displayLevel = rawMessage.startsWith("步骤跳过:") ? "success" : level;
+  const displayLevel = level;
 
-  const lifecyclePresentation = buildLifecyclePresentation(rawMessage, displayLevel);
+  const lifecyclePresentation = buildLifecyclePresentation(rawMessage, displayLevel, meta);
   if (lifecyclePresentation) {
     return lifecyclePresentation;
   }
@@ -382,9 +394,9 @@ function buildLogPresentation(
     const stateLabel = humanizeOAuthState(oauthState);
     return {
       displayEmoji: "🧭",
-      displayMessage: `已进入${stateLabel}`,
+      displayMessage: `观察到${stateLabel}`,
       displayLevel: "info",
-      displayDetail: `页面现在停在${stateLabel}，先按这条线继续往下走。`,
+      displayDetail: `这是页面状态观察，不是点击或提交动作。当前 URL 会决定下一步处理器。`,
     };
   }
 
@@ -393,9 +405,9 @@ function buildLogPresentation(
     const stateLabel = humanizeSignupState(signupState);
     return {
       displayEmoji: "🧭",
-      displayMessage: `注册流程已进入${stateLabel}`,
+      displayMessage: `观察到${stateLabel}`,
       displayLevel: "info",
-      displayDetail: `页面已经切到${stateLabel}，后面的动作会按当前页面状态重新对齐。`,
+      displayDetail: `这是注册页状态观察，不代表刚刚执行了该页面动作。`,
     };
   }
 
@@ -429,7 +441,11 @@ function buildLogPresentation(
   };
 }
 
-function buildLifecyclePresentation(rawMessage: string, displayLevel: string): LogPresentation | null {
+function buildLifecyclePresentation(
+  rawMessage: string,
+  displayLevel: string,
+  meta: Record<string, unknown>,
+): LogPresentation | null {
   const lifecycleStep = extractLifecycleStep(rawMessage);
   if (!lifecycleStep) {
     return null;
@@ -448,18 +464,40 @@ function buildLifecyclePresentation(rawMessage: string, displayLevel: string): L
   if (lifecycleStep.type === "complete") {
     return {
       displayEmoji: "✅",
-      displayMessage: `${stepName}已经搞定，继续往下走`,
+      displayMessage: `${stepName}动作已完成`,
       displayLevel: "success",
-      displayDetail: `${stepName}这一关已经过了，流程马上接着往前推。`,
+      displayDetail: buildStepCompletionDetail(stepName, meta),
     };
   }
 
   return {
-    displayEmoji: "🌿",
-    displayMessage: `${stepName}这一步不用做，直接略过`,
-    displayLevel: "success",
-    displayDetail: `${stepName}今天不用出场，流程直接抄近路往下走。`,
+    displayEmoji: "⏭️",
+    displayMessage: `${stepName}未执行`,
+    displayLevel: "info",
+    displayDetail: buildStepSkipDetail(stepName, meta),
   };
+}
+
+function buildStepCompletionDetail(stepName: string, meta: Record<string, unknown>): string {
+  const url = typeof meta.url === "string" ? meta.url.trim() : "";
+  if (url) {
+    return `${stepName}对应的动作已经执行完成，结束页面：${summarizeUrl(url)}。`;
+  }
+  return `${stepName}对应的动作已经执行完成，后续流程会根据页面状态继续。`;
+}
+
+function buildStepSkipDetail(stepName: string, meta: Record<string, unknown>): string {
+  const reason = typeof meta.reason === "string" ? meta.reason.trim() : "";
+  if (reason === "run-condition-not-met") {
+    return `${stepName}的运行条件不满足，所以没有执行这个动作。`;
+  }
+  if (reason === "page-state-already-advanced") {
+    return `页面已经越过${stepName}需要处理的状态，所以没有重复执行。`;
+  }
+  if (reason) {
+    return `${stepName}未执行，原因：${reason}。`;
+  }
+  return `${stepName}未执行，只记录跳过事实。`;
 }
 
 function shouldHideLogFromFrontend(entry: LoggerEntry | null | undefined): boolean {
