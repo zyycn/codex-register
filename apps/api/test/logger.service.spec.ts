@@ -156,32 +156,32 @@ describe("AppLoggerService", () => {
     ]);
   });
 
-  it("humanizes about-you progress logs for frontend summaries", () => {
+  it("humanizes AboutYou progress logs for frontend summaries", () => {
     const frontendLogs = buildFrontendLogEntries([
       {
         timestamp: "2026-04-16T04:00:00.000Z",
         level: "action",
         emoji: "👉",
-        message: "开始填写 about-you",
+        message: "开始填写 AboutYou",
         meta: {},
       },
       {
         timestamp: "2026-04-16T04:00:01.000Z",
         level: "action",
         emoji: "👉",
-        message: "about-you 出现年龄/生日字段，开始补填",
+        message: "AboutYou 出现年龄/生日字段，开始补填",
         meta: {},
       },
     ]);
 
     expect(frontendLogs).toEqual([
       expect.objectContaining({
-        message: "开始填写 about-you",
+        message: "开始填写 AboutYou",
         displayMessage: "开始完善资料，先把基本信息填好",
         displayDetail: "先把名字这些基础项填稳，后面再看页面会不会临时加题。",
       }),
       expect.objectContaining({
-        message: "about-you 出现年龄/生日字段，开始补填",
+        message: "AboutYou 出现年龄/生日字段，开始补填",
         displayMessage: "资料页还要补生日信息，继续补齐",
         displayDetail: "页面临时又加了一问，把生日这栏也顺手补完整。",
       }),

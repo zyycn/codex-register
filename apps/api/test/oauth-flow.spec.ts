@@ -824,7 +824,7 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1994-01-09",
         }, 50, { action: jest.fn() } as never),
-      ).rejects.toThrow("about-you 年龄控件未写入目标值");
+      ).rejects.toThrow("AboutYou 年龄控件未写入目标值");
     } finally {
       testGlobals.document = originalDocument;
     }
@@ -2565,7 +2565,7 @@ describe("about-you checkbox handling", () => {
       expect.objectContaining({ postTypeDelayMs: expect.any(Number) }),
     );
     expect(clicks).toEqual(["button[type='submit']"]);
-    expect(logger.warn).toHaveBeenCalledWith("about-you 姓名提交前丢失，重新填写", expect.objectContaining({
+    expect(logger.warn).toHaveBeenCalledWith("AboutYou 姓名提交前丢失，重新填写", expect.objectContaining({
       currentName: "",
       targetName: "Emanuel Lebsack",
     }));
@@ -2628,7 +2628,7 @@ describe("about-you checkbox handling", () => {
       oauthFlowTestExports.acceptAboutYouRequiredCheckboxes(asOAuthPage(page), logger as never),
     ).resolves.toBe(1);
 
-    expect(logger.action).toHaveBeenCalledWith("about-you 已勾选必选复选框", {
+    expect(logger.action).toHaveBeenCalledWith("AboutYou 已勾选必选复选框", {
       url: "https://auth.openai.com/about-you",
       checked: 1,
     });
@@ -2672,7 +2672,7 @@ describe("waitForAboutYouCompletion", () => {
       pageType: "existing_account",
     }));
 
-    expect(logger.warn).toHaveBeenCalledWith("about-you 返回邮箱已存在，按已有账号继续 OAuth", expect.objectContaining({
+    expect(logger.warn).toHaveBeenCalledWith("AboutYou 返回邮箱已存在，按已有账号继续 OAuth", expect.objectContaining({
       createStatus: 400,
     }));
     dateNow.mockRestore();
@@ -2709,7 +2709,7 @@ describe("waitForAboutYouCompletion", () => {
       pageType: "existing_account",
     }));
 
-    expect(logger.warn).toHaveBeenCalledWith("about-you 页面提示邮箱已存在，按已有账号继续 OAuth", expect.objectContaining({
+    expect(logger.warn).toHaveBeenCalledWith("AboutYou 页面提示邮箱已存在，按已有账号继续 OAuth", expect.objectContaining({
       url: "https://auth.openai.com/about-you",
     }));
     dateNow.mockRestore();

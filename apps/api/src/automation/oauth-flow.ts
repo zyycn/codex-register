@@ -206,7 +206,7 @@ export async function completeAboutYou({
 }): Promise<Record<string, unknown>> {
   const aboutYouPresent = await waitForAboutYouPresence(page, timeoutMs);
   if (!aboutYouPresent) {
-    logger?.warn("未检测到 about-you 页面，跳过资料填写", {
+    logger?.warn("未检测到 AboutYou 页面，跳过资料填写", {
       url: page.url(),
     });
     return {
@@ -250,7 +250,7 @@ export async function completeAboutYou({
 
   try {
     await waitForAnyVisibleSelector(page, NAME_SELECTORS, timeoutMs);
-    logger?.action("开始填写 about-you", {
+    logger?.action("开始填写 AboutYou", {
       url: page.url(),
     });
     await fillFirstVisibleSelector(page, NAME_SELECTORS, context.name, timeoutMs);
@@ -264,7 +264,7 @@ export async function completeAboutYou({
     if (!extraFieldResult.filled && (await isStillOnAboutYou(page))) {
       extraFieldResult = await fillAboutYouExtraFields(page, context, 20000);
       if (extraFieldResult.filled) {
-        logger?.action("about-you 出现年龄/生日字段，开始补填", {
+        logger?.action("AboutYou 出现年龄/生日字段，开始补填", {
           url: page.url(),
         });
         await saveScreenshot(page, artifactsDir, "09-about-you-extra");
@@ -953,7 +953,7 @@ async function handleOAuthUnsupportedCountryState(params: OAuthStateHandlerParam
 }
 
 async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth about-you 填写", async () => {
+  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth AboutYou 填写", async () => {
     await completeAboutYou({
       page: params.oauthPage,
       context: params.context,
@@ -1715,7 +1715,7 @@ async function ensureAboutYouBirthdateBeforeSubmit(
       && hiddenBirthdayAge !== null
       && hiddenBirthdayAge >= 18;
 
-    logger?.action("about-you 年龄提交前校验", {
+    logger?.action("AboutYou 年龄提交前校验", {
       targetAge: context.age,
       ageValue: ageState.ageValue,
       hiddenBirthday: ageState.hiddenBirthday,
@@ -1724,7 +1724,7 @@ async function ensureAboutYouBirthdateBeforeSubmit(
     });
 
     if (!ageValid) {
-      throw new Error(`about-you 年龄控件未写入目标值: target=${context.age}, actual=${ageState.ageValue || "empty"}, birthday=${ageState.hiddenBirthday || "empty"}`);
+      throw new Error(`AboutYou 年龄控件未写入目标值: target=${context.age}, actual=${ageState.ageValue || "empty"}, birthday=${ageState.hiddenBirthday || "empty"}`);
     }
     return;
   }
@@ -1740,7 +1740,7 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   const state = await readAboutYouBirthdayState(page);
   const birthdayMatched = isAboutYouBirthdayStateMatched(state, context.birthdate);
   const visibleSegmentsMatched = areBirthdayDateSegmentsMatched(state.visibleSegments, context.birthdate);
-  logger?.action("about-you 生日提交前校验", {
+  logger?.action("AboutYou 生日提交前校验", {
     targetBirthdate: context.birthdate,
     targetAge: context.age,
     ensured,
@@ -1750,7 +1750,7 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   });
 
   if (!ensured || !birthdayMatched) {
-    throw new Error(`about-you 生日控件未写入目标值: target=${context.birthdate}, actual=${formatAboutYouBirthdayActual(state)}`);
+    throw new Error(`AboutYou 生日控件未写入目标值: target=${context.birthdate}, actual=${formatAboutYouBirthdayActual(state)}`);
   }
 }
 
@@ -1791,7 +1791,7 @@ async function ensureAboutYouNameBeforeSubmit(
     return;
   }
 
-  logger?.warn("about-you 姓名提交前丢失，重新填写", {
+  logger?.warn("AboutYou 姓名提交前丢失，重新填写", {
     url: page.url(),
     currentName,
     targetName: context.name,
@@ -2174,7 +2174,7 @@ async function acceptAboutYouRequiredCheckboxes(page: AutomationPage, logger?: R
   }, ABOUT_YOU_AGREE_ALL_PATTERNS).catch(() => 0);
 
   if (checked > 0) {
-    logger?.action("about-you 已勾选必选复选框", {
+    logger?.action("AboutYou 已勾选必选复选框", {
       url: page.url(),
       checked,
     });
@@ -2217,7 +2217,7 @@ async function waitForAboutYouCompletion(
     }
 
     if (isOpenAIUserAlreadyExistsError(createAccountState.error)) {
-      logger?.warn("about-you 返回邮箱已存在，按已有账号继续 OAuth", {
+      logger?.warn("AboutYou 返回邮箱已存在，按已有账号继续 OAuth", {
         url: currentUrl,
         createStatus: createAccountState.status,
       });
@@ -2232,7 +2232,7 @@ async function waitForAboutYouCompletion(
 
     const pageText = await readPageInnerText(page, 1000);
     if (isOpenAIUserAlreadyExistsError(pageText)) {
-      logger?.warn("about-you 页面提示邮箱已存在，按已有账号继续 OAuth", {
+      logger?.warn("AboutYou 页面提示邮箱已存在，按已有账号继续 OAuth", {
         url: currentUrl,
       });
       return {
@@ -2274,7 +2274,7 @@ async function waitForAboutYouCompletion(
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
-  logger?.warn("about-you 提交后页面仍未跳转", {
+  logger?.warn("AboutYou 提交后页面仍未跳转", {
     url: page.url(),
     createStatus: createAccountState.status,
     continueUrl: createAccountState.continueUrl,
@@ -2282,7 +2282,7 @@ async function waitForAboutYouCompletion(
 
   throw new Error(
     createAccountState.error
-      || `about-you 提交后未进入下一步页面: ${page.url()}`,
+      || `AboutYou 提交后未进入下一步页面: ${page.url()}`,
   );
 }
 

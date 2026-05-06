@@ -25,7 +25,7 @@ const STEP_LABELS: Record<string, string> = {
   "submit-password-step": "提交密码",
   "fill-verification-code": "填写验证码",
   "submit-verification-code": "提交验证码",
-  "about-you": "完善资料",
+  AboutYou: "完善资料",
 };
 
 const OAUTH_STATE_LABELS: Record<string, string> = {
@@ -247,25 +247,25 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayLevel: "action",
     displayDetail: "这是页面上的切换点击动作，后面还要等页面真正进入验证码页。",
   },
-  "未检测到 about-you 页面，跳过资料填写": {
+  "未检测到 AboutYou 页面，跳过资料填写": {
     displayEmoji: "🧭",
     displayMessage: "未看到资料页，继续 OAuth",
     displayLevel: "info",
     displayDetail: "这里只是页面检查结果，不代表执行了资料填写动作。",
   },
-  "开始填写 about-you": {
+  "开始填写 AboutYou": {
     displayEmoji: "🪪",
     displayMessage: "开始完善资料，先把基本信息填好",
     displayLevel: "info",
     displayDetail: "先把名字这些基础项填稳，后面再看页面会不会临时加题。",
   },
-  "about-you 出现年龄/生日字段，开始补填": {
+  "AboutYou 出现年龄/生日字段，开始补填": {
     displayEmoji: "🗂️",
     displayMessage: "资料页还要补生日信息，继续补齐",
     displayLevel: "info",
     displayDetail: "页面临时又加了一问，把生日这栏也顺手补完整。",
   },
-  "about-you 提交后页面仍未跳转": {
+  "AboutYou 提交后页面仍未跳转": {
     displayEmoji: "⏳",
     displayMessage: "资料提交后仍停在当前页",
     displayLevel: "warn",
