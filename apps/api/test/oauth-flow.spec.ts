@@ -2465,6 +2465,112 @@ describe("submitPrimaryAction", () => {
 });
 
 describe("about-you checkbox handling", () => {
+  it("refills name before about-you submit when the page clears controlled inputs", async () => {
+    const previousDocument = testGlobals.document;
+    let nameValue = "";
+    let ageValue = "38";
+    let hiddenBirthday = "1988-05-06";
+    const clicks: string[] = [];
+    const logger = {
+      action: jest.fn(),
+      warn: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      click: jest.fn(async (selector: string) => {
+        clicks.push(selector);
+      }),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+      },
+      $: jest.fn(async (selector: string) => {
+        if (!["input[name='name']", "input[name='age']", "button[type='submit']"].includes(selector)) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      focus: jest.fn(async () => undefined),
+      type: jest.fn(async (selector: string, text: string) => {
+        if (selector === "input[name='name']") {
+          nameValue = text;
+        }
+      }),
+      $eval: jest.fn(async (_selector: string, callback: (element: HTMLInputElement) => unknown) => {
+        const source = String(callback);
+        if (source.includes("document.activeElement")) {
+          return true;
+        }
+        return "";
+      }),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        testGlobals.document = {
+          querySelector: (selector: string) => {
+            if (selector === "input[name='name']") {
+              return { value: nameValue };
+            }
+            if (selector === "input[name='age']") {
+              return { value: ageValue };
+            }
+            if (selector === "input[name='birthday']") {
+              return { value: hiddenBirthday };
+            }
+            return null;
+          },
+          querySelectorAll: (selector: string) => selector === "label" ? [] : [],
+          getElementById: jest.fn(() => null),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = previousDocument;
+        }
+      }),
+    };
+
+    try {
+      mockedTypeLikeHuman.mockClear();
+      await expect(
+        oauthFlowTestExports.submitAboutYouForm(
+          asOAuthPage(page),
+          {
+            email: "test@example.com",
+            password: "secret",
+            firstName: "Emanuel",
+            lastName: "Lebsack",
+            name: "Emanuel Lebsack",
+            age: "38",
+            birthdate: "1988-05-06",
+          },
+          1000,
+          logger as never,
+        ),
+      ).resolves.toBeUndefined();
+    } finally {
+      testGlobals.document = previousDocument;
+      nameValue = "";
+      ageValue = "";
+      hiddenBirthday = "";
+    }
+
+    expect(mockedTypeLikeHuman).toHaveBeenCalledWith(
+      page,
+      "input[name='name']",
+      "Emanuel Lebsack",
+      1000,
+      expect.objectContaining({ postTypeDelayMs: expect.any(Number) }),
+    );
+    expect(clicks).toEqual(["button[type='submit']"]);
+    expect(logger.warn).toHaveBeenCalledWith("about-you 姓名提交前丢失，重新填写", expect.objectContaining({
+      currentName: "",
+      targetName: "Emanuel Lebsack",
+    }));
+  });
+
   it("checks the agree-all checkbox before about-you submit", async () => {
     const page = {
       url: jest.fn(() => "https://auth.openai.com/about-you"),

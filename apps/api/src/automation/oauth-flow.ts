@@ -258,9 +258,7 @@ export async function completeAboutYou({
 
     let extraFieldResult = await fillAboutYouExtraFields(page, context, 4000);
     if (!extraFieldResult.submitted) {
-      await ensureAboutYouBirthdateBeforeSubmit(page, context, timeoutMs, logger);
-      await acceptAboutYouRequiredCheckboxes(page, logger);
-      await submitPrimaryAction(page, timeoutMs);
+      await submitAboutYouForm(page, context, timeoutMs, logger);
     }
 
     if (!extraFieldResult.filled && (await isStillOnAboutYou(page))) {
@@ -271,9 +269,7 @@ export async function completeAboutYou({
         });
         await saveScreenshot(page, artifactsDir, "09-about-you-extra");
         if (!extraFieldResult.submitted) {
-          await ensureAboutYouBirthdateBeforeSubmit(page, context, timeoutMs, logger);
-          await acceptAboutYouRequiredCheckboxes(page, logger);
-          await submitPrimaryAction(page, timeoutMs);
+          await submitAboutYouForm(page, context, timeoutMs, logger);
         }
       }
     }
@@ -921,6 +917,7 @@ export const __test__ = {
   switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
   ensureAboutYouBirthdateBeforeSubmit,
+  submitAboutYouForm,
   ensureAboutYouBirthdate,
   fillBirthdayDateField,
   fillAboutYouExtraFields,
@@ -1740,6 +1737,51 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   if (!ensured || !birthdayMatched) {
     throw new Error(`about-you 生日控件未写入目标值: target=${context.birthdate}, actual=${formatAboutYouBirthdayActual(state)}`);
   }
+}
+
+async function submitAboutYouForm(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  await ensureAboutYouFieldsBeforeSubmit(page, context, timeoutMs, logger);
+  await acceptAboutYouRequiredCheckboxes(page, logger);
+  await ensureAboutYouFieldsBeforeSubmit(page, context, timeoutMs, logger);
+  await clickPrimaryActionNow(page, timeoutMs);
+}
+
+async function ensureAboutYouFieldsBeforeSubmit(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  await ensureAboutYouNameBeforeSubmit(page, context, timeoutMs, logger);
+  await ensureAboutYouBirthdateBeforeSubmit(page, context, timeoutMs, logger);
+}
+
+async function ensureAboutYouNameBeforeSubmit(
+  page: AutomationPage,
+  context: AutomationIdentity,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<void> {
+  if (!(await isStillOnAboutYou(page))) {
+    return;
+  }
+
+  const currentName = await readFirstInputValue(page, NAME_SELECTORS);
+  if (currentName.trim() === context.name.trim()) {
+    return;
+  }
+
+  logger?.warn("about-you 姓名提交前丢失，重新填写", {
+    url: page.url(),
+    currentName,
+    targetName: context.name,
+  });
+  await fillFirstVisibleSelector(page, NAME_SELECTORS, context.name, timeoutMs);
 }
 
 async function hasVisibleAboutYouBirthdateControl(page: AutomationPage, timeoutMs: number): Promise<boolean> {
@@ -2715,6 +2757,26 @@ export async function submitPrimaryAction(page: AutomationPage, timeoutMs: numbe
   );
 }
 
+async function clickPrimaryActionNow(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
+  if (!selector) {
+    throw new Error(`未找到可提交按钮: ${SUBMIT_SELECTORS.join(" | ")}`);
+  }
+
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await page.click(selector);
+    },
+    {
+      label: "OAuth",
+      preSettleMs: 0,
+      postSettleMs: 5000,
+    },
+  );
+}
+
 async function waitForAnyVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
   const selector = await findFirstVisibleSelector(page, selectors, timeoutMs);
   if (!selector) {
@@ -2739,6 +2801,19 @@ async function findFirstVisibleSelector(page: AutomationPage, selectors: string[
 
 async function hasVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<boolean> {
   return Boolean(await findFirstVisibleSelector(page, selectors, timeoutMs));
+}
+
+async function readFirstInputValue(page: AutomationPage, selectors: string[]): Promise<string> {
+  return page.evaluate((candidates: string[]) => {
+    for (const selector of candidates) {
+      const element = document.querySelector(selector) as HTMLInputElement | HTMLElement | null;
+      const value = String((element as HTMLInputElement | null)?.value || element?.textContent || "").trim();
+      if (value) {
+        return value;
+      }
+    }
+    return "";
+  }, selectors).catch(() => "");
 }
 
 async function waitForAboutYouPresence(page: AutomationPage, timeoutMs: number): Promise<boolean> {
