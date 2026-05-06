@@ -472,7 +472,7 @@ export class AutomationService {
             });
 
             if (shouldFinalizeWithOAuth(flowResult)) {
-              logger.info("注册页面阶段结束，转入 OAuth 授权链路", {
+              logger.info("注册页面阶段结束，准备处理 AboutYou", {
                 finalUrl: flowResult.finalUrl,
               });
               accountCompletion = await finalizeAccountRegistration({
@@ -846,6 +846,10 @@ async function finalizeAccountRegistration(
     artifactsDir: params.artifactsDir,
     timeoutMs: params.timeoutMs,
     logger: params.logger,
+  });
+
+  params.logger.info("AboutYou 阶段结束，准备打开 OAuth 授权链接", {
+    url: params.page.url(),
   });
 
   const oauth = await runOAuthFlow({

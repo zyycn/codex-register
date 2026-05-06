@@ -546,8 +546,20 @@ describe("AutomationService.runOnce", () => {
       finalUrl: "https://auth.openai.com/about-you",
       stepResults: [],
     } as any);
-    const completeAboutYouSpy = jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({ ok: true } as any);
-    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+    const logger = buildLogger();
+    const loggerService = { createLogger: jest.fn().mockReturnValue(logger) };
+    const completeAboutYouSpy = jest.spyOn(oauthFlow, "completeAboutYou").mockImplementation(async () => {
+      const messages = logger.entries.map((entry) => entry.message);
+      expect(messages).toContain("注册页面阶段结束，准备处理 AboutYou");
+      expect(messages).not.toContain("AboutYou 阶段结束，准备打开 OAuth 授权链接");
+      expect(messages).not.toContain("打开 OAuth 标签页");
+      logger.action("开始填写 AboutYou");
+      return { ok: true } as any;
+    });
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockImplementation(async () => {
+      const messages = logger.entries.map((entry) => entry.message);
+      expect(messages).toContain("AboutYou 阶段结束，准备打开 OAuth 授权链接");
+      return {
       callbackUrl: "https://chatgpt.com/",
       tokens: {
         accessToken: "access",
@@ -556,14 +568,20 @@ describe("AutomationService.runOnce", () => {
         expiresIn: 3600,
         accountId: "acc",
       },
-    } as any);
+      } as any;
+    });
 
-    const service = createService({ browserService });
+    const service = createService({ browserService, loggerService });
     const result = await service.runOnce({ config, oauthOnly: false });
 
     expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
     expect(completeAboutYouSpy).toHaveBeenCalledTimes(1);
     expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(logger.entries.map((entry) => entry.message)).toEqual(expect.arrayContaining([
+      "注册页面阶段结束，准备处理 AboutYou",
+      "开始填写 AboutYou",
+      "AboutYou 阶段结束，准备打开 OAuth 授权链接",
+    ]));
     expect(result.status).toBe("completed");
   });
 
