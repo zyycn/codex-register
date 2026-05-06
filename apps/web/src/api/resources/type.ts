@@ -5,6 +5,7 @@ export interface MailboxEntryRecord {
   note?: string | null;
   cooldownUntil?: string | null;
   lastUsedAt?: string;
+  createdAt: string;
 }
 
 export interface MailboxImportInput {

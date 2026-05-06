@@ -170,6 +170,7 @@ describe("ResourcesService", () => {
     expect(paged.items).toHaveLength(2);
     expect(paged.items[0]).toEqual(expect.objectContaining({
       email: "pool-b@example.com",
+      createdAt: expect.any(String),
     }));
     expect(paged.items[1]).toEqual(expect.objectContaining({
       email: "pool-a@example.com",

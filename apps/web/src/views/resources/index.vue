@@ -180,6 +180,7 @@ onMounted(() => {
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
+          <th class="py-3">创建时间</th>
           <th class="py-3">冷却至</th>
           <th class="py-3">最近使用</th>
           <th class="py-3">操作</th>
@@ -188,6 +189,9 @@ onMounted(() => {
           <td class="py-3 break-all">{{ item.email }}</td>
           <td class="py-3">
             <span :class="statusPillClass(item)">{{ mailboxStatusLabel(item) }}</span>
+          </td>
+          <td class="py-3 whitespace-nowrap text-xs text-(--ui-text-muted)">
+            {{ formatChinaTime(item.createdAt) }}
           </td>
           <td class="py-3 text-xs text-(--ui-text-muted)">
             {{ item.cooldownUntil ? formatChinaTime(item.cooldownUntil) : "-" }}
