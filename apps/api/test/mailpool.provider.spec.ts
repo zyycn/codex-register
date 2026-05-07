@@ -55,6 +55,39 @@ describe("MailPoolProvider", () => {
     expect(accountB.email).toBe("alpha@example.com");
   });
 
+  it("reserves duplicate OAuth pool emails by entry id", async () => {
+    const providerA = new MailPoolProvider(buildConfig(
+      [
+        JSON.stringify({ id: "entry-a", email: "same@example.com" }),
+        JSON.stringify({ id: "entry-b", email: "same@example.com" }),
+      ].join("\n"),
+    ));
+    const providerB = new MailPoolProvider(buildConfig(
+      [
+        JSON.stringify({ id: "entry-a", email: "same@example.com" }),
+        JSON.stringify({ id: "entry-b", email: "same@example.com" }),
+      ].join("\n"),
+    ));
+    const sharedReader = {
+      ensureConfigured: jest.fn(),
+      getCurrentIds: jest.fn().mockResolvedValue([]),
+      getVerificationCode: jest.fn(),
+    };
+    (providerA as any).mailReader = sharedReader;
+    (providerB as any).mailReader = sharedReader;
+
+    const [accountA, accountB] = await Promise.all([
+      providerA.createInbox(),
+      providerB.createInbox(),
+    ]);
+
+    expect(accountA.email).toBe("same@example.com");
+    expect(accountB.email).toBe("same@example.com");
+    expect(new Set([accountA.poolEntryId, accountB.poolEntryId])).toEqual(new Set(["entry-a", "entry-b"]));
+    expect(accountA.poolKind).toBe("oauth-mailbox");
+    expect(accountB.poolKind).toBe("oauth-mailbox");
+  });
+
   it("delegates verification code lookup to the self-built inbox", async () => {
     const provider = new MailPoolProvider(buildConfig("alpha@example.com"));
     const sharedReader = {

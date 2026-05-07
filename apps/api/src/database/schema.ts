@@ -149,3 +149,14 @@ export const mailboxPoolEntries = sqliteTable("mailbox_pool_entries", {
 }, (table) => ({
   emailKey: uniqueIndex("mailbox_pool_entries_email_key").on(table.email),
 }));
+
+export const oauthMailboxPoolEntries = sqliteTable("oauth_mailbox_pool_entries", {
+  id: text("id").primaryKey(),
+  email: text("email").notNull(),
+  status: text("status").notNull(),
+  note: text("note"),
+  cooldownUntil: text("cooldown_until"),
+  lastUsedAt: text("last_used_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

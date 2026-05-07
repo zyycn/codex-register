@@ -6,9 +6,10 @@ import { fetch as undiciFetch } from "undici";
 import type { MailConfig } from "../automation/automation.types";
 import { addMsToIso, nowIso, toIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
-import { mailboxPoolEntries } from "../database/schema";
+import { mailboxPoolEntries, oauthMailboxPoolEntries } from "../database/schema";
 
 export type MailboxPoolEntry = typeof mailboxPoolEntries.$inferSelect;
+export type OAuthMailboxPoolEntry = typeof oauthMailboxPoolEntries.$inferSelect;
 export type PrivacyPortalGeneratedMailbox = {
   email: string;
 };
@@ -31,8 +32,8 @@ type MailboxPoolEntryPatch = {
   cooldownUntil?: string | null;
 };
 
-export type MailboxPoolEntryListPage = {
-  items: MailboxPoolEntry[];
+export type MailboxPoolEntryListPage<T = MailboxPoolEntry> = {
+  items: T[];
   total: number;
   page: number;
   pageSize: number;
@@ -99,6 +100,56 @@ export class ResourcesService {
     };
   }
 
+  async listOAuthMailboxPoolEntries(options?: {
+    page?: number;
+    pageSize?: number;
+    search?: string;
+  }): Promise<MailboxPoolEntryListPage<OAuthMailboxPoolEntry>> {
+    const pageSize = clampPageSize(options?.pageSize);
+    const page = Math.max(1, Math.round(Number(options?.page || 1)));
+    const search = String(options?.search || "").trim().toLowerCase();
+    const searchClause = search
+      ? or(
+          sql`lower(${oauthMailboxPoolEntries.email}) like ${`%${search}%`}`,
+          sql`lower(coalesce(${oauthMailboxPoolEntries.note}, '')) like ${`%${search}%`}`,
+        )
+      : undefined;
+    const totalResult = searchClause
+      ? await this.drizzle.db
+          .select({ count: sql<number>`count(*)` })
+          .from(oauthMailboxPoolEntries)
+          .where(searchClause)
+      : await this.drizzle.db
+          .select({ count: sql<number>`count(*)` })
+          .from(oauthMailboxPoolEntries);
+    const total = Number(totalResult[0]?.count || 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const currentPage = Math.min(page, totalPages);
+    const offset = (currentPage - 1) * pageSize;
+    const items = searchClause
+      ? await this.drizzle.db
+        .select()
+        .from(oauthMailboxPoolEntries)
+        .where(searchClause)
+        .orderBy(desc(oauthMailboxPoolEntries.createdAt), desc(oauthMailboxPoolEntries.updatedAt), asc(oauthMailboxPoolEntries.email))
+        .limit(pageSize)
+        .offset(offset)
+      : await this.drizzle.db
+        .select()
+        .from(oauthMailboxPoolEntries)
+        .orderBy(desc(oauthMailboxPoolEntries.createdAt), desc(oauthMailboxPoolEntries.updatedAt), asc(oauthMailboxPoolEntries.email))
+        .limit(pageSize)
+        .offset(offset);
+
+    return {
+      items,
+      total,
+      page: currentPage,
+      pageSize,
+      totalPages,
+    };
+  }
+
   async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
     const now = nowIso();
     const email = normalizeEmail(input.email);
@@ -137,6 +188,41 @@ export class ResourcesService {
         continue;
       }
       results.push(await this.createMailboxPoolEntry({
+        email,
+        note: input?.note,
+      }));
+    }
+    return results;
+  }
+
+  async createOAuthMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<OAuthMailboxPoolEntry> {
+    const now = nowIso();
+    const id = randomUUID();
+    await this.drizzle.db.insert(oauthMailboxPoolEntries).values({
+      id,
+      email: normalizeEmail(input.email),
+      status: "active",
+      note: normalizeOptionalText(input.note),
+      cooldownUntil: null,
+      lastUsedAt: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const entry = await this.findOAuthMailboxPoolEntryById(id);
+    if (!entry) {
+      throw new Error("OAuth 邮箱资源创建后未找到");
+    }
+    return entry;
+  }
+
+  async createOAuthMailboxPoolEntries(inputs: MailboxPoolEntryInput[]): Promise<OAuthMailboxPoolEntry[]> {
+    const results = [];
+    for (const input of inputs) {
+      const email = String(input?.email || "").trim();
+      if (!email) {
+        continue;
+      }
+      results.push(await this.createOAuthMailboxPoolEntry({
         email,
         note: input?.note,
       }));
@@ -190,6 +276,22 @@ export class ResourcesService {
 
     const [row] = await this.drizzle.db.select().from(mailboxPoolEntries).where(eq(mailboxPoolEntries.id, id)).limit(1);
     return row ?? null;
+  }
+
+  async updateOAuthMailboxPoolEntry(id: string, patch: MailboxPoolEntryPatch): Promise<OAuthMailboxPoolEntry | null> {
+    const now = nowIso();
+    await this.drizzle.db
+      .update(oauthMailboxPoolEntries)
+      .set({
+        ...(patch.email !== undefined ? { email: normalizeEmail(patch.email) } : {}),
+        ...(patch.status !== undefined ? { status: normalizeStatus(patch.status) } : {}),
+        ...(patch.note !== undefined ? { note: normalizeOptionalText(patch.note) } : {}),
+        ...(patch.cooldownUntil !== undefined ? { cooldownUntil: normalizeOptionalText(patch.cooldownUntil ?? "") } : {}),
+        updatedAt: now,
+      })
+      .where(eq(oauthMailboxPoolEntries.id, id));
+
+    return this.findOAuthMailboxPoolEntryById(id);
   }
 
   async markMailboxPoolEntryUsedByEmail(emailInput: string): Promise<MailboxPoolEntry | null> {
@@ -251,6 +353,65 @@ export class ResourcesService {
     return this.findMailboxPoolEntryByEmail(email);
   }
 
+  async markOAuthMailboxPoolEntryUsedById(id: string): Promise<OAuthMailboxPoolEntry | null> {
+    const normalizedId = normalizeId(id);
+    const now = nowIso();
+    await this.drizzle.db
+      .update(oauthMailboxPoolEntries)
+      .set({
+        status: "used",
+        cooldownUntil: null,
+        lastUsedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+
+    return this.findOAuthMailboxPoolEntryById(normalizedId);
+  }
+
+  async markOAuthMailboxPoolEntryCooldownById(
+    id: string,
+    options?: { cooldownMs?: number; reason?: string },
+  ): Promise<OAuthMailboxPoolEntry | null> {
+    const normalizedId = normalizeId(id);
+    const now = Date.now();
+    const cooldownMs = Math.max(Number(options?.cooldownMs || 30 * 60 * 1000), 1000);
+    const cooldownUntil = addMsToIso(cooldownMs, now);
+    const reason = String(options?.reason || "").trim();
+    const nextNote = reason ? `cooldown:${reason}` : "cooldown";
+    await this.drizzle.db
+      .update(oauthMailboxPoolEntries)
+      .set({
+        note: nextNote,
+        cooldownUntil,
+        updatedAt: toIso(now),
+      })
+      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+
+    return this.findOAuthMailboxPoolEntryById(normalizedId);
+  }
+
+  async markOAuthMailboxPoolEntryDisabledById(
+    id: string,
+    options?: { reason?: string },
+  ): Promise<OAuthMailboxPoolEntry | null> {
+    const normalizedId = normalizeId(id);
+    const now = nowIso();
+    const reason = String(options?.reason || "").trim();
+    const nextNote = reason ? `disabled:${reason}` : "disabled";
+    await this.drizzle.db
+      .update(oauthMailboxPoolEntries)
+      .set({
+        status: "disabled",
+        note: nextNote,
+        cooldownUntil: null,
+        updatedAt: now,
+      })
+      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+
+    return this.findOAuthMailboxPoolEntryById(normalizedId);
+  }
+
   async deleteMailboxPoolEntry(id: string): Promise<boolean> {
     const [existing] = await this.drizzle.db
       .select({ id: mailboxPoolEntries.id })
@@ -264,8 +425,45 @@ export class ResourcesService {
     return true;
   }
 
+  async deleteOAuthMailboxPoolEntry(id: string): Promise<boolean> {
+    const [existing] = await this.drizzle.db
+      .select({ id: oauthMailboxPoolEntries.id })
+      .from(oauthMailboxPoolEntries)
+      .where(eq(oauthMailboxPoolEntries.id, id))
+      .limit(1);
+    if (!existing) {
+      return false;
+    }
+    await this.drizzle.db.delete(oauthMailboxPoolEntries).where(eq(oauthMailboxPoolEntries.id, id));
+    return true;
+  }
+
   async applyMailInventory(baseMail: MailConfig): Promise<MailConfig> {
     const now = nowIso();
+    if (baseMail.provider === "oauth-mailpool") {
+      const mailboxes = await this.drizzle.db
+        .select()
+        .from(oauthMailboxPoolEntries)
+        .where(and(
+          eq(oauthMailboxPoolEntries.status, "active"),
+          or(
+            isNull(oauthMailboxPoolEntries.cooldownUntil),
+            lte(oauthMailboxPoolEntries.cooldownUntil, now),
+          ),
+        ))
+        .orderBy(asc(oauthMailboxPoolEntries.createdAt), asc(oauthMailboxPoolEntries.id));
+
+      return {
+        ...baseMail,
+        mailPoolEmail: mailboxes
+          .map((item) => JSON.stringify({
+            id: item.id,
+            email: String(item.email || "").trim(),
+          }))
+          .join("\n"),
+      };
+    }
+
     const mailboxes = await this.drizzle.db
       .select()
       .from(mailboxPoolEntries)
@@ -288,12 +486,29 @@ export class ResourcesService {
     const rows = await this.drizzle.db.select().from(mailboxPoolEntries).where(eq(mailboxPoolEntries.email, email)).limit(1);
     return rows[0] ?? null;
   }
+
+  private async findOAuthMailboxPoolEntryById(id: string): Promise<OAuthMailboxPoolEntry | null> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(oauthMailboxPoolEntries)
+      .where(eq(oauthMailboxPoolEntries.id, id))
+      .limit(1);
+    return rows[0] ?? null;
+  }
 }
 
 function normalizeEmail(value: string): string {
   const normalized = String(value || "").trim().toLowerCase();
   if (!normalized) {
     throw new Error("邮箱不能为空");
+  }
+  return normalized;
+}
+
+function normalizeId(value: string): string {
+  const normalized = String(value || "").trim();
+  if (!normalized) {
+    throw new Error("资源 ID 不能为空");
   }
   return normalized;
 }

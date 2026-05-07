@@ -4,7 +4,7 @@ import { CFWorkerProvider } from "./cfworker.provider";
 
 export class MailPoolProvider {
   private static reservedPoolEmails = new Set<string>();
-  private poolEmails: string[];
+  private poolEmails: PoolEmailEntry[];
   private mailReader: CFWorkerProvider;
   private logger?: RunLogger;
 
@@ -25,30 +25,33 @@ export class MailPoolProvider {
         beforeIds: await this.mailReader.getCurrentIds(""),
       };
       const account = {
-        email: reservedEmail,
-        accountId: reservedEmail,
+        email: reservedEmail.email,
+        accountId: reservedEmail.email,
+        poolEntryId: reservedEmail.id,
+        poolKind: reservedEmail.kind,
         beforeIds: Array.isArray(forwardAccount.beforeIds) ? [...forwardAccount.beforeIds] : [],
         forwardAccount,
       };
 
       this.logger?.mail("邮箱池固定地址已就绪，验证码走现有自建收件箱", {
         provider: "mailpool",
-        email: reservedEmail,
+        email: reservedEmail.email,
+        poolEntryId: reservedEmail.id,
       });
 
       return account;
     } catch (error) {
       if (reservedEmail) {
-        this.releasePoolEmail(reservedEmail);
+        this.releasePoolEmail(reservedEmail.id);
       }
       throw error;
     }
   }
 
   async releaseInbox(account: MailboxAccount): Promise<void> {
-    const email = String(account?.email || "").trim().toLowerCase();
-    if (email) {
-      this.releasePoolEmail(email);
+    const entryId = String(account?.poolEntryId || account?.email || "").trim().toLowerCase();
+    if (entryId) {
+      this.releasePoolEmail(entryId);
     }
   }
 
@@ -93,35 +96,89 @@ export class MailPoolProvider {
     MailPoolProvider.reservedPoolEmails.clear();
   }
 
-  private reservePoolEmail(): string {
+  private reservePoolEmail(): PoolEmailEntry {
     for (const candidate of this.poolEmails) {
-      if (!candidate) {
+      if (!candidate.email || !candidate.id) {
         continue;
       }
-      if (MailPoolProvider.reservedPoolEmails.has(candidate)) {
+      if (MailPoolProvider.reservedPoolEmails.has(candidate.id)) {
         continue;
       }
-      MailPoolProvider.reservedPoolEmails.add(candidate);
+      MailPoolProvider.reservedPoolEmails.add(candidate.id);
       return candidate;
     }
 
     throw new Error("MailPool 邮箱池已耗尽");
   }
 
-  private releasePoolEmail(email: string): void {
-    if (!email || !this.poolEmails.includes(email)) {
+  private releasePoolEmail(entryId: string): void {
+    if (!entryId || !this.poolEmails.some(item => item.id === entryId)) {
       return;
     }
-    MailPoolProvider.reservedPoolEmails.delete(email);
+    MailPoolProvider.reservedPoolEmails.delete(entryId);
   }
 }
 
-function parseMailPoolEmails(raw: string): string[] {
-  return [...new Set(
-    String(raw || "")
-      .replace(/;/g, "\n")
-      .split(/\r?\n|,/)
-      .map(item => String(item || "").trim().toLowerCase())
-      .filter(Boolean),
-  )];
+type PoolEmailEntry = {
+  id: string;
+  email: string;
+  kind: "mailbox" | "oauth-mailbox";
+};
+
+function parseMailPoolEmails(raw: string): PoolEmailEntry[] {
+  const entries: PoolEmailEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const line of String(raw || "").replace(/;/g, "\n").split(/\r?\n/)) {
+    const normalizedLine = String(line || "").trim();
+    const candidates = normalizedLine.startsWith("{") ? [normalizedLine] : normalizedLine.split(",");
+    for (const candidate of candidates) {
+      const item = parsePoolEmailEntry(candidate);
+      if (!item || seen.has(item.id)) {
+        continue;
+      }
+      seen.add(item.id);
+      entries.push(item);
+    }
+  }
+
+  return entries;
+}
+
+function parsePoolEmailEntry(raw: string): PoolEmailEntry | null {
+  const value = String(raw || "").trim();
+  if (!value) {
+    return null;
+  }
+
+  if (value.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(value) as Record<string, unknown>;
+      const email = normalizeEmail(parsed.email);
+      const id = String(parsed.id || "").trim().toLowerCase();
+      if (email && id) {
+        return {
+          id,
+          email,
+          kind: "oauth-mailbox",
+        };
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  const email = normalizeEmail(value);
+  if (!email) {
+    return null;
+  }
+  return {
+    id: email,
+    email,
+    kind: "mailbox",
+  };
+}
+
+function normalizeEmail(value: unknown): string {
+  return String(value || "").trim().toLowerCase();
 }

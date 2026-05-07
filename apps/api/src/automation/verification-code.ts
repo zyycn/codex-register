@@ -1,7 +1,9 @@
 import { isOpenAiErrorPage, resolveFlowDelayMs } from "./browser.utils";
 import type { AutomationIdentity, RunLogger } from "./automation.types";
 
-const DEFAULT_VERIFICATION_TIMEOUT_MS = 300000;
+export const MAIL_VERIFICATION_TIMEOUT_MS = 60000;
+
+const DEFAULT_VERIFICATION_TIMEOUT_MS = MAIL_VERIFICATION_TIMEOUT_MS;
 const DEFAULT_RESEND_AFTER_MS = 60000;
 const DEFAULT_POLL_MS = 700;
 const DEFAULT_RESEND_CONFIRM_RETRY_MS = 5000;
@@ -134,7 +136,8 @@ export async function waitForVerificationCodeWithResend({
   const startedAt = now();
   const initialWindowStartMs = normalizeTimestampMsValue(context.mailVerificationRequestedAtMs) || startedAt;
   const deadline = startedAt + timeoutMs;
-  let nextResendAt = startedAt + resendAfterMs;
+  const resendEnabled = Boolean(resendAction);
+  let nextResendAt = resendEnabled ? startedAt + resendAfterMs : Number.POSITIVE_INFINITY;
   let resendAttempt = 0;
   let lastErrorRecoveryAt = -Infinity;
   let consecutiveErrorPageRecoveries = 0;
@@ -289,7 +292,7 @@ export async function waitForVerificationCodeWithResend({
     }
 
     const current = now();
-    if (current >= nextResendAt) {
+    if (resendEnabled && current >= nextResendAt) {
       resendAttempt += 1;
       logger?.warn(`${Math.round(resendAfterMs / 1000)} 秒未收到验证码，尝试重发`, {
         email: context.email,
@@ -339,8 +342,9 @@ export async function waitForVerificationCodeWithResend({
     await sleep(Math.max(50, nextTick));
   }
 
-  logger?.warn("5 分钟内仍未收到验证码，任务结束", {
+  logger?.warn(`${Math.round(timeoutMs / 1000)} 秒内仍未收到邮箱验证码，任务结束`, {
     email: context.email,
+    timeoutMs,
   });
 
   throw new Error(`等待邮箱验证码超时: ${context.email}`);

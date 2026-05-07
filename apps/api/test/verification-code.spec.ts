@@ -241,6 +241,31 @@ describe("verification code wait helper", () => {
     expect(sleep).toHaveBeenCalled();
   });
 
+  it("times out after the configured mailbox wait without resend when no resend action is provided", async () => {
+    let currentTime = 0;
+    const context = buildContext();
+    const mailProvider = attachMailProvider(context, {
+      getVerificationCode: jest.fn().mockReturnValue(new Promise(() => {})),
+    });
+    const sleep = jest.fn(async (timeoutMs: number) => {
+      currentTime += timeoutMs;
+    });
+
+    await expect(
+      waitForVerificationCodeWithResend({
+        context,
+        logger: buildLogger(),
+        now: () => currentTime,
+        sleep,
+      }),
+    ).rejects.toThrow("等待邮箱验证码超时");
+
+    expect(currentTime).toBe(60000);
+    expect(mailProvider.getVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
+      timeoutMs: 60000,
+    }));
+  });
+
   it("moves the mailbox time window forward after resend", async () => {
     let currentTime = 0;
     let resolveCode: ((value: string) => void) | null = null;

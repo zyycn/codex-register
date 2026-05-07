@@ -10,7 +10,7 @@ import {
   waitForPageSettled,
 } from "./browser.utils";
 import type { AutomationConfig, AutomationIdentity, AutomationPage, AutomationResponse, RunLogger } from "./automation.types";
-import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
+import { MAIL_VERIFICATION_TIMEOUT_MS, waitForVerificationCodeWithResend } from "./verification-code";
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
 const CHATGPT_EMAIL_LOGIN_BUTTON = [
@@ -87,7 +87,6 @@ const CHATGPT_AGREE_ALL_TEXTS = [
   "i agree to all",
   "agree to all",
 ];
-const SIGNUP_OTP_INVALID_RESEND_ATTEMPTS = 2;
 export const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
 const SWITCH_TO_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
@@ -851,27 +850,16 @@ async function submitSignupOtpAndInlineProfile(
   timeoutMs: number,
   logger?: RunLogger,
 ): Promise<void> {
-  for (let attempt = 1; attempt <= SIGNUP_OTP_INVALID_RESEND_ATTEMPTS + 1; attempt += 1) {
-    await ensureSignupOtpCodeEntered(page, context, timeoutMs, logger);
-    await fillInlineSignupAboutYouFields(page, context, timeoutMs, logger);
-    await ensureInlineSignupRequiredFieldsReady(page, context, timeoutMs);
-    if (await hasInvalidSignupOtpError(page)) {
-      if (attempt > SIGNUP_OTP_INVALID_RESEND_ATTEMPTS) {
-        throw new Error("signup_email_otp_invalid");
-      }
-      await resendSignupOtpAndRefreshContext(page, context, timeoutMs, logger);
-      continue;
-    }
+  await ensureSignupOtpCodeEntered(page, context, timeoutMs, logger);
+  await fillInlineSignupAboutYouFields(page, context, timeoutMs, logger);
+  await ensureInlineSignupRequiredFieldsReady(page, context, timeoutMs);
+  if (await hasInvalidSignupOtpError(page)) {
+    throw new Error("signup_email_otp_invalid");
+  }
 
-    await clickSignupContinueSubmit(page, timeoutMs);
-    if (await hasInvalidSignupOtpError(page)) {
-      if (attempt > SIGNUP_OTP_INVALID_RESEND_ATTEMPTS) {
-        throw new Error("signup_email_otp_invalid");
-      }
-      await resendSignupOtpAndRefreshContext(page, context, timeoutMs, logger);
-      continue;
-    }
-    return;
+  await clickSignupContinueSubmit(page, timeoutMs);
+  if (await hasInvalidSignupOtpError(page)) {
+    throw new Error("signup_email_otp_invalid");
   }
 }
 
@@ -931,40 +919,8 @@ async function waitForSignupEmailVerificationCode(
     context,
     logger: logger as RunLogger,
     page,
-    timeoutMs: 300000,
-    resendAfterMs: 60000,
-    resendAction: async () => {
-      return clickVerificationResendButton(page, timeoutMs);
-    },
+    timeoutMs: MAIL_VERIFICATION_TIMEOUT_MS,
   });
-}
-
-async function resendSignupOtpAndRefreshContext(
-  page: AutomationPage,
-  context: AutomationIdentity,
-  timeoutMs: number,
-  logger?: RunLogger,
-): Promise<void> {
-  logger?.warn("Signup 邮箱验证码未通过，触发页面重发并重新拉取", {
-    email: context.email,
-    url: String(page.url?.() || ""),
-  });
-  const resendResult = await clickVerificationResendButton(page, timeoutMs);
-  if (!resendResult.clicked) {
-    throw new Error("signup_email_otp_invalid_resend_missing");
-  }
-  context.mailVerificationRequestedAtMs = Date.now();
-  const code = await waitForVerificationCodeWithResend({
-    context,
-    logger: logger as RunLogger,
-    page,
-    timeoutMs: 300000,
-    resendAfterMs: 60000,
-    resendAction: async () => {
-      return clickVerificationResendButton(page, timeoutMs);
-    },
-  });
-  await typeIntoSelector(page, CHATGPT_OTP_INPUT, code, timeoutMs);
 }
 
 async function ensureInlineSignupRequiredFieldsReady(
@@ -1013,7 +969,6 @@ async function ensureInlineSignupRequiredFieldsReady(
     };
     const codeOk = visibleValue("input[name='code']");
     const nameOk = visibleValue("input[name='name']");
-    const ageOk = visibleValue("input[name='age']");
     const birthdateOk = visibleBirthdate([
       "input[name='birthdate']",
       "input[name='birthday']",
@@ -1066,7 +1021,7 @@ async function ensureInlineSignupRequiredFieldsReady(
         && !isResendButton(button);
     });
     const submitReady = Boolean(continueButton && !continueButton.disabled && !continueButton.matches(":disabled"));
-    return codeOk && nameOk && ageOk && birthdateOk && checkboxOk && submitReady;
+    return codeOk && nameOk && birthdateOk && checkboxOk && submitReady;
   }, context.birthdate, { timeout: Math.max(1000, Math.min(timeoutMs, 15000)) }).catch(() => null);
 
   if (!readyHandle) {

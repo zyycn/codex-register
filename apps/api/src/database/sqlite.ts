@@ -195,6 +195,16 @@ function ensureSchema(sqlite: Database.Database): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS oauth_mailbox_pool_entries (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      status TEXT NOT NULL,
+      note TEXT,
+      cooldown_until TEXT,
+      last_used_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   ensureColumn(sqlite, "accounts", "sub2api_status TEXT");
   ensureColumn(sqlite, "accounts", "sub2api_message TEXT");

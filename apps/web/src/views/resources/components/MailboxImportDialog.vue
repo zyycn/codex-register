@@ -5,11 +5,12 @@ import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import BaseTextarea from "@/components/ui/BaseTextarea.vue";
-import { importMailboxEntries } from "@/api/resources";
 import type { MailboxImportInput } from "@/api/resources/type";
 
 const props = defineProps<{
   open: boolean;
+  importer: (items: MailboxImportInput[]) => Promise<{ items?: unknown[] }>;
+  allowDuplicates?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -46,7 +47,7 @@ const submitImport = async () => {
   }
   importing.value = true;
   try {
-    const result = await importMailboxEntries(parsedItems.value);
+    const result = await props.importer(parsedItems.value);
     emit("imported", { count: Array.isArray(result.items) ? result.items.length : 0 });
     close();
   } finally {
@@ -71,7 +72,7 @@ function parseMailboxImportText(input: string): MailboxImportInput[] {
     const matches = Array.from(line.matchAll(emailPattern)).map((match) => String(match[0] || "").trim().toLowerCase());
     if (matches.length) {
       for (const email of matches) {
-        if (!email || seen.has(email)) {
+        if (!email || (!props.allowDuplicates && seen.has(email))) {
           continue;
         }
         seen.add(email);

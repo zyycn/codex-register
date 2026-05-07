@@ -1347,6 +1347,14 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       let lastStatus: unknown;
       let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
+      config.logger?.wait?.("短信验证码等待已开始", {
+        provider: "sms-pool",
+        activationId: normalizedActivationId,
+        waitTimeoutMs: waitTimeoutMs ?? null,
+        resendIntervalMs,
+        maxResendAttempts,
+      });
+
       for (let attempt = 1; shouldContinueSmsPolling(attempt, effectivePollAttempts, deadline); attempt += 1) {
         await waitOptions.assertNotStopped?.();
         try {

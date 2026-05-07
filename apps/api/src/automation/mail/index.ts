@@ -15,7 +15,7 @@ export function createMailProvider(config: AutomationConfig, logger: RunLogger |
     return new CFWorkerProvider(mail, logger);
   }
 
-  if (mail.provider === "mailpool") {
+  if (mail.provider === "mailpool" || mail.provider === "oauth-mailpool") {
     return new MailPoolProvider(mail, logger);
   }
 

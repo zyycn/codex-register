@@ -1812,6 +1812,14 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
       let lastStatus: unknown;
       let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
+      config.logger?.wait?.("短信验证码等待已开始", {
+        provider: "herosms",
+        activationId: normalizedActivationId,
+        waitTimeoutMs: waitTimeoutMs ?? null,
+        resendIntervalMs,
+        maxResendAttempts,
+      });
+
       if (shouldMarkReady) {
         await waitOptions.assertNotStopped?.();
         await provider.markActivationReady(normalizedActivationId);

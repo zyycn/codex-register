@@ -123,15 +123,21 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
   },
   "SMSPool 短信验证码轮询中": {
     displayEmoji: "⏳",
-    displayMessage: "SMSPool 还在等短信验证码",
+    displayMessage: "SMSPool 正在持续检查短信验证码",
     displayLevel: "wait",
-    displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+    displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
   },
   "HeroSMS 短信验证码轮询中": {
     displayEmoji: "⏳",
-    displayMessage: "HeroSMS 还在等短信验证码",
+    displayMessage: "HeroSMS 正在持续检查短信验证码",
     displayLevel: "wait",
-    displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+    displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
+  },
+  "短信验证码等待已开始": {
+    displayEmoji: "⏱️",
+    displayMessage: "短信验证码等待已开始",
+    displayLevel: "wait",
+    displayDetail: "这一刻开始进入等待阶段，后面会继续记录轮询和页面重发。",
   },
   "短信验证码等待超时，未绑定号码已取消，原地更换新号": {
     displayEmoji: "🔁",
@@ -139,11 +145,11 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayLevel: "warn",
     displayDetail: "这个号码没有完成任何绑定，直接丢弃，不重跑前面的注册流程。",
   },
-  "5 分钟内仍未收到验证码，任务结束": {
+  "60 秒内仍未收到邮箱验证码，任务结束": {
     displayEmoji: "⌛",
-    displayMessage: "等了 5 分钟还是没收到验证码，这轮先停下",
+    displayMessage: "等了 60 秒还是没收到邮箱验证码，这轮先停下",
     displayLevel: "warn",
-    displayDetail: "这一轮已经拖到超时了，只能收手，后面再重新起跑。",
+    displayDetail: "邮箱池账号会被停用，不再继续重发重试。",
   },
   "邮箱验证码持续未到，已停用邮箱池条目": {
     displayEmoji: "🚫",

@@ -89,6 +89,30 @@ describe("MailProviderService", () => {
     }));
   });
 
+  it("updates OAuth mailbox pool entries by id instead of email", async () => {
+    const resources = {
+      applyMailInventory: jest.fn(),
+      markOAuthMailboxPoolEntryUsedById: jest.fn().mockResolvedValue(undefined),
+      markOAuthMailboxPoolEntryDisabledById: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new MailProviderService(resources);
+
+    await service.markMailboxUsed({
+      mail: { provider: "oauth-mailpool" },
+    } as any, { email: "same@example.com", poolEntryId: "entry-a" });
+
+    await expect(service.markMailboxDisabledOnPhoneRequired(
+      { mail: { provider: "oauth-mailpool" } } as any,
+      { email: "same@example.com", poolEntryId: "entry-a" },
+      new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
+    )).resolves.toBe(true);
+
+    expect(resources.markOAuthMailboxPoolEntryUsedById).toHaveBeenCalledWith("entry-a");
+    expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-a", {
+      reason: "phone_required",
+    });
+  });
+
   it("disables a mailpool mailbox when verification code times out", async () => {
     const resources = {
       applyMailInventory: jest.fn(),

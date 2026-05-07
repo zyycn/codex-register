@@ -93,6 +93,13 @@ describe("AppLoggerService", () => {
   it("separates SMS polling logs from resend action logs", () => {
     const frontendLogs = buildFrontendLogEntries([
       {
+        timestamp: "2026-04-16T03:59:50.000Z",
+        level: "wait",
+        emoji: "⏳",
+        message: "短信验证码等待已开始",
+        meta: { activationId: "order-1", waitTimeoutMs: 120000 },
+      },
+      {
         timestamp: "2026-04-16T04:00:00.000Z",
         level: "wait",
         emoji: "⏳",
@@ -110,9 +117,14 @@ describe("AppLoggerService", () => {
 
     expect(frontendLogs).toEqual([
       expect.objectContaining({
+        message: "短信验证码等待已开始",
+        displayMessage: "短信验证码等待已开始",
+        displayDetail: "这一刻开始进入等待阶段，后面会继续记录轮询和页面重发。",
+      }),
+      expect.objectContaining({
         message: "SMSPool 短信验证码轮询中",
-        displayMessage: "SMSPool 还在等短信验证码",
-        displayDetail: "这里只是在查接码平台有没有新码，不代表已经点了页面重发。",
+        displayMessage: "SMSPool 正在持续检查短信验证码",
+        displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
       }),
       expect.objectContaining({
         message: "短信验证码页面重发已触发",

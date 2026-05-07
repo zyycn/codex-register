@@ -186,6 +186,8 @@ export interface AutomationIdentity {
 export interface MailboxAccount {
   email: string;
   accountId?: string;
+  poolEntryId?: string;
+  poolKind?: "mailbox" | "oauth-mailbox";
   beforeIds?: string[];
   forwardAccount?: MailboxAccount;
 }

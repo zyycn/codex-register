@@ -425,10 +425,11 @@ export class JobsService {
     if (payload.startUrl) {
       config.startUrl = String(payload.startUrl);
     }
+    const oauthOnly = job.mode === "oauth-only" || Boolean(payload.oauthOnly) || config.mail.provider === "oauth-mailpool";
     try {
       const result = await this.automation.runOnce({
         config,
-        oauthOnly: job.mode === "oauth-only" || Boolean(payload.oauthOnly),
+        oauthOnly,
         onStart: async (meta) => {
           activeRunId = meta.runId;
           await this.upsertRunningRun(job.id, meta);
@@ -1218,12 +1219,12 @@ export class JobsService {
     }
 
     const message = uploadResult.message;
-    const status = uploadResult.ok ? "success" : "failed";
+    const status = uploadResult.syncStatus ?? (uploadResult.ok ? "uploaded" : "failed");
     this.appendRunLog(result, {
       level: uploadResult.ok ? "success" : "warn",
       emoji: uploadResult.ok ? "✅" : "⚠️",
-      message: uploadResult.ok ? "Sub2API 上传成功" : "Sub2API 上传失败",
-      meta: { message },
+      message: uploadResult.ok ? (status === "updated" ? "Sub2API 更新成功" : "Sub2API 上传成功") : "Sub2API 上传失败",
+      meta: { message, status },
     });
 
     return { status, message };
@@ -1423,9 +1424,9 @@ export class JobsService {
       runId: result.runId,
       eventType: "integration",
       timestamp: now,
-      level: sub2api.status === "success" ? "success" : "warn",
-      emoji: sub2api.status === "success" ? "🔗" : "⚠️",
-      message: sub2api.status === "success" ? "Sub2API 同步成功" : "Sub2API 同步失败",
+      level: isSuccessfulSub2ApiStatus(sub2api.status) ? "success" : "warn",
+      emoji: isSuccessfulSub2ApiStatus(sub2api.status) ? "🔗" : "⚠️",
+      message: isSuccessfulSub2ApiStatus(sub2api.status) ? "Sub2API 同步成功" : "Sub2API 同步失败",
       meta: {
         provider: "sub2api",
         status: sub2api.status,
@@ -1470,6 +1471,10 @@ export class JobsService {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return applyRuntimeOverrides(config, overrides);
   }
+}
+
+function isSuccessfulSub2ApiStatus(status: string): boolean {
+  return status === "success" || status === "uploaded" || status === "updated";
 }
 
 function serializeLogSummary(logs: LoggerEntry[] | null | undefined): string {

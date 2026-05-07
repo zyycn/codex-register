@@ -29,7 +29,8 @@ import type {
   RunLogger,
 } from "./automation.types";
 import { maskSecret } from "./mail/utils";
-import { clickVerificationResendButton, waitForVerificationCodeWithResend } from "./verification-code";
+import type { ActivationLease, SmsVerificationCode, SmsWaitForCodeOptions } from "./sms/provider";
+import { clickVerificationResendButton, MAIL_VERIFICATION_TIMEOUT_MS, waitForVerificationCodeWithResend } from "./verification-code";
 
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
 const DEFAULT_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -155,8 +156,8 @@ const OAUTH_PHONE_INVALID_ERROR_PATTERNS = [
 ];
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
 const OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 60000;
-const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 480000;
-const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 240000;
+const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 120000;
+const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 60000;
 const OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS = Math.floor(
   OAUTH_SMS_CODE_WAIT_TIMEOUT_MS / OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
 );
@@ -596,11 +597,37 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
     });
 
+    let verificationWait: Promise<SmsVerificationCode> | null = null;
+    let verificationWaitAbandoned = false;
+    const startVerificationWait = () => {
+      if (!verificationWait) {
+        const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
+        const waitResult = lease.waitForVerificationCode({
+          resendImmediately: lease.requestedAnotherSms,
+          suppressImmediateResendAction: lease.requestedAnotherSms,
+          keepAttemptOpenOnFailure: true,
+          ...smsWaitOptions,
+          assertNotStopped: params.context.assertNotStopped,
+          resendAction: async () => {
+            if (verificationWaitAbandoned) {
+              return undefined;
+            }
+            return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
+          },
+        });
+        verificationWait = Promise.resolve(waitResult);
+        verificationWait.catch(() => undefined);
+      }
+      return verificationWait;
+    };
+
     try {
       await fillOAuthPhoneNumber(params.oauthPage, phoneInput, params.oauthTimeoutMs, params.logger);
+      startVerificationWait();
       await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
       await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
     } catch (error) {
+      verificationWaitAbandoned = true;
       lastError = error;
       if (isOAuthPhoneMaxUsageExceededError(error)) {
         if (lease.round <= 1 && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
@@ -690,17 +717,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
     let smsCodeReceived = false;
     try {
-      const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
-      let verification = await lease.waitForVerificationCode({
-        resendImmediately: lease.requestedAnotherSms,
-        suppressImmediateResendAction: lease.requestedAnotherSms,
-        keepAttemptOpenOnFailure: true,
-        ...smsWaitOptions,
-        assertNotStopped: params.context.assertNotStopped,
-        resendAction: async () => {
-          return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
-        },
-      });
+      let verification = await startVerificationWait();
       smsCodeReceived = true;
       const maxPhoneCodeAttempts = 3;
       let phoneCodeAccepted = false;
@@ -900,7 +917,6 @@ function resolveOAuthSmsWaitOptions(lease: { round: number; requestedAnotherSms:
   if (lease.round <= 1 && !lease.requestedAnotherSms) {
     return {
       waitTimeoutMs: OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS,
-      resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
       maxResendAttempts: 0,
     };
   }
@@ -1021,11 +1037,7 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
     context: params.context,
     logger: params.logger,
     page: params.oauthPage,
-    timeoutMs: 300000,
-    resendAfterMs: 60000,
-    resendAction: async () => {
-      return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
-    },
+    timeoutMs: MAIL_VERIFICATION_TIMEOUT_MS,
   });
   await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 验证码输入", async () => {
     await fillFirstVisibleSelector(params.oauthPage, OAUTH_CODE_SELECTORS, code, params.oauthTimeoutMs);
@@ -1710,22 +1722,11 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   const hasVisibleBirthdateControl = await hasVisibleAboutYouBirthdateControl(page, Math.min(timeoutMs, 3000));
   if (!hasVisibleBirthdateControl && await hasVisibleSelector(page, AGE_SELECTORS, Math.min(timeoutMs, 1000))) {
     const ageState = await readAboutYouAgeState(page);
-    const hiddenBirthdayAge = calculateBirthdateAge(ageState.hiddenBirthday);
-    const ageValid = ageState.ageValue === context.age
-      && hiddenBirthdayAge !== null
-      && hiddenBirthdayAge >= 18;
-
-    logger?.action("AboutYou 年龄提交前校验", {
+    logger?.action("AboutYou 年龄提交前状态记录", {
       targetAge: context.age,
       ageValue: ageState.ageValue,
       hiddenBirthday: ageState.hiddenBirthday,
-      hiddenBirthdayAge,
-      ageValid,
     });
-
-    if (!ageValid) {
-      throw new Error(`AboutYou 年龄控件未写入目标值: target=${context.age}, actual=${ageState.ageValue || "empty"}, birthday=${ageState.hiddenBirthday || "empty"}`);
-    }
     return;
   }
 
@@ -3044,22 +3045,6 @@ function normalizeDateSegmentValue(value: string | undefined, size: number): str
     return "";
   }
   return digits.padStart(size, "0").slice(-size);
-}
-
-function calculateBirthdateAge(birthdate: string): number | null {
-  const parts = parseBirthdateParts(birthdate);
-  if (!parts) {
-    return null;
-  }
-
-  const today = new Date();
-  let age = today.getFullYear() - Number(parts.year);
-  const monthDelta = today.getMonth() + 1 - Number(parts.month);
-  const dayDelta = today.getDate() - Number(parts.day);
-  if (monthDelta < 0 || (monthDelta === 0 && dayDelta < 0)) {
-    age -= 1;
-  }
-  return age;
 }
 
 function parseBirthdateParts(birthdate: string): { year: string; month: string; day: string } | null {

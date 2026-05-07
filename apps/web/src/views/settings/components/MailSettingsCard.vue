@@ -98,8 +98,8 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
           </div>
         </div>
 
-        <div v-if="props.modelValue.mailProvider === 'mailpool'" class="text-xs text-(--ui-text-muted)">
-          邮箱池资源已独立，去
+        <div v-if="props.modelValue.mailProvider === 'mailpool' || props.modelValue.mailProvider === 'oauth-mailpool'" class="text-xs text-(--ui-text-muted)">
+          {{ props.modelValue.mailProvider === "oauth-mailpool" ? "OAuth 邮箱池资源已独立，去" : "邮箱池资源已独立，去" }}
           <router-link class="text-(--ui-info)" to="/resources">资源页</router-link>
           管理。
         </div>

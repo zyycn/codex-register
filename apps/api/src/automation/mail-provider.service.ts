@@ -16,9 +16,18 @@ export class MailProviderService {
   }
 
   async markMailboxUsed(config: AutomationConfig, mailboxAccount: MailboxAccount): Promise<void> {
+    if (config.mail.provider === "oauth-mailpool") {
+      const poolEntryId = String(mailboxAccount?.poolEntryId || "").trim();
+      if (!poolEntryId) {
+        return;
+      }
+      await this.resources.markOAuthMailboxPoolEntryUsedById(poolEntryId);
+      return;
+    }
     if (config.mail.provider !== "mailpool") {
       return;
     }
+
     const email = String(mailboxAccount?.email || "").trim().toLowerCase();
     if (!email) {
       return;
@@ -32,7 +41,7 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider !== "mailpool") {
+    if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
     if (!(error instanceof MailboxTerminalError)) {
@@ -43,17 +52,25 @@ export class MailProviderService {
       return false;
     }
 
-    const email = String(mailboxAccount?.email || "").trim().toLowerCase();
-    if (!email) {
+    const target = resolveMailboxPoolTarget(config, mailboxAccount);
+    if (!target) {
       return false;
     }
 
-    await this.resources.markMailboxPoolEntryCooldownByEmail(email, {
-      cooldownMs: disposition.cooldownMs,
-      reason: error.reason,
-    });
+    if (target.kind === "oauth-mailbox") {
+      await this.resources.markOAuthMailboxPoolEntryCooldownById(target.id, {
+        cooldownMs: disposition.cooldownMs,
+        reason: error.reason,
+      });
+    } else {
+      await this.resources.markMailboxPoolEntryCooldownByEmail(target.email, {
+        cooldownMs: disposition.cooldownMs,
+        reason: error.reason,
+      });
+    }
     logger?.warn("邮箱命中风控告警，已进入 30 分钟冷却", {
-      email,
+      email: target.email,
+      poolEntryId: target.kind === "oauth-mailbox" ? target.id : undefined,
       reason: error.reason,
       cooldownMinutes: Math.round(disposition.cooldownMs / 60000),
       summary: error.summary,
@@ -67,7 +84,7 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider !== "mailpool") {
+    if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
 
@@ -76,16 +93,23 @@ export class MailProviderService {
       return false;
     }
 
-    const email = String(mailboxAccount?.email || "").trim().toLowerCase();
-    if (!email) {
+    const target = resolveMailboxPoolTarget(config, mailboxAccount);
+    if (!target) {
       return false;
     }
 
-    await this.resources.markMailboxPoolEntryDisabledByEmail(email, {
-      reason: errorInfo.code,
-    });
+    if (target.kind === "oauth-mailbox") {
+      await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
+        reason: errorInfo.code,
+      });
+    } else {
+      await this.resources.markMailboxPoolEntryDisabledByEmail(target.email, {
+        reason: errorInfo.code,
+      });
+    }
     logger?.warn("邮箱验证码持续未到，已停用邮箱池条目", {
-      email,
+      email: target.email,
+      poolEntryId: target.kind === "oauth-mailbox" ? target.id : undefined,
       reason: errorInfo.code,
     });
     return true;
@@ -97,7 +121,7 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider !== "mailpool") {
+    if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
 
@@ -106,18 +130,44 @@ export class MailProviderService {
       return false;
     }
 
-    const email = String(mailboxAccount?.email || "").trim().toLowerCase();
-    if (!email) {
+    const target = resolveMailboxPoolTarget(config, mailboxAccount);
+    if (!target) {
       return false;
     }
 
-    await this.resources.markMailboxPoolEntryDisabledByEmail(email, {
-      reason: errorInfo.code,
-    });
+    if (target.kind === "oauth-mailbox") {
+      await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
+        reason: errorInfo.code,
+      });
+    } else {
+      await this.resources.markMailboxPoolEntryDisabledByEmail(target.email, {
+        reason: errorInfo.code,
+      });
+    }
     logger?.warn("邮箱命中 add-phone，已停用邮箱池条目", {
-      email,
+      email: target.email,
+      poolEntryId: target.kind === "oauth-mailbox" ? target.id : undefined,
       reason: errorInfo.code,
     });
     return true;
   }
+}
+
+function isMailboxPoolProvider(provider: string): boolean {
+  return provider === "mailpool" || provider === "oauth-mailpool";
+}
+
+function resolveMailboxPoolTarget(
+  config: AutomationConfig,
+  mailboxAccount: MailboxAccount,
+): { kind: "mailbox"; email: string; id: string } | { kind: "oauth-mailbox"; email: string; id: string } | null {
+  const email = String(mailboxAccount?.email || "").trim().toLowerCase();
+  if (!email) {
+    return null;
+  }
+  if (config.mail.provider === "oauth-mailpool") {
+    const id = String(mailboxAccount?.poolEntryId || "").trim();
+    return id ? { kind: "oauth-mailbox", email, id } : null;
+  }
+  return { kind: "mailbox", email, id: email };
 }

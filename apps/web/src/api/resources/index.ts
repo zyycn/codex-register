@@ -60,3 +60,46 @@ export async function deleteMailboxEntry(id: string): Promise<void> {
     url: `/resources/mailboxes/${id}`,
   });
 }
+
+export async function listOAuthMailboxEntries(params: PaginationParams = {}): Promise<PaginatedResult<MailboxEntryRecord>> {
+  return request<PaginatedResult<MailboxEntryRecord>>({
+    method: "get",
+    url: "/resources/oauth-mailboxes",
+    params: {
+      page: params.page,
+      pageSize: params.pageSize,
+      search: params.search,
+    },
+  });
+}
+
+export async function createOAuthMailboxEntry(email: string, note?: string): Promise<void> {
+  await request<void>({
+    method: "post",
+    url: "/resources/oauth-mailboxes",
+    data: { email, note },
+  });
+}
+
+export async function importOAuthMailboxEntries(items: MailboxImportInput[]): Promise<{ items?: MailboxEntryRecord[] }> {
+  return request<{ items?: MailboxEntryRecord[] }>({
+    method: "post",
+    url: "/resources/oauth-mailboxes/import",
+    data: { items },
+  });
+}
+
+export async function updateOAuthMailboxEntryStatus(id: string, status: MailboxEntryRecord["status"]): Promise<void> {
+  await request<void>({
+    method: "patch",
+    url: `/resources/oauth-mailboxes/${id}`,
+    data: { status },
+  });
+}
+
+export async function deleteOAuthMailboxEntry(id: string): Promise<void> {
+  await request<void>({
+    method: "delete",
+    url: `/resources/oauth-mailboxes/${id}`,
+  });
+}

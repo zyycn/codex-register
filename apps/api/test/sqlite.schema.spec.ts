@@ -14,6 +14,7 @@ describe("sqlite schema", () => {
       "job_batches",
       "jobs",
       "mailbox_pool_entries",
+      "oauth_mailbox_pool_entries",
       "run_events",
       "run_sync_records",
       "runs",

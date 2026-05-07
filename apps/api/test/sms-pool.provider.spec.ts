@@ -650,6 +650,16 @@ describe("createSmsPoolProvider", () => {
     await jest.advanceTimersByTimeAsync(240000);
     await verificationExpectation;
 
+    expect(logger.wait).toHaveBeenCalledWith(
+      "短信验证码等待已开始",
+      expect.objectContaining({
+        provider: "sms-pool",
+        activationId: "order-timeout",
+        waitTimeoutMs: 480000,
+        resendIntervalMs: 240000,
+        maxResendAttempts: 2,
+      }),
+    );
     expect(resendAction).toHaveBeenCalledTimes(2);
     expect(logger.action).toHaveBeenCalledWith(
       "短信验证码页面重发已触发",

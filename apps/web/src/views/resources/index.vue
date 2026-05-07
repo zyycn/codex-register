@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
@@ -9,9 +9,15 @@ import BaseTable from "@/components/ui/BaseTable.vue";
 import { formatChinaTime, isFutureTime } from "@/lib/datetime";
 import {
   createMailboxEntry,
+  createOAuthMailboxEntry,
   deleteMailboxEntry,
+  deleteOAuthMailboxEntry,
+  importMailboxEntries,
+  importOAuthMailboxEntries,
   listMailboxEntries,
+  listOAuthMailboxEntries,
   updateMailboxEntryStatus,
+  updateOAuthMailboxEntryStatus,
 } from "@/api/resources";
 import type { MailboxEntryRecord } from "@/api/resources/type";
 import { usePaginatedList } from "@/composables/use-paginated-list";
@@ -24,6 +30,7 @@ const importDialogOpen = ref(false);
 const temporaryMailboxDialogOpen = ref(false);
 const mailboxActionId = ref<string | null>(null);
 const mailboxActionType = ref<"toggle" | "delete" | null>(null);
+const activePool = ref<"mailbox" | "oauth">("mailbox");
 const pageSizeOptions = [
   { label: "20 / 页", value: "20" },
   { label: "50 / 页", value: "50" },
@@ -41,6 +48,39 @@ const {
   applySearch,
   resetSearch,
 } = usePaginatedList<MailboxEntryRecord>(listMailboxEntries);
+const {
+  items: oauthMailboxes,
+  loading: oauthLoading,
+  searchDraft: oauthSearchDraft,
+  page: oauthPage,
+  pageSize: oauthPageSize,
+  total: oauthTotal,
+  load: loadOAuthMailboxes,
+  handlePaginationChange: handleOAuthPaginationChange,
+  applySearch: applyOAuthSearch,
+  resetSearch: resetOAuthSearch,
+} = usePaginatedList<MailboxEntryRecord>(listOAuthMailboxEntries);
+
+const activeItems = computed(() => activePool.value === "oauth" ? oauthMailboxes.value : mailboxes.value);
+const activeLoading = computed(() => activePool.value === "oauth" ? oauthLoading.value : loading.value);
+const activeSearchDraft = computed({
+  get: () => activePool.value === "oauth" ? oauthSearchDraft.value : searchDraft.value,
+  set: (value: string) => {
+    if (activePool.value === "oauth") {
+      oauthSearchDraft.value = value;
+    } else {
+      searchDraft.value = value;
+    }
+  },
+});
+const activePage = computed(() => activePool.value === "oauth" ? oauthPage.value : page.value);
+const activePageSize = computed(() => activePool.value === "oauth" ? oauthPageSize.value : pageSize.value);
+const activeTotal = computed(() => activePool.value === "oauth" ? oauthTotal.value : total.value);
+const pageTitle = computed(() => activePool.value === "oauth" ? "OAuth 邮箱池" : "邮箱池");
+const pageDescription = computed(() => activePool.value === "oauth"
+  ? "维护已注册账号邮箱，运行时直接进入 OAuth 鉴权流程。"
+  : "统一维护可用邮箱资源，支持分页查看和批量智能导入。");
+const activeImporter = computed(() => activePool.value === "oauth" ? importOAuthMailboxEntries : importMailboxEntries);
 
 const createMailbox = async () => {
   const email = String(mailboxDraft.value || "").trim();
@@ -49,9 +89,14 @@ const createMailbox = async () => {
   }
   creatingMailbox.value = true;
   try {
-    await createMailboxEntry(email);
+    if (activePool.value === "oauth") {
+      await createOAuthMailboxEntry(email);
+      await loadOAuthMailboxes(1);
+    } else {
+      await createMailboxEntry(email);
+      await load(1);
+    }
     mailboxDraft.value = "";
-    await load(1);
   } finally {
     creatingMailbox.value = false;
   }
@@ -64,8 +109,13 @@ const toggleMailbox = async (item: MailboxEntryRecord) => {
   mailboxActionId.value = item.id;
   mailboxActionType.value = "toggle";
   try {
-    await updateMailboxEntryStatus(item.id, item.status === "active" ? "disabled" : "active");
-    await load(page.value);
+    if (activePool.value === "oauth") {
+      await updateOAuthMailboxEntryStatus(item.id, item.status === "active" ? "disabled" : "active");
+      await loadOAuthMailboxes(oauthPage.value);
+    } else {
+      await updateMailboxEntryStatus(item.id, item.status === "active" ? "disabled" : "active");
+      await load(page.value);
+    }
   }
   finally {
     mailboxActionId.value = null;
@@ -80,8 +130,13 @@ const removeMailbox = async (item: MailboxEntryRecord) => {
   mailboxActionId.value = item.id;
   mailboxActionType.value = "delete";
   try {
-    await deleteMailboxEntry(item.id);
-    await load(page.value);
+    if (activePool.value === "oauth") {
+      await deleteOAuthMailboxEntry(item.id);
+      await loadOAuthMailboxes(oauthPage.value);
+    } else {
+      await deleteMailboxEntry(item.id);
+      await load(page.value);
+    }
   }
   finally {
     mailboxActionId.value = null;
@@ -90,7 +145,35 @@ const removeMailbox = async (item: MailboxEntryRecord) => {
 };
 
 const handleImported = async () => {
+  if (activePool.value === "oauth") {
+    await loadOAuthMailboxes(1);
+    return;
+  }
   await load(1);
+};
+
+const applyActiveSearch = () => {
+  if (activePool.value === "oauth") {
+    applyOAuthSearch();
+    return;
+  }
+  applySearch();
+};
+
+const resetActiveSearch = () => {
+  if (activePool.value === "oauth") {
+    resetOAuthSearch();
+    return;
+  }
+  resetSearch();
+};
+
+const handleActivePaginationChange = (event: { page: number; pageSize: string }) => {
+  if (activePool.value === "oauth") {
+    handleOAuthPaginationChange(event);
+    return;
+  }
+  handlePaginationChange(event);
 };
 
 const isCoolingDown = (item: MailboxEntryRecord) => {
@@ -125,6 +208,7 @@ const statusPillClass = (item: MailboxEntryRecord) => {
 
 onMounted(() => {
   load();
+  loadOAuthMailboxes();
 });
 </script>
 
@@ -132,8 +216,8 @@ onMounted(() => {
   <div class="flex w-full flex-col gap-4 text-(--ui-text) xl:h-full">
     <AppPageHeader
       eyebrow="资源库存"
-      title="邮箱池"
-      description="统一维护可用邮箱资源，支持分页查看和批量智能导入。"
+      :title="pageTitle"
+      :description="pageDescription"
     >
       <div class="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:items-center">
         <div class="w-full md:w-72 md:flex-none">
@@ -148,10 +232,10 @@ onMounted(() => {
           <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="creatingMailbox" @click="createMailbox">
             添加邮箱
           </BaseButton>
-          <BaseButton variant="outline" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="temporaryMailboxDialogOpen = true">
+          <BaseButton v-if="activePool === 'mailbox'" variant="outline" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="temporaryMailboxDialogOpen = true">
             临时邮箱
           </BaseButton>
-          <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="importDialogOpen = true">
+          <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="importDialogOpen = true">
             智能识别
           </BaseButton>
         </div>
@@ -159,24 +243,44 @@ onMounted(() => {
     </AppPageHeader>
 
     <div class="flex flex-col gap-4 xl:min-h-0 xl:flex-1">
-      <div class="flex flex-wrap items-center justify-end gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex rounded-(--ui-radius-md) bg-(--ui-control) p-1">
+          <button
+            type="button"
+            class="rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
+            :class="activePool === 'mailbox' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
+            @click="activePool = 'mailbox'"
+          >
+            邮箱池
+          </button>
+          <button
+            type="button"
+            class="rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
+            :class="activePool === 'oauth' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
+            @click="activePool = 'oauth'"
+          >
+            OAuth 邮箱池
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2">
         <div class="w-72 flex-none">
           <BaseInput
-            v-model="searchDraft"
+            v-model="activeSearchDraft"
             placeholder="搜索邮箱或备注"
             size="sm"
-            @keyup.enter="applySearch"
+            @keyup.enter="applyActiveSearch"
           />
         </div>
-        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading" @click="applySearch">
+        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="applyActiveSearch">
           搜索
         </BaseButton>
-        <BaseButton variant="ghost" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="loading || !searchDraft" @click="resetSearch">
+        <BaseButton variant="ghost" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading || !activeSearchDraft" @click="resetActiveSearch">
           重置
         </BaseButton>
+        </div>
       </div>
 
-      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="loading">
+      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
@@ -185,7 +289,7 @@ onMounted(() => {
           <th class="py-3">最近使用</th>
           <th class="py-3">操作</th>
         </template>
-        <tr v-for="item in mailboxes" :key="item.id">
+        <tr v-for="item in activeItems" :key="item.id">
           <td class="py-3 break-all">{{ item.email }}</td>
           <td class="py-3">
             <span :class="statusPillClass(item)">{{ mailboxStatusLabel(item) }}</span>
@@ -223,17 +327,21 @@ onMounted(() => {
       </BaseTable>
 
       <BasePagination
-        v-model:page="page"
-        v-model:pageSize="pageSize"
-        :total="total"
-        :disabled="loading"
+        :page="activePage"
+        :pageSize="activePageSize"
+        :total="activeTotal"
+        :disabled="activeLoading"
         :page-size-options="pageSizeOptions"
-        @change="handlePaginationChange"
+        @update:page="activePool === 'oauth' ? (oauthPage = $event) : (page = $event)"
+        @update:pageSize="activePool === 'oauth' ? (oauthPageSize = $event) : (pageSize = $event)"
+        @change="handleActivePaginationChange"
       />
     </div>
 
     <MailboxImportDialog
       :open="importDialogOpen"
+      :importer="activeImporter"
+      :allow-duplicates="activePool === 'oauth'"
       @close="importDialogOpen = false"
       @imported="handleImported"
     />

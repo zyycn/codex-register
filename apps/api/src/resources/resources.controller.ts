@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Q
 import { IsArray, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 
-import type { MailboxPoolEntry, MailboxPoolEntryListPage } from "./resources.service";
+import type { MailboxPoolEntry, MailboxPoolEntryListPage, OAuthMailboxPoolEntry } from "./resources.service";
 import { ResourcesService } from "./resources.service";
 
 class CreateMailboxPoolEntryDto {
@@ -115,6 +115,52 @@ export class ResourcesController {
     const deleted = await this.resources.deleteMailboxPoolEntry(id);
     if (!deleted) {
       throw new NotFoundException("Mailbox resource not found");
+    }
+    return { ok: true };
+  }
+
+  @Get("oauth-mailboxes")
+  async listOAuthMailboxes(
+    @Query("page") page?: string,
+    @Query("pageSize") pageSize?: string,
+    @Query("search") search?: string,
+  ): Promise<MailboxPoolEntryListPage<OAuthMailboxPoolEntry>> {
+    return this.resources.listOAuthMailboxPoolEntries({
+      page: Number(page || 1),
+      pageSize: Number(pageSize || 20),
+      search,
+    });
+  }
+
+  @Post("oauth-mailboxes")
+  async createOAuthMailbox(@Body() body: CreateMailboxPoolEntryDto): Promise<OAuthMailboxPoolEntry> {
+    return this.resources.createOAuthMailboxPoolEntry(body);
+  }
+
+  @Post("oauth-mailboxes/import")
+  async importOAuthMailboxes(@Body() body: ImportMailboxPoolEntriesDto): Promise<{ items: OAuthMailboxPoolEntry[] }> {
+    return {
+      items: await this.resources.createOAuthMailboxPoolEntries(body.items || []),
+    };
+  }
+
+  @Patch("oauth-mailboxes/:id")
+  async updateOAuthMailbox(
+    @Param("id") id: string,
+    @Body() body: UpdateMailboxPoolEntryDto,
+  ): Promise<OAuthMailboxPoolEntry> {
+    const updated = await this.resources.updateOAuthMailboxPoolEntry(id, body);
+    if (!updated) {
+      throw new NotFoundException("OAuth mailbox resource not found");
+    }
+    return updated;
+  }
+
+  @Delete("oauth-mailboxes/:id")
+  async deleteOAuthMailbox(@Param("id") id: string): Promise<{ ok: true }> {
+    const deleted = await this.resources.deleteOAuthMailboxPoolEntry(id);
+    if (!deleted) {
+      throw new NotFoundException("OAuth mailbox resource not found");
     }
     return { ok: true };
   }

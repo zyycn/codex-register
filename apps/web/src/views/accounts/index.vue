@@ -41,7 +41,7 @@
           <span :class="sub2apiStatusPillClass(account.sub2apiStatus || 'pending')">
             {{ sub2apiStatusText(account.sub2apiStatus || "pending") }}
           </span>
-          <div v-if="account.sub2apiStatus !== 'success' && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
+          <div v-if="!isSuccessfulSub2ApiStatus(account.sub2apiStatus) && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
             {{ account.sub2apiMessage }}
           </div>
         </td>
@@ -205,7 +205,7 @@ const accountStatusPillClass = () =>
 const accountStatusText = () => "已完成";
 
 const sub2apiStatusPillClass = (status?: string) => {
-  if (status === "success") {
+  if (isSuccessfulSub2ApiStatus(status)) {
     return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
   }
   if (status === "failed") {
@@ -215,8 +215,11 @@ const sub2apiStatusPillClass = (status?: string) => {
 };
 
 const sub2apiStatusText = (status?: string) => {
-  if (status === "success") {
+  if (status === "success" || status === "uploaded") {
     return "已上传";
+  }
+  if (status === "updated") {
+    return "已更新";
   }
   if (status === "failed") {
     return "失败";
@@ -278,7 +281,10 @@ const formatPhoneRegion = (value?: string | null) => {
 };
 
 const canUpload = (account: AccountRecord) =>
-  account.sub2apiStatus !== "success";
+  !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
+
+const isSuccessfulSub2ApiStatus = (status?: string | null) =>
+  status === "success" || status === "uploaded" || status === "updated";
 
 onMounted(load);
 </script>

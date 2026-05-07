@@ -156,6 +156,72 @@ describe("ResourcesService", () => {
     expect(mailboxes.items[0]?.email).toBe("pool-a@example.com");
   });
 
+  it("keeps duplicate OAuth mailbox entries and exports entry ids to runtime inventory", async () => {
+    const { resources } = createService();
+
+    const created = await resources.createOAuthMailboxPoolEntries([
+      { email: "oauth@example.com", note: "first account" },
+      { email: "oauth@example.com", note: "second account" },
+    ]);
+    const mailboxes = await resources.listOAuthMailboxPoolEntries();
+    const mail = await resources.applyMailInventory({
+      provider: "oauth-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    });
+    const inventory = mail.mailPoolEmail
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+
+    expect(created).toHaveLength(2);
+    expect(created[0]?.id).not.toBe(created[1]?.id);
+    expect(mailboxes.items).toHaveLength(2);
+    expect(inventory).toEqual([
+      { id: created[0]?.id, email: "oauth@example.com" },
+      { id: created[1]?.id, email: "oauth@example.com" },
+    ]);
+  });
+
+  it("marks only the selected OAuth mailbox entry as used", async () => {
+    const { resources } = createService();
+    const [first, second] = await resources.createOAuthMailboxPoolEntries([
+      { email: "oauth@example.com" },
+      { email: "oauth@example.com" },
+    ]);
+
+    await resources.markOAuthMailboxPoolEntryUsedById(first!.id);
+    const mail = await resources.applyMailInventory({
+      provider: "oauth-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    });
+    const inventory = mail.mailPoolEmail
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+
+    expect(inventory).toEqual([{ id: second?.id, email: "oauth@example.com" }]);
+  });
+
   it("imports mailbox entries in bulk and keeps optional notes", async () => {
     const { resources } = createService();
 

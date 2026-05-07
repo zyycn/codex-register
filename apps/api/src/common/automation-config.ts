@@ -71,7 +71,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       adminPassword: "",
       adminToken: "",
       domain: "",
-      otpTimeoutMs: 1800000,
+      otpTimeoutMs: 60000,
       pollIntervalMs: 3000,
     },
     sms: {
@@ -282,7 +282,7 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
     domain: String(source.domain ?? "").trim(),
     subdomain: String(source.subdomain ?? "").trim(),
     mailPoolEmail: String(source.mailPoolEmail ?? "").trim(),
-    otpTimeoutMs: Number(source.otpTimeoutMs ?? 180000) || 180000,
+    otpTimeoutMs: Number(source.otpTimeoutMs ?? 60000) || 60000,
     pollIntervalMs: Number(source.pollIntervalMs ?? 3000) || 3000,
     email: String(source.email ?? "").trim(),
     codes: Array.isArray(source.codes) ? source.codes.map((item) => String(item ?? "").trim()).filter(Boolean) : [],
@@ -291,10 +291,10 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
 
 export function normalizeMailProvider(value: unknown): string {
   const provider = String(value || "mailpool").trim().toLowerCase();
-  if (provider === "cfworker" || provider === "mailpool" || provider === "memory") {
+  if (provider === "cfworker" || provider === "mailpool" || provider === "oauth-mailpool" || provider === "memory") {
     return provider;
   }
-  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / memory。`);
+  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / oauth-mailpool / memory。`);
 }
 
 function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig {

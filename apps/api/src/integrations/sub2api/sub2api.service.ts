@@ -20,6 +20,7 @@ export type Sub2ApiUploadResult = {
   attempted: boolean;
   ok: boolean;
   message: string;
+  syncStatus?: "uploaded" | "updated" | "failed";
   statusCode?: number;
 };
 
@@ -82,6 +83,11 @@ export class Sub2ApiService {
     });
 
     const target = `${config.apiUrl.replace(/\/+$/, "")}/api/v1/admin/accounts`;
+    const existingAccount = await checkExistingSub2ApiAccount({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+      email: token.email,
+    });
     const headers = {
       "Content-Type": "application/json",
       Accept: "application/json, text/plain, */*",
@@ -98,21 +104,57 @@ export class Sub2ApiService {
         }, 30000);
 
         if (response.ok) {
-          return { attempted: true, ok: true, message: "上传成功", statusCode: response.status };
+          const syncStatus = existingAccount ? "updated" : "uploaded";
+          return {
+            attempted: true,
+            ok: true,
+            message: syncStatus === "updated" ? "已更新" : "已上传",
+            syncStatus,
+            statusCode: response.status,
+          };
         }
 
         const message = await extractResponseMessage(response, `上传失败: HTTP ${response.status}`);
-        return { attempted: true, ok: false, message, statusCode: response.status };
+        return { attempted: true, ok: false, message, syncStatus: "failed", statusCode: response.status };
       } catch (error) {
         if (isTransientTlsError(error) && attempt < DEFAULT_UPLOAD_RETRY_ATTEMPTS) {
           await delay(DEFAULT_UPLOAD_RETRY_DELAY_MS);
           continue;
         }
-        return { attempted: true, ok: false, message: `上传异常: ${formatError(error)}` };
+        return { attempted: true, ok: false, message: `上传异常: ${formatError(error)}`, syncStatus: "failed" };
       }
     }
 
-    return { attempted: true, ok: false, message: "上传失败：重试次数耗尽" };
+    return { attempted: true, ok: false, message: "上传失败：重试次数耗尽", syncStatus: "failed" };
+  }
+}
+
+async function checkExistingSub2ApiAccount(input: {
+  apiUrl: string;
+  apiKey: string;
+  email: string;
+}): Promise<boolean> {
+  const email = String(input.email || "").trim().toLowerCase();
+  if (!email) {
+    return false;
+  }
+  const baseUrl = input.apiUrl.replace(/\/+$/, "");
+  const url = `${baseUrl}/api/v1/admin/accounts?search=${encodeURIComponent(email)}`;
+  try {
+    const response = await fetchWithTimeout(url, {
+      method: "GET",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: `${baseUrl}/admin/accounts`,
+        "x-api-key": input.apiKey,
+      },
+    }, 30000);
+    if (!response.ok) {
+      return false;
+    }
+    return payloadContainsEmail(await readJsonResponse(response), email);
+  } catch {
+    return false;
   }
 }
 
@@ -265,6 +307,49 @@ async function extractResponseMessage(response: Response, fallback: string): Pro
   }
 
   return fallback;
+}
+
+async function readJsonResponse(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text.trim()) {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function payloadContainsEmail(payload: unknown, email: string): boolean {
+  if (Array.isArray(payload)) {
+    return payload.some((item) => payloadContainsEmail(item, email));
+  }
+  const object = readObject(payload);
+  if (!object) {
+    return false;
+  }
+
+  for (const key of ["email", "name"]) {
+    if (String(object[key] || "").trim().toLowerCase() === email) {
+      return true;
+    }
+  }
+
+  for (const key of ["extra", "account", "item", "data"]) {
+    if (payloadContainsEmail(object[key], email)) {
+      return true;
+    }
+  }
+
+  for (const key of ["items", "records", "accounts", "list", "rows", "data"]) {
+    const value = object[key];
+    if (Array.isArray(value) && value.some((item) => payloadContainsEmail(item, email))) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function isTransientTlsError(error: unknown): boolean {

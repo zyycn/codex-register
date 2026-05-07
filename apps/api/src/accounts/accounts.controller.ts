@@ -71,7 +71,7 @@ export class AccountsController {
 
     if (result.attempted) {
       await this.accounts.updateSub2ApiStatus(id, {
-        status: result.ok ? "success" : "failed",
+        status: result.syncStatus ?? (result.ok ? "uploaded" : "failed"),
         message: result.message,
       });
     }

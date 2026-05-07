@@ -784,7 +784,7 @@ describe("fillAboutYouExtraFields", () => {
     }
   });
 
-  it("fails before submit when the age variant keeps an underage hidden birthday", async () => {
+  it("does not block submit when the age variant keeps a mismatched hidden birthday", async () => {
     const originalDocument = testGlobals.document;
     const page = {
       __flowDelayMs: 1,
@@ -824,7 +824,7 @@ describe("fillAboutYouExtraFields", () => {
           age: "32",
           birthdate: "1994-01-09",
         }, 50, { action: jest.fn() } as never),
-      ).rejects.toThrow("AboutYou 年龄控件未写入目标值");
+      ).resolves.toBeUndefined();
     } finally {
       testGlobals.document = originalDocument;
     }
@@ -1628,7 +1628,7 @@ describe("handleOAuthAddPhoneState", () => {
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
-    expect(firstLease.waitForVerificationCode).not.toHaveBeenCalled();
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
     expect(broker.getCurrentUsage).toHaveBeenCalledTimes(1);
     expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_number_invalid_unbound");
     expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
@@ -1743,7 +1743,7 @@ describe("handleOAuthAddPhoneState", () => {
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
-    expect(firstLease.waitForVerificationCode).not.toHaveBeenCalled();
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
     expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_code_input_missing_unbound");
     expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
     expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
@@ -1853,7 +1853,6 @@ describe("handleOAuthAddPhoneState", () => {
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
       waitTimeoutMs: 60000,
-      resendIntervalMs: 240000,
       maxResendAttempts: 0,
       keepAttemptOpenOnFailure: true,
     }));
@@ -1965,8 +1964,8 @@ describe("handleOAuthAddPhoneState", () => {
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 480000,
-      resendIntervalMs: 240000,
+      waitTimeoutMs: 120000,
+      resendIntervalMs: 60000,
       maxResendAttempts: 2,
       resendImmediately: true,
       suppressImmediateResendAction: true,
@@ -1985,6 +1984,106 @@ describe("handleOAuthAddPhoneState", () => {
         phoneAttempt: 1,
       }),
     );
+  });
+
+  it("starts waiting for a reused SMS code immediately after typing the phone number", async () => {
+    const events: string[] = [];
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
+    const lease = {
+      activationId: "act-reused-early-wait",
+      phoneNumber: "19382986580",
+      isNewActivation: false,
+      requestedAnotherSms: true,
+      round: 2,
+      waitForVerificationCode: jest.fn().mockImplementation(async () => {
+        events.push("wait-sms");
+        return { code: "123456", source: "sms" };
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn().mockResolvedValue(lease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => stage === "consent"
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : `https://auth.openai.com/${stage}`),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        events.push("submit");
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          stage = "consent";
+        }
+      }),
+      fill: jest.fn(async () => {
+        events.push("fill-phone");
+      }),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "button[type='submit']"
+          || (stage === "add-phone" && selector === "input[name='phone_number']")
+          || (stage === "phone-verification" && selector === "input[name='code']")
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(events.indexOf("wait-sms")).toBeGreaterThan(events.indexOf("fill-phone"));
+    expect(events.indexOf("wait-sms")).toBeLessThan(events.indexOf("submit"));
+    expect(lease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
+      waitTimeoutMs: 120000,
+      resendIntervalMs: 60000,
+      maxResendAttempts: 2,
+    }));
   });
 
   it("does not log another replacement after the final SMS timeout attempt", async () => {

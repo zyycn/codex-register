@@ -182,7 +182,7 @@ describe("automation config env loading", () => {
       apiBase: "https://cloudmail.example.com",
       adminEmail: "admin@example.com",
       adminPassword: "db-password",
-      otpTimeoutMs: 1800000,
+      otpTimeoutMs: 60000,
       pollIntervalMs: 5000,
     };
     overrides.sub2apiEnabled = true;
@@ -197,7 +197,7 @@ describe("automation config env loading", () => {
     expect(resolved.mail.apiBase).toBe("https://cloudmail.example.com");
     expect(resolved.mail.adminEmail).toBe("admin@example.com");
     expect(resolved.mail.adminPassword).toBe("db-password");
-    expect(resolved.mail.otpTimeoutMs).toBe(1800000);
+    expect(resolved.mail.otpTimeoutMs).toBe(60000);
     expect(resolved.sub2apiEnabled).toBe(true);
     expect(resolved.sub2apiApiUrl).toBe("https://relay.example.com");
     expect(resolved.sub2apiApiKey).toBe("secret-key");

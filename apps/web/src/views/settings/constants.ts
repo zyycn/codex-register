@@ -1,6 +1,7 @@
 export const mailOptions = [
   { label: "CF 自建邮箱", value: "cfworker" },
   { label: "邮箱池+自建", value: "mailpool" },
+  { label: "OAuth 邮箱池+自建", value: "oauth-mailpool" },
 ];
 
 export const smsOptions = [
