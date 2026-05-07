@@ -87,7 +87,7 @@ export class MailPoolProvider {
 
   ensureConfigured(): void {
     if (!this.poolEmails.length) {
-      throw new Error("MailPool 配置不完整，需要 mailPoolEmail");
+      throw new Error("MailPool 邮箱池已耗尽");
     }
     this.mailReader.ensureConfigured();
   }

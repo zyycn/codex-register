@@ -17,6 +17,12 @@ describe("MailPoolProvider", () => {
     MailPoolProvider.resetSharedStateForTests();
   });
 
+  it("reports an empty pool as exhausted instead of invalid config", async () => {
+    const provider = new MailPoolProvider(buildConfig(""));
+
+    await expect(provider.createInbox()).rejects.toThrow("MailPool 邮箱池已耗尽");
+  });
+
   it("reserves pool emails across provider instances", async () => {
     const providerA = new MailPoolProvider(buildConfig("alpha@example.com\nbeta@example.com"));
     const providerB = new MailPoolProvider(buildConfig("alpha@example.com\nbeta@example.com"));
