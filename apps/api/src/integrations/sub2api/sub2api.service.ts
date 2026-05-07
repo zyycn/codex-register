@@ -45,6 +45,11 @@ type JwtPayload = Record<string, unknown> & {
   "https://api.openai.com/auth"?: JwtAuthClaim | unknown;
 };
 
+type ExistingSub2ApiAccount = {
+  found: boolean;
+  id: number | null;
+};
+
 @Injectable()
 export class Sub2ApiService {
   resolveConfig(raw: Record<string, unknown> | null | undefined): Sub2ApiConfig {
@@ -82,29 +87,42 @@ export class Sub2ApiService {
       clientId: config.clientId || DEFAULT_CLIENT_ID,
     });
 
-    const target = `${config.apiUrl.replace(/\/+$/, "")}/api/v1/admin/accounts`;
-    const existingAccount = await checkExistingSub2ApiAccount({
+    const baseUrl = config.apiUrl.replace(/\/+$/, "");
+    const existingAccount = await findExistingSub2ApiAccount({
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
       email: token.email,
     });
+    if (existingAccount.found && existingAccount.id == null) {
+      return {
+        attempted: true,
+        ok: false,
+        message: "Sub2API 已存在同名账号但未返回 ID，已停止避免重复新增",
+        syncStatus: "failed",
+      };
+    }
+    const syncStatus = existingAccount.id != null ? "updated" : "uploaded";
+    const target = existingAccount.id != null
+      ? `${baseUrl}/api/v1/admin/accounts/${existingAccount.id}`
+      : `${baseUrl}/api/v1/admin/accounts`;
+    const method = existingAccount.id != null ? "PUT" : "POST";
+    const requestPayload = existingAccount.id != null ? buildSub2ApiUpdatePayload(payload) : payload;
     const headers = {
       "Content-Type": "application/json",
       Accept: "application/json, text/plain, */*",
-      Referer: `${config.apiUrl.replace(/\/+$/, "")}/admin/accounts`,
+      Referer: `${baseUrl}/admin/accounts`,
       "x-api-key": config.apiKey,
     };
 
     for (let attempt = 1; attempt <= DEFAULT_UPLOAD_RETRY_ATTEMPTS; attempt += 1) {
       try {
         const response = await fetchWithTimeout(target, {
-          method: "POST",
+          method,
           headers,
-          body: JSON.stringify(payload),
+          body: JSON.stringify(requestPayload),
         }, 30000);
 
         if (response.ok) {
-          const syncStatus = existingAccount ? "updated" : "uploaded";
           return {
             attempted: true,
             ok: true,
@@ -129,14 +147,14 @@ export class Sub2ApiService {
   }
 }
 
-async function checkExistingSub2ApiAccount(input: {
+async function findExistingSub2ApiAccount(input: {
   apiUrl: string;
   apiKey: string;
   email: string;
-}): Promise<boolean> {
+}): Promise<ExistingSub2ApiAccount> {
   const email = String(input.email || "").trim().toLowerCase();
   if (!email) {
-    return false;
+    return { found: false, id: null };
   }
   const baseUrl = input.apiUrl.replace(/\/+$/, "");
   const url = `${baseUrl}/api/v1/admin/accounts?search=${encodeURIComponent(email)}`;
@@ -150,11 +168,11 @@ async function checkExistingSub2ApiAccount(input: {
       },
     }, 30000);
     if (!response.ok) {
-      return false;
+      return { found: false, id: null };
     }
-    return payloadContainsEmail(await readJsonResponse(response), email);
+    return findAccountInPayload(await readJsonResponse(response), email);
   } catch {
-    return false;
+    return { found: false, id: null };
   }
 }
 
@@ -196,6 +214,11 @@ function buildSub2ApiPayload(params: {
     priority: 1,
     auto_pause_on_expired: true,
   };
+}
+
+function buildSub2ApiUpdatePayload(payload: Record<string, unknown>): Record<string, unknown> {
+  const { platform, ...updatePayload } = payload;
+  return updatePayload;
 }
 
 function parseGroupIds(raw: unknown): number[] {
@@ -321,35 +344,52 @@ async function readJsonResponse(response: Response): Promise<unknown> {
   }
 }
 
-function payloadContainsEmail(payload: unknown, email: string): boolean {
+function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiAccount {
   if (Array.isArray(payload)) {
-    return payload.some((item) => payloadContainsEmail(item, email));
+    for (const item of payload) {
+      const matched = findAccountInPayload(item, email);
+      if (matched.found) {
+        return matched;
+      }
+    }
+    return { found: false, id: null };
   }
   const object = readObject(payload);
   if (!object) {
-    return false;
+    return { found: false, id: null };
   }
 
   for (const key of ["email", "name"]) {
     if (String(object[key] || "").trim().toLowerCase() === email) {
-      return true;
+      return { found: true, id: readAccountId(object) };
     }
   }
 
   for (const key of ["extra", "account", "item", "data"]) {
-    if (payloadContainsEmail(object[key], email)) {
-      return true;
+    const matched = findAccountInPayload(object[key], email);
+    if (matched.found) {
+      return matched;
     }
   }
 
   for (const key of ["items", "records", "accounts", "list", "rows", "data"]) {
     const value = object[key];
-    if (Array.isArray(value) && value.some((item) => payloadContainsEmail(item, email))) {
-      return true;
+    if (!Array.isArray(value)) {
+      continue;
+    }
+    const matched = findAccountInPayload(value, email);
+    if (matched.found) {
+      return matched;
     }
   }
 
-  return false;
+  return { found: false, id: null };
+}
+
+function readAccountId(object: Record<string, unknown>): number | null {
+  const raw = object.id;
+  const id = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 function isTransientTlsError(error: unknown): boolean {
