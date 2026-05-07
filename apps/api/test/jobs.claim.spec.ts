@@ -467,16 +467,21 @@ describe("JobsService.claimNextJob", () => {
 
   it("does not let payload debug override env-owned browser debug behavior", async () => {
     const automation = {
-      runOnce: jest.fn().mockResolvedValue({
-        runId: "run-1",
+      runOnce: jest.fn().mockImplementation(async (options: any) => ({
+        runId: options.runId,
         status: "completed",
         startedAt: new Date().toISOString(),
         finishedAt: new Date().toISOString(),
+        artifactsDir: options.artifactsDir,
         finalUrl: "https://chatgpt.com/",
-      }),
+        email: "",
+        browser: {},
+        logs: [],
+      })),
     };
+    const { sqlite, db } = createDb();
     const service = new JobsService(
-      { db: {} } as any,
+      { db } as any,
       automation as any,
       {} as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
@@ -497,20 +502,26 @@ describe("JobsService.claimNextJob", () => {
     expect(options).not.toHaveProperty("browserVisible");
     expect(options).not.toHaveProperty("keepBrowserOpenForDebug");
     expect(options).not.toHaveProperty("waitForDebugOnError");
+    sqlite.close();
   });
 
   it("does not pass per-job debug browser flags for regular jobs", async () => {
     const automation = {
-      runOnce: jest.fn().mockResolvedValue({
-        runId: "run-1",
+      runOnce: jest.fn().mockImplementation(async (options: any) => ({
+        runId: options.runId,
         status: "completed",
         startedAt: new Date().toISOString(),
         finishedAt: new Date().toISOString(),
+        artifactsDir: options.artifactsDir,
         finalUrl: "https://chatgpt.com/",
-      }),
+        email: "",
+        browser: {},
+        logs: [],
+      })),
     };
+    const { sqlite, db } = createDb();
     const service = new JobsService(
-      { db: {} } as any,
+      { db } as any,
       automation as any,
       {} as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
@@ -529,6 +540,84 @@ describe("JobsService.claimNextJob", () => {
     expect(options).not.toHaveProperty("browserVisible");
     expect(options).not.toHaveProperty("keepBrowserOpenForDebug");
     expect(options).not.toHaveProperty("waitForDebugOnError");
+    sqlite.close();
+  });
+
+  it("activates a node proxy before starting automation", async () => {
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => ({
+        runId: options.runId,
+        status: "completed",
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        artifactsDir: options.artifactsDir,
+        finalUrl: "https://chatgpt.com/",
+        email: "",
+        browser: {},
+        logs: [],
+      })),
+    };
+    const nodeProxy = {
+      activateRandomNode: jest.fn().mockResolvedValue({
+        selector: "GLOBAL",
+        node: "HK 01",
+        delayMs: 88,
+        testedNodes: 2,
+        availableNodes: 1,
+      }),
+    };
+    const { sqlite, db } = createDb();
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+      nodeProxy as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
+    expect(eventRows.some((item) => item.message.includes("节点代理已测速并切换"))).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "log" && item.message.includes("节点代理已测速并切换"))).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "status" && item.message.includes("节点代理已测速并切换"))).toBe(true);
+    sqlite.close();
+  });
+
+  it("does not start automation when node proxy activation fails", async () => {
+    const automation = {
+      runOnce: jest.fn(),
+    };
+    const nodeProxy = {
+      activateRandomNode: jest.fn().mockRejectedValue(new Error("节点代理切换失败")),
+    };
+    const { sqlite, db } = createDb();
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+      nodeProxy as any,
+    );
+
+    const result = await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    expect(automation.runOnce).not.toHaveBeenCalled();
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("节点代理切换失败");
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, result.runId));
+    expect(run?.status).toBe("running");
+    sqlite.close();
   });
 
   it("persists live run logs into run_events during execution", async () => {
@@ -538,8 +627,8 @@ describe("JobsService.claimNextJob", () => {
     const automation = {
       runOnce: jest.fn().mockImplementation(async (options: any) => {
         await options.onStart({
-          runId: "run-events-1",
-          artifactsDir: "/tmp/run-events-1",
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
           email: "user@example.com",
           browser: {
             provider: "cloakbrowser",
@@ -581,11 +670,11 @@ describe("JobsService.claimNextJob", () => {
           },
         });
         return {
-          runId: "run-events-1",
+          runId: options.runId,
           status: "completed",
           startedAt,
           finishedAt,
-          artifactsDir: "/tmp/run-events-1",
+          artifactsDir: options.artifactsDir,
           finalUrl: "https://chatgpt.com/",
           email: "user@example.com",
           browser: {
@@ -635,13 +724,15 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    const entries = await listRunLogEntries(db, "run-events-1");
-    expect(entries.map((item) => item.message)).toEqual([
+    const runId = automation.runOnce.mock.calls[0][0].runId;
+    const entries = await listRunLogEntries(db, runId);
+    expect(entries.map((item) => item.message)).toEqual(expect.arrayContaining([
       "准备启动浏览器",
       "开始步骤 1/3: fill-email",
       "流程执行完成",
-    ]);
-    const eventRows = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "run-events-1")).orderBy(asc(schema.runEvents.eventType), asc(schema.runEvents.sequence));
+      "运行准备开始",
+    ]));
+    const eventRows = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, runId)).orderBy(asc(schema.runEvents.eventType), asc(schema.runEvents.sequence));
     expect(eventRows.some((item) => item.eventType === "status" && item.message === "运行开始")).toBe(true);
     expect(eventRows.some((item) => item.eventType === "browser" && item.message === "浏览器已连接")).toBe(true);
     expect(eventRows.some((item) => item.eventType === "step" && item.message === "步骤开始: fill-email")).toBe(true);
@@ -661,12 +752,12 @@ describe("JobsService.claimNextJob", () => {
       meta: {},
     }));
     const automation = {
-      runOnce: jest.fn().mockResolvedValue({
-        runId: "run-log-summary-1",
+      runOnce: jest.fn().mockImplementation(async (options: any) => ({
+        runId: options.runId,
         status: "completed",
         startedAt,
         finishedAt,
-        artifactsDir: "/tmp/run-log-summary-1",
+        artifactsDir: options.artifactsDir,
         finalUrl: "https://chatgpt.com/",
         email: "user@example.com",
         browser: {
@@ -678,7 +769,7 @@ describe("JobsService.claimNextJob", () => {
           fingerprintSeedUsed: "",
         },
         logs,
-      }),
+      })),
     };
     const service = new JobsService(
       { db } as any,
@@ -697,11 +788,12 @@ describe("JobsService.claimNextJob", () => {
       batchId: null,
     }, result);
 
-    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "run-log-summary-1"));
-    const eventLogs = await listRunLogEntries(db, "run-log-summary-1");
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, result.runId));
+    const eventLogs = await listRunLogEntries(db, result.runId);
     const storedSummary = JSON.parse(String(run?.logsJson || "[]"));
 
-    expect(eventLogs).toHaveLength(25);
+    expect(eventLogs).toHaveLength(26);
+    expect(eventLogs.some((item) => item.message === "运行准备开始")).toBe(true);
     expect(storedSummary).toHaveLength(20);
     expect(storedSummary[0]?.message).toBe("log-6");
     expect(storedSummary[19]?.message).toBe("log-25");
@@ -710,11 +802,12 @@ describe("JobsService.claimNextJob", () => {
   });
 
   it("reports automation failures without leaking a headless config flag", async () => {
+    const { sqlite, db } = createDb();
     const automation = {
       runOnce: jest.fn().mockRejectedValue(new Error("boom")),
     };
     const service = new JobsService(
-      { db: {} } as any,
+      { db } as any,
       automation as any,
       {} as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
@@ -731,6 +824,7 @@ describe("JobsService.claimNextJob", () => {
     expect(result.status).toBe("failed");
     expect(result.browser.headless).toBe(false);
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    sqlite.close();
   });
 
   it("keeps pending jobs runnable when one batch job fails", async () => {

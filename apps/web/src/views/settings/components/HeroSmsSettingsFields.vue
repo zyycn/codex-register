@@ -57,32 +57,31 @@ const operatorSelectOptions = computed(() => {
 </script>
 
 <template>
-  <div class="grid max-w-xl gap-3">
-    <div>
-      <label class="text-xs text-(--ui-text-muted)">HeroSMS API Key</label>
-      <div class="mt-2">
-        <BaseInput
-          :model-value="props.modelValue.heroSmsApiKey"
-          type="password"
-          placeholder="api key"
-          size="sm"
-          @update:model-value="updateField('heroSmsApiKey', String($event))"
-        />
+  <div class="grid gap-3 lg:grid-cols-4">
+      <div class="min-w-0">
+        <label class="text-xs text-(--ui-text-muted)">HeroSMS API Key</label>
+        <div class="mt-2">
+          <BaseInput
+            :model-value="props.modelValue.heroSmsApiKey"
+            type="password"
+            placeholder="api key"
+            size="sm"
+            @update:model-value="updateField('heroSmsApiKey', String($event))"
+          />
+        </div>
       </div>
-    </div>
-    <div>
-      <label class="text-xs text-(--ui-text-muted)">HeroSMS API URL</label>
-      <div class="mt-2">
-        <BaseInput
-          :model-value="props.modelValue.heroSmsBaseUrl"
-          placeholder="https://hero-sms.com/stubs/handler_api.php"
-          size="sm"
-          @update:model-value="updateField('heroSmsBaseUrl', String($event))"
-        />
+      <div class="min-w-0 lg:col-span-2">
+        <label class="text-xs text-(--ui-text-muted)">HeroSMS API URL</label>
+        <div class="mt-2">
+          <BaseInput
+            :model-value="props.modelValue.heroSmsBaseUrl"
+            placeholder="https://hero-sms.com/stubs/handler_api.php"
+            size="sm"
+            @update:model-value="updateField('heroSmsBaseUrl', String($event))"
+          />
+        </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">服务代码</label>
         <div class="mt-2">
           <BaseInput
@@ -93,9 +92,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div>
+      <div class="min-w-0 lg:col-span-2">
         <label class="text-xs text-(--ui-text-muted)">接码国家</label>
         <div class="mt-2">
           <BaseSelect
@@ -109,7 +106,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0 lg:col-span-2">
         <label class="text-xs text-(--ui-text-muted)">运营商</label>
         <div class="mt-2">
           <BaseSelect
@@ -123,9 +120,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-4">
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">最低单价</label>
         <div class="mt-2">
           <BaseInput
@@ -137,7 +132,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">最高单价</label>
         <div class="mt-2">
           <BaseInput
@@ -149,7 +144,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">验证码轮询次数</label>
         <div class="mt-2">
           <BaseInput
@@ -161,7 +156,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">验证码轮询间隔 ms</label>
         <div class="mt-2">
           <BaseInput
@@ -173,8 +168,7 @@ const operatorSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="text-xs leading-relaxed text-(--ui-text-muted)">
+    <div class="text-xs leading-relaxed text-(--ui-text-muted) lg:col-span-4">
       系统会先读取 HeroSMS 当前价格，在单价区间内选择最低可用价格并按固定价格购买；选择运营商后会在购买请求里携带 operator。
     </div>
   </div>

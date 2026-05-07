@@ -42,26 +42,33 @@ function updateSmsProvider(provider: string): void {
 <template>
   <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
     <section class="space-y-3">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
-          <span>短信接码</span>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
+            <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
+            <span>短信接码</span>
+          </div>
+          <div class="text-xs text-(--ui-text-muted)">
+            配置手机号接码供应商和轮询策略。
+          </div>
         </div>
-        <div class="text-xs text-(--ui-text-muted)">
-          配置手机号接码供应商和轮询策略。
-        </div>
+        <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
+          保存短信配置
+        </BaseButton>
       </div>
 
-      <div class="max-w-xl space-y-2">
-        <div class="max-w-sm">
-          <label class="text-xs text-(--ui-text-muted)">短信供应商</label>
-          <div class="mt-2">
-            <BaseSelect
-              :model-value="props.modelValue.smsProvider"
-              :options="smsOptions"
-              size="sm"
-              @update:modelValue="updateSmsProvider(String($event))"
-            />
+      <div class="space-y-3 border-t border-(--ui-border) pt-3">
+        <div class="grid gap-3 lg:grid-cols-3">
+          <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">短信供应商</label>
+            <div class="mt-2">
+              <BaseSelect
+                :model-value="props.modelValue.smsProvider"
+                :options="smsOptions"
+                size="sm"
+                @update:modelValue="updateSmsProvider(String($event))"
+              />
+            </div>
           </div>
         </div>
 
@@ -93,10 +100,5 @@ function updateSmsProvider(provider: string): void {
       </div>
     </section>
 
-    <div class="shrink-0 pt-2 pb-4">
-      <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-        保存短信配置
-      </BaseButton>
-    </div>
   </BaseCard>
 </template>

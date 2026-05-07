@@ -87,3 +87,37 @@ export interface ScheduleSettings {
   windowStart: string;
   windowEnd: string;
 }
+
+export interface NodeProxyItem {
+  name: string;
+  enabled: boolean;
+}
+
+export interface NodeProxySettings {
+  enabled: boolean;
+  controllerUrl: string;
+  secret: string;
+  selector: string;
+  selectors: string[];
+  nodes: NodeProxyItem[];
+}
+
+export interface NodeProxySelector {
+  name: string;
+  now: string;
+  type: string;
+}
+
+export interface NodeProxySelectorsResponse {
+  selectors: NodeProxySelector[];
+}
+
+export interface NodeProxyNodesResponse {
+  nodes: NodeProxyItem[];
+}
+
+export interface NodeProxyDelayResponse {
+  name: string;
+  delayMs: number | null;
+  ok: boolean;
+}

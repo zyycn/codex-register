@@ -15,7 +15,7 @@ const props = withDefaults(
 );
 
 const shellClass = computed(() => [
-  "inline-flex w-fit self-start items-center gap-3 rounded-(--ui-radius-sm) ui-control-sunken pl-3 pr-4 py-2 text-sm text-(--ui-text)",
+  "inline-flex max-w-full min-w-0 self-start items-center gap-3 rounded-(--ui-radius-sm) ui-control-sunken pl-3 pr-4 py-2 text-sm text-(--ui-text)",
   props.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
 ]);
 
@@ -35,7 +35,7 @@ const boxClass = computed(() => [
         <path d="m7.9 13.4-3.3-3.3-1.4 1.4 4.7 4.7L17 7l-1.4-1.4z" />
       </svg>
     </span>
-    <span v-if="props.label || $slots.default" class="leading-none">
+    <span v-if="props.label || $slots.default" class="min-w-0 leading-none">
       <slot>{{ props.label }}</slot>
     </span>
   </label>

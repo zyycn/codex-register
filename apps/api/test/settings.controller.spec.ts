@@ -510,4 +510,67 @@ describe("SettingsController", () => {
       mode: "continuous",
     }));
   });
+
+  it("persists normalized node proxy settings", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateNodeProxy({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090/",
+      secret: " secret ",
+      selector: "节点选择",
+      selectors: ["节点选择", " 漏网之鱼 ", "节点选择"],
+      nodes: [
+        { name: " HK 01 ", enabled: true },
+        { name: "HK 01", enabled: false },
+        { name: "US 01", enabled: false },
+        { name: "", enabled: true },
+      ],
+    });
+
+    expect(result).toEqual({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "secret",
+      selector: "节点选择",
+      selectors: ["节点选择", "漏网之鱼"],
+      nodes: [
+        { name: "HK 01", enabled: true },
+        { name: "US 01", enabled: false },
+      ],
+    });
+    expect(setJson).toHaveBeenCalledWith("runtime_node_proxy_config", result);
+  });
+
+  it("returns Clash selectors for node proxy settings", async () => {
+    const nodeProxy = {
+      listClashSelectors: jest.fn().mockResolvedValue([
+        { name: "🔎 OpenAI", now: "🇯🇵日本丨MIXˣ¹", type: "Selector" },
+      ]),
+    };
+    const controller = new SettingsController({
+      getJson: jest.fn().mockResolvedValue({
+        enabled: true,
+        controllerUrl: "http://127.0.0.1:9090",
+        secret: "secret",
+        selector: "GLOBAL",
+        nodes: [],
+      }),
+    } as any, nodeProxy as any);
+
+    const result = await controller.getNodeProxySelectors();
+
+    expect(result).toEqual({
+      selectors: [
+        { name: "🔎 OpenAI", now: "🇯🇵日本丨MIXˣ¹", type: "Selector" },
+      ],
+    });
+    expect(nodeProxy.listClashSelectors).toHaveBeenCalledWith({
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "secret",
+    });
+  });
 });

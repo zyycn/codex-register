@@ -10,6 +10,7 @@ import {
   getSmsPoolPools as fetchSmsPoolPools,
   getSmsPoolServices as fetchSmsPoolServices,
 } from "../automation/sms/sms-pool";
+import { NodeProxyService } from "../integrations/node-proxy/node-proxy.service";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
@@ -18,14 +19,18 @@ import {
 } from "../common/automation-config";
 import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import {
+  defaultRuntimeNodeProxyConfig,
   defaultRuntimeScheduleConfig,
+  normalizeRuntimeNodeProxyConfig,
   normalizeScheduleMode,
   normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
   RUNTIME_MAIL_SETTINGS_KEY,
+  RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RUNTIME_SMS_SETTINGS_KEY,
   RUNTIME_SUB2API_SETTINGS_KEY,
+  RuntimeNodeProxyConfig,
   RuntimeScheduleConfig,
   SettingsService,
 } from "./settings.service";
@@ -34,7 +39,10 @@ import { UpdateScheduleDto } from "./dto/update-schedule.dto";
 
 @Controller("settings")
 export class SettingsController {
-  constructor(private readonly settings: SettingsService) {}
+  constructor(
+    private readonly settings: SettingsService,
+    private readonly nodeProxy?: NodeProxyService,
+  ) {}
 
   @Get("integrations")
   async getIntegrations(): Promise<Record<string, unknown>> {
@@ -296,6 +304,73 @@ export class SettingsController {
     };
     await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, nextConfig);
     return nextConfig;
+  }
+
+  @Get("node-proxy")
+  async getNodeProxy(): Promise<RuntimeNodeProxyConfig> {
+    const config = await this.settings.getJson<RuntimeNodeProxyConfig>(
+      RUNTIME_NODE_PROXY_SETTINGS_KEY,
+      defaultRuntimeNodeProxyConfig(),
+    );
+    return normalizeRuntimeNodeProxyConfig(config);
+  }
+
+  @Put("node-proxy")
+  async updateNodeProxy(@Body() body: Partial<RuntimeNodeProxyConfig>): Promise<RuntimeNodeProxyConfig> {
+    const nextConfig = normalizeRuntimeNodeProxyConfig(body);
+    await this.settings.setJson(RUNTIME_NODE_PROXY_SETTINGS_KEY, nextConfig);
+    return nextConfig;
+  }
+
+  @Get("node-proxy/selectors")
+  async getNodeProxySelectors(
+    @Query("controllerUrl") controllerUrl?: string,
+    @Query("secret") secret?: string,
+  ): Promise<{ selectors: { name: string; now: string; type: string }[] }> {
+    const current = await this.getNodeProxy();
+    if (!this.nodeProxy) {
+      return { selectors: [] };
+    }
+    const selectors = await this.nodeProxy.listClashSelectors({
+      controllerUrl: String(controllerUrl ?? current.controllerUrl),
+      secret: String(secret ?? current.secret),
+    });
+    return { selectors };
+  }
+
+  @Get("node-proxy/nodes")
+  async getNodeProxyNodes(
+    @Query("controllerUrl") controllerUrl?: string,
+    @Query("secret") secret?: string,
+    @Query("selector") selector?: string,
+  ): Promise<{ nodes: { name: string; enabled: boolean }[] }> {
+    const current = await this.getNodeProxy();
+    if (!this.nodeProxy) {
+      return { nodes: [] };
+    }
+    const nodes = await this.nodeProxy.listClashNodes({
+      controllerUrl: String(controllerUrl ?? current.controllerUrl),
+      secret: String(secret ?? current.secret),
+      selector: String(selector ?? current.selector),
+    });
+    return { nodes };
+  }
+
+  @Get("node-proxy/delay")
+  async getNodeProxyDelay(
+    @Query("name") name?: string,
+    @Query("controllerUrl") controllerUrl?: string,
+    @Query("secret") secret?: string,
+  ): Promise<{ name: string; delayMs: number | null; ok: boolean }> {
+    const current = await this.getNodeProxy();
+    if (!this.nodeProxy) {
+      return { name: String(name || ""), delayMs: null, ok: false };
+    }
+    return this.nodeProxy.testNodeDelay({
+      name: String(name || ""),
+      controllerUrl: String(controllerUrl ?? current.controllerUrl),
+      secret: String(secret ?? current.secret),
+    });
   }
 
   private async loadRuntimeOverrides(): Promise<RuntimeConfigOverrides> {

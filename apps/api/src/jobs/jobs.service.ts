@@ -5,7 +5,7 @@ import { randomUUID } from "crypto";
 import { and, asc, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 
 import { AutomationService } from "../automation/automation.service";
-import { isDebugBrowserAlive } from "../automation/browser.utils";
+import { createRunId, isDebugBrowserAlive } from "../automation/browser.utils";
 import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
@@ -29,6 +29,7 @@ import {
 import { classifyAutomationError, mergeErrorInfoIntoResult } from "../common/automation-error-info";
 import { nowIso } from "../common/datetime";
 import { buildFrontendLogEntries } from "../common/logger.service";
+import { NodeProxyService } from "../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { DrizzleService } from "../database/drizzle.service";
 import { accounts, jobBatches, jobs, runs, smsActivationBindings, tokens } from "../database/schema";
@@ -86,6 +87,7 @@ export class JobsService {
     private readonly automation: AutomationService,
     private readonly sub2api: Sub2ApiService,
     private readonly settings: SettingsService,
+    private readonly nodeProxy?: NodeProxyService,
   ) {}
 
   async listJobs(options: { limit?: number; status?: string } = {}): Promise<ApiJobRecord[]> {
@@ -426,10 +428,62 @@ export class JobsService {
       config.startUrl = String(payload.startUrl);
     }
     const oauthOnly = job.mode === "oauth-only" || Boolean(payload.oauthOnly) || config.mail.provider === "oauth-mailpool";
+    const preflightRun = await this.createStartingRun(job.id, config, oauthOnly);
+    activeRunId = preflightRun.runId;
     try {
+      appendRunLogEvent(this.drizzle.db, preflightRun.runId, {
+        timestamp: preflightRun.startedAt,
+        level: "info",
+        emoji: "▶️",
+        message: "运行准备开始",
+        meta: {
+          jobId: job.id,
+          mode: oauthOnly ? "oauth-only" : "run",
+          startUrl: config.startUrl,
+        },
+      }, -1);
+      await appendSequencedRunEvent(this.drizzle.db, {
+        runId: preflightRun.runId,
+        eventType: "status",
+        timestamp: preflightRun.startedAt,
+        level: "info",
+        emoji: "▶️",
+        message: "运行准备开始",
+        meta: {
+          jobId: job.id,
+          mode: oauthOnly ? "oauth-only" : "run",
+          startUrl: config.startUrl,
+        },
+      });
+      const selectedProxy = await this.nodeProxy?.activateRandomNode() ?? null;
+      if (selectedProxy) {
+        const proxySwitchedAt = nowIso();
+        const proxySelectors = Array.isArray(selectedProxy.selectors) && selectedProxy.selectors.length > 0
+          ? selectedProxy.selectors.join(", ")
+          : selectedProxy.selector;
+        const proxyMessage = `节点代理已测速并切换 [${proxySelectors}]: ${selectedProxy.node} (${selectedProxy.delayMs}ms，可用 ${selectedProxy.availableNodes}/${selectedProxy.testedNodes})`;
+        appendRunLogEvent(this.drizzle.db, preflightRun.runId, {
+          timestamp: proxySwitchedAt,
+          level: "info",
+          emoji: "🌐",
+          message: proxyMessage,
+          meta: selectedProxy,
+        }, -2);
+        await appendSequencedRunEvent(this.drizzle.db, {
+          runId: preflightRun.runId,
+          eventType: "status",
+          timestamp: proxySwitchedAt,
+          level: "info",
+          emoji: "🌐",
+          message: proxyMessage,
+          meta: selectedProxy,
+        });
+      }
       const result = await this.automation.runOnce({
         config,
         oauthOnly,
+        runId: preflightRun.runId,
+        artifactsDir: preflightRun.artifactsDir,
         onStart: async (meta) => {
           activeRunId = meta.runId;
           await this.upsertRunningRun(job.id, meta);
@@ -446,6 +500,7 @@ export class JobsService {
               mode: meta.mode,
               email: meta.email,
               finalUrl: meta.finalUrl,
+              nodeProxy: selectedProxy,
             },
           });
           await appendSequencedRunEvent(this.drizzle.db, {
@@ -511,7 +566,7 @@ export class JobsService {
       await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
       return result;
     } catch (error) {
-      return this.buildFailedResult(job, error, config);
+      return this.buildFailedResult(job, error, config, preflightRun);
     }
   }
 
@@ -919,6 +974,19 @@ export class JobsService {
       errorText: result.error ?? null,
       logsJson: serializeLogSummary(result.logs),
     };
+    const updated = db
+      .update(runs)
+      .set(runValues)
+      .where(eq(runs.id, result.runId))
+      .run();
+    if (updated.changes > 0) {
+      db
+        .update(jobs)
+        .set({ runId: result.runId })
+        .where(eq(jobs.id, jobId))
+        .run();
+      return;
+    }
     db
       .insert(runs)
       .values({
@@ -985,6 +1053,62 @@ export class JobsService {
       })
       .where(and(eq(jobs.id, jobId), inArray(jobs.status, ACTIVE_JOB_STATUS_VALUES)))
       .run();
+  }
+
+  private async createStartingRun(
+    jobId: string,
+    config: AutomationConfig,
+    oauthOnly: boolean,
+  ): Promise<{ runId: string; artifactsDir: string; startedAt: string }> {
+    const runId = createRunId();
+    const startedAt = nowIso();
+    const artifactsDir = path.join(config.package.artifactsDir, runId);
+    fs.mkdirSync(artifactsDir, { recursive: true });
+    const browser = buildPendingBrowserSummary(config);
+    await this.drizzle.db
+      .insert(runs)
+      .values({
+        id: runId,
+        jobId,
+        status: "running",
+        startedAt,
+        finishedAt: startedAt,
+        email: "",
+        finalUrl: config.startUrl || null,
+        artifactsDir,
+        browserJson: serializeBrowserSummary(browser),
+        resultJson: null,
+        errorText: null,
+        logsJson: "[]",
+      })
+      .onConflictDoUpdate({
+        target: runs.id,
+        set: {
+          jobId,
+          status: "running",
+          startedAt,
+          finishedAt: startedAt,
+          email: "",
+          finalUrl: config.startUrl || null,
+          artifactsDir,
+          browserJson: serializeBrowserSummary(browser),
+          resultJson: null,
+          errorText: null,
+          logsJson: "[]",
+        },
+      });
+
+    await this.drizzle.db
+      .update(jobs)
+      .set({
+        status: "running",
+        runId,
+        artifactsDir,
+      })
+      .where(and(eq(jobs.id, jobId), inArray(jobs.status, ACTIVE_JOB_STATUS_VALUES)))
+      .run();
+
+    return { runId, artifactsDir, startedAt };
   }
 
   private async updateRunBrowserState(runId: string, browser: BrowserInfo): Promise<void> {
@@ -1485,26 +1609,19 @@ export class JobsService {
     job: Pick<JobRow, "id">,
     error: unknown,
     config: AutomationConfig,
+    preflightRun?: { runId: string; artifactsDir: string; startedAt: string },
   ): AutomationRunResult {
     const now = nowIso();
     const message = formatError(error);
     return {
-      runId: job.id,
+      runId: preflightRun?.runId ?? job.id,
       status: "failed",
-      startedAt: now,
+      startedAt: preflightRun?.startedAt ?? now,
       finishedAt: now,
-      artifactsDir: "",
+      artifactsDir: preflightRun?.artifactsDir ?? "",
       finalUrl: "",
       email: "",
-      browser: {
-        provider: "cloakbrowser",
-        profile: config.browser.profile,
-        requestedExecutablePath: config.browser.path,
-        actualExecutablePath: config.browser.path,
-        browserVersion: "",
-        headless: false,
-        fingerprintSeedUsed: "",
-      },
+      browser: buildPendingBrowserSummary(config),
       logs: [],
       result: mergeErrorInfoIntoResult({}, message) ?? undefined,
       error: message,
@@ -1589,6 +1706,19 @@ function serializeBrowserSummary(browser: BrowserInfo | Partial<BrowserInfo> | n
   };
 
   return JSON.stringify(summary);
+}
+
+function buildPendingBrowserSummary(config: AutomationConfig): BrowserInfo {
+  return {
+    provider: "cloakbrowser",
+    profile: config.browser.profile,
+    requestedExecutablePath: config.browser.path,
+    actualExecutablePath: config.browser.path,
+    browserVersion: "",
+    headless: false,
+    fingerprintSeedUsed: config.browser.fingerprintSeed,
+    lifecycleState: "closed",
+  };
 }
 
 function summarizeStepResult(step: unknown): Record<string, unknown> | null {

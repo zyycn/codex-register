@@ -2,6 +2,10 @@ import request from "@/lib/request";
 
 import type {
   IntegrationSettings,
+  NodeProxyDelayResponse,
+  NodeProxyNodesResponse,
+  NodeProxySelectorsResponse,
+  NodeProxySettings,
   ScheduleSettings,
   SmsCountriesResponse,
   SmsOperatorsResponse,
@@ -78,5 +82,44 @@ export async function updateScheduleSettings(input: ScheduleSettings): Promise<S
     method: "put",
     url: "/settings/schedule",
     data: input,
+  });
+}
+
+export async function getNodeProxySettings(): Promise<NodeProxySettings> {
+  return request<NodeProxySettings>({
+    method: "get",
+    url: "/settings/node-proxy",
+  });
+}
+
+export async function updateNodeProxySettings(input: NodeProxySettings): Promise<NodeProxySettings> {
+  return request<NodeProxySettings>({
+    method: "put",
+    url: "/settings/node-proxy",
+    data: input,
+  });
+}
+
+export async function getNodeProxySelectors(input: Pick<NodeProxySettings, "controllerUrl" | "secret">): Promise<NodeProxySelectorsResponse> {
+  return request<NodeProxySelectorsResponse>({
+    method: "get",
+    url: "/settings/node-proxy/selectors",
+    params: input,
+  });
+}
+
+export async function getNodeProxyNodes(input: Pick<NodeProxySettings, "controllerUrl" | "secret" | "selector">): Promise<NodeProxyNodesResponse> {
+  return request<NodeProxyNodesResponse>({
+    method: "get",
+    url: "/settings/node-proxy/nodes",
+    params: input,
+  });
+}
+
+export async function getNodeProxyDelay(input: Pick<NodeProxySettings, "controllerUrl" | "secret"> & { name: string }): Promise<NodeProxyDelayResponse> {
+  return request<NodeProxyDelayResponse>({
+    method: "get",
+    url: "/settings/node-proxy/delay",
+    params: input,
   });
 }

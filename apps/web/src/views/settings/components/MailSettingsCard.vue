@@ -27,18 +27,23 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
 <template>
   <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
     <section class="space-y-3">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-info)"></span>
-          <span>邮件配置</span>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
+            <span class="h-2 w-2 rounded-full bg-(--ui-info)"></span>
+            <span>邮件配置</span>
+          </div>
+          <div class="text-xs text-(--ui-text-muted)">
+            配置注册流程使用的邮箱来源。
+          </div>
         </div>
-        <div class="text-xs text-(--ui-text-muted)">
-          配置注册流程使用的邮箱来源。
-        </div>
+        <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
+          保存邮件配置
+        </BaseButton>
       </div>
 
-      <div class="max-w-xl space-y-2">
-        <div class="max-w-sm">
+      <div class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
+        <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">邮件供应商</label>
           <div class="mt-2">
             <BaseSelect
@@ -50,8 +55,8 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
           </div>
         </div>
 
-        <div v-if="props.modelValue.mailProvider === 'cfworker'" class="grid max-w-xl gap-3">
-          <div>
+        <template v-if="props.modelValue.mailProvider === 'cfworker'">
+          <div class="min-w-0 lg:col-span-2">
             <label class="text-xs text-(--ui-text-muted)">服务地址 / API URL</label>
             <div class="mt-2">
               <BaseInput
@@ -62,7 +67,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">管理员邮箱</label>
             <div class="mt-2">
               <BaseInput
@@ -73,7 +78,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">管理员密码/Token</label>
             <div class="mt-2">
               <BaseInput
@@ -85,7 +90,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">主域名</label>
             <div class="mt-2">
               <BaseInput
@@ -96,9 +101,9 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
               />
             </div>
           </div>
-        </div>
+        </template>
 
-        <div v-if="props.modelValue.mailProvider === 'mailpool' || props.modelValue.mailProvider === 'oauth-mailpool'" class="text-xs text-(--ui-text-muted)">
+        <div v-if="props.modelValue.mailProvider === 'mailpool' || props.modelValue.mailProvider === 'oauth-mailpool'" class="text-xs text-(--ui-text-muted) lg:col-span-3">
           {{ props.modelValue.mailProvider === "oauth-mailpool" ? "OAuth 邮箱池资源已独立，去" : "邮箱池资源已独立，去" }}
           <router-link class="text-(--ui-info)" to="/resources">资源页</router-link>
           管理。
@@ -106,10 +111,5 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
       </div>
     </section>
 
-    <div class="shrink-0 pt-2 pb-4">
-      <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-        保存邮件配置
-      </BaseButton>
-    </div>
   </BaseCard>
 </template>

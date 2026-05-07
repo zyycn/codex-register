@@ -13,6 +13,7 @@ export const RUNTIME_SMS_SETTINGS_KEY = "runtime_sms_config";
 export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
+export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
 
 export type RuntimeScheduleConfig = {
   enabled: boolean;
@@ -33,6 +34,43 @@ export type RuntimeScheduleCursor = {
   skippedReason?: string;
   updatedAt: string;
 };
+
+export type RuntimeNodeProxyItem = {
+  name: string;
+  enabled: boolean;
+};
+
+export type RuntimeNodeProxyConfig = {
+  enabled: boolean;
+  controllerUrl: string;
+  secret: string;
+  selector: string;
+  selectors: string[];
+  nodes: RuntimeNodeProxyItem[];
+};
+
+export function defaultRuntimeNodeProxyConfig(): RuntimeNodeProxyConfig {
+  return {
+    enabled: false,
+    controllerUrl: "http://127.0.0.1:9090",
+    secret: "",
+    selector: "GLOBAL",
+    selectors: ["GLOBAL"],
+    nodes: [],
+  };
+}
+
+export function normalizeRuntimeNodeProxyConfig(value: Partial<RuntimeNodeProxyConfig> | null | undefined): RuntimeNodeProxyConfig {
+  const fallback = defaultRuntimeNodeProxyConfig();
+  return {
+    enabled: Boolean(value?.enabled ?? fallback.enabled),
+    controllerUrl: normalizeControllerUrl(value?.controllerUrl, fallback.controllerUrl),
+    secret: String(value?.secret ?? fallback.secret).trim(),
+    selector: String(value?.selector ?? fallback.selector).trim() || fallback.selector,
+    selectors: normalizeRuntimeNodeProxySelectors(value?.selectors, value?.selector ?? fallback.selector),
+    nodes: normalizeRuntimeNodeProxyItems(value?.nodes),
+  };
+}
 
 export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
   return {
@@ -85,6 +123,56 @@ export function normalizeScheduleMode(value: unknown): RuntimeScheduleConfig["mo
     return value;
   }
   return "random";
+}
+
+function normalizeControllerUrl(value: unknown, fallback: string): string {
+  const text = String(value ?? "").trim().replace(/\/+$/, "");
+  if (!text) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(text);
+    return parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeRuntimeNodeProxyItems(value: unknown): RuntimeNodeProxyItem[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const nodes: RuntimeNodeProxyItem[] = [];
+  for (const item of value) {
+    const source = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const name = String(source.name ?? "").trim();
+    if (!name || seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    nodes.push({
+      name,
+      enabled: Boolean(source.enabled ?? true),
+    });
+  }
+  return nodes;
+}
+
+function normalizeRuntimeNodeProxySelectors(value: unknown, fallbackSelector: unknown): string[] {
+  const fallback = String(fallbackSelector || "GLOBAL").trim() || "GLOBAL";
+  const source = Array.isArray(value) ? value : [fallback];
+  const seen = new Set<string>();
+  const selectors: string[] = [];
+  for (const item of source) {
+    const selector = String(item || "").trim();
+    if (!selector || seen.has(selector)) {
+      continue;
+    }
+    seen.add(selector);
+    selectors.push(selector);
+  }
+  return selectors.length > 0 ? selectors : [fallback];
 }
 
 @Injectable()

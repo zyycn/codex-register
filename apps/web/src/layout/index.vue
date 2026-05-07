@@ -1,5 +1,5 @@
 <template>
-  <div class="h-dvh overflow-hidden bg-(--ui-page-bg) text-(--ui-text)">
+  <div class="fixed inset-0 overscroll-none overflow-clip bg-(--ui-page-bg) text-(--ui-text)">
     <div class="flex h-full min-h-0">
       <aside class="flex w-16 shrink-0 flex-col items-center justify-between bg-(--ui-surface-soft) px-2 py-3 shadow-(--ui-header-shadow)">
         <div class="flex flex-col items-center gap-3">
@@ -38,7 +38,7 @@
           </button>
         </div>
       </aside>
-      <section class="min-w-0 flex-1 overflow-y-auto p-3 md:h-full md:p-4">
+      <section class="min-w-0 flex-1 overscroll-contain overflow-y-auto p-3 md:h-full md:p-4">
         <router-view />
       </section>
     </div>

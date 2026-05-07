@@ -1,0 +1,293 @@
+import { Injectable } from "@nestjs/common";
+
+import {
+  defaultRuntimeNodeProxyConfig,
+  normalizeRuntimeNodeProxyConfig,
+  RUNTIME_NODE_PROXY_SETTINGS_KEY,
+  RuntimeNodeProxyConfig,
+  RuntimeNodeProxyItem,
+  SettingsService,
+} from "../../settings/settings.service";
+
+export type NodeProxySelection = {
+  selector: string;
+  selectors: string[];
+  node: string;
+  delayMs: number;
+  testedNodes: number;
+  availableNodes: number;
+};
+
+export type NodeProxyDelayResult = {
+  name: string;
+  delayMs: number | null;
+  ok: boolean;
+};
+
+export type NodeProxySelector = {
+  name: string;
+  now: string;
+  type: string;
+};
+
+@Injectable()
+export class NodeProxyService {
+  constructor(private readonly settings: SettingsService) {}
+
+  async activateRandomNode(): Promise<NodeProxySelection | null> {
+    const config = normalizeRuntimeNodeProxyConfig(
+      await this.settings.getJson<RuntimeNodeProxyConfig>(
+        RUNTIME_NODE_PROXY_SETTINGS_KEY,
+        defaultRuntimeNodeProxyConfig(),
+      ),
+    );
+    if (!config.enabled) {
+      return null;
+    }
+    const candidates = config.nodes.filter((node) => node.enabled && node.name.trim());
+    if (candidates.length === 0) {
+      throw new Error("节点代理已启用，但没有可用节点");
+    }
+    const availableNodes = await filterAvailableNodes(config, candidates);
+    if (availableNodes.length === 0) {
+      throw new Error("节点代理已启用，但已勾选节点测速全部不可用");
+    }
+    const before = await getClashSelectorNow(config);
+    const selectableNodes = availableNodes.length > 1
+      ? availableNodes.filter(candidate => candidate.node.name !== before)
+      : availableNodes;
+    const selected = selectableNodes[Math.floor(Math.random() * selectableNodes.length)];
+    const node = selected.node;
+    const selectors = resolveTargetSelectors(config);
+    for (const selector of selectors) {
+      await switchClashNode(config, selector, node);
+      const actual = await getClashSelectorNow(config, selector);
+      if (actual !== node.name) {
+        throw new Error(`节点代理切换未生效: ${selector} 当前为 ${actual || "未知"}，目标为 ${node.name}`);
+      }
+    }
+    return {
+      selector: config.selector,
+      selectors,
+      node: node.name,
+      delayMs: selected.delayMs,
+      testedNodes: candidates.length,
+      availableNodes: availableNodes.length,
+    };
+  }
+
+  async listClashSelectors(input: Pick<RuntimeNodeProxyConfig, "controllerUrl" | "secret">): Promise<NodeProxySelector[]> {
+    const config = normalizeRuntimeNodeProxyConfig({
+      enabled: true,
+      controllerUrl: input.controllerUrl,
+      secret: input.secret,
+      selector: "GLOBAL",
+      nodes: [],
+    });
+    const data = await clashRequest<{ proxies?: Record<string, ClashProxyInfo> }>(
+      config,
+      `/proxies`,
+      { method: "GET" },
+    );
+    const proxies = data.proxies ?? {};
+    return Object.values(proxies)
+      .filter(isSelectorProxy)
+      .map((proxy) => ({
+        name: String(proxy.name || "").trim(),
+        now: String(proxy.now || "").trim(),
+        type: String(proxy.type || "").trim(),
+      }))
+      .filter(selector => selector.name)
+      .sort((left, right) => sortSelectorNames(left.name, right.name));
+  }
+
+  async listClashNodes(input: Pick<RuntimeNodeProxyConfig, "controllerUrl" | "secret" | "selector">): Promise<RuntimeNodeProxyItem[]> {
+    const config = normalizeRuntimeNodeProxyConfig({
+      enabled: true,
+      controllerUrl: input.controllerUrl,
+      secret: input.secret,
+      selector: input.selector,
+      nodes: [],
+    });
+    const data = await clashRequest<{ proxies?: Record<string, ClashProxyInfo> }>(
+      config,
+      `/proxies`,
+      { method: "GET" },
+    );
+    const proxies = data.proxies ?? {};
+    const selector = proxies[config.selector];
+    const names = Array.isArray(selector?.all) ? selector.all : [];
+    return names
+      .map((name: unknown) => String(name || "").trim())
+      .filter(Boolean)
+      .filter(name => isSelectableLeafProxy(name, proxies))
+      .map((name) => ({ name, enabled: true }));
+  }
+
+  async testNodeDelay(
+    input: Pick<RuntimeNodeProxyConfig, "controllerUrl" | "secret"> & { name: string },
+  ): Promise<NodeProxyDelayResult> {
+    const config = normalizeRuntimeNodeProxyConfig({
+      enabled: true,
+      controllerUrl: input.controllerUrl,
+      secret: input.secret,
+      selector: "GLOBAL",
+      nodes: [],
+    });
+    const name = String(input.name || "").trim();
+    if (!name) {
+      throw new Error("节点名称不能为空");
+    }
+    return testNodeDelayWithConfig(config, name);
+  }
+}
+
+type ClashProxyInfo = {
+  all?: unknown[];
+  name?: unknown;
+  now?: unknown;
+  type?: unknown;
+};
+
+const CLASH_BUILT_IN_PROXY_NAMES = new Set(["DIRECT", "REJECT", "GLOBAL"]);
+const CLASH_GROUP_PROXY_TYPES = new Set([
+  "Selector",
+  "URLTest",
+  "Fallback",
+  "LoadBalance",
+  "Relay",
+]);
+
+function isSelectableLeafProxy(name: string, proxies: Record<string, ClashProxyInfo>): boolean {
+  if (CLASH_BUILT_IN_PROXY_NAMES.has(name.toUpperCase())) {
+    return false;
+  }
+  const proxy = proxies[name];
+  const type = String(proxy?.type || "").trim();
+  return !CLASH_GROUP_PROXY_TYPES.has(type);
+}
+
+function isSelectorProxy(proxy: ClashProxyInfo): boolean {
+  return String(proxy?.type || "").trim() === "Selector" && Array.isArray(proxy.all);
+}
+
+function sortSelectorNames(left: string, right: string): number {
+  if (left === "GLOBAL") {
+    return 1;
+  }
+  if (right === "GLOBAL") {
+    return -1;
+  }
+  return left.localeCompare(right, "zh-Hans-CN");
+}
+
+const NODE_PROXY_DELAY_TIMEOUT_MS = 5000;
+const NODE_PROXY_DELAY_TEST_URL = "https://www.gstatic.com/generate_204";
+const NODE_PROXY_HEALTHCHECK_CONCURRENCY = 6;
+
+type AvailableNodeProxy = {
+  node: RuntimeNodeProxyItem;
+  delayMs: number;
+};
+
+async function filterAvailableNodes(
+  config: RuntimeNodeProxyConfig,
+  nodes: RuntimeNodeProxyItem[],
+): Promise<AvailableNodeProxy[]> {
+  const results = await mapWithConcurrency(nodes, NODE_PROXY_HEALTHCHECK_CONCURRENCY, async (node) => {
+    const result = await testNodeDelayWithConfig(config, node.name).catch(() => null);
+    if (!result?.ok || result.delayMs === null) {
+      return null;
+    }
+    return {
+      node,
+      delayMs: result.delayMs,
+    };
+  });
+  return results.filter((result): result is AvailableNodeProxy => result !== null);
+}
+
+async function testNodeDelayWithConfig(config: RuntimeNodeProxyConfig, name: string): Promise<NodeProxyDelayResult> {
+  const query = new URLSearchParams({
+    timeout: String(NODE_PROXY_DELAY_TIMEOUT_MS),
+    url: NODE_PROXY_DELAY_TEST_URL,
+  });
+  const result = await clashRequest<{ delay?: unknown }>(
+    config,
+    `/proxies/${encodeURIComponent(name)}/delay?${query}`,
+    { method: "GET" },
+  );
+  const delayMs = Number(result.delay);
+  return {
+    name,
+    delayMs: Number.isFinite(delayMs) ? delayMs : null,
+    ok: Number.isFinite(delayMs),
+  };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let index = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (index < items.length) {
+      const currentIndex = index;
+      index += 1;
+      results[currentIndex] = await mapper(items[currentIndex]);
+    }
+  }));
+  return results;
+}
+
+function resolveTargetSelectors(config: RuntimeNodeProxyConfig): string[] {
+  const source = Array.isArray(config.selectors) && config.selectors.length > 0
+    ? config.selectors
+    : [config.selector];
+  return [...new Set(source.map(selector => String(selector || "").trim()).filter(Boolean))];
+}
+
+async function switchClashNode(config: RuntimeNodeProxyConfig, selector: string, node: RuntimeNodeProxyItem): Promise<void> {
+  await clashRequest(config, `/proxies/${encodeURIComponent(selector)}`, {
+    method: "PUT",
+    body: JSON.stringify({ name: node.name }),
+    headers: {
+      "Content-Type": "application/json",
+    },
+  });
+}
+
+async function getClashSelectorNow(config: RuntimeNodeProxyConfig, selector = config.selector): Promise<string> {
+  const data = await clashRequest<{ now?: unknown }>(
+    config,
+    `/proxies/${encodeURIComponent(selector)}`,
+    { method: "GET" },
+  );
+  return String(data.now || "").trim();
+}
+
+async function clashRequest<T>(
+  config: RuntimeNodeProxyConfig,
+  path: string,
+  init: RequestInit,
+): Promise<T> {
+  const response = await fetch(`${config.controllerUrl}${path}`, {
+    ...init,
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      ...init.headers,
+      ...(config.secret ? { Authorization: `Bearer ${config.secret}` } : {}),
+    },
+  });
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new Error(`Clash 控制接口失败: HTTP ${response.status}${body ? ` ${body.slice(0, 180)}` : ""}`);
+  }
+  if (response.status === 204) {
+    return {} as T;
+  }
+  return await response.json() as T;
+}

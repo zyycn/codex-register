@@ -81,6 +81,8 @@ export class AutomationService {
   async runOnce(options: {
     config: AutomationConfig;
     oauthOnly?: boolean;
+    runId?: string;
+    artifactsDir?: string;
     onStart?: (meta: {
       runId: string;
       artifactsDir: string;
@@ -133,7 +135,10 @@ export class AutomationService {
     identity.assertNotStopped = ensureNotStopped;
     identity.smsActivationBroker = smsActivationBroker;
 
-    const { runId, artifactsDir } = buildBrowserSessionPaths(config);
+    const { runId, artifactsDir } = buildBrowserSessionPaths(config, {
+      runId: options.runId,
+      artifactsDir: options.artifactsDir,
+    });
     identity.runId = runId;
     const startedAt = nowIso();
     if (smsActivationBroker) {

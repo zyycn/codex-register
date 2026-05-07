@@ -58,19 +58,24 @@ const isContinuousMode = computed(() => {
 <template>
   <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
     <section class="space-y-3">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
-          <span>定时任务</span>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
+            <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
+            <span>定时任务</span>
+          </div>
+          <div class="text-xs text-(--ui-text-muted)">
+            在时间范围内按固定频率自动创建任务批次。留空开始/结束时间表示全天生效。
+          </div>
         </div>
-        <div class="text-xs text-(--ui-text-muted)">
-          在时间范围内按固定频率自动创建任务批次。留空开始/结束时间表示全天生效。
-        </div>
+        <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
+          保存定时任务
+        </BaseButton>
       </div>
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">触发开关</div>
-        <div class="grid max-w-xl gap-3">
+        <div class="grid gap-3 lg:grid-cols-4">
           <BaseCheckbox
             :model-value="props.modelValue.enabled"
             label="启用定时任务"
@@ -81,7 +86,7 @@ const isContinuousMode = computed(() => {
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">执行频率</div>
-        <div class="grid max-w-xl grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-3">
+        <div class="grid gap-3 lg:grid-cols-4">
           <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">每隔</label>
             <div class="mt-2">
@@ -147,8 +152,8 @@ const isContinuousMode = computed(() => {
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">时间窗口</div>
-        <div class="grid max-w-xl gap-3 md:grid-cols-[minmax(0,12rem)_minmax(0,12rem)]">
-          <div>
+        <div class="grid gap-3 lg:grid-cols-2">
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">开始时间</label>
             <div class="mt-2">
               <BaseTimeInput
@@ -158,7 +163,7 @@ const isContinuousMode = computed(() => {
               />
             </div>
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">结束时间</label>
             <div class="mt-2">
               <BaseTimeInput
@@ -172,10 +177,5 @@ const isContinuousMode = computed(() => {
       </div>
     </section>
 
-    <div class="shrink-0 pt-2 pb-4">
-      <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-        保存定时任务
-      </BaseButton>
-    </div>
   </BaseCard>
 </template>

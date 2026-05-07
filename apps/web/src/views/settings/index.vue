@@ -1,21 +1,27 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
-import type { ComponentPublicInstance } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
+import BaseButton from "@/components/ui/BaseButton.vue";
 import {
   getHeroSmsCountries,
   getHeroSmsOperators,
   getIntegrationSettings,
+  getNodeProxyDelay,
+  getNodeProxyNodes,
+  getNodeProxySelectors,
+  getNodeProxySettings,
   getSmsPoolCountries,
   getSmsPoolPools,
   getSmsPoolServices,
   updateIntegrationSettings,
+  updateNodeProxySettings,
   getScheduleSettings,
   updateScheduleSettings,
 } from "@/api/settings";
-import type { IntegrationSettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
+import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
 import MailSettingsCard from "./components/MailSettingsCard.vue";
+import NodeProxySettingsCard from "./components/NodeProxySettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
 import SmsSettingsCard from "./components/SmsSettingsCard.vue";
 import Sub2ApiSettingsCard from "./components/Sub2ApiSettingsCard.vue";
@@ -25,6 +31,13 @@ const savingMail = ref(false);
 const savingSms = ref(false);
 const savingSub2Api = ref(false);
 const savingSchedule = ref(false);
+const savingNodeProxy = ref(false);
+const nodeProxySelectorsLoading = shallowRef(false);
+const nodeProxyNodesLoading = shallowRef(false);
+const testingAllNodeProxies = shallowRef(false);
+const testingNodeNames = ref<string[]>([]);
+const nodeProxySelectors = ref<NodeProxySelector[]>([]);
+const nodeProxyDelays = ref<Record<string, number | null>>({});
 const notice = ref<SettingsNotice | null>(null);
 const heroSmsCountries = ref<SmsCountry[]>([]);
 const heroSmsOperators = ref<SmsOperator[]>([]);
@@ -74,22 +87,27 @@ const scheduleSettings = ref<ScheduleSettings>({
   windowStart: "",
   windowEnd: "",
 });
-
-type SettingsCardKey = "mail" | "sms" | "sub2api" | "schedule";
-
-const MASONRY_ROW_HEIGHT = 8;
-const MASONRY_GAP = 16;
-const masonryContentItems = new Map<SettingsCardKey, HTMLElement>();
-const masonrySpans = ref<Record<SettingsCardKey, number>>({
-  mail: 1,
-  sms: 1,
-  sub2api: 1,
-  schedule: 1,
+const nodeProxySettings = ref<NodeProxySettings>({
+  enabled: false,
+  controllerUrl: "http://127.0.0.1:9090",
+  secret: "",
+  selector: "GLOBAL",
+  selectors: ["GLOBAL"],
+  nodes: [],
 });
 
+type SettingsCardKey = "mail" | "sms" | "sub2api" | "schedule" | "nodeProxy";
+const NODE_PROXY_DELAY_CONCURRENCY = 6;
+
+const activeSection = shallowRef<SettingsCardKey>("mail");
+const sectionOptions: Array<{ key: SettingsCardKey; label: string }> = [
+  { key: "mail", label: "邮件" },
+  { key: "sms", label: "短信" },
+  { key: "sub2api", label: "Sub2API" },
+  { key: "schedule", label: "定时" },
+  { key: "nodeProxy", label: "节点代理" },
+];
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
-let resizeObserver: ResizeObserver | null = null;
-let masonryRaf = 0;
 let heroSmsOperatorsRequestId = 0;
 let smsPoolServicesRequestId = 0;
 
@@ -115,14 +133,18 @@ function showNotice(
 }
 
 async function loadSettings(): Promise<void> {
-  const [nextIntegrationSettings, nextScheduleSettings] = await Promise.all([
+  const [nextIntegrationSettings, nextScheduleSettings, nextNodeProxySettings] = await Promise.all([
     getIntegrationSettings(),
     getScheduleSettings(),
+    getNodeProxySettings(),
   ]);
   integrationSettings.value = nextIntegrationSettings;
   scheduleSettings.value = nextScheduleSettings;
-  await loadSmsMetadata();
-  scheduleMasonryRefresh();
+  nodeProxySettings.value = nextNodeProxySettings;
+  await Promise.all([
+    loadSmsMetadata(),
+    loadNodeProxySelectors({ silent: true }),
+  ]);
 }
 
 async function loadSmsMetadata(): Promise<void> {
@@ -368,110 +390,266 @@ async function saveScheduleSettings(): Promise<void> {
   }
 }
 
+async function saveNodeProxySettings(): Promise<void> {
+  if (savingNodeProxy.value) {
+    return;
+  }
+  savingNodeProxy.value = true;
+  try {
+    nodeProxySettings.value = await updateNodeProxySettings(normalizeNodeProxySettings(nodeProxySettings.value));
+    showNotice("success", "节点代理已保存", "节点代理配置已同步到服务端。");
+  }
+  catch {
+    showNotice("error", "保存失败", "节点代理设置保存失败，请稍后重试。");
+  }
+  finally {
+    savingNodeProxy.value = false;
+  }
+}
+
+async function loadNodeProxySelectors(options: { silent?: boolean } = {}): Promise<void> {
+  if (nodeProxySelectorsLoading.value) {
+    return;
+  }
+  nodeProxySelectorsLoading.value = true;
+  try {
+    const response = await getNodeProxySelectors({
+      controllerUrl: nodeProxySettings.value.controllerUrl,
+      secret: nodeProxySettings.value.secret,
+    });
+    nodeProxySelectors.value = response.selectors;
+    if (
+      nodeProxySettings.value.selector
+      && !response.selectors.some(selector => selector.name === nodeProxySettings.value.selector)
+      && response.selectors.length > 0
+    ) {
+      nodeProxySettings.value = {
+        ...nodeProxySettings.value,
+        selector: response.selectors[0].name,
+        selectors: [response.selectors[0].name],
+        nodes: [],
+      };
+      nodeProxyDelays.value = {};
+      await loadNodeProxyNodes({ silent: true });
+    }
+    if (!options.silent) {
+      showNotice("success", "策略组已更新", `已从 Clash 控制接口拉取 ${response.selectors.length} 个策略组。`);
+    }
+  }
+  catch {
+    nodeProxySelectors.value = [];
+    if (!options.silent) {
+      showNotice("error", "拉取失败", "无法从 Clash 控制接口读取策略组，请检查控制地址和 Secret。");
+    }
+  }
+  finally {
+    nodeProxySelectorsLoading.value = false;
+  }
+}
+
+async function handleNodeProxySelectorChange(selector: string): Promise<void> {
+  nodeProxySettings.value = {
+    ...nodeProxySettings.value,
+    selector,
+    selectors: [selector, ...nodeProxySettings.value.selectors.filter(item => item !== selector)],
+    nodes: [],
+  };
+  nodeProxyDelays.value = {};
+  await loadNodeProxyNodes({ silent: true });
+}
+
+async function loadNodeProxyNodes(options: { silent?: boolean } = {}): Promise<void> {
+  if (nodeProxyNodesLoading.value) {
+    return;
+  }
+  nodeProxyNodesLoading.value = true;
+  try {
+    const response = await getNodeProxyNodes({
+      controllerUrl: nodeProxySettings.value.controllerUrl,
+      secret: nodeProxySettings.value.secret,
+      selector: nodeProxySettings.value.selector,
+    });
+    const currentState = new Map(nodeProxySettings.value.nodes.map(node => [node.name, node.enabled]));
+    nodeProxySettings.value = {
+      ...nodeProxySettings.value,
+      nodes: response.nodes.map(node => ({
+        name: node.name,
+        enabled: currentState.get(node.name) ?? true,
+      })),
+    };
+    nodeProxyDelays.value = Object.fromEntries(
+      Object.entries(nodeProxyDelays.value).filter(([name]) => response.nodes.some(node => node.name === name)),
+    );
+    if (!options.silent) {
+      showNotice("success", "节点已更新", `已从 Clash 控制接口拉取 ${response.nodes.length} 个节点。`);
+    }
+  }
+  catch {
+    if (!options.silent) {
+      showNotice("error", "拉取失败", "无法从 Clash 控制接口读取节点，请检查控制地址、Secret 和选择器。");
+    }
+  }
+  finally {
+    nodeProxyNodesLoading.value = false;
+  }
+}
+
+async function testNodeProxyDelay(name: string): Promise<void> {
+  if (testingNodeNames.value.length || testingAllNodeProxies.value) {
+    return;
+  }
+  testingNodeNames.value = [name];
+  try {
+    const result = await getNodeProxyDelay({
+      name,
+      controllerUrl: nodeProxySettings.value.controllerUrl,
+      secret: nodeProxySettings.value.secret,
+    });
+    nodeProxyDelays.value = {
+      ...nodeProxyDelays.value,
+      [name]: result.ok ? result.delayMs : null,
+    };
+  }
+  catch {
+    nodeProxyDelays.value = {
+      ...nodeProxyDelays.value,
+      [name]: null,
+    };
+  }
+  finally {
+    testingNodeNames.value = [];
+  }
+}
+
+async function testAllNodeProxyDelays(): Promise<void> {
+  if (testingAllNodeProxies.value || testingNodeNames.value.length) {
+    return;
+  }
+  const nodes = nodeProxySettings.value.nodes.map(node => node.name).filter(Boolean);
+  if (nodes.length === 0) {
+    return;
+  }
+  testingAllNodeProxies.value = true;
+  const nextDelays = { ...nodeProxyDelays.value };
+  try {
+    let nextIndex = 0;
+    const runNext = async (): Promise<void> => {
+      const index = nextIndex;
+      nextIndex += 1;
+      const name = nodes[index];
+      if (!name) {
+        return;
+      }
+      testingNodeNames.value = [...testingNodeNames.value, name];
+      try {
+        const result = await getNodeProxyDelay({
+          name,
+          controllerUrl: nodeProxySettings.value.controllerUrl,
+          secret: nodeProxySettings.value.secret,
+        });
+        nextDelays[name] = result.ok ? result.delayMs : null;
+      }
+      catch {
+        nextDelays[name] = null;
+      }
+      testingNodeNames.value = testingNodeNames.value.filter(item => item !== name);
+      nodeProxyDelays.value = { ...nextDelays };
+      await runNext();
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(NODE_PROXY_DELAY_CONCURRENCY, nodes.length) }, () => runNext()),
+    );
+  }
+  finally {
+    testingNodeNames.value = [];
+    testingAllNodeProxies.value = false;
+  }
+}
+
+function normalizeNodeProxySettings(value: NodeProxySettings): NodeProxySettings {
+  const seen = new Set<string>();
+  const nodes = value.nodes
+    .map(node => ({ name: String(node.name || "").trim(), enabled: Boolean(node.enabled) }))
+    .filter((node) => {
+      if (!node.name || seen.has(node.name)) {
+        return false;
+      }
+      seen.add(node.name);
+      return true;
+    });
+  return {
+    enabled: Boolean(value.enabled),
+    controllerUrl: String(value.controllerUrl || "http://127.0.0.1:9090").trim(),
+    secret: String(value.secret || "").trim(),
+    selector: String(value.selector || "GLOBAL").trim() || "GLOBAL",
+    selectors: normalizeNodeProxySelectors(value.selectors, value.selector),
+    nodes,
+  };
+}
+
+function normalizeNodeProxySelectors(selectors: string[] | undefined, fallbackSelector: string): string[] {
+  const fallback = String(fallbackSelector || "GLOBAL").trim() || "GLOBAL";
+  const seen = new Set<string>();
+  const normalized = (Array.isArray(selectors) ? selectors : [fallback])
+    .map(selector => String(selector || "").trim())
+    .filter((selector) => {
+      if (!selector || seen.has(selector)) {
+        return false;
+      }
+      seen.add(selector);
+      return true;
+    });
+  return normalized.length > 0 ? normalized : [fallback];
+}
+
 function normalizeScheduleMode(mode: ScheduleSettings["mode"]): ScheduleSettings["mode"] {
   return mode === "sequential" || mode === "continuous" ? mode : "random";
 }
 
 onMounted(() => {
-  resizeObserver = new ResizeObserver(() => {
-    scheduleMasonryRefresh();
-  });
-  for (const element of masonryContentItems.values()) {
-    resizeObserver.observe(element);
-  }
   void loadSettings();
 });
 
 onBeforeUnmount(() => {
-  if (masonryRaf) {
-    cancelAnimationFrame(masonryRaf);
-    masonryRaf = 0;
+  if (noticeTimer) {
+    clearTimeout(noticeTimer);
+    noticeTimer = null;
   }
-  resizeObserver?.disconnect();
-  resizeObserver = null;
 });
-
-watch([integrationSettings, scheduleSettings], () => {
-  scheduleMasonryRefresh();
-}, { deep: true });
-
-function setMasonryContentRef(key: SettingsCardKey) {
-  return (element: Element | ComponentPublicInstance | null): void => {
-    const existing = masonryContentItems.get(key);
-    if (existing) {
-      resizeObserver?.unobserve(existing);
-      masonryContentItems.delete(key);
-    }
-    const target = resolveElement(element);
-    if (target) {
-      masonryContentItems.set(key, target);
-      resizeObserver?.observe(target);
-      scheduleMasonryRefresh();
-    }
-  };
-}
-
-function resolveElement(element: Element | ComponentPublicInstance | null): HTMLElement | null {
-  if (element instanceof HTMLElement) {
-    return element;
-  }
-  if (element && "$el" in element && element.$el instanceof HTMLElement) {
-    return element.$el;
-  }
-  return null;
-}
-
-function scheduleMasonryRefresh(): void {
-  if (masonryRaf) {
-    return;
-  }
-  masonryRaf = requestAnimationFrame(() => {
-    masonryRaf = 0;
-    void nextTick(refreshMasonry);
-  });
-}
-
-function refreshMasonry(): void {
-  const nextSpans = { ...masonrySpans.value };
-  let changed = false;
-  for (const [key, element] of masonryContentItems) {
-    const height = element.getBoundingClientRect().height;
-    const span = Math.max(1, Math.ceil((height + MASONRY_GAP) / (MASONRY_ROW_HEIGHT + MASONRY_GAP)));
-    if (nextSpans[key] !== span) {
-      nextSpans[key] = span;
-      changed = true;
-    }
-  }
-  if (changed) {
-    masonrySpans.value = nextSpans;
-  }
-}
 </script>
 
 <template>
-  <div class="flex w-full flex-col items-start gap-4 text-(--ui-text)">
+  <div class="flex w-full flex-col items-start gap-4 text-(--ui-text) xl:h-full xl:min-h-0 xl:overflow-hidden">
     <AppPageHeader
       eyebrow="系统设置"
       title="集成与定时任务"
       description="维护系统对接信息和自动执行规则。"
     />
 
-    <div
-      class="grid w-full items-start gap-4 grid-flow-dense auto-rows-[8px]"
-      style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));"
-    >
-      <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.mail}` }">
+    <div class="flex w-full max-w-7xl min-h-0 flex-1 flex-col xl:overflow-hidden">
+      <div class="mb-4 inline-flex max-w-full shrink-0 flex-wrap gap-2 rounded-(--ui-radius-sm) border border-(--ui-border) bg-(--ui-surface-muted) p-1">
+        <BaseButton
+          v-for="option in sectionOptions"
+          :key="option.key"
+          size="sm"
+          variant="outline"
+          :active="activeSection === option.key"
+          @click="activeSection = option.key"
+        >
+          {{ option.label }}
+        </BaseButton>
+      </div>
+
+      <div v-if="activeSection === 'mail'" class="w-full min-w-0">
         <MailSettingsCard
-          :ref="setMasonryContentRef('mail')"
           :model-value="integrationSettings"
           :saving="savingMail"
           @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('mail')"
         />
       </div>
-      <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.sms}` }">
+      <div v-else-if="activeSection === 'sms'" class="w-full min-w-0">
         <SmsSettingsCard
-          :ref="setMasonryContentRef('sms')"
           :model-value="integrationSettings"
           :hero-sms-countries="heroSmsCountries"
           :hero-sms-operators="heroSmsOperators"
@@ -488,22 +666,39 @@ function refreshMasonry(): void {
           @save="saveIntegrationSettings('sms')"
         />
       </div>
-      <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.sub2api}` }">
+      <div v-else-if="activeSection === 'sub2api'" class="w-full min-w-0">
         <Sub2ApiSettingsCard
-          :ref="setMasonryContentRef('sub2api')"
           :model-value="integrationSettings"
           :saving="savingSub2Api"
           @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('sub2api')"
         />
       </div>
-      <div class="min-w-0" :style="{ gridRowEnd: `span ${masonrySpans.schedule}` }">
+      <div v-else-if="activeSection === 'schedule'" class="w-full min-w-0">
         <ScheduleSettingsCard
-          :ref="setMasonryContentRef('schedule')"
           :model-value="scheduleSettings"
           :saving="savingSchedule"
           @update:model-value="scheduleSettings = $event"
           @save="saveScheduleSettings"
+        />
+      </div>
+      <div v-else class="flex w-full min-w-0 xl:min-h-0 xl:flex-1 xl:overflow-hidden">
+        <NodeProxySettingsCard
+          :model-value="nodeProxySettings"
+          :saving="savingNodeProxy"
+          :loading-selectors="nodeProxySelectorsLoading"
+          :loading-nodes="nodeProxyNodesLoading"
+          :testing-all-nodes="testingAllNodeProxies"
+          :testing-node-names="testingNodeNames"
+          :selectors="nodeProxySelectors"
+          :node-delays="nodeProxyDelays"
+          @update:model-value="nodeProxySettings = $event"
+          @load-selectors="loadNodeProxySelectors"
+          @load-nodes="loadNodeProxyNodes"
+          @selector-change="handleNodeProxySelectorChange"
+          @test-all-nodes="testAllNodeProxyDelays"
+          @test-node="testNodeProxyDelay"
+          @save="saveNodeProxySettings"
         />
       </div>
     </div>

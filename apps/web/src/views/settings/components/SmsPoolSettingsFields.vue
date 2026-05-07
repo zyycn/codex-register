@@ -81,32 +81,31 @@ const poolSelectOptions = computed(() => {
 </script>
 
 <template>
-  <div class="grid max-w-xl gap-3">
-    <div>
-      <label class="text-xs text-(--ui-text-muted)">SMSPool API Key</label>
-      <div class="mt-2">
-        <BaseInput
-          :model-value="props.modelValue.smsPoolApiKey"
-          type="password"
-          placeholder="api key"
-          size="sm"
-          @update:model-value="updateField('smsPoolApiKey', String($event))"
-        />
+  <div class="grid gap-3 lg:grid-cols-4">
+      <div class="min-w-0">
+        <label class="text-xs text-(--ui-text-muted)">SMSPool API Key</label>
+        <div class="mt-2">
+          <BaseInput
+            :model-value="props.modelValue.smsPoolApiKey"
+            type="password"
+            placeholder="api key"
+            size="sm"
+            @update:model-value="updateField('smsPoolApiKey', String($event))"
+          />
+        </div>
       </div>
-    </div>
-    <div>
-      <label class="text-xs text-(--ui-text-muted)">SMSPool API URL</label>
-      <div class="mt-2">
-        <BaseInput
-          :model-value="props.modelValue.smsPoolBaseUrl"
-          placeholder="https://api.smspool.net"
-          size="sm"
-          @update:model-value="updateField('smsPoolBaseUrl', String($event))"
-        />
+      <div class="min-w-0 lg:col-span-2">
+        <label class="text-xs text-(--ui-text-muted)">SMSPool API URL</label>
+        <div class="mt-2">
+          <BaseInput
+            :model-value="props.modelValue.smsPoolBaseUrl"
+            placeholder="https://api.smspool.net"
+            size="sm"
+            @update:model-value="updateField('smsPoolBaseUrl', String($event))"
+          />
+        </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div>
+      <div class="min-w-0 lg:col-span-2">
         <label class="text-xs text-(--ui-text-muted)">接码国家</label>
         <div class="mt-2">
           <BaseSelect
@@ -120,7 +119,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0 lg:col-span-2">
         <label class="text-xs text-(--ui-text-muted)">服务</label>
         <div class="mt-2">
           <BaseSelect
@@ -134,9 +133,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">Pool</label>
         <div class="mt-2">
           <BaseSelect
@@ -150,7 +147,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">最高单价</label>
         <div class="mt-2">
           <BaseInput
@@ -162,7 +159,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">定价选项</label>
         <div class="mt-2">
           <BaseSelect
@@ -173,9 +170,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="grid gap-3 sm:grid-cols-2">
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">验证码轮询次数</label>
         <div class="mt-2">
           <BaseInput
@@ -187,7 +182,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-      <div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">验证码轮询间隔 ms</label>
         <div class="mt-2">
           <BaseInput
@@ -199,8 +194,7 @@ const poolSelectOptions = computed(() => {
           />
         </div>
       </div>
-    </div>
-    <div class="text-xs leading-relaxed text-(--ui-text-muted)">
+    <div class="text-xs leading-relaxed text-(--ui-text-muted) lg:col-span-4">
       系统会先读取 SMSPool 当前服务价格，未超过最高单价才调用 /purchase/sms 购买；服务、国家和 pool 均来自 SMSPool 接口。
     </div>
   </div>

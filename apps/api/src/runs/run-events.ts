@@ -78,7 +78,7 @@ export async function syncRunLogEvents(db: RunsDb, runId: string, entries: Logge
     return;
   }
 
-  const existingCount = await getEventCount(db, runId, LOG_EVENT_TYPE);
+  const existingCount = await getSyncedLogEventCount(db, runId);
   if (existingCount >= entries.length) {
     return;
   }
@@ -178,6 +178,18 @@ async function getEventCount(db: RunsDb, runId: string, eventType: RunEventType)
     .select({ count: sql<number>`count(*)` })
     .from(runEvents)
     .where(and(eq(runEvents.runId, runId), eq(runEvents.eventType, eventType)));
+  return Number(existingRow?.count ?? 0);
+}
+
+async function getSyncedLogEventCount(db: RunsDb, runId: string): Promise<number> {
+  const [existingRow] = await db
+    .select({ count: sql<number>`count(*)` })
+    .from(runEvents)
+    .where(and(
+      eq(runEvents.runId, runId),
+      eq(runEvents.eventType, LOG_EVENT_TYPE),
+      sql`${runEvents.sequence} >= 0`,
+    ));
   return Number(existingRow?.count ?? 0);
 }
 

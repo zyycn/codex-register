@@ -25,18 +25,23 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
 <template>
   <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
     <section class="space-y-3">
-      <div class="space-y-1">
-        <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-success)"></span>
-          <span>Sub2API</span>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
+            <span class="h-2 w-2 rounded-full bg-(--ui-success)"></span>
+            <span>Sub2API</span>
+          </div>
+          <div class="text-xs text-(--ui-text-muted)">
+            配置 refresh token 上传和分组同步。
+          </div>
         </div>
-        <div class="text-xs text-(--ui-text-muted)">
-          配置 refresh token 上传和分组同步。
-        </div>
+        <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
+          保存 Sub2API
+        </BaseButton>
       </div>
 
-      <div class="max-w-xl space-y-2">
-        <div>
+      <div class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
+        <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">Sub2API URL</label>
           <div class="mt-2">
             <BaseInput
@@ -47,7 +52,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
             />
           </div>
         </div>
-        <div>
+        <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">Sub2API Key</label>
           <div class="mt-2">
             <BaseInput
@@ -59,7 +64,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
             />
           </div>
         </div>
-        <div>
+        <div class="min-w-0 lg:col-span-3">
           <label class="text-xs text-(--ui-text-muted)">Sub2API 分组 ID</label>
           <div class="mt-2">
             <BaseInput
@@ -73,10 +78,5 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
       </div>
     </section>
 
-    <div class="shrink-0 pt-2 pb-4">
-      <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-        保存 Sub2API
-      </BaseButton>
-    </div>
   </BaseCard>
 </template>
