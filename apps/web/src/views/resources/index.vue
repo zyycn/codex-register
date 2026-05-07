@@ -341,7 +341,6 @@ onMounted(() => {
     <MailboxImportDialog
       :open="importDialogOpen"
       :importer="activeImporter"
-      :allow-duplicates="activePool === 'oauth'"
       @close="importDialogOpen = false"
       @imported="handleImported"
     />
