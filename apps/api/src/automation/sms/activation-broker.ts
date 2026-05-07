@@ -567,7 +567,7 @@ export class ActivationBroker<
           ...restoredActivation,
           canRequestAnotherSms: restoredActivation.canRequestAnotherSms ?? true,
           reusedExisting: true,
-          requiresAnotherSms: false,
+          requiresAnotherSms: restoredActivation.requiresAnotherSms ?? candidate.round > 1,
         };
       }
 

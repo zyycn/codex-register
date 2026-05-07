@@ -212,7 +212,7 @@ describe("ActivationBroker", () => {
     });
     expect(lease.activationId).toBe("act-pending");
     expect(lease.isNewActivation).toBe(false);
-    expect(lease.requestedAnotherSms).toBe(false);
+    expect(lease.requestedAnotherSms).toBe(true);
     expect(lease.round).toBe(1);
   });
 

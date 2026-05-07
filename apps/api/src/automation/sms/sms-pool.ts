@@ -1435,7 +1435,8 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
               }
             }
             let providerReadyForAnotherSms = false;
-            if (hasDeliveredSnapshot) {
+            const shouldRequestProviderResend = hasDeliveredSnapshot || isImmediateResend;
+            if (shouldRequestProviderResend) {
               try {
                 const result = await provider.requestAnotherSms(normalizedActivationId);
                 providerReadyForAnotherSms = true;
@@ -1444,6 +1445,8 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
                   attempt,
                   resendAttempt: resendAttempts,
                   maxResendAttempts,
+                  hadDeliveredSnapshot: hasDeliveredSnapshot,
+                  immediateResend: isImmediateResend,
                   result,
                 });
               } catch (resendError) {

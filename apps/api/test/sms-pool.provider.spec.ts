@@ -608,7 +608,7 @@ describe("createSmsPoolProvider", () => {
     );
   });
 
-  it("requests another SMS before reading status when immediate resend is required", async () => {
+  it("snapshots existing status before requesting another SMS when immediate resend is required", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "111111", full_sms: "Your code is 111111" }))
       .mockResolvedValueOnce(jsonResponse({ success: 1, message: "resend requested" }))
@@ -626,8 +626,9 @@ describe("createSmsPoolProvider", () => {
     expect(paths).toEqual(["/sms/check", "/sms/resend", "/sms/check"]);
   });
 
-  it("uses the page resend action instead of SMSPool resend before the first code arrives", async () => {
+  it("requests SMSPool resend immediately on a reused activation before the first visible code arrives", async () => {
     mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ success: 1, message: "resend requested" }))
       .mockResolvedValueOnce(jsonResponse({ status: 1, sms: "0", full_sms: "" }))
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({ status: 1, sms: "0", full_sms: "" }))
@@ -637,12 +638,13 @@ describe("createSmsPoolProvider", () => {
     const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 1, pollIntervalMs: 1 });
     await expect(provider.waitForVerificationCode("order-1", {
       resendImmediately: true,
+      suppressImmediateResendAction: true,
       resendAction,
     })).rejects.toThrow("SMSPool 长时间未收到验证码");
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
-    expect(paths).toEqual(["/sms/check", "/request/active", "/sms/check", "/request/active"]);
-    expect(resendAction).toHaveBeenCalledTimes(1);
+    expect(paths).toEqual(["/sms/check", "/request/active", "/sms/resend", "/sms/check", "/request/active"]);
+    expect(resendAction).not.toHaveBeenCalled();
   });
 
   it("honors a 480s wait window with page-only resends every 240s before the first code arrives", async () => {
