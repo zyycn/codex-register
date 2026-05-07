@@ -162,6 +162,18 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (
+    detail.includes("MailPool 配置不完整")
+    || detail.includes("CFWorker 配置不完整")
+  ) {
+    return {
+      code: "mail_provider_config_invalid",
+      category: "provider",
+      retryable: false,
+      detail,
+    };
+  }
+
   if (detail.includes("浏览器未成功启动")) {
     return {
       code: "browser_start_failed",

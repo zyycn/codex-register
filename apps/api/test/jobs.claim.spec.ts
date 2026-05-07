@@ -987,7 +987,16 @@ describe("JobsService.claimNextJob", () => {
     };
     const settings = {
       setNumber: jest.fn().mockResolvedValue(undefined),
-      getJson: jest.fn(async (_key, fallback) => fallback),
+      getJson: jest.fn(async (key, fallback) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            timezone: "Asia/Shanghai",
+            windows: [],
+          };
+        }
+        return fallback;
+      }),
       setJson: jest.fn().mockResolvedValue(undefined),
     };
     const service = new JobsService({ db } as any, automation as any, {} as any, settings as any);
@@ -1043,6 +1052,156 @@ describe("JobsService.claimNextJob", () => {
         expect.objectContaining({
           level: "warn",
           message: "邮箱池已空，请补充账号",
+        }),
+      ]),
+    );
+
+    sqlite.close();
+  });
+
+  it("pauses runtime when the mail provider config is invalid", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobBatches).values({
+      id: "b-mailpool-config",
+      name: "batch",
+      mode: "sequential",
+      totalCount: 2,
+      completedCount: 0,
+      status: "running",
+      payloadTemplateJson: "{}",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-mailpool-config-running",
+        batchId: "b-mailpool-config",
+        sequenceIndex: 1,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        runId: "r-mailpool-config-running",
+        artifactsDir: "/tmp/run-mailpool-config-running",
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-mailpool-config-pending",
+        batchId: "b-mailpool-config",
+        sequenceIndex: 2,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    await db.insert(schema.runs).values({
+      id: "r-mailpool-config-running",
+      jobId: "j-mailpool-config-running",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-mailpool-config-running",
+      browserJson: JSON.stringify({ lifecycleState: "open" }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = {
+      stopAllActiveRuns: jest.fn().mockResolvedValue(1),
+    };
+    const settings = {
+      setNumber: jest.fn().mockResolvedValue(undefined),
+      getJson: jest.fn(async (key, fallback) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            timezone: "Asia/Shanghai",
+            windows: [],
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobsService({ db } as any, automation as any, {} as any, settings as any);
+    const result = {
+      runId: "r-mailpool-config-running",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-mailpool-config-running",
+      finalUrl: null,
+      email: "user@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "MailPool 配置不完整，需要 mailPoolEmail",
+    };
+
+    await service.failJob(
+      {
+        id: "j-mailpool-config-running",
+        batchId: "b-mailpool-config",
+      },
+      result as any,
+    );
+
+    const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
+    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-mailpool-config"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-mailpool-config-running"));
+    const events = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "r-mailpool-config-running"));
+
+    expect(automation.stopAllActiveRuns).not.toHaveBeenCalled();
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual([
+      "MailPool 配置不完整，需要 mailPoolEmail",
+      "MailPool 配置不完整，需要 mailPoolEmail",
+    ]);
+    expect(batch?.status).toBe("failed");
+    expect(run?.status).toBe("failed");
+    expect(run?.errorText).toBe("MailPool 配置不完整，需要 mailPoolEmail");
+    expect(settings.setJson).toHaveBeenCalledWith(
+      "runtime_schedule_cursor",
+      expect.objectContaining({
+        pendingSlotKey: "",
+        nextAdvanceMs: 0,
+        skippedReason: "mail-provider-config-invalid",
+      }),
+    );
+    expect(settings.setJson).toHaveBeenCalledWith(
+      "runtime_schedule_config",
+      expect.objectContaining({
+        enabled: false,
+      }),
+    );
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "error",
+          message: "邮箱通道配置错误，已暂停定时任务",
         }),
       ]),
     );

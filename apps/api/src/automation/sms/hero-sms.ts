@@ -26,6 +26,7 @@ const HERO_SMS_REQUEST_RETRY_BASE_DELAY_MS = 1000;
 const HERO_SMS_REQUEST_RETRY_MAX_DELAY_MS = 5000;
 const HERO_SMS_RESEND_INTERVAL_MS = 60 * 1000;
 const HERO_SMS_MAX_RESEND_ATTEMPTS = 3;
+const HERO_SMS_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 125 * 1000;
 const HERO_SMS_TERMINAL_ACTIVATION_STATUSES = new Set([
   "6",
   "8",
@@ -221,6 +222,7 @@ export interface HeroSmsProvider extends SmsProvider<
   HeroSmsActivation,
   HeroSmsVerificationCode
 > {
+  setLogger(logger?: RunLogger): void;
   requestActivation(): Promise<HeroSmsActivation>;
   requestPhoneNumber(options: HeroSmsNumberRequestOptions): Promise<HeroSmsActivation>;
   markActivationReady(activationId: string | number): Promise<string>;
@@ -1674,6 +1676,12 @@ export function createHeroSmsProvider(config: HeroSmsProviderConfig): HeroSmsPro
   config.ignoredActivationIds = ignoredActivationIds;
 
   const provider: HeroSmsProvider = {
+    cancelAndWithdrawMinAgeMs: HERO_SMS_CANCEL_AND_WITHDRAW_MIN_AGE_MS,
+
+    setLogger(logger?: RunLogger): void {
+      config.logger = logger;
+    },
+
     async requestActivation(): Promise<HeroSmsActivation> {
       return provider.requestPhoneNumber(ensureDefaultRequestOptionsConfigured(config));
     },

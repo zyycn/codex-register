@@ -7,7 +7,7 @@ import type {
   SmsWaitForCodeOptions,
 } from "./provider";
 
-const ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 125 * 1000;
+const DEFAULT_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 0;
 const MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
 
 export type SmsBindingDraft = {
@@ -329,7 +329,10 @@ export class ActivationBroker<
     }
 
     const ageMs = Math.max(0, getActivationAgeMs(usage.activatedAt) ?? 0);
-    const waitMs = Math.max(0, ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS - ageMs);
+    const minAgeMs = Math.max(0, Math.floor(Number(
+      this.provider.cancelAndWithdrawMinAgeMs ?? DEFAULT_CANCEL_AND_WITHDRAW_MIN_AGE_MS,
+    ) || 0));
+    const waitMs = Math.max(0, minAgeMs - ageMs);
     const activationId = activation.activationId;
     this.provider.ignoreActivation?.(activationId);
     this.ignoredRestoredActivationIds.add(activationId);
@@ -413,8 +416,7 @@ export class ActivationBroker<
     }
 
     const shouldCancelAndWithdraw = outcome === "failed"
-      && usage.successCount === 0
-      && (getActivationAgeMs(usage.activatedAt) ?? 0) >= ACTIVATION_CANCEL_AND_WITHDRAW_MIN_AGE_MS;
+      && usage.successCount === 0;
 
     if (shouldCancelAndWithdraw) {
       await this.cancelCurrentActivation();

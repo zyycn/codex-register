@@ -35,6 +35,7 @@ export interface SmsProvider<
   Activation extends SmsActivation = SmsActivation,
   Verification extends SmsVerificationCode = SmsVerificationCode,
 > {
+  readonly cancelAndWithdrawMinAgeMs?: number;
   requestActivation(): Promise<Activation>;
   restoreActivation?(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<Activation | null>;
   requestAnotherSms(activationId: string): Promise<string>;

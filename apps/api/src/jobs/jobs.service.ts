@@ -695,7 +695,9 @@ export class JobsService {
         finalUrl: persistedResult.finalUrl ?? null,
       },
     });
-    await this.pauseRuntimeForMailboxPoolExhausted(result.error);
+    await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
+      runId: persistedResult.runId,
+    });
     if (job.batchId) {
       await this.replenishSmsBindingBatch(job.batchId, false);
     }
@@ -750,12 +752,22 @@ export class JobsService {
     }
   }
 
-  private async pauseRuntimeForMailboxPoolExhausted(errorText: string | null | undefined): Promise<void> {
+  private async pauseRuntimeForTerminalMailboxIssue(
+    errorText: string | null | undefined,
+    options: { runId?: string } = {},
+  ): Promise<void> {
     const detail = String(errorText || "").trim();
-    if (!isMailboxPoolExhausted(detail)) {
+    if (isMailboxPoolExhausted(detail)) {
+      await this.pauseRuntimeForMailboxPoolExhausted(detail);
       return;
     }
+    if (isMailProviderConfigInvalid(detail)) {
+      await this.pauseRuntimeForMailProviderConfigInvalid(detail, options.runId);
+      return;
+    }
+  }
 
+  private async pauseRuntimeForMailboxPoolExhausted(detail: string): Promise<void> {
     await this.automation.stopAllActiveRuns("mailpool-exhausted");
 
     const now = nowIso();
@@ -781,7 +793,36 @@ export class JobsService {
     }
   }
 
-  private async disableRuntimeScheduleForMailboxPoolEmpty(updatedAt: string): Promise<void> {
+  private async pauseRuntimeForMailProviderConfigInvalid(detail: string, currentRunId?: string): Promise<void> {
+    const now = nowIso();
+    await this.disableRuntimeScheduleForTerminalMailboxIssue("mail-provider-config-invalid", now);
+    const { runningRunIds } = await this.failOpenRuntimeRecords(detail, now);
+
+    const targetRunIds = Array.from(new Set([
+      ...runningRunIds,
+      String(currentRunId || "").trim(),
+    ].filter(Boolean)));
+
+    for (const runId of targetRunIds) {
+      await appendSequencedRunEvent(this.drizzle.db, {
+        runId,
+        eventType: "status",
+        timestamp: now,
+        level: "error",
+        emoji: "🧩",
+        message: "邮箱通道配置错误，已暂停定时任务",
+        meta: {
+          reason: "mail-provider-config-invalid",
+          error: detail,
+        },
+      });
+    }
+  }
+
+  private async disableRuntimeScheduleForTerminalMailboxIssue(
+    skippedReason: "mailbox-pool-empty" | "mail-provider-config-invalid",
+    updatedAt: string,
+  ): Promise<void> {
     const schedule = normalizeRuntimeScheduleConfig(
       await this.settings.getJson(
         RUNTIME_SCHEDULE_SETTINGS_KEY,
@@ -809,9 +850,13 @@ export class JobsService {
       ...cursor,
       pendingSlotKey: "",
       nextAdvanceMs: 0,
-      skippedReason: "mailbox-pool-empty",
+      skippedReason,
       updatedAt,
     });
+  }
+
+  private async disableRuntimeScheduleForMailboxPoolEmpty(updatedAt: string): Promise<void> {
+    await this.disableRuntimeScheduleForTerminalMailboxIssue("mailbox-pool-empty", updatedAt);
   }
 
   private async failOpenRuntimeRecords(
@@ -1754,6 +1799,11 @@ function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): 
 function isMailboxPoolExhausted(errorText: unknown): boolean {
   const detail = String(errorText || "").trim();
   return detail.includes(MAILBOX_POOL_EXHAUSTED_ERROR) || detail.includes(MAILBOX_POOL_EMPTY_WARNING);
+}
+
+function isMailProviderConfigInvalid(errorText: unknown): boolean {
+  const detail = String(errorText || "").trim();
+  return detail.includes("MailPool 配置不完整") || detail.includes("CFWorker 配置不完整");
 }
 
 function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): AutomationRunResult {

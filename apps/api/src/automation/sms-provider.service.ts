@@ -18,6 +18,7 @@ import { smsActivationBindings } from "../database/schema";
 
 type CachedSmsBroker = {
   broker: SmsActivationBroker;
+  setLogger(logger?: RunLogger): void;
 };
 
 @Injectable()
@@ -48,6 +49,7 @@ export class SmsProviderService {
     const cacheKey = buildHeroSmsBrokerCacheKey(config);
     const cached = this.brokerCache.get(cacheKey);
     if (cached) {
+      cached.setLogger(logger);
       logger?.info("HeroSMS 接码 broker 已复用", {
         service: config.sms.heroSmsService,
         country: config.sms.heroSmsCountry,
@@ -70,31 +72,32 @@ export class SmsProviderService {
       maxSuccessfulUsesPerActivation: 3,
     });
 
-    const broker = new ActivationBroker(
-      createHeroSmsProvider({
-        apiKey,
-        baseUrl: config.sms.heroSmsBaseUrl,
+    const provider = createHeroSmsProvider({
+      apiKey,
+      baseUrl: config.sms.heroSmsBaseUrl,
+      pollAttempts: config.sms.heroSmsPollAttempts,
+      pollIntervalMs: config.sms.heroSmsPollIntervalMs,
+      defaultRequestOptions: {
+        service: config.sms.heroSmsService,
+        country: config.sms.heroSmsCountry,
+        operator: config.sms.heroSmsOperator,
+        minPrice: config.sms.heroSmsMinPrice,
+        maxPrice: config.sms.heroSmsMaxPrice,
+      },
+      defaultWaitForCodeOptions: {
+        markReady: false,
+        completeOnCode: false,
         pollAttempts: config.sms.heroSmsPollAttempts,
         pollIntervalMs: config.sms.heroSmsPollIntervalMs,
-        defaultRequestOptions: {
-          service: config.sms.heroSmsService,
-          country: config.sms.heroSmsCountry,
-          operator: config.sms.heroSmsOperator,
-          minPrice: config.sms.heroSmsMinPrice,
-          maxPrice: config.sms.heroSmsMaxPrice,
-        },
-        defaultWaitForCodeOptions: {
-          markReady: false,
-          completeOnCode: false,
-          pollAttempts: config.sms.heroSmsPollAttempts,
-          pollIntervalMs: config.sms.heroSmsPollIntervalMs,
-        },
-        logger,
-      }),
+      },
+      logger,
+    });
+    const broker = new ActivationBroker(
+      provider,
       new SqliteSmsActivationBindingStore(this.drizzle),
       "herosms",
     );
-    this.brokerCache.set(cacheKey, { broker });
+    this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
   }
 
@@ -107,6 +110,7 @@ export class SmsProviderService {
     const cacheKey = buildSmsPoolBrokerCacheKey(config);
     const cached = this.brokerCache.get(cacheKey);
     if (cached) {
+      cached.setLogger(logger);
       logger?.info("SMSPool 接码 broker 已复用", {
         service: config.sms.smsPoolService,
         country: config.sms.smsPoolCountry,
@@ -129,30 +133,31 @@ export class SmsProviderService {
       maxSuccessfulUsesPerActivation: 3,
     });
 
-    const broker = new ActivationBroker(
-      createSmsPoolProvider({
-        apiKey,
-        baseUrl: config.sms.smsPoolBaseUrl,
+    const provider = createSmsPoolProvider({
+      apiKey,
+      baseUrl: config.sms.smsPoolBaseUrl,
+      pollAttempts: config.sms.smsPoolPollAttempts,
+      pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+      defaultRequestOptions: {
+        service: config.sms.smsPoolService,
+        country: config.sms.smsPoolCountry,
+        pool: config.sms.smsPoolPool,
+        maxPrice: config.sms.smsPoolMaxPrice,
+        pricingOption: config.sms.smsPoolPricingOption,
+      },
+      defaultWaitForCodeOptions: {
+        completeOnCode: false,
         pollAttempts: config.sms.smsPoolPollAttempts,
         pollIntervalMs: config.sms.smsPoolPollIntervalMs,
-        defaultRequestOptions: {
-          service: config.sms.smsPoolService,
-          country: config.sms.smsPoolCountry,
-          pool: config.sms.smsPoolPool,
-          maxPrice: config.sms.smsPoolMaxPrice,
-          pricingOption: config.sms.smsPoolPricingOption,
-        },
-        defaultWaitForCodeOptions: {
-          completeOnCode: false,
-          pollAttempts: config.sms.smsPoolPollAttempts,
-          pollIntervalMs: config.sms.smsPoolPollIntervalMs,
-        },
-        logger,
-      }),
+      },
+      logger,
+    });
+    const broker = new ActivationBroker(
+      provider,
       new SqliteSmsActivationBindingStore(this.drizzle),
       "sms-pool",
     );
-    this.brokerCache.set(cacheKey, { broker });
+    this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
   }
 }

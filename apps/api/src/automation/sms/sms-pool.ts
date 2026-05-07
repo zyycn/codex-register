@@ -86,6 +86,7 @@ export interface SmsPoolProvider extends SmsProvider<
   SmsPoolActivation,
   SmsPoolVerificationCode
 > {
+  setLogger(logger?: RunLogger): void;
   requestActivation(): Promise<SmsPoolActivation>;
   requestPhoneNumber(options: SmsPoolNumberRequestOptions): Promise<SmsPoolActivation>;
   getActivationStatus(activationId: string | number): Promise<SmsPoolCheckPayload>;
@@ -1187,6 +1188,10 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
   }
 
   const provider: SmsPoolProvider = {
+    setLogger(logger?: RunLogger): void {
+      config.logger = logger;
+    },
+
     async requestActivation(): Promise<SmsPoolActivation> {
       return provider.requestPhoneNumber(ensureDefaultRequestOptionsConfigured(config));
     },

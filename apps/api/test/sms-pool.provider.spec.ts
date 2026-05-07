@@ -578,6 +578,36 @@ describe("createSmsPoolProvider", () => {
     }));
   });
 
+  it("can update the logger used by a cached SMSPool provider", async () => {
+    const staleLogger = {
+      wait: jest.fn(),
+    };
+    const currentLogger = {
+      wait: jest.fn(),
+    };
+    mockedFetch.mockResolvedValue(jsonResponse({ status: 3, sms: "123456", full_sms: "Your code is 123456" }));
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+      logger: staleLogger as any,
+    });
+    provider.setLogger(currentLogger as any);
+
+    await expect(provider.waitForVerificationCode("order-1")).resolves.toEqual(expect.objectContaining({
+      code: "123456",
+    }));
+    expect(staleLogger.wait).not.toHaveBeenCalled();
+    expect(currentLogger.wait).toHaveBeenCalledWith(
+      "短信验证码等待已开始",
+      expect.objectContaining({
+        provider: "sms-pool",
+        activationId: "order-1",
+      }),
+    );
+  });
+
   it("requests another SMS before reading status when immediate resend is required", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "111111", full_sms: "Your code is 111111" }))

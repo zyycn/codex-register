@@ -72,6 +72,23 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies mail provider config errors as terminal provider errors", () => {
+    expect(classifyAutomationError("MailPool 配置不完整，需要 mailPoolEmail")).toEqual(
+      expect.objectContaining({
+        code: "mail_provider_config_invalid",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+    expect(classifyAutomationError("CFWorker 配置不完整，需要 apiBase、adminPassword/adminToken、domain")).toEqual(
+      expect.objectContaining({
+        code: "mail_provider_config_invalid",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+  });
+
   it("classifies mailbox verification timeouts as mailbox errors", () => {
     expect(classifyAutomationError("等待邮箱验证码超时: pool@example.com")).toEqual(
       expect.objectContaining({
