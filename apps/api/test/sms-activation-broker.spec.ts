@@ -640,7 +640,7 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(1);
   });
 
-  it("discards the local activation without ending provider activation when rotation is forced", async () => {
+  it("cancels an unused activation when replacement is explicitly requested", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()
         .mockResolvedValueOnce({
@@ -659,11 +659,11 @@ describe("ActivationBroker", () => {
     const broker = new ActivationBroker(provider);
 
     await broker.getActivation();
-    await broker.markAsFailed(true);
+    await broker.discardAndCancelCurrentActivation("replace_unused");
     const nextLease = await broker.getActivation();
 
     expect(provider.completeActivation).not.toHaveBeenCalled();
-    expect(provider.cancelActivation).not.toHaveBeenCalled();
+    expect(provider.cancelActivation).toHaveBeenCalledWith("act-1");
     expect(provider.ignoreActivation).toHaveBeenCalledWith("act-1");
     expect(nextLease.activationId).toBe("act-2");
   });
@@ -911,9 +911,7 @@ describe("ActivationBroker", () => {
       waitForVerificationCode: jest.fn().mockRejectedValue(waitError),
     });
     const bindingStore = {
-      getUsage: jest.fn()
-        .mockResolvedValueOnce({ successfulTokenBindings: 1 })
-        .mockResolvedValueOnce({ successfulTokenBindings: 0 }),
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
       markActivationClosed: jest.fn().mockResolvedValue(undefined),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
@@ -1004,6 +1002,7 @@ describe("ActivationBroker", () => {
     jest.useFakeTimers();
     try {
       const provider = buildProvider({
+        cancelAndWithdrawMinAgeMs: 125 * 1000,
         requestActivation: jest.fn()
           .mockResolvedValueOnce({
             activationId: "act-used",
@@ -1046,6 +1045,7 @@ describe("ActivationBroker", () => {
       const now = new Date("2026-04-15T01:36:00.000Z");
       jest.setSystemTime(now);
       const provider = buildProvider({
+        cancelAndWithdrawMinAgeMs: 125 * 1000,
         handleBackgroundCancelResult: jest.fn(),
         requestActivation: jest.fn()
           .mockResolvedValueOnce({

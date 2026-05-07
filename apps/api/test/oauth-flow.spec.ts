@@ -1852,7 +1852,7 @@ describe("handleOAuthAddPhoneState", () => {
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 60000,
+      waitTimeoutMs: 120000,
       maxResendAttempts: 0,
       keepAttemptOpenOnFailure: true,
     }));
