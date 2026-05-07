@@ -1,4 +1,4 @@
-import { NodeProxyService } from "../src/integrations/node-proxy/node-proxy.service";
+import { NodeProxyService, resolveClashControllerUrl } from "../src/integrations/node-proxy/node-proxy.service";
 
 describe("NodeProxyService", () => {
   afterEach(() => {
@@ -315,5 +315,12 @@ describe("NodeProxyService", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock).not.toHaveBeenCalledWith("http://127.0.0.1:9090/proxies/GLOBAL", expect.anything());
+  });
+
+  it("rewrites loopback Clash controller URLs to the Docker host inside containers", () => {
+    expect(resolveClashControllerUrl("http://127.0.0.1:9090", { dockerRuntime: true })).toBe("http://host.docker.internal:9090");
+    expect(resolveClashControllerUrl("http://localhost:9090/", { dockerRuntime: true, dockerHost: "172.17.0.1" })).toBe("http://172.17.0.1:9090");
+    expect(resolveClashControllerUrl("http://192.168.1.20:9090", { dockerRuntime: true })).toBe("http://192.168.1.20:9090");
+    expect(resolveClashControllerUrl("http://127.0.0.1:9090", { dockerRuntime: false })).toBe("http://127.0.0.1:9090");
   });
 });

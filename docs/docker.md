@@ -92,6 +92,7 @@ curl -I http://127.0.0.1:1455/assets/index-XKyRymim.js
 - Dockerfile 位于 `docker/Dockerfile`
 - Docker 忽略规则位于 `docker/Dockerfile.dockerignore`
 - 默认 Compose 使用仓库根目录下的 `runtime/browser`、`runtime/data`、`runtime/artifacts`、`runtime/profiles`
+- 默认 Compose 会把 `host.docker.internal` 指向宿主机；节点代理填 `http://127.0.0.1:9090` 时，容器内会自动改连宿主机 Clash Verge/Mihomo 控制接口
 - 容器默认只启动 API 和浏览器运行所需的 X 环境，不会自动拉起 `9222`、`9223`、`6080` 对应的调试附件
 - 需要时再显式执行 `docker exec -d codex-register start-codex-cdp-debug run|ui|takeover`
 - 宿主机 `9222` / `9223` 只是 CDP 附着入口；容器内真实浏览器分别使用 `19222` / `19223`

@@ -12,6 +12,8 @@ services:
       - ./apps/api/.env
     environment:
       TZ: Asia/Shanghai
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:1455:1455"
       - "127.0.0.1:6080:6080"

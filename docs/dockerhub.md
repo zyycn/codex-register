@@ -141,6 +141,7 @@ docker run -d \
   --name codex-register \
   --restart unless-stopped \
   --env-file ./codex-register.env \
+  --add-host host.docker.internal:host-gateway \
   -e TZ=Asia/Shanghai \
   -p 127.0.0.1:1455:1455 \
   -p 127.0.0.1:6080:6080 \
@@ -165,6 +166,8 @@ services:
       - ./codex-register.env
     environment:
       TZ: Asia/Shanghai
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:1455:1455"
       - "127.0.0.1:6080:6080"
@@ -176,6 +179,8 @@ services:
       - ./runtime/artifacts:/app/runtime/artifacts
       - ./runtime/profiles:/app/runtime/profiles
 ```
+
+节点代理连接宿主机 Clash Verge/Mihomo 时，页面里可以继续填 `http://127.0.0.1:9090`；容器内会自动改连 `host.docker.internal:9090`。
 
 启动：
 

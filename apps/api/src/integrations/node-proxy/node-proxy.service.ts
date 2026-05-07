@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { existsSync } from "node:fs";
 
 import {
   defaultRuntimeNodeProxyConfig,
@@ -274,7 +275,8 @@ async function clashRequest<T>(
   path: string,
   init: RequestInit,
 ): Promise<T> {
-  const response = await fetch(`${config.controllerUrl}${path}`, {
+  const controllerUrl = resolveClashControllerUrl(config.controllerUrl);
+  const response = await fetch(`${controllerUrl}${path}`, {
     ...init,
     headers: {
       Accept: "application/json, text/plain, */*",
@@ -290,4 +292,28 @@ async function clashRequest<T>(
     return {} as T;
   }
   return await response.json() as T;
+}
+
+export function resolveClashControllerUrl(
+  controllerUrl: string,
+  options: { dockerRuntime?: boolean; dockerHost?: string } = {},
+): string {
+  const url = new URL(controllerUrl);
+  const dockerRuntime = options.dockerRuntime ?? isDockerRuntime();
+  if (dockerRuntime && isLoopbackHost(url.hostname)) {
+    url.hostname = options.dockerHost || process.env.NODE_PROXY_DOCKER_HOST || "host.docker.internal";
+  }
+  return url.toString().replace(/\/$/, "");
+}
+
+function isDockerRuntime(): boolean {
+  return existsSync("/.dockerenv");
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === "localhost"
+    || host === "127.0.0.1"
+    || host === "::1"
+    || host === "[::1]";
 }
