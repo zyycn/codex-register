@@ -332,6 +332,56 @@ describe("createSmsPoolProvider", () => {
     expect(paths).toEqual(["/request/active"]);
   });
 
+  it("skips locally exhausted active SMSPool orders before choosing a reusable order", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([
+      {
+        order_code: "order-full-1",
+        cc: "1",
+        number: "5551234567",
+        phonenumber: "15551234567",
+        service: "OpenAI / ChatGPT",
+        status: "completed",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+      {
+        order_code: "order-archived-local",
+        cc: "1",
+        number: "5552223333",
+        phonenumber: "15552223333",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+      {
+        order_code: "order-reusable",
+        cc: "1",
+        number: "5557654321",
+        phonenumber: "15557654321",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+    ]));
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      ignoredActivationIds: new Set(["order-full-1", "order-archived-local"]),
+    });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-reusable",
+      phoneNumber: "15557654321",
+      reusedExisting: true,
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
   it("reuses completed SMSPool active orders even when provider reports zero time left", async () => {
     mockedFetch.mockResolvedValueOnce(jsonResponse([{
       order_code: "order-completed-zero-left",

@@ -9,6 +9,7 @@ import type {
 
 const DEFAULT_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 0;
 const MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
+const MAX_PROVIDER_ACTIVATION_ACQUIRE_ATTEMPTS = 12;
 export const SMS_ACTIVATION_BLOCKED_STATUS = "blocked";
 
 export type SmsBindingDraft = {
@@ -636,7 +637,7 @@ export class ActivationBroker<
       return restoredCooldownActivation;
     }
 
-    for (let attempt = 0; attempt < MAX_SUCCESSFUL_USES_PER_ACTIVATION; attempt += 1) {
+    for (let attempt = 0; attempt < MAX_PROVIDER_ACTIVATION_ACQUIRE_ATTEMPTS; attempt += 1) {
       const activation = await this.provider.requestActivation();
       const successfulTokenBindings = await this.getSuccessfulTokenBindings(activation);
       if (successfulTokenBindings < MAX_SUCCESSFUL_USES_PER_ACTIVATION) {

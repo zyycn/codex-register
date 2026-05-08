@@ -310,6 +310,74 @@ describe("SmsProviderService", () => {
     })).resolves.toEqual({ successfulTokenBindings: 3 });
   });
 
+  it("lists exhausted activation ids from closed orders and three completed token bindings", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    for (let index = 1; index <= 3; index += 1) {
+      await store.recordAttempt({
+        provider: "sms-pool",
+        activationId: "order-three-uses",
+        phoneNumber: "15551234567",
+        email: `user-${index}@example.com`,
+        runId: `run-completed-${index}`,
+        round: index,
+      });
+      await store.confirmSuccess({
+        provider: "sms-pool",
+        activationId: "order-three-uses",
+        phoneNumber: "15551234567",
+        email: `user-${index}@example.com`,
+        runId: `run-completed-${index}`,
+        accountId: `account-${index}`,
+        tokenPresent: true,
+        round: index,
+      });
+    }
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-one-use",
+      phoneNumber: "15557654321",
+      email: "single@example.com",
+      runId: "run-single",
+      round: 1,
+    });
+    await store.confirmSuccess({
+      provider: "sms-pool",
+      activationId: "order-one-use",
+      phoneNumber: "15557654321",
+      email: "single@example.com",
+      runId: "run-single",
+      accountId: "account-single",
+      tokenPresent: true,
+      round: 1,
+    });
+    await store.rememberClosedActivation({
+      provider: "sms-pool",
+      activationId: "order-archived",
+      phoneNumber: "15559876543",
+      status: "archived",
+    });
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-cooldown",
+      phoneNumber: "15550001111",
+      email: "cooldown@example.com",
+      runId: "run-cooldown",
+      round: 1,
+    });
+    await store.markActivationCooldown({
+      provider: "sms-pool",
+      activationId: "order-cooldown",
+      cooldownUntil: new Date(Date.now() - 1000),
+    });
+
+    expect(new Set(store.listExhaustedActivationIdsSync("sms-pool"))).toEqual(new Set([
+      "order-three-uses",
+      "order-archived",
+    ]));
+  });
+
   it.each(["cancelled", "archived"] as const)(
     "treats %s activations as fully used so provider active orders are not restored",
     async (status) => {

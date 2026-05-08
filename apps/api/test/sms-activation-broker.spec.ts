@@ -1124,6 +1124,47 @@ describe("ActivationBroker", () => {
     });
   });
 
+  it("skips more than three stale provider-side activations before accepting a fresh number", async () => {
+    const staleActivations = Array.from({ length: 6 }).map((_, index) => ({
+      activationId: `act-stale-${index + 1}`,
+      phoneNumber: `1555123456${index}`,
+      expiresAt: new Date(Date.now() + 60_000),
+      canRequestAnotherSms: true,
+      reusedExisting: true,
+    }));
+    const freshActivation = {
+      activationId: "act-fresh",
+      phoneNumber: "15557654321",
+      expiresAt: new Date(Date.now() + 60_000),
+      canRequestAnotherSms: true,
+    };
+    const provider = buildProvider({
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce(staleActivations[0])
+        .mockResolvedValueOnce(staleActivations[1])
+        .mockResolvedValueOnce(staleActivations[2])
+        .mockResolvedValueOnce(staleActivations[3])
+        .mockResolvedValueOnce(staleActivations[4])
+        .mockResolvedValueOnce(staleActivations[5])
+        .mockResolvedValueOnce(freshActivation),
+    });
+    const bindingStore = {
+      getUsage: jest.fn(async ({ activationId }: { activationId: string }) => ({
+        successfulTokenBindings: activationId === "act-fresh" ? 0 : 3,
+      })),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    const lease = await broker.getActivation();
+
+    expect(provider.requestActivation).toHaveBeenCalledTimes(7);
+    for (const activation of staleActivations) {
+      expect(provider.ignoreActivation).toHaveBeenCalledWith(activation.activationId);
+    }
+    expect(lease.activationId).toBe("act-fresh");
+    expect(lease.phoneNumber).toBe("15557654321");
+  });
+
   it("discards a phone-in-use activation after cancelling it at the minimum age", async () => {
     jest.useFakeTimers();
     try {

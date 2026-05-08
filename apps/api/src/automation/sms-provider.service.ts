@@ -73,6 +73,13 @@ export class SmsProviderService {
       maxSuccessfulUsesPerActivation: 3,
     });
 
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("herosms"));
+    if (ignoredActivationIds.size > 0) {
+      logger?.info("HeroSMS 已加载本地耗尽号码忽略集", {
+        ignoredActivationCount: ignoredActivationIds.size,
+      });
+    }
     const provider = createHeroSmsProvider({
       apiKey,
       baseUrl: config.sms.heroSmsBaseUrl,
@@ -91,11 +98,12 @@ export class SmsProviderService {
         pollAttempts: config.sms.heroSmsPollAttempts,
         pollIntervalMs: config.sms.heroSmsPollIntervalMs,
       },
+      ignoredActivationIds,
       logger,
     });
     const broker = new ActivationBroker(
       provider,
-      new SqliteSmsActivationBindingStore(this.drizzle),
+      bindingStore,
       "herosms",
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
@@ -134,6 +142,13 @@ export class SmsProviderService {
       maxSuccessfulUsesPerActivation: 3,
     });
 
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("sms-pool"));
+    if (ignoredActivationIds.size > 0) {
+      logger?.info("SMSPool 已加载本地耗尽号码忽略集", {
+        ignoredActivationCount: ignoredActivationIds.size,
+      });
+    }
     const provider = createSmsPoolProvider({
       apiKey,
       baseUrl: config.sms.smsPoolBaseUrl,
@@ -151,11 +166,12 @@ export class SmsProviderService {
         pollAttempts: config.sms.smsPoolPollAttempts,
         pollIntervalMs: config.sms.smsPoolPollIntervalMs,
       },
+      ignoredActivationIds,
       logger,
     });
     const broker = new ActivationBroker(
       provider,
-      new SqliteSmsActivationBindingStore(this.drizzle),
+      bindingStore,
       "sms-pool",
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
@@ -188,6 +204,36 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         and ${smsActivationBindings.tokenPresent} = 1
         and ${smsActivationBindings.status} = 'completed'`);
     return { successfulTokenBindings: Number(count || 0) };
+  }
+
+  async listExhaustedActivationIds(provider: string): Promise<string[]> {
+    return this.listExhaustedActivationIdsSync(provider);
+  }
+
+  listExhaustedActivationIdsSync(provider: string): string[] {
+    const rows = this.drizzle.db
+      .select({
+        activationId: smsActivationBindings.activationId,
+        closedCount: sql<number>`
+          sum(case when ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived') then 1 else 0 end)
+        `,
+        successfulTokenBindings: sql<number>`
+          sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end)
+        `,
+      })
+      .from(smsActivationBindings)
+      .where(eq(smsActivationBindings.provider, provider))
+      .groupBy(smsActivationBindings.activationId)
+      .having(sql`
+        sum(case when ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived') then 1 else 0 end) > 0
+        or sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end) >= 3
+      `)
+      .all() as Array<{
+      activationId: string;
+      closedCount: number;
+      successfulTokenBindings: number;
+    }>;
+    return rows.map(row => String(row.activationId || "").trim()).filter(Boolean);
   }
 
   async getCooldownReadyActivation(
