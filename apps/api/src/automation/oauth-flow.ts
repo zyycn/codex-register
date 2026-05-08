@@ -892,7 +892,24 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         });
 
         await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 手机验证码输入", async () => {
-          await fillFirstVisibleSelector(params.oauthPage, OAUTH_PHONE_CODE_SELECTORS, verification.code, params.oauthTimeoutMs);
+          params.logger?.action("OAuth 开始填写手机验证码", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            attempt,
+            codeLength: String(verification.code || "").length,
+          });
+          const selector = await fillOAuthPhoneVerificationCode(
+            params.oauthPage,
+            verification.code,
+            Math.min(params.oauthTimeoutMs, 15000),
+          );
+          params.logger?.success("OAuth 手机验证码已写入页面", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            attempt,
+            selector,
+            codeLength: String(verification.code || "").length,
+          });
           await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
         });
 
@@ -1155,15 +1172,23 @@ export const __test__ = {
   fillAboutYouExtraFields,
   parseBirthdateParts,
   waitForAboutYouCompletion,
+  fillOAuthPhoneVerificationCode,
   waitForOAuthPhoneOtpSubmissionTransition,
+  handleOAuthPhoneVerificationState,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await waitForOAuthPhoneOtpSubmissionTransition(
+  const transition = await waitForOAuthPhoneOtpSubmissionTransition(
     params.oauthPage,
     params.consentPathFragment,
     params.oauthTimeoutMs,
   );
+  if (transition === "invalid") {
+    throw new Error("OAuth 手机验证码提交未通过: invalid");
+  }
+  if (transition === "stalled") {
+    throw new Error("OAuth 手机验证码提交未通过: stalled");
+  }
   return { action: "continue", stepIndex: params.stepIndex };
 }
 
@@ -2937,6 +2962,54 @@ async function fillFirstVisibleSelector(page: AutomationPage, selectors: string[
       postSettleMs: 0,
     },
   );
+  return selector;
+}
+
+async function fillOAuthPhoneVerificationCode(page: AutomationPage, code: string, timeoutMs: number): Promise<string> {
+  const expected = String(code || "").trim();
+  if (!expected) {
+    throw new Error("手机验证码为空，无法填写");
+  }
+
+  const selector = await findFirstVisibleSelector(page, OAUTH_PHONE_CODE_SELECTORS, timeoutMs);
+  if (!selector) {
+    throw new Error(`未找到手机验证码输入框: ${OAUTH_PHONE_CODE_SELECTORS.join(" | ")}`);
+  }
+
+  const written = await page.evaluate(({ selector: targetSelector, value }: { selector: string; value: string }) => {
+    const input = document.querySelector<HTMLInputElement>(targetSelector);
+    if (!input) {
+      return "";
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (descriptor?.set) {
+      descriptor.set.call(input, value);
+    } else {
+      input.value = value;
+    }
+    input.setAttribute("value", value);
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.dispatchEvent(new Event("blur", { bubbles: true }));
+    return input.value;
+  }, {
+    selector,
+    value: expected,
+  }).catch(() => "");
+
+  if (String(written || "").trim() !== expected) {
+    await fillFirstVisibleSelector(page, [selector], expected, timeoutMs);
+    const readValue = (page as { $eval?: (selector: string, callback: (element: HTMLInputElement) => string) => Promise<string> }).$eval;
+    if (typeof readValue === "function") {
+      const actual = await readValue.call(page, selector, element => String(element.value || "").trim()).catch(() => "");
+      if (actual !== expected) {
+        throw new Error(`手机验证码未写入目标值: targetLength=${expected.length}, actualLength=${actual.length}`);
+      }
+    }
+  }
+
   return selector;
 }
 

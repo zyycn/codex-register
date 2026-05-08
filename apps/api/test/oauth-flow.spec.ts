@@ -1553,6 +1553,80 @@ describe("waitForOAuthPhoneOtpSubmissionTransition", () => {
   });
 });
 
+describe("fillOAuthPhoneVerificationCode", () => {
+  it("writes the phone code through the DOM setter and verifies the input value", async () => {
+    let inputValue = "";
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      evaluate: jest.fn(async (_callback: unknown, arg?: { value?: string }) => {
+        inputValue = String(arg?.value || "");
+        return inputValue;
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.fillOAuthPhoneVerificationCode(asOAuthPage(page), "612348", 500),
+    ).resolves.toBe("input[name='code']");
+
+    expect(inputValue).toBe("612348");
+  });
+});
+
+describe("handleOAuthPhoneVerificationState", () => {
+  it("fails fast when a standalone phone-verification page shows an invalid code", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/phone-verification"),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const previousDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "查看你的手机 验证码错误 继续 重新发送短信",
+          },
+          querySelector: jest.fn(() => ({ value: "123456" })),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = previousDocument;
+        }
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthPhoneVerificationState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {} as any,
+      logger: {} as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).rejects.toThrow("OAuth 手机验证码提交未通过: invalid");
+  });
+});
+
 describe("handleOAuthAddPhoneState", () => {
   it("cancels an unbound invalid phone and retries on the add-phone page with a new number", async () => {
     const firstLease = {

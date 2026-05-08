@@ -165,6 +165,63 @@ describe("NodeProxyService", () => {
     }));
   });
 
+  it("spreads random node selection across all available nodes before repeating", async () => {
+    const settings = {
+      getJson: jest.fn().mockResolvedValue({
+        enabled: true,
+        controllerUrl: "http://127.0.0.1:9090",
+        secret: "",
+        selector: "OpenAI",
+        selectors: ["OpenAI"],
+        nodes: [
+          { name: "US 01", enabled: true },
+          { name: "JP 01", enabled: true },
+          { name: "HK 01", enabled: true },
+        ],
+      }),
+    };
+    const selectedNodes: string[] = [];
+    let currentNode = "";
+    jest.spyOn(Math, "random").mockReturnValue(0);
+    jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const href = String(url);
+      if (
+        href.includes("/proxies/US%2001/delay")
+        || href.includes("/proxies/JP%2001/delay")
+        || href.includes("/proxies/HK%2001/delay")
+      ) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ delay: 180 }),
+        } as Response;
+      }
+      if (href.endsWith("/proxies/OpenAI")) {
+        if (init?.method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ now: currentNode }),
+          } as Response;
+        }
+        currentNode = JSON.parse(String(init?.body)).name;
+        selectedNodes.push(currentNode);
+        return {
+          ok: true,
+          status: 204,
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${href}`);
+    });
+    const service = new NodeProxyService(settings as any);
+
+    await service.activateRandomNode();
+    await service.activateRandomNode();
+    await service.activateRandomNode();
+
+    expect(new Set(selectedNodes)).toEqual(new Set(["US 01", "JP 01", "HK 01"]));
+  });
+
   it("applies the selected node to every configured Clash selector", async () => {
     const settings = {
       getJson: jest.fn().mockResolvedValue({
