@@ -141,16 +141,32 @@ describe("AppLoggerService", () => {
         displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
       }),
       expect.objectContaining({
-        message: "SMSPool 验证码状态对账",
-        displayMessage: "SMSPool 已对账验证码状态",
-        displayDetail: "这里会同时记录 /sms/check 和 /request/active 的状态，用来判断程序等待和平台状态是否一致。",
-      }),
-      expect.objectContaining({
         message: "短信验证码页面重发已触发",
         displayMessage: "短信验证码还没到，已触发页面重发",
         displayDetail: "这是页面侧的重发动作，和接码平台轮询分开记录，方便判断到底卡在哪一层。",
       }),
     ]);
+  });
+
+  it("keeps SMSPool reconcile logs in raw backend entries but hides them from frontend summaries", () => {
+    const logger = new AppLoggerService().createLogger();
+
+    logger.wait("SMSPool 验证码状态对账", {
+      activationId: "order-1",
+      checkStatus: 1,
+      checkCodePresent: false,
+      activeFound: true,
+      activeStatus: "completed",
+      activeCodePresent: true,
+    });
+
+    expect(logger.entries).toHaveLength(1);
+    expect(logger.entries[0]).toEqual(expect.objectContaining({
+      message: "SMSPool 验证码状态对账",
+      displayMessage: "SMSPool 已对账验证码状态",
+      displayDetail: "这里会同时记录 /sms/check 和 /request/active 的状态，用来判断程序等待和平台状态是否一致。",
+    }));
+    expect(buildFrontendLogEntries(logger.entries)).toEqual([]);
   });
 
   it("hides internal switch-to-otp step logs from frontend summaries", () => {

@@ -54,6 +54,7 @@ const FRONTEND_HIDDEN_LOG_MESSAGES = new Set([
   "网络响应异常",
   "轮询邮箱收件箱",
   "邮箱收件箱已拉取",
+  "SMSPool 验证码状态对账",
   "SMSPool 冷却号码平台 active 校验完成",
 ]);
 
