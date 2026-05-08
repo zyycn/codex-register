@@ -291,6 +291,7 @@ export interface AutomationRunResult {
   error?: string;
   tokenSnapshot?: TokenSnapshot | null;
   accountSnapshot?: AccountSnapshot | null;
+  smsBindingAttempted?: boolean;
   identity?: AutomationIdentity;
 }
 

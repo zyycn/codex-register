@@ -18,6 +18,23 @@ export interface SmsVerificationCode {
   rawStatus?: unknown;
 }
 
+export class SmsResendCooldownError extends Error {
+  readonly retryAfterSeconds: number;
+
+  constructor(message: string, retryAfterSeconds: number) {
+    super(message);
+    this.name = "SmsResendCooldownError";
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+export class SmsCodeSendNotStartedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SmsCodeSendNotStartedError";
+  }
+}
+
 export interface SmsWaitForCodeOptions {
   resendAction?: () => Promise<unknown>;
   waitTimeoutMs?: number;
@@ -28,6 +45,7 @@ export interface SmsWaitForCodeOptions {
   resendImmediately?: boolean;
   suppressImmediateResendAction?: boolean;
   keepAttemptOpenOnFailure?: boolean;
+  shouldAbort?: () => boolean | Promise<boolean>;
   assertNotStopped?: () => Promise<void>;
 }
 
@@ -41,6 +59,7 @@ export interface SmsProvider<
   requestAnotherSms(activationId: string): Promise<string>;
   waitForVerificationCode(activationId: string, options?: SmsWaitForCodeOptions): Promise<Verification>;
   completeActivation(activationId: string): Promise<string>;
+  unarchiveActivation?(activationId: string): Promise<string>;
   ignoreActivation?(activationId: string): void;
   handleBackgroundCancelResult?(event: {
     activationId: string;
@@ -76,6 +95,8 @@ export interface SmsActivationBroker {
   getCurrentUsage(): Promise<{ successfulTokenBindings: number }>;
   discardCurrentActivationIfUnused(reason?: string): Promise<boolean>;
   discardCurrentActivationForReplacement(reason?: string): Promise<void>;
+  blockCurrentActivation?(reason?: string): Promise<void>;
+  deferCurrentActivationUntil(cooldownUntil: Date, reason?: string): Promise<void>;
   confirmAccountSuccess(context: {
     runId: string;
     email: string;

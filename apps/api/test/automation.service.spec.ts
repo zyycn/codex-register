@@ -1001,6 +1001,74 @@ describe("AutomationService.runOnce", () => {
     expect(broker.markAsFailed).not.toHaveBeenCalled();
   });
 
+  it("releases a preacquired SMS activation as unused when OAuth completes without phone binding", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.sms.provider = "sms-pool";
+    config.sms.smsPoolApiKey = "key";
+    const page = {
+      url: () => "https://auth.openai.com/sign-in-with-chatgpt/codex/consent",
+      goto: jest.fn().mockResolvedValue(undefined),
+      waitForLoadState: jest.fn().mockResolvedValue(undefined),
+      click: jest.fn().mockResolvedValue(undefined),
+      fill: jest.fn().mockResolvedValue(undefined),
+      selectOption: jest.fn().mockResolvedValue(undefined),
+      evaluate: jest.fn().mockResolvedValue(""),
+      $: jest.fn().mockResolvedValue(null),
+      screenshot: jest.fn().mockResolvedValue(Buffer.from("")),
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-oauth-without-phone"),
+        runId: "run-oauth-without-phone",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const broker = {
+      getActivation: jest.fn().mockResolvedValue({
+        activationId: "act-unused",
+        phoneNumber: "16815929519",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      }),
+      releaseUnusedAttempt: jest.fn().mockResolvedValue(undefined),
+      discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(true),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "http://localhost:1455/auth/callback?code=ok",
+      tokens: {
+        access_token: "access",
+        refresh_token: "refresh",
+        id_token: "id",
+        expires_in: 3600,
+      },
+    } as any);
+
+    const service = createService({
+      browserService,
+      smsProviderService: {
+        create: jest.fn().mockReturnValue(broker),
+      },
+    });
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("completed");
+    expect(result.smsBindingAttempted).toBe(false);
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("preacquired_run_completed_without_phone");
+    expect(broker.releaseUnusedAttempt).not.toHaveBeenCalled();
+  });
+
   it("keeps the browser open in debug mode until manually stopped", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

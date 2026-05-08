@@ -54,7 +54,7 @@ const FRONTEND_HIDDEN_LOG_MESSAGES = new Set([
   "网络响应异常",
   "轮询邮箱收件箱",
   "邮箱收件箱已拉取",
-  "SMSPool DB 复用候选平台校验完成",
+  "SMSPool 冷却号码平台 active 校验完成",
 ]);
 
 const FRONTEND_HIDDEN_STEP_NAMES = new Set([
@@ -126,6 +126,12 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayMessage: "SMSPool 正在持续检查短信验证码",
     displayLevel: "wait",
     displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
+  },
+  "SMSPool 验证码状态对账": {
+    displayEmoji: "🧾",
+    displayMessage: "SMSPool 已对账验证码状态",
+    displayLevel: "wait",
+    displayDetail: "这里会同时记录 /sms/check 和 /request/active 的状态，用来判断程序等待和平台状态是否一致。",
   },
   "HeroSMS 短信验证码轮询中": {
     displayEmoji: "⏳",

@@ -222,7 +222,7 @@ describe("SmsProviderService", () => {
     }));
   });
 
-  it("marks an activation closed locally so pending rows cannot be restored later", async () => {
+  it("marks an activation closed locally without making it cooldown-restorable", async () => {
     const db = createInMemoryDb();
     const store = new SqliteSmsActivationBindingStore(db as any);
 
@@ -247,6 +247,118 @@ describe("SmsProviderService", () => {
       status: "archived",
       tokenPresent: false,
     }));
-    await expect(store.getPendingActivation("sms-pool")).resolves.toBeNull();
+    await expect(store.getCooldownReadyActivation("sms-pool")).resolves.toBeNull();
+  });
+
+  it("treats blocked activations as fully used so active provider orders are skipped", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-blocked",
+      phoneNumber: "15551234567",
+      email: "user@example.com",
+      runId: "run-1",
+      round: 1,
+    });
+    await store.markActivationClosed({
+      provider: "sms-pool",
+      activationId: "order-blocked",
+      status: "blocked",
+    });
+
+    await expect(store.getUsage({
+      provider: "sms-pool",
+      activationId: "order-blocked",
+    })).resolves.toEqual({ successfulTokenBindings: 3 });
+  });
+
+  it.each(["cancelled", "archived"] as const)(
+    "treats %s activations as fully used so provider active orders are not restored",
+    async (status) => {
+      const db = createInMemoryDb();
+      const store = new SqliteSmsActivationBindingStore(db as any);
+
+      await store.rememberClosedActivation({
+        provider: "sms-pool",
+        activationId: `order-${status}`,
+        phoneNumber: "15551234567",
+        status,
+      });
+
+      await expect(store.getUsage({
+        provider: "sms-pool",
+        activationId: `order-${status}`,
+      })).resolves.toEqual({ successfulTokenBindings: 3 });
+    },
+  );
+
+  it("persists a closed activation tombstone even when no run attempt was recorded", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    await store.rememberClosedActivation({
+      provider: "sms-pool",
+      activationId: "order-cancelled-before-attempt",
+      phoneNumber: "15551234567",
+      status: "cancelled",
+    });
+
+    const rows = await db.db.select().from(smsActivationBindings);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(expect.objectContaining({
+      provider: "sms-pool",
+      activationId: "order-cancelled-before-attempt",
+      phoneNumber: "15551234567",
+      email: "sms-pool:order-cancelled-before-attempt@sms.local",
+      runId: "sms-activation:sms-pool:order-cancelled-before-attempt",
+      status: "cancelled",
+      tokenPresent: false,
+    }));
+  });
+
+  it("returns only cooldown-ready activations for broker startup restoration", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+    const readyUntil = new Date(Date.now() - 1000);
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-cooldown",
+      phoneNumber: "15551234567",
+      email: "first@example.com",
+      runId: "run-1",
+      round: 1,
+    });
+    await store.markActivationCooldown({
+      provider: "sms-pool",
+      activationId: "order-cooldown",
+      cooldownUntil: readyUntil,
+    });
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-pending",
+      phoneNumber: "15557654321",
+      email: "second@example.com",
+      runId: "run-2",
+      round: 1,
+    });
+    await store.confirmSuccess({
+      provider: "sms-pool",
+      activationId: "order-completed",
+      phoneNumber: "15559876543",
+      email: "third@example.com",
+      runId: "run-2",
+      accountId: "account-2",
+      tokenPresent: true,
+      round: 1,
+    });
+
+    await expect(store.getCooldownReadyActivation("sms-pool")).resolves.toEqual({
+      activationId: "order-cooldown",
+      phoneNumber: "15551234567",
+      round: 1,
+    });
   });
 });

@@ -305,6 +305,15 @@ curl -s 'http://127.0.0.1:1455/api/runs?limit=5' | node -e "let s='';process.std
 
 SMSPool 调试必须同时看本地日志和平台状态。
 
+真实跑任务时，先看运行日志里的 `SMSPool 验证码状态对账`。这条日志会同时记录本地轮询和 SMSPool 平台状态：
+
+- `activationId`：本轮程序正在等的 SMSPool order id。
+- `checkStatus` / `checkCodePresent`：`/sms/check` 的状态和是否解析到验证码。
+- `activeFound` / `activeStatus` / `activeCodePresent` / `activeTimeLeft`：`/request/active` 是否还有同一个 order、平台 active 状态、是否有码和剩余时间。
+- 如果本地一直显示等待，但 `activeFound=true`、`activeStatus=completed`、`activeCodePresent=true`，说明平台已有验证码，本地不该继续盲等；立刻保留 run 日志、CDP 页面和下面两条 API 输出。
+- 如果 `checkCodePresent=true` 但 `activeFound=false`，通常只是历史验证码，不能当作当前 active 号码可用。
+- 如果 `activeFound=false` 且本地仍在等待同一 `activationId`，优先查本地状态机、取消/归档、冷却恢复路径。
+
 查当前 active 订单：
 
 ```bash
@@ -325,25 +334,10 @@ NODE
 查指定订单验证码：
 
 ```bash
-SMS_POOL_API_KEY='填你的 key'
-ORDER_ID='填 activationId'
-node - <<'NODE'
-const key = process.env.SMS_POOL_API_KEY;
-const orderid = process.env.ORDER_ID;
-async function post(path, body) {
-  const r = await fetch(`https://api.smspool.net${path}`, { method: 'POST', body: new URLSearchParams(body) });
-  const t = await r.text();
-  try { return JSON.parse(t); } catch { return t; }
-}
-(async () => {
-  const [active, check] = await Promise.all([
-    post('/request/active', { key }),
-    post('/sms/check', { key, orderid }),
-  ]);
-  console.log(JSON.stringify({ active, check }, null, 2));
-})();
-NODE
+pnpm smspool:status --orderid=填activationId
 ```
+
+这个脚本会读取 `apps/api/.env` 里的 `SMS_POOL_API_KEY` / `SMS_POOL_BASE_URL`，同时输出 `/request/active` 和 `/sms/check` 的原始响应，以及 `activeFound`、`activeStatus`、`activeCode`、`checkStatus`、`checkCode` 摘要。
 
 判断规则：
 
@@ -475,10 +469,12 @@ pnpm cdp html --port=9222 --url-match=about-you --selector='body'
 ### 平台有短信验证码，本地没拿到
 
 1. 从日志找 `activationId`。
-2. 查 SMSPool `/request/active`。
-3. 查 SMSPool `/sms/check`。
-4. 对照本地日志是否有“短信验证码已获取”。
-5. 如果平台 `completed` 且本地长期轮询，重点看 `apps/api/src/automation/sms/sms-pool.ts` 的验证码边界判断、重发前快照和旧码过滤。
+2. 先找最近一条 `SMSPool 验证码状态对账`，确认 `checkCodePresent` 和 `activeCodePresent`。
+3. 查 SMSPool `/request/active`。
+4. 查 SMSPool `/sms/check`。
+5. 对照本地日志是否有“短信验证码已获取”。
+6. 如果平台 `completed` 且本地长期轮询，重点看 `apps/api/src/automation/sms/sms-pool.ts` 的验证码边界判断、重发前快照和旧码过滤。
+7. 如果 `SMSPool 验证码状态对账` 已经显示 `activeCodePresent=true`，但流程没有继续，优先查验证码提交页面、CDP DOM 和 `waitForVerificationCode` 返回后的调用链。
 
 ### 3 次复用后没有释放
 

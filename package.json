@@ -13,6 +13,7 @@
     "web:build": "pnpm --filter web build",
     "db:check": "pnpm --filter api typecheck",
     "cdp": "node ./scripts/cdp-browser.mjs",
+    "smspool:status": "node ./scripts/smspool-order-status.mjs",
     "docker:up": "node ./docker/up.mjs",
     "docker:up:arm": "node ./docker/up.mjs --arm",
     "docker:publish": "node ./docker/publish.mjs"

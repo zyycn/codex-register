@@ -29,7 +29,7 @@ import type {
   RunLogger,
 } from "./automation.types";
 import { maskSecret } from "./mail/utils";
-import type { ActivationLease, SmsVerificationCode, SmsWaitForCodeOptions } from "./sms/provider";
+import { SmsCodeSendNotStartedError, SmsResendCooldownError, type ActivationLease, type SmsVerificationCode, type SmsWaitForCodeOptions } from "./sms/provider";
 import { clickVerificationResendButton, MAIL_VERIFICATION_TIMEOUT_MS, waitForVerificationCodeWithResend } from "./verification-code";
 
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
@@ -140,13 +140,31 @@ const OPENAI_USER_ALREADY_EXISTS_CODE = "user_already_exists";
 const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
   "phone_number_in_use",
   "phone_max_usage_exceeded",
+  "此电话号码已关联到可关联的最多账户",
+  "已关联到可关联的最多账户",
+  "最多账户",
   "phone_number_invalid",
   "invalid phone number",
   "phone number is invalid",
   "电话号码无效",
   "手机号无效",
+  "无法向此电话号码发送验证码",
+  "请稍后重试或使用其他号码",
+  "cannot send a code to this phone number",
+  "try again later or use a different phone number",
+  "你请求手机验证的次数过多",
+  "请求手机验证的次数过多",
+  "too many phone verification requests",
+  "too many requests for phone verification",
+  "too many verification requests",
 ];
 const OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE = "phone_max_usage_exceeded";
+const OAUTH_PHONE_MAX_USAGE_EXCEEDED_PATTERNS = [
+  "phone_max_usage_exceeded",
+  "此电话号码已关联到可关联的最多账户",
+  "已关联到可关联的最多账户",
+  "最多账户",
+];
 const OAUTH_PHONE_INVALID_ERROR_PATTERNS = [
   "phone_number_invalid",
   "invalid phone number",
@@ -154,14 +172,28 @@ const OAUTH_PHONE_INVALID_ERROR_PATTERNS = [
   "电话号码无效",
   "手机号无效",
 ];
-const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 3;
-const OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 120000;
+const OAUTH_PHONE_SEND_UNAVAILABLE_ERROR_PATTERNS = [
+  "无法向此电话号码发送验证码",
+  "请稍后重试或使用其他号码",
+  "cannot send a code to this phone number",
+  "try again later or use a different phone number",
+];
+const OAUTH_PHONE_RATE_LIMIT_ERROR_PATTERNS = [
+  "你请求手机验证的次数过多",
+  "请求手机验证的次数过多",
+  "too many phone verification requests",
+  "too many requests for phone verification",
+  "too many verification requests",
+];
+const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 10;
+const OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 60000;
 const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 120000;
 const OAUTH_SMS_CODE_RESEND_INTERVAL_MS = 60000;
 const OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS = Math.floor(
   OAUTH_SMS_CODE_WAIT_TIMEOUT_MS / OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
 );
 const OAUTH_PHONE_CODE_SUBMISSION_TRANSITION_TIMEOUT_MS = 90000;
+const OAUTH_PHONE_CODE_READY_TIMEOUT_MS = 15000;
 const OAUTH_PHONE_COUNTRY_SELECTORS = [
   "select",
   "select[autocomplete='tel-country-code']",
@@ -608,6 +640,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           keepAttemptOpenOnFailure: true,
           ...smsWaitOptions,
           assertNotStopped: params.context.assertNotStopped,
+          shouldAbort: () => verificationWaitAbandoned,
           resendAction: async () => {
             if (verificationWaitAbandoned) {
               return undefined;
@@ -621,35 +654,81 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       return verificationWait;
     };
 
+    const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
+
     try {
       await fillOAuthPhoneNumber(params.oauthPage, phoneInput, params.oauthTimeoutMs, params.logger);
       startVerificationWait();
       await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-      await waitForOAuthPhoneCodeReady(params.oauthPage, params.oauthTimeoutMs);
+      await waitForOAuthPhoneCodeReady(
+        params.oauthPage,
+        resolveOAuthPhoneCodeReadyTimeoutMs(params.oauthTimeoutMs),
+      );
     } catch (error) {
       verificationWaitAbandoned = true;
       lastError = error;
-      if (isOAuthPhoneMaxUsageExceededError(error)) {
-        if (lease.round <= 1 && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
-          params.logger?.warn("OAuth 判定手机号首次使用已达上限，取消当前号码并更换新号", {
+      if (isOAuthPhoneCodeInputMissingError(error)) {
+        const evidence = await collectOAuthPhoneInputEvidence(params.oauthPage).catch(() => ({}));
+        params.logger?.warn("OAuth 手机号提交后验证码输入框未出现，已保存页面证据", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          phoneAttempt,
+          message: errorMessage(error),
+          ...evidence,
+        });
+        await recordPageSnapshot(params.oauthPage, {
+          label: "oauth-phone-code-input-missing",
+          level: "warn",
+          emoji: "📵",
+          message: "OAuth 手机号提交后验证码输入框未出现",
+          meta: {
             activationId: lease.activationId,
             phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            message: errorMessage(error),
+            ...evidence,
+          },
+          bodyMaxLength: 1200,
+        }).catch(() => undefined);
+        await saveScreenshot(
+          params.oauthPage,
+          params.artifactsDir,
+          `13-oauth-phone-code-input-missing-${params.stepIndex + phoneAttempt}`,
+        ).catch(() => undefined);
+      }
+      if (isOAuthPhoneMaxUsageExceededError(error)) {
+        const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+        if (phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+          params.logger?.warn("OAuth 判定手机号已达可关联账户上限，取消当前号码并更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            successfulTokenBindings: usage.successfulTokenBindings,
             round: lease.round,
             phoneAttempt,
             maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
           });
-          await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded_first_round").catch(() => undefined);
+          if (broker.blockCurrentActivation) {
+            await broker.blockCurrentActivation("phone_max_usage_exceeded").catch(() => undefined);
+          } else {
+            await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded").catch(() => undefined);
+          }
           await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
           continue;
         }
 
-        params.logger?.warn("OAuth 判定复用手机号已达上限，丢弃当前号码并结束本轮", {
+        params.logger?.warn("OAuth 判定手机号已达可关联账户上限，已到最大换号次数", {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
+          successfulTokenBindings: usage.successfulTokenBindings,
           round: lease.round,
           phoneAttempt,
+          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
         });
-        await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded_reused").catch(() => undefined);
+        if (broker.blockCurrentActivation) {
+          await broker.blockCurrentActivation("phone_max_usage_exceeded").catch(() => undefined);
+        } else {
+          await broker.discardAndCancelCurrentActivation("phone_max_usage_exceeded").catch(() => undefined);
+        }
         throw new OAuthPhoneMaxUsageExceededError(errorMessage(error), {
           activationId: lease.activationId,
           phoneNumber: lease.phoneNumber,
@@ -659,19 +738,76 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
       if (isOAuthPhoneNumberInUseError(error) || isOAuthPhoneInvalidError(error)) {
         const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+        const reason = getOAuthPhoneReplacementReason(error);
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          formatRejectedPhoneReplacementMessage(reason, canReplacePhone),
+          {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            successfulTokenBindings: usage.successfulTokenBindings,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          },
+        );
+        if (broker.blockCurrentActivation) {
+          await broker.blockCurrentActivation(reason).catch(() => undefined);
+        } else {
+          await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+        }
+        if (!canReplacePhone) {
+          throw new OAuthPhoneNumberInUseAfterBindingError(errorMessage(error), {
+            activationId: lease.activationId,
+            phoneNumber: lease.phoneNumber,
+            successfulTokenBindings: usage.successfulTokenBindings,
+          });
+        }
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        continue;
+      }
+      if (isOAuthPhoneSendUnavailableError(error)) {
+        const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+        const reason = "phone_code_send_unavailable";
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          canReplacePhone
+            ? "OAuth 判定手机号无法发送验证码，取消当前号码并更换新号"
+            : "OAuth 判定手机号无法发送验证码，已到最大换号次数",
+          {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            successfulTokenBindings: usage.successfulTokenBindings,
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          },
+        );
+        if (broker.blockCurrentActivation) {
+          await broker.blockCurrentActivation(reason).catch(() => undefined);
+        } else {
+          await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+        }
+        if (!canReplacePhone) {
+          throw error;
+        }
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        continue;
+      }
+      if (isOAuthPhoneRateLimitedError(error)) {
+        const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
         if (usage.successfulTokenBindings <= 0) {
-          const reason = isOAuthPhoneInvalidError(error)
-            ? "phone_number_invalid_unbound"
-            : "phone_number_in_use_unbound";
+          const reason = "phone_verification_rate_limited";
           const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
           params.logger?.warn(
-            formatUnboundPhoneUnavailableMessage(reason, canReplacePhone),
+            formatRejectedPhoneReplacementMessage(reason, canReplacePhone),
             {
               activationId: lease.activationId,
               phoneNumber: maskPhoneNumber(phoneNumber),
               successfulTokenBindings: usage.successfulTokenBindings,
               phoneAttempt,
               maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+              message: errorMessage(error),
             },
           );
           await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
@@ -682,34 +818,58 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           continue;
         }
 
-        params.logger?.warn("OAuth 判定已绑定手机号不可继续使用，释放当前 attempt 并结束本轮", {
+        params.logger?.warn("OAuth 判定已绑定手机号触发手机验证频率限制，释放当前 attempt 并结束本轮", {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
           successfulTokenBindings: usage.successfulTokenBindings,
           phoneAttempt,
         });
         await broker.releaseAttempt().catch(() => undefined);
-        throw new OAuthPhoneNumberInUseAfterBindingError(errorMessage(error), {
-          activationId: lease.activationId,
-          phoneNumber: lease.phoneNumber,
-          successfulTokenBindings: usage.successfulTokenBindings,
-        });
+        throw error;
       }
       if (isOAuthPhoneCodeInputMissingError(error)) {
         const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
-        if (usage.successfulTokenBindings <= 0 && hasRemainingOAuthPhoneAttempts(phoneAttempt)) {
-          params.logger?.warn("OAuth 手机号提交后验证码输入框未出现，取消当前号码并更换新号", {
+        const pageErrorText = await readOAuthPhoneNumberUnavailableError(params.oauthPage).catch(() => "");
+        const reason = pageErrorText
+          ? getOAuthPhoneReplacementReason(new Error(pageErrorText))
+          : "phone_code_input_missing";
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          isOAuthPhoneMaxUsageExceededError(new Error(pageErrorText))
+            ? (
+              canReplacePhone
+                ? "OAuth 判定手机号已达可关联账户上限，取消当前号码并更换新号"
+                : "OAuth 判定手机号已达可关联账户上限，已到最大换号次数"
+            )
+            : (
+              canReplacePhone
+                ? "OAuth 手机号提交后验证码输入框未出现，取消当前号码并更换新号"
+                : "OAuth 手机号提交后验证码输入框未出现，已到最大换号次数"
+            ),
+          {
             activationId: lease.activationId,
             phoneNumber: maskPhoneNumber(phoneNumber),
             successfulTokenBindings: usage.successfulTokenBindings,
             phoneAttempt,
             maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
             message: errorMessage(error),
-          });
-          await broker.discardAndCancelCurrentActivation("phone_code_input_missing_unbound").catch(() => undefined);
-          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
-          continue;
+            pageErrorText: pageErrorText ? summarizeDiagnosticText(pageErrorText) : null,
+          },
+        );
+        if (reason === "phone_max_usage_exceeded") {
+          if (broker.blockCurrentActivation) {
+            await broker.blockCurrentActivation(reason).catch(() => undefined);
+          } else {
+            await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+          }
+        } else {
+          await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
         }
+        if (!canReplacePhone) {
+          throw error;
+        }
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        continue;
       }
       await broker.markAsFailed(true).catch(() => undefined);
       throw error;
@@ -778,11 +938,30 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
             resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
             maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
             assertNotStopped: params.context.assertNotStopped,
+            shouldAbort: () => verificationWaitAbandoned,
             resendAction: async () => {
               return clickVerificationResendButton(params.oauthPage, params.oauthTimeoutMs);
             },
           });
         } catch (smsWaitError) {
+          if (smsWaitError instanceof SmsResendCooldownError && phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
+            const cooldownUntil = new Date(Date.now() + smsWaitError.retryAfterSeconds * 1000);
+            params.logger?.warn("SMSPool 当前号码 resend 冷却中，暂存号码并原地更换新号", {
+              activationId: lease.activationId,
+              phoneNumber: maskPhoneNumber(phoneNumber),
+              attempt,
+              maxPhoneCodeAttempts,
+              phoneAttempt,
+              maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+              retryAfterSeconds: smsWaitError.retryAfterSeconds,
+              cooldownUntil: cooldownUntil.toISOString(),
+              message: errorMessage(smsWaitError),
+            });
+            await broker.deferCurrentActivationUntil?.(cooldownUntil, "sms_resend_cooldown");
+            await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+            lastError = smsWaitError;
+            continue phoneAttemptLoop;
+          }
           if (phoneAttempt >= OAUTH_MAX_PHONE_NUMBER_ATTEMPTS) {
             throw smsWaitError;
           }
@@ -810,6 +989,35 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       break;
     } catch (error) {
       if (!smsCodeReceived) {
+        if (error instanceof SmsCodeSendNotStartedError && hasRemainingOAuthPhoneAttempts(phoneAttempt)) {
+          params.logger?.warn("SMSPool 判定短信发送未成立，取消当前号码并原地更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          });
+          await broker.discardAndCancelCurrentActivation("sms_code_send_not_started").catch(() => undefined);
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = error;
+          continue phoneAttemptLoop;
+        }
+        if (error instanceof SmsResendCooldownError && hasRemainingOAuthPhoneAttempts(phoneAttempt)) {
+          const cooldownUntil = new Date(Date.now() + error.retryAfterSeconds * 1000);
+          params.logger?.warn("SMSPool 当前号码 resend 冷却中，暂存号码并原地更换新号", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            retryAfterSeconds: error.retryAfterSeconds,
+            cooldownUntil: cooldownUntil.toISOString(),
+            message: errorMessage(error),
+          });
+          await broker.deferCurrentActivationUntil?.(cooldownUntil, "sms_resend_cooldown");
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = error;
+          continue phoneAttemptLoop;
+        }
         const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
         params.logger?.warn(
           canReplacePhone
@@ -927,8 +1135,16 @@ function resolveOAuthSmsWaitOptions(lease: { round: number; requestedAnotherSms:
   };
 }
 
+function resolveOAuthPhoneCodeReadyTimeoutMs(oauthTimeoutMs: number): number {
+  if (oauthTimeoutMs < 30000) {
+    return oauthTimeoutMs;
+  }
+  return OAUTH_PHONE_CODE_READY_TIMEOUT_MS;
+}
+
 export const __test__ = {
   handleOAuthAddPhoneState,
+  resolveOAuthPhoneCodeReadyTimeoutMs,
   handleOAuthPasswordState,
   switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
@@ -1341,7 +1557,7 @@ export async function waitForOAuthOtpSubmissionTransition(
 }
 
 export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs: number): Promise<void> {
-  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  const deadline = Date.now() + Math.min(timeoutMs, OAUTH_SMS_CODE_WAIT_TIMEOUT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   while (Date.now() < deadline) {
@@ -1423,6 +1639,43 @@ async function readOAuthPhoneNumberUnavailableError(page: AutomationPage): Promi
   }, OAUTH_PHONE_UNAVAILABLE_ERROR_CODES).catch(() => "");
 }
 
+async function collectOAuthPhoneInputEvidence(page: AutomationPage): Promise<Record<string, unknown>> {
+  return page.evaluate(({ phoneSelectors, codeSelectors }: { phoneSelectors: string[]; codeSelectors: string[] }) => {
+    const readControl = (element: Element | null) => {
+      if (!element) {
+        return null;
+      }
+      const input = element as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+      return {
+        tag: element.tagName.toLowerCase(),
+        name: element.getAttribute("name") || "",
+        type: element.getAttribute("type") || "",
+        value: "value" in input ? String(input.value || "") : String(element.textContent || ""),
+        ariaInvalid: element.getAttribute("aria-invalid") || "",
+        placeholder: element.getAttribute("placeholder") || "",
+      };
+    };
+
+    const visibleText = String(document.body?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 1200);
+    return {
+      url: window.location.href,
+      title: document.title,
+      phoneControls: phoneSelectors.map(selector => ({
+        selector,
+        control: readControl(document.querySelector(selector)),
+      })),
+      codeControls: codeSelectors.map(selector => ({
+        selector,
+        control: readControl(document.querySelector(selector)),
+      })),
+      visibleText,
+    };
+  }, {
+    phoneSelectors: OAUTH_PHONE_SELECTORS,
+    codeSelectors: OAUTH_PHONE_CODE_SELECTORS,
+  }).catch(() => ({}));
+}
+
 export class OAuthPhoneMaxUsageExceededError extends Error {
   readonly code = OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE;
   readonly activationId: string;
@@ -1457,7 +1710,8 @@ export function isOAuthPhoneMaxUsageExceededError(error: unknown): boolean {
   if (error instanceof OAuthPhoneMaxUsageExceededError) {
     return true;
   }
-  return errorMessage(error).toLowerCase().includes(OAUTH_PHONE_MAX_USAGE_EXCEEDED_CODE);
+  const message = errorMessage(error).toLowerCase();
+  return OAUTH_PHONE_MAX_USAGE_EXCEEDED_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
 }
 
 export function isOAuthPhoneNumberInUseAfterBindingError(error: unknown): boolean {
@@ -1474,6 +1728,32 @@ function isOAuthPhoneInvalidError(error: unknown): boolean {
   return OAUTH_PHONE_INVALID_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
 }
 
+function isOAuthPhoneSendUnavailableError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return OAUTH_PHONE_SEND_UNAVAILABLE_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
+}
+
+function isOAuthPhoneRateLimitedError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return OAUTH_PHONE_RATE_LIMIT_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
+}
+
+function getOAuthPhoneReplacementReason(error: unknown): string {
+  if (isOAuthPhoneMaxUsageExceededError(error)) {
+    return "phone_max_usage_exceeded";
+  }
+  if (isOAuthPhoneInvalidError(error)) {
+    return "phone_number_invalid";
+  }
+  if (isOAuthPhoneSendUnavailableError(error)) {
+    return "phone_code_send_unavailable";
+  }
+  if (isOAuthPhoneRateLimitedError(error)) {
+    return "phone_verification_rate_limited";
+  }
+  return "phone_number_unavailable";
+}
+
 function isOAuthPhoneCodeInputMissingError(error: unknown): boolean {
   return errorMessage(error).includes("手机号验证码输入框未出现");
 }
@@ -1482,15 +1762,30 @@ function hasRemainingOAuthPhoneAttempts(phoneAttempt: number): boolean {
   return phoneAttempt < OAUTH_MAX_PHONE_NUMBER_ATTEMPTS;
 }
 
-function formatUnboundPhoneUnavailableMessage(reason: string, canReplacePhone: boolean): string {
-  if (reason === "phone_number_invalid_unbound") {
+function formatRejectedPhoneReplacementMessage(reason: string, canReplacePhone: boolean): string {
+  if (reason === "phone_number_invalid") {
     return canReplacePhone
-      ? "OAuth 判定未绑定手机号无效，取消当前号码并更换新号"
-      : "OAuth 判定未绑定手机号无效，已到最大换号次数";
+      ? "OAuth 判定手机号无效，取消当前号码并更换新号"
+      : "OAuth 判定手机号无效，已到最大换号次数";
+  }
+  if (reason === "phone_code_send_unavailable") {
+    return canReplacePhone
+      ? "OAuth 判定手机号无法发送验证码，取消当前号码并更换新号"
+      : "OAuth 判定手机号无法发送验证码，已到最大换号次数";
+  }
+  if (reason === "phone_verification_rate_limited") {
+    return canReplacePhone
+      ? "OAuth 判定手机号触发手机验证频率限制，取消当前号码并更换新号"
+      : "OAuth 判定手机号触发手机验证频率限制，已到最大换号次数";
+  }
+  if (reason === "phone_code_input_missing") {
+    return canReplacePhone
+      ? "OAuth 手机号提交后验证码输入框未出现，取消当前号码并更换新号"
+      : "OAuth 手机号提交后验证码输入框未出现，已到最大换号次数";
   }
   return canReplacePhone
-    ? "OAuth 判定未绑定手机号已被使用，取消当前号码并更换新号"
-    : "OAuth 判定未绑定手机号已被使用，已到最大换号次数";
+    ? "OAuth 判定手机号已被使用，取消当前号码并更换新号"
+    : "OAuth 判定手机号已被使用，已到最大换号次数";
 }
 
 async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
@@ -2711,6 +3006,54 @@ async function fillOAuthPhoneNumber(
     valueLength: value.length,
   });
   await fillFirstVisibleSelector(page, OAUTH_PHONE_SELECTORS, value, timeoutMs);
+  const synced = await syncOAuthHiddenPhoneNumber(page, phoneInput);
+  logger?.info("OAuth 手机号隐藏字段同步完成", {
+    expected: maskPhoneNumber(phoneInput.fullNumber),
+    synced,
+  });
+}
+
+async function syncOAuthHiddenPhoneNumber(page: AutomationPage, phoneInput: OAuthPhoneInput): Promise<boolean> {
+  return page.evaluate(({ fullNumber, localNumber, countryCode }: OAuthPhoneInput) => {
+    const buildInputEvent = (type: string) => {
+      try {
+        return new InputEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          inputType: "insertText",
+          data: fullNumber,
+        });
+      } catch {
+        return new Event(type, { bubbles: true, cancelable: true });
+      }
+    };
+    const setNativeValue = (input: HTMLInputElement, value: string) => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      if (descriptor?.set) {
+        descriptor.set.call(input, value);
+      } else {
+        input.value = value;
+      }
+      input.setAttribute("value", value);
+      input.dispatchEvent(buildInputEvent("beforeinput"));
+      input.dispatchEvent(buildInputEvent("input"));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new Event("blur", { bubbles: true }));
+    };
+
+    const hidden = document.querySelector<HTMLInputElement>("input[name='phoneNumber'][type='hidden']");
+    if (hidden) {
+      setNativeValue(hidden, fullNumber);
+    }
+
+    const candidates = Array.from(document.querySelectorAll<HTMLInputElement>("input[type='tel'], input[autocomplete='tel'], input[name='phone_number'], input[name='phone'], input#phone"));
+    for (const input of candidates) {
+      const nextValue = countryCode ? localNumber : fullNumber;
+      setNativeValue(input, nextValue);
+    }
+
+    return String(document.querySelector<HTMLInputElement>("input[name='phoneNumber'][type='hidden']")?.value || "") === fullNumber;
+  }, phoneInput).catch(() => false);
 }
 
 async function selectOAuthPhoneCountry(page: AutomationPage, countryCode: string): Promise<boolean> {

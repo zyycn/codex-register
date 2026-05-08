@@ -1172,12 +1172,19 @@ export class JobsService {
       }
 
       const browser = parseBrowserInfo(run.browserJson);
+      if (isPreBrowserRun(browser)) {
+        if (!Number.isFinite(startedAt) || now - startedAt < STARTING_JOB_TIMEOUT_MS) {
+          continue;
+        }
+        await this.failStaleRun(run, browser, STALE_START_ERROR, "reconciled-pre-browser-timeout");
+        continue;
+      }
       const debugPort = Number(browser.debugPort || 0);
       if (debugPort > 0 && await isDebugBrowserAlive(debugPort)) {
         continue;
       }
 
-      await this.failStaleRun(run, browser);
+      await this.failStaleRun(run, browser, STALE_BROWSER_ERROR, "reconciled-missing-browser");
     }
   }
 
@@ -1197,12 +1204,17 @@ export class JobsService {
     return expectedActive ? activeJobs.length > 0 : activeJobs.length === 0;
   }
 
-  private async failStaleRun(run: typeof runs.$inferSelect, browser: Partial<BrowserInfo>): Promise<void> {
+  private async failStaleRun(
+    run: typeof runs.$inferSelect,
+    browser: Partial<BrowserInfo>,
+    errorText = STALE_BROWSER_ERROR,
+    closeReason = "reconciled-missing-browser",
+  ): Promise<void> {
     const now = nowIso();
     const mergedBrowser = mergeBrowserInfo(browser, {
       lifecycleState: "closed",
       closedAt: now,
-      closeReason: "reconciled-missing-browser",
+      closeReason,
     });
 
     await this.drizzle.db
@@ -1210,7 +1222,7 @@ export class JobsService {
       .set({
         status: "failed",
         finishedAt: now,
-        errorText: STALE_BROWSER_ERROR,
+        errorText,
         browserJson: serializeBrowserSummary(mergedBrowser),
       })
       .where(eq(runs.id, run.id));
@@ -1223,7 +1235,7 @@ export class JobsService {
       message: "浏览器状态已回收",
       meta: {
         lifecycleState: "closed",
-        reason: "reconciled-missing-browser",
+        reason: closeReason,
       },
     });
     await appendSequencedRunEvent(this.drizzle.db, {
@@ -1234,7 +1246,7 @@ export class JobsService {
       emoji: "❌",
       message: "运行因浏览器失联被回收",
       meta: {
-        error: STALE_BROWSER_ERROR,
+        error: errorText,
       },
     });
 
@@ -1246,7 +1258,7 @@ export class JobsService {
     if (!job) {
       return;
     }
-    await this.failStaleJob(job, STALE_BROWSER_ERROR, now);
+    await this.failStaleJob(job, errorText, now);
   }
 
   private async failStaleJob(job: JobRow, errorText: string, finishedAt = nowIso()): Promise<void> {
@@ -1402,6 +1414,18 @@ export class JobsService {
   private async confirmSmsBindingSuccess(result: AutomationRunResult): Promise<boolean> {
     const broker = result.identity?.smsActivationBroker;
     if (!broker || !result.tokenSnapshot || !result.accountSnapshot) {
+      return false;
+    }
+    if (!result.smsBindingAttempted) {
+      this.appendRunLog(result, {
+        level: "info",
+        emoji: "ℹ️",
+        message: "SMS activation 本轮未发生手机号验证，跳过绑定计数",
+        meta: {
+          runId: result.runId,
+          email: result.email,
+        },
+      });
       return false;
     }
 
@@ -1717,7 +1741,7 @@ function buildPendingBrowserSummary(config: AutomationConfig): BrowserInfo {
     browserVersion: "",
     headless: false,
     fingerprintSeedUsed: config.browser.fingerprintSeed,
-    lifecycleState: "closed",
+    lifecycleState: "open",
   };
 }
 
@@ -1963,6 +1987,10 @@ function parseBrowserInfo(raw: string | null | undefined): Partial<BrowserInfo> 
   } catch (error) {
     return {};
   }
+}
+
+function isPreBrowserRun(browser: Partial<BrowserInfo>): boolean {
+  return !browser.openedAt && !browser.debugPort;
 }
 
 function mergeBrowserInfo(existing: Partial<BrowserInfo>, next: Partial<BrowserInfo>): BrowserInfo {

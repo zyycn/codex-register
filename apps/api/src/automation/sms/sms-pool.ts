@@ -8,12 +8,7 @@ import {
 } from "undici";
 
 import type { RunLogger } from "../automation.types";
-import type {
-  SmsActivation,
-  SmsProvider,
-  SmsVerificationCode,
-  SmsWaitForCodeOptions,
-} from "./provider";
+import { SmsCodeSendNotStartedError, SmsResendCooldownError, type SmsActivation, type SmsProvider, type SmsVerificationCode, type SmsWaitForCodeOptions } from "./provider";
 import {
   SMS_POOL_LOCAL_COUNTRIES,
   getSmsPoolLocalCountryById,
@@ -35,6 +30,9 @@ const SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS = 5000;
 const SMS_POOL_RESEND_INTERVAL_MS = 60 * 1000;
 const SMS_POOL_MAX_RESEND_ATTEMPTS = 3;
 const SMS_POOL_CODE_PATTERN = /(?<!\d)(\d{4,8})(?!\d)/;
+const SMS_POOL_RESEND_RETRY_SECONDS_PATTERN = /try again later in\s+(\d+)\s+seconds?/i;
+const SMS_POOL_ACTIVE_RECONCILE_INTERVAL_MS = 30 * 1000;
+const SMS_POOL_SEND_NOT_STARTED_PENDING_MS = 45 * 1000;
 
 export interface SmsPoolProviderConfig {
   apiKey: string;
@@ -314,6 +312,17 @@ function isSmsPoolActiveOrderExpired(order: SmsPoolActiveOrderPayload): boolean 
   }
   const expiresAt = parseSmsPoolExpiry(order.expiry);
   return Boolean(expiresAt && Date.now() >= expiresAt.getTime());
+}
+
+function isSmsPoolCompletedActiveOrder(order: SmsPoolActiveOrderPayload): boolean {
+  return ["completed", "complete"].includes(getSmsPoolActiveOrderStatus(order));
+}
+
+function isSmsPoolRestorableActiveOrderExpired(order: SmsPoolActiveOrderPayload): boolean {
+  if (isSmsPoolCompletedActiveOrder(order)) {
+    return false;
+  }
+  return isSmsPoolActiveOrderExpired(order);
 }
 
 function isSmsPoolReusableActiveOrderStatus(status: string, allowCompleted: boolean): boolean {
@@ -616,6 +625,19 @@ function isSmsPoolResendUnavailableError(error: unknown): boolean {
     && message.includes("try again later");
 }
 
+function parseSmsPoolResendRetryAfterSeconds(error: unknown): number | null {
+  if (!(error instanceof SmsPoolApiError) || error.endpoint !== "/sms/resend") {
+    return null;
+  }
+  const message = formatPayload(error.payload);
+  const match = SMS_POOL_RESEND_RETRY_SECONDS_PATTERN.exec(message);
+  if (!match) {
+    return null;
+  }
+  const seconds = Number(match[1]);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : null;
+}
+
 function isNoNumbersError(error: unknown): boolean {
   if (!(error instanceof SmsPoolApiError)) {
     return false;
@@ -745,6 +767,8 @@ function normalizeActiveOrderPayload(
   }
   const expiry = parseSmsPoolExpirySeconds(payload.expiry);
   const activationTime = parseSmsPoolDate(payload.timestamp);
+  const status = getSmsPoolActiveOrderStatus(payload);
+  const requiresAnotherSms = ["completed", "complete"].includes(status);
   return applySmsPoolCountryMeta({
     activationId,
     phoneNumber,
@@ -755,6 +779,7 @@ function normalizeActiveOrderPayload(
     expiresAt: expiry != null ? new Date(expiry * 1000) : undefined,
     canRequestAnotherSms: true,
     reusedExisting: true,
+    requiresAnotherSms,
     countryName: String(payload.country ?? payload.short_name ?? "").trim() || undefined,
     serviceName: String(payload.service ?? "").trim() || undefined,
     pool: payload.pool,
@@ -906,6 +931,37 @@ function extractCodeFromActiveOrder(payload: SmsPoolActiveOrderPayload): SmsPool
   };
 }
 
+function isSmsPoolCodeSendInProgress(payload: unknown): boolean {
+  if (!isRecord(payload)) {
+    return false;
+  }
+  const status = String(payload.status ?? "").trim().toLowerCase();
+  return status === "8" || status === "activating";
+}
+
+function isSmsPoolPendingWithoutCode(statusPayload: unknown, activeOrder: unknown): boolean {
+  const isPending = (payload: unknown) => {
+    if (!isRecord(payload)) {
+      return false;
+    }
+    const status = String(payload.status ?? "").trim().toLowerCase();
+    return status === "1" || status === "pending";
+  };
+  const hasCode = (payload: unknown) => {
+    if (!isRecord(payload)) {
+      return false;
+    }
+    if ("full_sms" in payload || "sms" in payload) {
+      return Boolean(extractCodeFromCheckPayload(payload as SmsPoolCheckPayload));
+    }
+    return Boolean(extractCodeFromActiveOrder(payload as SmsPoolActiveOrderPayload));
+  };
+  return isPending(statusPayload)
+    && (!activeOrder || isPending(activeOrder))
+    && !hasCode(statusPayload)
+    && !hasCode(activeOrder);
+}
+
 function snapshotSmsPoolVerification(verification: SmsPoolVerificationCode): SmsPoolDeliveredCodeSnapshot {
   return {
     code: String(verification.code || "").trim(),
@@ -922,6 +978,16 @@ function isFreshSmsPoolVerification(
   }
   const snapshot = snapshotSmsPoolVerification(verification);
   return snapshot.code !== lastDeliveredSnapshot.code || snapshot.text !== lastDeliveredSnapshot.text;
+}
+
+function findSmsPoolActiveOrderById(
+  orders: SmsPoolActiveOrderPayload[],
+  activationId: string,
+): SmsPoolActiveOrderPayload | null {
+  return orders.find((order) => {
+    const orderId = String(order.order_code ?? order.order_id ?? order.orderid ?? "").trim();
+    return orderId === activationId;
+  }) ?? null;
 }
 
 async function fetchActiveOrders(config: SmsPoolProviderConfig): Promise<SmsPoolActiveOrderPayload[]> {
@@ -952,7 +1018,7 @@ async function findReusableActiveActivation(
     if (!activationId || ignoredActivationIds.has(activationId)) {
       return false;
     }
-    if (!isSmsPoolReusableActiveOrderStatus(getSmsPoolActiveOrderStatus(order), false)) {
+    if (!isSmsPoolReusableActiveOrderStatus(getSmsPoolActiveOrderStatus(order), true)) {
       return false;
     }
     const service = normalizeComparableText(order.service);
@@ -962,7 +1028,7 @@ async function findReusableActiveActivation(
     if (!isSmsPoolActiveOrderCountryCompatible(order, options.country)) {
       return false;
     }
-    return !isSmsPoolActiveOrderExpired(order);
+    return !isSmsPoolRestorableActiveOrderExpired(order);
   }) ?? null;
 
   config.logger?.info("SMSPool 已购买 active 号码检查完成", {
@@ -1095,23 +1161,30 @@ function resolveWaitTimeoutMs(options?: SmsPoolWaitForCodeOptions): number | und
   return Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.floor(timeoutMs) : undefined;
 }
 
+async function assertSmsPoolWaitActive(options?: SmsPoolWaitForCodeOptions): Promise<void> {
+  await options?.assertNotStopped?.();
+  if (await options?.shouldAbort?.()) {
+    throw new Error("SMSPool 验证码等待已取消");
+  }
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
 }
 
-async function delayWithStopCheck(ms: number, assertNotStopped?: () => Promise<void>): Promise<void> {
+async function delayWithStopCheck(ms: number, waitOptions?: SmsPoolWaitForCodeOptions): Promise<void> {
   const totalMs = Math.max(0, Number(ms) || 0);
   const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
   let remainingMs = totalMs;
 
-  await assertNotStopped?.();
+  await assertSmsPoolWaitActive(waitOptions);
   while (remainingMs > 0) {
     const sleepMs = Math.min(chunkMs, remainingMs);
     await delay(sleepMs);
     remainingMs -= sleepMs;
-    await assertNotStopped?.();
+    await assertSmsPoolWaitActive(waitOptions);
   }
 }
 
@@ -1211,11 +1284,11 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       const restorableOrder = matchingOrders.find((order) => (
         isSmsPoolActiveOrderPhoneCompatible(order, activation.phoneNumber)
         && isSmsPoolReusableActiveOrderStatus(getSmsPoolActiveOrderStatus(order), true)
-        && !isSmsPoolActiveOrderExpired(order)
+        && !isSmsPoolRestorableActiveOrderExpired(order)
       )) ?? null;
       const restoredActivation = restorableOrder ? normalizeActiveOrderPayload(restorableOrder) : null;
 
-      config.logger?.info("SMSPool DB 复用候选平台校验完成", {
+      config.logger?.info("SMSPool 冷却号码平台 active 校验完成", {
         activationId,
         activeCount: activeOrders.length,
         matchingCount: matchingOrders.length,
@@ -1267,6 +1340,20 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
         });
         return `cancel_failed: ${formatSmsPoolError(error)}`;
       }
+    },
+
+    async unarchiveActivation(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const payload = await requestSmsPoolApi(config, "/sms/unarchive", {
+        key: ensureApiKeyConfigured(config),
+        orderid: normalizedActivationId,
+      });
+      ignoredActivationIds.delete(normalizedActivationId);
+      config.logger?.info("SMSPool activation 已取消存档", {
+        activationId: normalizedActivationId,
+        result: formatPayload(payload),
+      });
+      return formatPayload(payload);
     },
 
     ignoreActivation(activationId: string | number): void {
@@ -1350,6 +1437,10 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       let resendAttempts = 0;
       let nextResendAt = Date.now() + (waitOptions.resendImmediately ? 0 : resendIntervalMs);
       let lastStatus: unknown;
+      let sawCodeSendStarted = false;
+      let lastActiveReconcileAt = 0;
+      let lastActiveOrder: SmsPoolActiveOrderPayload | null = null;
+      let pendingWithoutCodeSince: number | null = null;
       let immediateResendPending = Boolean(waitOptions.resendImmediately);
 
       config.logger?.wait?.("短信验证码等待已开始", {
@@ -1361,7 +1452,7 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
       });
 
       for (let attempt = 1; shouldContinueSmsPolling(attempt, effectivePollAttempts, deadline); attempt += 1) {
-        await waitOptions.assertNotStopped?.();
+        await assertSmsPoolWaitActive(waitOptions);
         try {
           const current = Date.now();
           if (immediateResendPending || (current >= nextResendAt && resendAttempts < maxResendAttempts)) {
@@ -1452,14 +1543,23 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
               } catch (resendError) {
                 if (isSmsPoolResendUnavailableError(resendError)) {
                   const message = formatSmsPoolError(resendError);
-                  config.logger?.warn("SMSPool 下一条短信当前不可用，停止等待验证码", {
+                  const retryAfterSeconds = parseSmsPoolResendRetryAfterSeconds(resendError);
+                  config.logger?.warn("SMSPool 下一条短信当前不可用，继续等待平台验证码", {
                     activationId: normalizedActivationId,
                     attempt,
                     resendAttempt: resendAttempts,
                     maxResendAttempts,
+                    retryAfterSeconds,
                     message,
                   });
-                  throw new Error(`SMSPool 下一条短信当前不可用: ${message}`);
+                  nextResendAt = retryAfterSeconds != null
+                    ? Math.max(nextResendAt, current + retryAfterSeconds * 1000)
+                    : nextResendAt;
+                  providerReadyForAnotherSms = false;
+                  if (retryAfterSeconds != null) {
+                    throw new SmsResendCooldownError(message, retryAfterSeconds);
+                  }
+                  continue;
                 }
                 config.logger?.warn("SMSPool 下一条短信请求失败，继续等待验证码", {
                   activationId: normalizedActivationId,
@@ -1505,11 +1605,14 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
             activationId: normalizedActivationId,
             attempt,
             pollAttempts: effectivePollAttempts,
-            waitTimeoutMs,
-            resendAttempts,
-          });
+          waitTimeoutMs,
+          resendAttempts,
+        });
           const status = await provider.getActivationStatus(normalizedActivationId);
           lastStatus = status;
+          if (isSmsPoolCodeSendInProgress(status)) {
+            sawCodeSendStarted = true;
+          }
           const codeFromStatus = extractCodeFromCheckPayload(status);
           if (codeFromStatus && isFreshSmsPoolVerification(deliveredCodeSnapshotById.get(normalizedActivationId), codeFromStatus)) {
             deliveredCodeSnapshotById.set(normalizedActivationId, snapshotSmsPoolVerification(codeFromStatus));
@@ -1519,14 +1622,37 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
             return codeFromStatus;
           }
 
-          const activeOrders = await fetchActiveOrders(config);
-          const activeOrder = activeOrders.find((order) => {
-            const orderId = String(order.order_code ?? order.order_id ?? order.orderid ?? "").trim();
-            return orderId === normalizedActivationId;
+          const shouldReconcileActiveOrder = attempt === 1
+            || current - lastActiveReconcileAt >= SMS_POOL_ACTIVE_RECONCILE_INTERVAL_MS;
+          const activeOrder: SmsPoolActiveOrderPayload | null = shouldReconcileActiveOrder
+            ? findSmsPoolActiveOrderById(await fetchActiveOrders(config), normalizedActivationId)
+            : lastActiveOrder;
+          if (shouldReconcileActiveOrder) {
+            lastActiveReconcileAt = current;
+            lastActiveOrder = activeOrder ?? null;
+          }
+          const codeFromActiveOrder = activeOrder ? extractCodeFromActiveOrder(activeOrder) : null;
+          if (isSmsPoolCodeSendInProgress(activeOrder)) {
+            sawCodeSendStarted = true;
+            pendingWithoutCodeSince = null;
+          }
+
+          config.logger?.wait?.("SMSPool 验证码状态对账", {
+            activationId: normalizedActivationId,
+            attempt,
+            pollAttempts: effectivePollAttempts,
+            checkStatus: status.status ?? null,
+            checkCodePresent: Boolean(codeFromStatus),
+            activeFound: Boolean(activeOrder),
+            activeStatus: activeOrder?.status ?? null,
+            activeCodePresent: Boolean(codeFromActiveOrder),
+            activeTimeLeft: activeOrder?.time_left ?? null,
+            activeReconciled: shouldReconcileActiveOrder,
+            resendAttempts,
           });
+
           if (activeOrder) {
             lastStatus = activeOrder;
-            const codeFromActiveOrder = extractCodeFromActiveOrder(activeOrder);
             if (codeFromActiveOrder && isFreshSmsPoolVerification(deliveredCodeSnapshotById.get(normalizedActivationId), codeFromActiveOrder)) {
               deliveredCodeSnapshotById.set(normalizedActivationId, snapshotSmsPoolVerification(codeFromActiveOrder));
               if (shouldCompleteOnCode) {
@@ -1534,6 +1660,19 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
               }
               return codeFromActiveOrder;
             }
+          }
+          if (sawCodeSendStarted && isSmsPoolPendingWithoutCode(status, activeOrder)) {
+            pendingWithoutCodeSince ??= current;
+          } else {
+            pendingWithoutCodeSince = null;
+          }
+          if (
+            pendingWithoutCodeSince != null
+            && current - pendingWithoutCodeSince >= SMS_POOL_SEND_NOT_STARTED_PENDING_MS
+          ) {
+            throw new SmsCodeSendNotStartedError(
+              `SMSPool 验证码发送未成立: activationId=${normalizedActivationId} checkStatus=${formatPayload(status)} activeStatus=${formatPayload(activeOrder)}`,
+            );
           }
 
         } catch (error) {
@@ -1552,7 +1691,7 @@ export function createSmsPoolProvider(config: SmsPoolProviderConfig): SmsPoolPro
 
         const sleepMs = resolveNextPollDelayMs(attempt + 1, effectivePollAttempts, deadline, pollIntervalMs);
         if (sleepMs > 0) {
-          await delayWithStopCheck(sleepMs, waitOptions.assertNotStopped);
+          await delayWithStopCheck(sleepMs, waitOptions);
         }
       }
 

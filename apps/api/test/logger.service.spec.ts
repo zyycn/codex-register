@@ -107,6 +107,20 @@ describe("AppLoggerService", () => {
         meta: { activationId: "order-1", attempt: 6 },
       },
       {
+        timestamp: "2026-04-16T04:00:01.000Z",
+        level: "wait",
+        emoji: "🧾",
+        message: "SMSPool 验证码状态对账",
+        meta: {
+          activationId: "order-1",
+          checkStatus: 1,
+          checkCodePresent: false,
+          activeFound: true,
+          activeStatus: "completed",
+          activeCodePresent: true,
+        },
+      },
+      {
         timestamp: "2026-04-16T04:00:40.000Z",
         level: "action",
         emoji: "👉",
@@ -125,6 +139,11 @@ describe("AppLoggerService", () => {
         message: "SMSPool 短信验证码轮询中",
         displayMessage: "SMSPool 正在持续检查短信验证码",
         displayDetail: "这里表示已经开始等待验证码，并持续检查接码平台有没有回新码。",
+      }),
+      expect.objectContaining({
+        message: "SMSPool 验证码状态对账",
+        displayMessage: "SMSPool 已对账验证码状态",
+        displayDetail: "这里会同时记录 /sms/check 和 /request/active 的状态，用来判断程序等待和平台状态是否一致。",
       }),
       expect.objectContaining({
         message: "短信验证码页面重发已触发",

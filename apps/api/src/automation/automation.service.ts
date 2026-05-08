@@ -220,6 +220,8 @@ export class AutomationService {
     };
     let tokenSnapshot: TokenSnapshot | null = null;
     let accountSnapshot: AccountSnapshot | null = null;
+    let smsBindingAttempted = false;
+    let runCompletedSuccessfully = false;
     let finalUrl = resolveStartUrl(config);
     let browserLaunchAttempt = 0;
     let browserLaunchRetryCount = 0;
@@ -521,6 +523,8 @@ export class AutomationService {
             finalUrl,
             tokenStored: Boolean(tokenSnapshot),
           });
+          smsBindingAttempted = Boolean(identity.smsActivationBroker && !identity.reservedSmsActivation);
+          runCompletedSuccessfully = true;
           if (identity.mailboxAccount) {
             try {
               await this.mailProviderService.markMailboxUsed(config, identity.mailboxAccount);
@@ -545,6 +549,7 @@ export class AutomationService {
             result: resultData,
             tokenSnapshot,
             accountSnapshot,
+            smsBindingAttempted,
             identity,
           };
         } catch (rawError) {
@@ -578,6 +583,7 @@ export class AutomationService {
               error: message,
               tokenSnapshot,
               accountSnapshot: null,
+              smsBindingAttempted,
             };
           }
           if (identity.mailboxAccount) {
@@ -690,6 +696,7 @@ export class AutomationService {
               error: error.message,
               tokenSnapshot,
               accountSnapshot: null,
+              smsBindingAttempted,
             };
           }
         } finally {
@@ -753,8 +760,11 @@ export class AutomationService {
       }
     } finally {
       if (identity.reservedSmsActivation) {
+        const reason = runCompletedSuccessfully
+          ? "preacquired_run_completed_without_phone"
+          : "preacquired_run_failed_before_phone";
         const discardedUnusedActivation = await identity.smsActivationBroker
-          ?.discardCurrentActivationIfUnused("preacquired_run_failed_before_phone")
+          ?.discardCurrentActivationIfUnused(reason)
           .catch(() => false);
         if (!discardedUnusedActivation) {
           await identity.smsActivationBroker?.releaseUnusedAttempt().catch(() => undefined);

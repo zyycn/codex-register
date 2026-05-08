@@ -127,6 +127,7 @@ export const smsActivationBindings = sqliteTable("sms_activation_bindings", {
   tokenPresent: integer("token_present", { mode: "boolean" }).notNull(),
   status: text("status").notNull(),
   round: integer("round").notNull(),
+  cooldownUntil: text("cooldown_until"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => ({

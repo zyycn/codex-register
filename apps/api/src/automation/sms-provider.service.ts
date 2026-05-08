@@ -5,6 +5,7 @@ import { eq, sql } from "drizzle-orm";
 import type { AutomationConfig, RunLogger } from "./automation.types";
 import {
   ActivationBroker,
+  SMS_ACTIVATION_BLOCKED_STATUS,
   type SmsActivationBindingStore,
   type SmsBindingDraft,
   type SmsBindingSuccess,
@@ -169,6 +170,16 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
     provider: string;
     activationId: string;
   }): Promise<{ successfulTokenBindings: number }> {
+    const [{ closedCount }] = await this.drizzle.db
+      .select({ closedCount: sql<number>`count(*)` })
+      .from(smsActivationBindings)
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}
+        and ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived')`);
+    if (Number(closedCount || 0) > 0) {
+      return { successfulTokenBindings: 3 };
+    }
+
     const [{ count }] = await this.drizzle.db
       .select({ count: sql<number>`count(*)` })
       .from(smsActivationBindings)
@@ -179,51 +190,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
     return { successfulTokenBindings: Number(count || 0) };
   }
 
-  async getReusableActivation(
-    provider: string,
-    maxSuccessfulTokenBindings: number,
-    ignoredActivationIds: readonly string[] = [],
-  ): Promise<{ activationId: string; phoneNumber: string; successfulTokenBindings: number } | null> {
-    const ignored = ignoredActivationIds
-      .map((item) => String(item || "").trim())
-      .filter(Boolean);
-    const rows = await this.drizzle.db
-      .select({
-        activationId: smsActivationBindings.activationId,
-        phoneNumber: smsActivationBindings.phoneNumber,
-        successfulTokenBindings: sql<number>`count(*)`,
-        lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
-      })
-      .from(smsActivationBindings)
-      .where(sql`${smsActivationBindings.provider} = ${provider}
-        and ${smsActivationBindings.tokenPresent} = 1
-        and ${smsActivationBindings.status} = 'completed'
-        and not exists (
-          select 1
-          from ${smsActivationBindings} pending
-          where pending.provider = ${smsActivationBindings.provider}
-            and pending.activation_id = ${smsActivationBindings.activationId}
-            and pending.status != 'completed'
-        )`)
-      .groupBy(smsActivationBindings.activationId, smsActivationBindings.phoneNumber)
-      .having(sql`count(*) < ${maxSuccessfulTokenBindings}`)
-      .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
-      .limit(Math.max(10, ignored.length + 1));
-
-    const ignoredSet = new Set(ignored);
-    const candidate = rows.find((row) => !ignoredSet.has(row.activationId));
-    if (!candidate?.activationId || !candidate.phoneNumber) {
-      return null;
-    }
-
-    return {
-      activationId: candidate.activationId,
-      phoneNumber: candidate.phoneNumber,
-      successfulTokenBindings: Number(candidate.successfulTokenBindings || 0),
-    };
-  }
-
-  async getPendingActivation(
+  async getCooldownReadyActivation(
     provider: string,
     ignoredActivationIds: readonly string[] = [],
   ): Promise<{ activationId: string; phoneNumber: string; round: number } | null> {
@@ -235,13 +202,21 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         activationId: smsActivationBindings.activationId,
         phoneNumber: smsActivationBindings.phoneNumber,
         round: smsActivationBindings.round,
+        cooldownUntil: smsActivationBindings.cooldownUntil,
         lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
       })
       .from(smsActivationBindings)
       .where(sql`${smsActivationBindings.provider} = ${provider}
-        and ${smsActivationBindings.status} = 'pending'
-        and ${smsActivationBindings.tokenPresent} = 0`)
-      .groupBy(smsActivationBindings.activationId, smsActivationBindings.phoneNumber, smsActivationBindings.round)
+        and ${smsActivationBindings.status} = 'cooldown'
+        and ${smsActivationBindings.tokenPresent} = 0
+        and ${smsActivationBindings.cooldownUntil} is not null
+        and ${smsActivationBindings.cooldownUntil} <= ${nowIso()}`)
+      .groupBy(
+        smsActivationBindings.activationId,
+        smsActivationBindings.phoneNumber,
+        smsActivationBindings.round,
+        smsActivationBindings.cooldownUntil,
+      )
       .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
       .limit(Math.max(10, ignored.length + 1));
 
@@ -273,6 +248,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         tokenPresent: false,
         status: "pending",
         round: binding.round,
+        cooldownUntil: null,
         createdAt: now,
         updatedAt: now,
       })
@@ -285,6 +261,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
           email: binding.email,
           status: "pending",
           round: binding.round,
+          cooldownUntil: null,
           updatedAt: now,
         },
       })
@@ -308,11 +285,31 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         runId: binding.runId,
         status: "pending",
         round: binding.round,
+        cooldownUntil: null,
         updatedAt: now,
       })
       .where(sql`${smsActivationBindings.activationId} = ${binding.activationId}
         and ${smsActivationBindings.email} = ${binding.email}
         and ${smsActivationBindings.tokenPresent} = 0
+        and ${smsActivationBindings.status} != 'completed'`)
+      .run();
+  }
+
+  async markActivationCooldown(binding: {
+    provider: string;
+    activationId: string;
+    cooldownUntil: Date;
+  }): Promise<void> {
+    const now = nowIso();
+    await this.drizzle.db
+      .update(smsActivationBindings)
+      .set({
+        status: "cooldown",
+        cooldownUntil: binding.cooldownUntil.toISOString(),
+        updatedAt: now,
+      })
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}
         and ${smsActivationBindings.status} != 'completed'`)
       .run();
   }
@@ -326,6 +323,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         tokenPresent: binding.tokenPresent,
         status: binding.tokenPresent ? "completed" : "missing_token",
         round: binding.round,
+        cooldownUntil: null,
         updatedAt: now,
       })
       .where(sql`${smsActivationBindings.provider} = ${binding.provider}
@@ -344,18 +342,66 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
   async markActivationClosed(binding: {
     provider: string;
     activationId: string;
-    status: "archived" | "cancelled";
+    status: "archived" | "cancelled" | typeof SMS_ACTIVATION_BLOCKED_STATUS;
   }): Promise<void> {
     const now = nowIso();
     await this.drizzle.db
       .update(smsActivationBindings)
       .set({
         status: binding.status,
+        cooldownUntil: null,
         updatedAt: now,
       })
       .where(sql`${smsActivationBindings.provider} = ${binding.provider}
         and ${smsActivationBindings.activationId} = ${binding.activationId}
         and ${smsActivationBindings.status} != 'completed'`)
+      .run();
+  }
+
+  async rememberClosedActivation(binding: {
+    provider: string;
+    activationId: string;
+    phoneNumber: string;
+    status: "archived" | "cancelled" | typeof SMS_ACTIVATION_BLOCKED_STATUS;
+  }): Promise<void> {
+    const normalizedActivationId = String(binding.activationId || "").trim();
+    const normalizedPhoneNumber = String(binding.phoneNumber || "").trim();
+    if (!normalizedActivationId || !normalizedPhoneNumber) {
+      return;
+    }
+
+    const now = nowIso();
+    const tombstoneRunId = `sms-activation:${binding.provider}:${normalizedActivationId}`;
+    const tombstoneEmail = `${binding.provider}:${normalizedActivationId}@sms.local`;
+    await this.drizzle.db
+      .insert(smsActivationBindings)
+      .values({
+        id: randomUUID(),
+        provider: binding.provider,
+        activationId: normalizedActivationId,
+        phoneNumber: normalizedPhoneNumber,
+        email: tombstoneEmail,
+        runId: tombstoneRunId,
+        accountId: null,
+        tokenPresent: false,
+        status: binding.status,
+        round: 1,
+        cooldownUntil: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: smsActivationBindings.runId,
+        set: {
+          provider: binding.provider,
+          activationId: normalizedActivationId,
+          phoneNumber: normalizedPhoneNumber,
+          email: tombstoneEmail,
+          status: binding.status,
+          cooldownUntil: null,
+          updatedAt: now,
+        },
+      })
       .run();
   }
 }

@@ -1451,6 +1451,63 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("does not reconcile pre-browser running runs during startup preflight", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = new Date(Date.now() - 30_000).toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-running-pre-browser",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: startedAt,
+      startedAt,
+      finishedAt: null,
+      runId: "r-pre-browser",
+      artifactsDir: "/tmp/run-pre-browser",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await db.insert(schema.runs).values({
+      id: "r-pre-browser",
+      jobId: "j-running-pre-browser",
+      status: "running",
+      startedAt,
+      finishedAt: startedAt,
+      email: "",
+      finalUrl: "https://chatgpt.com",
+      artifactsDir: "/tmp/run-pre-browser",
+      browserJson: JSON.stringify({
+        provider: "cloakbrowser",
+        lifecycleState: "open",
+      }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any);
+    const isDebugBrowserAliveSpy = jest.spyOn(browserUtils, "isDebugBrowserAlive").mockResolvedValue(false);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-running-pre-browser"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-pre-browser"));
+
+    expect(job?.status).toBe("running");
+    expect(job?.errorText).toBeNull();
+    expect(run?.status).toBe("running");
+    expect(run?.errorText).toBeNull();
+    expect(isDebugBrowserAliveSpy).not.toHaveBeenCalled();
+    isDebugBrowserAliveSpy.mockRestore();
+
+    sqlite.close();
+  });
+
   it("does not reconcile running runs while artifacts are still updating", async () => {
     const { sqlite, db } = createDb();
     const startedAt = new Date(Date.now() - 30_000).toISOString();
@@ -1749,6 +1806,7 @@ describe("JobsService.claimNextJob", () => {
           fingerprintSeedUsed: "",
         },
         logs: [],
+        smsBindingAttempted: true,
         identity: {
           email: "skip-phone@example.com",
           password: "pw",
@@ -1860,6 +1918,7 @@ describe("JobsService.claimNextJob", () => {
           fingerprintSeedUsed: "",
         },
         logs: [],
+        smsBindingAttempted: true,
         identity: {
           email: "failed-before-sms@example.com",
           password: "pw",
@@ -2030,6 +2089,7 @@ describe("JobsService.claimNextJob", () => {
           fingerprintSeedUsed: "",
         },
         logs: [],
+        smsBindingAttempted: true,
         identity: {
           email: "sms-confirm@example.com",
           smsActivationBroker: broker,

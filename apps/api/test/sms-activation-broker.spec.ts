@@ -130,7 +130,7 @@ describe("ActivationBroker", () => {
     expect(provider.cancelActivation).not.toHaveBeenCalled();
   });
 
-  it("restores an unfinished reusable activation from the binding store before buying a new number", async () => {
+  it("does not scan historical DB reusable activations before requesting a provider-side activation", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn().mockResolvedValue({
         activationId: "act-bound",
@@ -151,26 +151,27 @@ describe("ActivationBroker", () => {
         phoneNumber: "15551234567",
         successfulTokenBindings: 1,
       }),
-      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+      getUsage: jest.fn(async ({ activationId }: { activationId: string }) => ({
+        successfulTokenBindings: activationId === "act-bound" ? 1 : 0,
+      })),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
     const lease = await broker.getActivation();
 
-    expect(provider.requestActivation).not.toHaveBeenCalled();
-    expect(provider.restoreActivation).toHaveBeenCalledWith({
-      activationId: "act-bound",
-      phoneNumber: "15551234567",
-    });
-    expect(bindingStore.getReusableActivation).toHaveBeenCalledWith("sms-pool", 3, []);
-    expect(lease.activationId).toBe("act-bound");
-    expect(lease.phoneNumber).toBe("15551234567");
-    expect(lease.isNewActivation).toBe(false);
-    expect(lease.requestedAnotherSms).toBe(true);
-    expect(lease.round).toBe(2);
+    expect(bindingStore.getReusableActivation).not.toHaveBeenCalled();
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(provider.restoreActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(lease.activationId).toBe("act-new");
+    expect(lease.phoneNumber).toBe("15557654321");
+    expect(lease.isNewActivation).toBe(true);
+    expect(lease.requestedAnotherSms).toBe(false);
+    expect(lease.round).toBe(1);
   });
 
-  it("restores a pending activation before completed reuse candidates and before buying a new number", async () => {
+  it("does not scan historical DB pending activations before requesting a provider-side activation", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn().mockResolvedValue({
         activationId: "act-pending",
@@ -198,25 +199,24 @@ describe("ActivationBroker", () => {
         successfulTokenBindings: 1,
       }),
       getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
     const lease = await broker.getActivation();
 
-    expect(provider.requestActivation).not.toHaveBeenCalled();
-    expect(bindingStore.getPendingActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(bindingStore.getPendingActivation).not.toHaveBeenCalled();
     expect(bindingStore.getReusableActivation).not.toHaveBeenCalled();
-    expect(provider.restoreActivation).toHaveBeenCalledWith({
-      activationId: "act-pending",
-      phoneNumber: "15551234567",
-    });
-    expect(lease.activationId).toBe("act-pending");
-    expect(lease.isNewActivation).toBe(false);
-    expect(lease.requestedAnotherSms).toBe(true);
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(provider.restoreActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(lease.activationId).toBe("act-new");
+    expect(lease.isNewActivation).toBe(true);
+    expect(lease.requestedAnotherSms).toBe(false);
     expect(lease.round).toBe(1);
   });
 
-  it("skips stale DB reusable activations that are not restorable by the provider", async () => {
+  it("does not iterate stale historical DB reusable activations at startup", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn()
         .mockResolvedValueOnce(null)
@@ -245,28 +245,23 @@ describe("ActivationBroker", () => {
           phoneNumber: "15557654321",
           successfulTokenBindings: 1,
         }),
-      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
     const lease = await broker.getActivation();
 
-    expect(provider.requestActivation).not.toHaveBeenCalled();
-    expect(provider.restoreActivation).toHaveBeenNthCalledWith(1, {
-      activationId: "act-expired",
-      phoneNumber: "15551234567",
-    });
-    expect(provider.restoreActivation).toHaveBeenNthCalledWith(2, {
-      activationId: "act-active",
-      phoneNumber: "15557654321",
-    });
-    expect(bindingStore.getReusableActivation).toHaveBeenNthCalledWith(2, "sms-pool", 3, ["act-expired"]);
-    expect(lease.activationId).toBe("act-active");
-    expect(lease.isNewActivation).toBe(false);
-    expect(lease.requestedAnotherSms).toBe(true);
+    expect(bindingStore.getReusableActivation).not.toHaveBeenCalled();
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(provider.restoreActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(lease.activationId).toBe("act-new");
+    expect(lease.isNewActivation).toBe(true);
+    expect(lease.requestedAnotherSms).toBe(false);
   });
 
-  it("buys a new activation when the provider cannot validate DB reuse candidates", async () => {
+  it("ignores DB reuse candidates and lets the provider choose active reuse or a new number", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn().mockResolvedValue(null),
       requestActivation: jest.fn().mockResolvedValue({
@@ -285,21 +280,21 @@ describe("ActivationBroker", () => {
         })
         .mockResolvedValueOnce(null),
       getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
     const lease = await broker.getActivation();
 
-    expect(provider.restoreActivation).toHaveBeenCalledWith({
-      activationId: "act-expired",
-      phoneNumber: "15551234567",
-    });
+    expect(bindingStore.getReusableActivation).not.toHaveBeenCalled();
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(provider.restoreActivation).not.toHaveBeenCalled();
     expect(provider.requestActivation).toHaveBeenCalledTimes(1);
     expect(lease.activationId).toBe("act-new");
     expect(lease.isNewActivation).toBe(true);
   });
 
-  it("closes stale pending DB activations when the provider no longer has the order active", async () => {
+  it("does not close stale pending DB activations during startup acquisition", async () => {
     const provider = buildProvider({
       restoreActivation: jest.fn()
         .mockResolvedValueOnce(null)
@@ -330,24 +325,19 @@ describe("ActivationBroker", () => {
         }),
       getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
       markActivationClosed: jest.fn().mockResolvedValue(undefined),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
     };
     const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
     const lease = await broker.getActivation();
 
-    expect(provider.requestActivation).not.toHaveBeenCalled();
-    expect(provider.restoreActivation).toHaveBeenNthCalledWith(1, {
-      activationId: "act-pending-stale",
-      phoneNumber: "15551234567",
-    });
-    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
-      provider: "sms-pool",
-      activationId: "act-pending-stale",
-      status: "cancelled",
-    });
-    expect(bindingStore.getPendingActivation).toHaveBeenNthCalledWith(2, "sms-pool", ["act-pending-stale"]);
-    expect(lease.activationId).toBe("act-pending-active");
-    expect(lease.isNewActivation).toBe(false);
+    expect(bindingStore.getPendingActivation).not.toHaveBeenCalled();
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
+    expect(bindingStore.markActivationClosed).not.toHaveBeenCalled();
+    expect(provider.restoreActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(lease.activationId).toBe("act-new");
+    expect(lease.isNewActivation).toBe(true);
   });
 
   it("skips provider-side reusable activations that already have three token bindings", async () => {
@@ -498,6 +488,7 @@ describe("ActivationBroker", () => {
       });
       const bindingStore = {
         markActivationClosed: jest.fn().mockResolvedValue(undefined),
+        rememberClosedActivation: jest.fn().mockResolvedValue(undefined),
       };
       const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
 
@@ -509,6 +500,12 @@ describe("ActivationBroker", () => {
       expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
         provider: "sms-pool",
         activationId: "act-cancel",
+        status: "cancelled",
+      });
+      expect(bindingStore.rememberClosedActivation).toHaveBeenCalledWith({
+        provider: "sms-pool",
+        activationId: "act-cancel",
+        phoneNumber: "15551234567",
         status: "cancelled",
       });
     } finally {
@@ -806,7 +803,7 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(1);
   });
 
-  it("does not restore a pending activation after it was cancelled for unused timeout", async () => {
+  it("does not query DB pending activations after an unused timeout is cancelled", async () => {
     jest.useFakeTimers();
     try {
       const waitError = new Error("SMS code timeout");
@@ -848,6 +845,7 @@ describe("ActivationBroker", () => {
             round: 1,
           };
         }),
+        getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
         getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
       };
       const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
@@ -860,7 +858,8 @@ describe("ActivationBroker", () => {
       await expect(discardPromise).resolves.toBe(true);
       const nextLease = await broker.getActivation();
 
-      expect(bindingStore.getPendingActivation).toHaveBeenLastCalledWith("sms-pool", ["act-timeout"]);
+      expect(bindingStore.getPendingActivation).not.toHaveBeenCalled();
+      expect(bindingStore.getCooldownReadyActivation).toHaveBeenCalledWith("sms-pool", []);
       expect(provider.restoreActivation).not.toHaveBeenCalled();
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
       expect(nextLease.activationId).toBe("act-next");
@@ -969,6 +968,133 @@ describe("ActivationBroker", () => {
       status: "cancelled",
     });
     expect(nextLease.activationId).toBe("act-next");
+  });
+
+  it("parks a resend-cooldown activation, uses a new number, then restores the cooled number after cooldown", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-cooldown",
+          phoneNumber: "15551234567",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-next",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+      restoreActivation: jest.fn().mockResolvedValue({
+        activationId: "act-cooldown",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+        reusedExisting: true,
+      }),
+    });
+    const cooldownUntil = new Date(Date.now() + 120_000);
+    let cooldownMarked = false;
+    let cooldownReady = false;
+    const bindingStore = {
+      getUsage: jest.fn(async ({ activationId }: { activationId: string }) => ({
+        successfulTokenBindings: activationId === "act-cooldown" ? 1 : 0,
+      })),
+      markActivationCooldown: jest.fn().mockImplementation(async () => {
+        cooldownMarked = true;
+      }),
+      getCooldownReadyActivation: jest.fn(async (_provider: string, ignoredActivationIds: readonly string[] = []) => {
+        if (!cooldownMarked || !cooldownReady) {
+          return null;
+        }
+        if (ignoredActivationIds.includes("act-cooldown")) {
+          return null;
+        }
+        return {
+          activationId: "act-cooldown",
+          phoneNumber: "15551234567",
+          round: 2,
+        };
+      }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    await broker.getActivation();
+    await broker.deferCurrentActivationUntil(cooldownUntil, "sms_resend_cooldown");
+    const nextLease = await broker.getActivation();
+    cooldownReady = true;
+    await broker.releaseUnusedAttempt();
+    const nextBroker = new ActivationBroker(provider, bindingStore, "sms-pool");
+    const freshLease = await nextBroker.getActivation();
+
+    expect(bindingStore.markActivationCooldown).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-cooldown",
+      cooldownUntil,
+    });
+    expect(provider.cancelActivation).not.toHaveBeenCalled();
+    expect(provider.completeActivation).not.toHaveBeenCalled();
+    expect(nextLease.activationId).toBe("act-next");
+    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenLastCalledWith("sms-pool", []);
+    expect(provider.restoreActivation).toHaveBeenCalledWith({
+      activationId: "act-cooldown",
+      phoneNumber: "15551234567",
+    });
+    expect(freshLease.activationId).toBe("act-cooldown");
+    expect(freshLease.requestedAnotherSms).toBe(true);
+  });
+
+  it("cancels a cooldown-ready activation when SMSPool no longer has it active", async () => {
+    const provider = buildProvider({
+      restoreActivation: jest.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          activationId: "act-fresh",
+          phoneNumber: "15559876543",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+          reusedExisting: true,
+        }),
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-new",
+        phoneNumber: "15557654321",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      markActivationClosed: jest.fn().mockResolvedValue(undefined),
+      getCooldownReadyActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-stale-cooldown",
+          phoneNumber: "15551234567",
+          round: 1,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-fresh",
+          phoneNumber: "15559876543",
+          round: 1,
+        }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    const lease = await broker.getActivation();
+
+    expect(provider.restoreActivation).toHaveBeenNthCalledWith(1, {
+      activationId: "act-stale-cooldown",
+      phoneNumber: "15551234567",
+    });
+    expect(bindingStore.markActivationClosed).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-stale-cooldown",
+      status: "cancelled",
+    });
+    expect(bindingStore.getCooldownReadyActivation).toHaveBeenNthCalledWith(2, "sms-pool", ["act-stale-cooldown"]);
+    expect(provider.requestActivation).not.toHaveBeenCalled();
+    expect(lease.activationId).toBe("act-fresh");
+    expect(lease.requestedAnotherSms).toBe(true);
   });
 
   it("closes the local binding when a three-use activation is rotated after success", async () => {

@@ -12,6 +12,7 @@ import {
   getSmsPoolPools,
   getSmsPoolServices,
 } from "../src/automation/sms/sms-pool";
+import { SmsResendCooldownError } from "../src/automation/sms/provider";
 
 const mockedFetch = jest.mocked(undiciFetch);
 
@@ -300,6 +301,69 @@ describe("createSmsPoolProvider", () => {
     expect(paths).toEqual(["/request/active"]);
   });
 
+  it("reuses completed SMSPool active orders so the broker can request the next SMS", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([{
+      order_code: "order-completed-1",
+      cc: "1",
+      number: "5551234567",
+      phonenumber: "15551234567",
+      code: "123456",
+      full_code: "Your code is 123456",
+      service: "OpenAI / ChatGPT",
+      status: "completed",
+      expiry: Math.floor(Date.now() / 1000) + 1200,
+    }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-completed-1",
+      phoneNumber: "15551234567",
+      canRequestAnotherSms: true,
+      reusedExisting: true,
+      requiresAnotherSms: true,
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
+  it("reuses completed SMSPool active orders even when provider reports zero time left", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([{
+      order_code: "order-completed-zero-left",
+      cc: "1",
+      number: "5551234567",
+      phonenumber: "15551234567",
+      code: "123456",
+      full_code: "Your code is 123456",
+      service: "OpenAI / ChatGPT",
+      status: "completed",
+      time_left: 0,
+      expiry: Math.floor(Date.now() / 1000) - 1200,
+    }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-completed-zero-left",
+      phoneNumber: "15551234567",
+      canRequestAnotherSms: true,
+      reusedExisting: true,
+      requiresAnotherSms: true,
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
   it("does not reuse an active SMSPool order from another requested country", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse([{
@@ -407,6 +471,32 @@ describe("createSmsPoolProvider", () => {
       phoneNumber: "15551234567",
     })).resolves.toEqual(expect.objectContaining({
       activationId: "order-bound",
+      phoneNumber: "15551234567",
+      reusedExisting: true,
+      requiresAnotherSms: true,
+    }));
+
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
+  it("restores completed active SMSPool orders with zero time left so resend can decide availability", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([{
+      order_code: "order-bound-zero-left",
+      phonenumber: "15551234567",
+      service: "OpenAI / ChatGPT",
+      status: "completed",
+      code: "654321",
+      time_left: 0,
+      expiry: Math.floor(Date.now() / 1000) - 600,
+    }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    await expect(provider.restoreActivation?.({
+      activationId: "order-bound-zero-left",
+      phoneNumber: "15551234567",
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "order-bound-zero-left",
       phoneNumber: "15551234567",
       reusedExisting: true,
       requiresAnotherSms: true,
@@ -565,6 +655,64 @@ describe("createSmsPoolProvider", () => {
     ]);
   });
 
+  it("can unarchive an SMSPool order by order id and make it reusable again", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "15551234567",
+        order_id: "order-1",
+        expiration: 1777715735,
+        cost: "0.07",
+      }))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        message: "The order has been successfully archived.",
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        message: "Your order(s) has been unarchived, head over to your dashboard to view your order.",
+      }))
+      .mockResolvedValueOnce(jsonResponse([{
+        order_code: "order-1",
+        phonenumber: "15551234567",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+    await provider.completeActivation("order-1");
+    await expect(provider.unarchiveActivation?.("order-1")).resolves.toContain("unarchived");
+    const restored = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    expect(restored).toEqual(expect.objectContaining({
+      activationId: "order-1",
+      phoneNumber: "15551234567",
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual([
+      "/request/active",
+      "/request/price",
+      "/purchase/sms",
+      "/request/active",
+      "/sms/cancel",
+      "/sms/unarchive",
+      "/request/active",
+    ]);
+  });
+
   it("waits for verification codes from SMSPool check endpoint", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: 1, sms: "0", full_sms: "" }))
@@ -606,6 +754,33 @@ describe("createSmsPoolProvider", () => {
         activationId: "order-1",
       }),
     );
+  });
+
+  it("stops polling when the waiting SMS activation is abandoned", async () => {
+    jest.useFakeTimers();
+    let abandoned = false;
+    mockedFetch.mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/request/active") {
+        return jsonResponse([]);
+      }
+      return jsonResponse({ status: 1, sms: "0", full_sms: "" });
+    });
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 48, pollIntervalMs: 5000 });
+    const verificationPromise = provider.waitForVerificationCode("order-abort", {
+      waitTimeoutMs: 120000,
+      shouldAbort: () => abandoned,
+    });
+    const verificationExpectation = expect(verificationPromise).rejects.toThrow("SMSPool 验证码等待已取消");
+
+    await jest.advanceTimersByTimeAsync(1);
+    abandoned = true;
+    await jest.advanceTimersByTimeAsync(5000);
+    await verificationExpectation;
+
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/sms/check", "/request/active"]);
   });
 
   it("snapshots existing status before requesting another SMS when immediate resend is required", async () => {
@@ -764,6 +939,115 @@ describe("createSmsPoolProvider", () => {
     expect(paths).not.toContain("/sms/resend");
   });
 
+  it("logs SMSPool check and active-order reconciliation while waiting without a code", async () => {
+    const logger = {
+      wait: jest.fn(),
+    };
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({ status: 1, sms: "0", full_sms: "" }))
+      .mockResolvedValueOnce(jsonResponse([{
+        order_code: "order-1",
+        status: "completed",
+        code: "246810",
+        full_code: "Your code is 246810",
+        time_left: 650,
+      }]));
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      pollAttempts: 1,
+      pollIntervalMs: 1,
+      logger: logger as any,
+    });
+
+    await expect(provider.waitForVerificationCode("order-1")).resolves.toEqual(expect.objectContaining({
+      code: "246810",
+    }));
+    expect(logger.wait).toHaveBeenCalledWith(
+      "SMSPool 验证码状态对账",
+      expect.objectContaining({
+        activationId: "order-1",
+        checkStatus: 1,
+        checkCodePresent: false,
+        activeFound: true,
+        activeStatus: "completed",
+        activeCodePresent: true,
+        activeTimeLeft: 650,
+      }),
+    );
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/sms/check", "/request/active"]);
+  });
+
+  it("fails after SMSPool stays pending without a code after activation started", async () => {
+    jest.useFakeTimers();
+    mockedFetch.mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      const checkCalls = mockedFetch.mock.calls.filter(([callInput]) => new URL(String(callInput)).pathname === "/sms/check").length;
+      if (path === "/request/active") {
+        return jsonResponse([{
+          order_code: "order-1",
+          status: checkCalls <= 1 ? "activating" : "pending",
+          code: "0",
+          full_code: "",
+          time_left: 650,
+        }]);
+      }
+      return jsonResponse({ status: checkCalls <= 1 ? 8 : 1, sms: "0", full_sms: "" });
+    });
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      pollAttempts: 20,
+      pollIntervalMs: 5000,
+    });
+
+    const verificationPromise = provider.waitForVerificationCode("order-1");
+    const expectation = expect(verificationPromise).rejects.toMatchObject({
+      name: "SmsCodeSendNotStartedError",
+    });
+    await jest.advanceTimersByTimeAsync(90000);
+    await expectation;
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    const activeReconcileCalls = paths.filter(path => path === "/request/active").length;
+    const smsCheckCalls = paths.filter(path => path === "/sms/check").length;
+    expect(activeReconcileCalls).toBeGreaterThanOrEqual(2);
+    expect(activeReconcileCalls).toBeLessThan(smsCheckCalls);
+  });
+
+  it("does not fail a delayed code that arrives after SMSPool briefly returns pending", async () => {
+    jest.useFakeTimers();
+    mockedFetch.mockImplementation(async (input) => {
+      const path = new URL(String(input)).pathname;
+      const checkCalls = mockedFetch.mock.calls.filter(([callInput]) => new URL(String(callInput)).pathname === "/sms/check").length;
+      if (path === "/request/active") {
+        return jsonResponse([{
+          order_code: "order-1",
+          status: checkCalls <= 1 ? "activating" : "pending",
+          code: "0",
+          full_code: "",
+          time_left: 650,
+        }]);
+      }
+      if (checkCalls >= 4) {
+        return jsonResponse({ status: 3, sms: "123456", full_sms: "Your code is 123456" });
+      }
+      return jsonResponse({ status: checkCalls <= 1 ? 8 : 1, sms: "0", full_sms: "" });
+    });
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      pollAttempts: 20,
+      pollIntervalMs: 5000,
+    });
+
+    const verificationPromise = provider.waitForVerificationCode("order-1");
+    await jest.advanceTimersByTimeAsync(20000);
+    await expect(verificationPromise).resolves.toEqual(expect.objectContaining({
+      code: "123456",
+    }));
+  });
+
   it("returns a code that arrives at the scheduled page resend boundary instead of requesting another SMS", async () => {
     jest.useFakeTimers();
     mockedFetch.mockImplementation(async (input) => {
@@ -806,7 +1090,7 @@ describe("createSmsPoolProvider", () => {
     expect(paths).not.toContain("/sms/resend");
   });
 
-  it("stops waiting when SMSPool rejects resend because the phone number is temporarily unavailable", async () => {
+  it("throws a resend cooldown error when SMSPool returns a resend retry-after window", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({ status: 3, sms: "654321", full_sms: "Your code is 654321" }))
       .mockResolvedValueOnce(jsonResponse({
@@ -814,14 +1098,17 @@ describe("createSmsPoolProvider", () => {
         message: "This phonenumber is not available at the moment, please try again later in 1786 seconds!",
       }));
 
-    const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 1, pollIntervalMs: 1 });
+    const provider = createSmsPoolProvider({ apiKey: "key-1", pollAttempts: 3, pollIntervalMs: 1 });
     await expect(provider.waitForVerificationCode("order-1")).resolves.toEqual(expect.objectContaining({
       code: "654321",
     }));
     await expect(provider.waitForVerificationCode("order-1", {
       resendImmediately: true,
       suppressImmediateResendAction: true,
-    })).rejects.toThrow("SMSPool 下一条短信当前不可用");
+    })).rejects.toMatchObject({
+      name: "SmsResendCooldownError",
+      retryAfterSeconds: 1786,
+    } satisfies Partial<SmsResendCooldownError>);
 
     const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
     expect(paths).toEqual(["/sms/check", "/sms/resend"]);

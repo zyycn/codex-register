@@ -186,10 +186,11 @@ describe("ResourcesService", () => {
     expect(created).toHaveLength(2);
     expect(created[0]?.id).not.toBe(created[1]?.id);
     expect(mailboxes.items).toHaveLength(2);
-    expect(inventory).toEqual([
+    expect(inventory).toHaveLength(2);
+    expect(inventory).toEqual(expect.arrayContaining([
       { id: created[0]?.id, email: "oauth@example.com" },
       { id: created[1]?.id, email: "oauth@example.com" },
-    ]);
+    ]));
   });
 
   it("marks only the selected OAuth mailbox entry as used", async () => {
