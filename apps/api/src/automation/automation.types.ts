@@ -10,6 +10,16 @@ import type {
 import type { SmsActivationBroker } from "./sms/provider";
 import type { ActivationLease } from "./sms/provider";
 
+export type AutomationNodeProxySelection = {
+  selector: string;
+  selectors: string[];
+  node: string;
+  delayMs: number;
+  testedNodes: number;
+  availableNodes: number;
+  mode?: "new" | "reuse";
+};
+
 export type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt";

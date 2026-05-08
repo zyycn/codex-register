@@ -36,12 +36,7 @@ export class NodeProxyService {
   constructor(private readonly settings: SettingsService) {}
 
   async activateRandomNode(): Promise<NodeProxySelection | null> {
-    const config = normalizeRuntimeNodeProxyConfig(
-      await this.settings.getJson<RuntimeNodeProxyConfig>(
-        RUNTIME_NODE_PROXY_SETTINGS_KEY,
-        defaultRuntimeNodeProxyConfig(),
-      ),
-    );
+    const config = await this.getConfig();
     if (!config.enabled) {
       return null;
     }
@@ -58,23 +53,31 @@ export class NodeProxyService {
       ? availableNodes.filter(candidate => candidate.node.name !== before)
       : availableNodes;
     const selected = selectableNodes[Math.floor(Math.random() * selectableNodes.length)];
-    const node = selected.node;
-    const selectors = resolveTargetSelectors(config);
-    for (const selector of selectors) {
-      await switchClashNode(config, selector, node);
-      const actual = await getClashSelectorNow(config, selector);
-      if (actual !== node.name) {
-        throw new Error(`节点代理切换未生效: ${selector} 当前为 ${actual || "未知"}，目标为 ${node.name}`);
-      }
-    }
-    return {
-      selector: config.selector,
-      selectors,
-      node: node.name,
+    return switchAndVerifyClashNode(config, selected.node, {
       delayMs: selected.delayMs,
       testedNodes: candidates.length,
       availableNodes: availableNodes.length,
-    };
+    });
+  }
+
+  async activateNode(nodeName: string): Promise<NodeProxySelection | null> {
+    const config = await this.getConfig();
+    if (!config.enabled) {
+      return null;
+    }
+    const name = String(nodeName || "").trim();
+    if (!name) {
+      throw new Error("节点名称不能为空");
+    }
+    const delay = await testNodeDelayWithConfig(config, name);
+    if (!delay.ok || delay.delayMs === null) {
+      throw new Error(`手机号绑定节点不可用: ${name}`);
+    }
+    return switchAndVerifyClashNode(config, { name, enabled: true }, {
+      delayMs: delay.delayMs,
+      testedNodes: 1,
+      availableNodes: 1,
+    });
   }
 
   async listClashSelectors(input: Pick<RuntimeNodeProxyConfig, "controllerUrl" | "secret">): Promise<NodeProxySelector[]> {
@@ -140,6 +143,15 @@ export class NodeProxyService {
       throw new Error("节点名称不能为空");
     }
     return testNodeDelayWithConfig(config, name);
+  }
+
+  private async getConfig(): Promise<RuntimeNodeProxyConfig> {
+    return normalizeRuntimeNodeProxyConfig(
+      await this.settings.getJson<RuntimeNodeProxyConfig>(
+        RUNTIME_NODE_PROXY_SETTINGS_KEY,
+        defaultRuntimeNodeProxyConfig(),
+      ),
+    );
   }
 }
 
@@ -259,6 +271,29 @@ async function switchClashNode(config: RuntimeNodeProxyConfig, selector: string,
       "Content-Type": "application/json",
     },
   });
+}
+
+async function switchAndVerifyClashNode(
+  config: RuntimeNodeProxyConfig,
+  node: RuntimeNodeProxyItem,
+  stats: Pick<NodeProxySelection, "delayMs" | "testedNodes" | "availableNodes">,
+): Promise<NodeProxySelection> {
+  const selectors = resolveTargetSelectors(config);
+  for (const selector of selectors) {
+    await switchClashNode(config, selector, node);
+    const actual = await getClashSelectorNow(config, selector);
+    if (actual !== node.name) {
+      throw new Error(`节点代理切换未生效: ${selector} 当前为 ${actual || "未知"}，目标为 ${node.name}`);
+    }
+  }
+  return {
+    selector: config.selector,
+    selectors,
+    node: node.name,
+    delayMs: stats.delayMs,
+    testedNodes: stats.testedNodes,
+    availableNodes: stats.availableNodes,
+  };
 }
 
 async function getClashSelectorNow(config: RuntimeNodeProxyConfig, selector = config.selector): Promise<string> {

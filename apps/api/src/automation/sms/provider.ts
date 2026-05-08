@@ -81,6 +81,13 @@ export interface ActivationLease extends SmsActivation {
 
 export interface SmsActivationBroker {
   getActivation(): Promise<ActivationLease>;
+  getCurrentActivationIdentity?(): {
+    provider: string;
+    activationId: string;
+    phoneNumber: string;
+  } | null;
+  getCurrentActivationNodeProxy?(): Promise<string | null>;
+  setCurrentActivationNodeProxy?(nodeProxy: string): Promise<void>;
   recordAttempt(context: {
     runId: string;
     email: string;

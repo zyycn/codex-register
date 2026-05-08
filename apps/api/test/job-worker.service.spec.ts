@@ -173,7 +173,7 @@ describe("JobWorkerService.execute", () => {
     }
   });
 
-  it("creates a scheduled random-mode batch once per slot", async () => {
+  it("spreads random-mode schedule count across the slot instead of batching them together", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
@@ -205,27 +205,85 @@ describe("JobWorkerService.execute", () => {
     await service.processScheduledRuntime(new Date("2026-04-15T09:45:00+08:00"));
 
     expect(jobs.createBatch).toHaveBeenCalledWith({
-      name: "Schedule-2026-04-15T09:30",
-      mode: "parallel",
-      count: 2,
+      name: "Schedule-2026-04-15T09:30-1/2",
+      mode: "sequential",
+      count: 1,
       worker: {
         intervalMs: 0,
       },
     });
     expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
       pendingSlotKey: "2026-04-15T09:30",
-      scheduledAt: "2026-04-15T01:42:30.000Z",
+      scheduledAt: "2026-04-15T01:35:00.000Z",
+      randomDispatchedCount: 0,
     }));
     expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
-      lastSlotKey: "2026-04-15T09:30",
-      pendingSlotKey: "",
-      scheduledAt: "2026-04-15T01:42:30.000Z",
+      lastSlotKey: "",
+      pendingSlotKey: "2026-04-15T09:30",
+      scheduledAt: "2026-04-15T01:50:00.000Z",
+      randomDispatchedCount: 1,
     }));
 
     (Math.random as jest.Mock).mockRestore();
   });
 
-  it("consumes the current slot without creating new jobs when active work exists after the randomized trigger time", async () => {
+  it("marks a random-mode slot consumed only after all spread runs are dispatched", async () => {
+    jest.spyOn(Math, "random").mockReturnValue(0.5);
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
+      listActiveJobs: jest.fn().mockResolvedValue([]),
+      createBatch: jest.fn().mockResolvedValue({ id: "batch-2" }),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            unit: "minutes",
+            every: 30,
+            count: 2,
+            mode: "random",
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return {
+            lastSlotKey: "",
+            pendingSlotKey: "2026-04-15T09:30",
+            scheduledAt: "2026-04-15T01:50:00.000Z",
+            randomDispatchedCount: 1,
+            skippedReason: "",
+            updatedAt: "2026-04-15T01:45:00.000Z",
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:50:00+08:00"));
+
+    expect(jobs.createBatch).toHaveBeenCalledWith({
+      name: "Schedule-2026-04-15T09:30-2/2",
+      mode: "sequential",
+      count: 1,
+      worker: {
+        intervalMs: 0,
+      },
+    });
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      lastSlotKey: "2026-04-15T09:30",
+      pendingSlotKey: "",
+      scheduledAt: "2026-04-15T01:50:00.000Z",
+      randomDispatchedCount: 2,
+    }));
+
+    (Math.random as jest.Mock).mockRestore();
+  });
+
+  it("keeps a random-mode slot pending when active work exists after the randomized trigger time", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0.5);
     const jobs = {
       listActiveJobs: jest.fn().mockResolvedValue([{ id: "job-1", status: "running" }]),
@@ -261,8 +319,8 @@ describe("JobWorkerService.execute", () => {
       scheduledAt: "2026-04-15T02:27:30.000Z",
     }));
     expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
-      lastSlotKey: "2026-04-15T10:00",
-      pendingSlotKey: "",
+      lastSlotKey: "",
+      pendingSlotKey: "2026-04-15T10:00",
       skippedReason: "active-jobs",
     }));
 

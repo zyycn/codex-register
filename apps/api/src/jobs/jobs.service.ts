@@ -31,6 +31,7 @@ import { nowIso } from "../common/datetime";
 import { buildFrontendLogEntries } from "../common/logger.service";
 import { NodeProxyService } from "../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
+import type { NodeProxySelection } from "../integrations/node-proxy/node-proxy.service";
 import { DrizzleService } from "../database/drizzle.service";
 import { accounts, jobBatches, jobs, runs, smsActivationBindings, tokens } from "../database/schema";
 import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "../runs/run-events";
@@ -455,19 +456,27 @@ export class JobsService {
           startUrl: config.startUrl,
         },
       });
-      const selectedProxy = await this.nodeProxy?.activateRandomNode() ?? null;
-      if (selectedProxy) {
+      let selectedProxy: (NodeProxySelection & { mode: "new" | "reuse" }) | null = null;
+      const logSelectedProxy = async (selection: NodeProxySelection | null, mode: "new" | "reuse") => {
+        if (!selection) {
+          return;
+        }
+        selectedProxy = {
+          ...selection,
+          mode,
+        };
         const proxySwitchedAt = nowIso();
-        const proxySelectors = Array.isArray(selectedProxy.selectors) && selectedProxy.selectors.length > 0
-          ? selectedProxy.selectors.join(", ")
-          : selectedProxy.selector;
-        const proxyMessage = `节点代理已测速并切换 [${proxySelectors}]: ${selectedProxy.node} (${selectedProxy.delayMs}ms，可用 ${selectedProxy.availableNodes}/${selectedProxy.testedNodes})`;
+        const proxySelectors = Array.isArray(selection.selectors) && selection.selectors.length > 0
+          ? selection.selectors.join(", ")
+          : selection.selector;
+        const proxyModeText = mode === "reuse" ? "手机号绑定节点已恢复" : "手机号已绑定新节点";
+        const proxyMessage = `${proxyModeText} [${proxySelectors}]: ${selection.node} (${selection.delayMs}ms，可用 ${selection.availableNodes}/${selection.testedNodes})`;
         appendRunLogEvent(this.drizzle.db, preflightRun.runId, {
           timestamp: proxySwitchedAt,
           level: "info",
           emoji: "🌐",
           message: proxyMessage,
-          meta: selectedProxy,
+          meta: selectedProxy ?? {},
         }, -2);
         await appendSequencedRunEvent(this.drizzle.db, {
           runId: preflightRun.runId,
@@ -476,8 +485,11 @@ export class JobsService {
           level: "info",
           emoji: "🌐",
           message: proxyMessage,
-          meta: selectedProxy,
+          meta: selectedProxy ?? {},
         });
+      };
+      if (this.nodeProxy && config.sms.provider === "none") {
+        await logSelectedProxy(await this.nodeProxy.activateRandomNode(), "new");
       }
       const result = await this.automation.runOnce({
         config,
@@ -561,6 +573,25 @@ export class JobsService {
             message: event.message,
             meta: event.meta,
           });
+        },
+        onSmsActivationReady: async (activation) => {
+          if (!this.nodeProxy) {
+            return null;
+          }
+          const existingNode = String(activation.existingNodeProxy || "").trim();
+          if (existingNode) {
+            const restored = await this.nodeProxy.activateNode(existingNode);
+            await logSelectedProxy(restored, "reuse");
+            return restored ? { ...restored, mode: "reuse" } : null;
+          }
+
+          const next = await this.nodeProxy.activateRandomNode();
+          if (next) {
+            await activation.setNodeProxy(next.node);
+            await logSelectedProxy(next, "new");
+            return { ...next, mode: "new" };
+          }
+          return null;
         },
       });
       await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);

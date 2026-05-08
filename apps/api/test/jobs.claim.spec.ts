@@ -18,12 +18,14 @@ const createJobsService = (params: {
   automation?: object;
   sub2api?: object;
   settings?: object;
+  nodeProxy?: object;
 } = {}) => {
   return new JobsService(
     (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
     (params.automation ?? {}) as ConstructorParameters<typeof JobsService>[1],
     (params.sub2api ?? {}) as ConstructorParameters<typeof JobsService>[2],
     (params.settings ?? {}) as ConstructorParameters<typeof JobsService>[3],
+    params.nodeProxy as ConstructorParameters<typeof JobsService>[4],
   );
 };
 
@@ -543,7 +545,82 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("activates a node proxy before starting automation", async () => {
+  it("binds a random node proxy to the preacquired SMS phone before starting automation", async () => {
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        const selection = await options.onSmsActivationReady({
+          provider: "sms-pool",
+          activationId: "order-1",
+          phoneNumber: "15551234567",
+          isNewActivation: true,
+          requestedAnotherSms: false,
+          round: 1,
+          existingNodeProxy: null,
+          setNodeProxy: jest.fn().mockResolvedValue(undefined),
+        });
+        await options.onStart({
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
+          email: "",
+          browser: {},
+          startedAt: new Date().toISOString(),
+          finalUrl: "https://chatgpt.com/",
+          mode: "run",
+          logs: [],
+        });
+        return {
+          runId: options.runId,
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          artifactsDir: options.artifactsDir,
+          finalUrl: "https://chatgpt.com/",
+          email: "",
+          browser: {},
+          logs: [],
+          result: { nodeProxy: selection },
+        };
+      }),
+    };
+    const nodeProxy = {
+      activateRandomNode: jest.fn().mockResolvedValue({
+        selector: "GLOBAL",
+        selectors: ["GLOBAL"],
+        node: "HK 01",
+        delayMs: 88,
+        testedNodes: 2,
+        availableNodes: 1,
+      }),
+      activateNode: jest.fn(),
+    };
+    const { sqlite, db } = createDb();
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }) } as any,
+      nodeProxy as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
+    expect(nodeProxy.activateNode).not.toHaveBeenCalled();
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
+    expect(eventRows.some((item) => item.message.includes("手机号已绑定新节点"))).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "log" && item.message.includes("手机号已绑定新节点"))).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "status" && item.message.includes("手机号已绑定新节点"))).toBe(true);
+    expect(eventRows.some((item) => item.message === "运行开始" && item.metaJson.includes("\"node\":\"HK 01\""))).toBe(true);
+    sqlite.close();
+  });
+
+  it("restores the SMS phone bound node proxy instead of selecting a new random node", async () => {
+    const setNodeProxy = jest.fn().mockResolvedValue(undefined);
     const automation = {
       runOnce: jest.fn().mockImplementation(async (options: any) => ({
         runId: options.runId,
@@ -555,14 +632,28 @@ describe("JobsService.claimNextJob", () => {
         email: "",
         browser: {},
         logs: [],
+        result: {
+          nodeProxy: await options.onSmsActivationReady({
+            provider: "sms-pool",
+            activationId: "order-1",
+            phoneNumber: "15551234567",
+            isNewActivation: false,
+            requestedAnotherSms: true,
+            round: 2,
+            existingNodeProxy: "HK 01",
+            setNodeProxy,
+          }),
+        },
       })),
     };
     const nodeProxy = {
-      activateRandomNode: jest.fn().mockResolvedValue({
+      activateRandomNode: jest.fn(),
+      activateNode: jest.fn().mockResolvedValue({
         selector: "GLOBAL",
+        selectors: ["GLOBAL"],
         node: "HK 01",
-        delayMs: 88,
-        testedNodes: 2,
+        delayMs: 66,
+        testedNodes: 1,
         availableNodes: 1,
       }),
     };
@@ -571,7 +662,7 @@ describe("JobsService.claimNextJob", () => {
       { db } as any,
       automation as any,
       {} as any,
-      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }) } as any,
       nodeProxy as any,
     );
 
@@ -581,12 +672,11 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
-    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01");
+    expect(nodeProxy.activateRandomNode).not.toHaveBeenCalled();
+    expect(setNodeProxy).not.toHaveBeenCalled();
     const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
-    expect(eventRows.some((item) => item.message.includes("节点代理已测速并切换"))).toBe(true);
-    expect(eventRows.some((item) => item.eventType === "log" && item.message.includes("节点代理已测速并切换"))).toBe(true);
-    expect(eventRows.some((item) => item.eventType === "status" && item.message.includes("节点代理已测速并切换"))).toBe(true);
+    expect(eventRows.some((item) => item.message.includes("手机号绑定节点已恢复"))).toBe(true);
     sqlite.close();
   });
 

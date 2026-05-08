@@ -38,6 +38,7 @@ import type {
   AutomationRequest,
   AutomationResponse,
   AutomationRunResult,
+  AutomationNodeProxySelection,
   BrowserInfo,
   LoggerEntry,
   LoggerObserverPayload,
@@ -109,6 +110,16 @@ export class AutomationService {
       message: string;
       meta: Record<string, unknown>;
     }) => Promise<void> | void;
+    onSmsActivationReady?: (activation: {
+      provider: string;
+      activationId: string;
+      phoneNumber: string;
+      isNewActivation: boolean;
+      requestedAnotherSms: boolean;
+      round: number;
+      existingNodeProxy: string | null;
+      setNodeProxy(nodeProxy: string): Promise<void>;
+    }) => Promise<AutomationNodeProxySelection | null> | AutomationNodeProxySelection | null;
   }): Promise<AutomationRunResult> {
     const {
       config,
@@ -155,6 +166,21 @@ export class AutomationService {
           requestedAnotherSms: identity.reservedSmsActivation.requestedAnotherSms,
           round: identity.reservedSmsActivation.round,
         });
+        const activationIdentity = smsActivationBroker.getCurrentActivationIdentity?.();
+        if (activationIdentity) {
+          await options.onSmsActivationReady?.({
+            provider: activationIdentity.provider,
+            activationId: activationIdentity.activationId,
+            phoneNumber: activationIdentity.phoneNumber,
+            isNewActivation: identity.reservedSmsActivation.isNewActivation,
+            requestedAnotherSms: identity.reservedSmsActivation.requestedAnotherSms,
+            round: identity.reservedSmsActivation.round,
+            existingNodeProxy: await smsActivationBroker.getCurrentActivationNodeProxy?.() ?? null,
+            setNodeProxy: async (nodeProxy: string) => {
+              await smsActivationBroker.setCurrentActivationNodeProxy?.(nodeProxy);
+            },
+          });
+        }
       } catch (error) {
         const message = errorMessage(error);
         const preflightEmail = "";

@@ -193,7 +193,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
   async getCooldownReadyActivation(
     provider: string,
     ignoredActivationIds: readonly string[] = [],
-  ): Promise<{ activationId: string; phoneNumber: string; round: number } | null> {
+  ): Promise<{ activationId: string; phoneNumber: string; round: number; nodeProxy?: string | null } | null> {
     const ignored = ignoredActivationIds
       .map((item) => String(item || "").trim())
       .filter(Boolean);
@@ -202,6 +202,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         activationId: smsActivationBindings.activationId,
         phoneNumber: smsActivationBindings.phoneNumber,
         round: smsActivationBindings.round,
+        nodeProxy: smsActivationBindings.nodeProxy,
         cooldownUntil: smsActivationBindings.cooldownUntil,
         lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
       })
@@ -215,6 +216,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         smsActivationBindings.activationId,
         smsActivationBindings.phoneNumber,
         smsActivationBindings.round,
+        smsActivationBindings.nodeProxy,
         smsActivationBindings.cooldownUntil,
       )
       .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
@@ -230,11 +232,89 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
       activationId: candidate.activationId,
       phoneNumber: candidate.phoneNumber,
       round: Math.max(1, Math.floor(Number(candidate.round || 1))),
+      nodeProxy: candidate.nodeProxy || null,
     };
+  }
+
+  async getActivationNodeProxy(binding: {
+    provider: string;
+    activationId: string;
+  }): Promise<string | null> {
+    const [row] = await this.drizzle.db
+      .select({
+        nodeProxy: smsActivationBindings.nodeProxy,
+      })
+      .from(smsActivationBindings)
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}
+        and ${smsActivationBindings.nodeProxy} is not null
+        and ${smsActivationBindings.nodeProxy} != ''`)
+      .orderBy(sql`${smsActivationBindings.updatedAt} desc`)
+      .limit(1);
+    return row?.nodeProxy ? String(row.nodeProxy) : null;
+  }
+
+  async setActivationNodeProxy(binding: {
+    provider: string;
+    activationId: string;
+    phoneNumber: string;
+    nodeProxy: string;
+  }): Promise<void> {
+    const nodeProxy = String(binding.nodeProxy || "").trim();
+    if (!nodeProxy) {
+      return;
+    }
+    const now = nowIso();
+    const update = await this.drizzle.db
+      .update(smsActivationBindings)
+      .set({
+        nodeProxy,
+        updatedAt: now,
+      })
+      .where(sql`${smsActivationBindings.provider} = ${binding.provider}
+        and ${smsActivationBindings.activationId} = ${binding.activationId}`)
+      .run();
+    if (update.changes > 0) {
+      return;
+    }
+
+    const normalizedActivationId = String(binding.activationId || "").trim();
+    const normalizedPhoneNumber = String(binding.phoneNumber || "").trim();
+    if (!normalizedActivationId || !normalizedPhoneNumber) {
+      return;
+    }
+    await this.drizzle.db
+      .insert(smsActivationBindings)
+      .values({
+        id: randomUUID(),
+        provider: binding.provider,
+        activationId: normalizedActivationId,
+        phoneNumber: normalizedPhoneNumber,
+        email: `${binding.provider}:${normalizedActivationId}:node-proxy@sms.local`,
+        runId: `sms-activation-node-proxy:${binding.provider}:${normalizedActivationId}`,
+        accountId: null,
+        tokenPresent: false,
+        status: "reserved",
+        round: 1,
+        cooldownUntil: null,
+        nodeProxy,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: smsActivationBindings.runId,
+        set: {
+          nodeProxy,
+          phoneNumber: normalizedPhoneNumber,
+          updatedAt: now,
+        },
+      })
+      .run();
   }
 
   async recordAttempt(binding: SmsBindingDraft): Promise<void> {
     const now = nowIso();
+    const nodeProxy = await this.getActivationNodeProxy(binding);
     const insert = await this.drizzle.db
       .insert(smsActivationBindings)
       .values({
@@ -249,6 +329,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         status: "pending",
         round: binding.round,
         cooldownUntil: null,
+        nodeProxy,
         createdAt: now,
         updatedAt: now,
       })
@@ -263,6 +344,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
           round: binding.round,
           cooldownUntil: null,
           updatedAt: now,
+          nodeProxy: sql`coalesce(${smsActivationBindings.nodeProxy}, excluded.node_proxy)`,
         },
       })
       .onConflictDoNothing({

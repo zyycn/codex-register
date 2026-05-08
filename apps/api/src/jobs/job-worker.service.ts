@@ -131,6 +131,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    if (slot.mode === "random") {
+      await this.processRandomScheduleSlot(now, slot, cursor);
+      return;
+    }
+
     const { scheduledAt, cursorUpdated } = await ensureScheduledRuntimeAt(
       this.settings,
       now,
@@ -174,6 +179,82 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       lastSlotKey: slot.slotKey,
       pendingSlotKey: "",
       scheduledAt: scheduledAt.toISOString(),
+      nextAdvanceMs: 0,
+      updatedAt: now.toISOString(),
+      skippedReason: "",
+    });
+  }
+
+  private async processRandomScheduleSlot(
+    now: Date,
+    slot: ResolvedScheduleSlot,
+    cursor: RuntimeScheduleCursor,
+  ): Promise<void> {
+    const dispatchedCount = cursor.pendingSlotKey === slot.slotKey
+      ? clampScheduleCount(cursor.randomDispatchedCount, 0, slot.count)
+      : 0;
+    let scheduledAt = parseScheduleDate(cursor.pendingSlotKey === slot.slotKey ? cursor.scheduledAt : "");
+
+    if (!scheduledAt) {
+      scheduledAt = pickRandomScheduledRuntimeAt(slot, dispatchedCount, slot.count, cursor.nextAdvanceMs);
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        lastSlotKey: cursor.lastSlotKey || "",
+        pendingSlotKey: slot.slotKey,
+        scheduledAt: scheduledAt.toISOString(),
+        randomDispatchedCount: dispatchedCount,
+        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
+        updatedAt: now.toISOString(),
+        skippedReason: "",
+      });
+    }
+
+    if (now.getTime() < scheduledAt.getTime()) {
+      return;
+    }
+
+    const activeJobs = await this.jobs.listActiveJobs(10);
+    if (activeJobs.length > 0) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        lastSlotKey: cursor.lastSlotKey || "",
+        pendingSlotKey: slot.slotKey,
+        scheduledAt: scheduledAt.toISOString(),
+        randomDispatchedCount: dispatchedCount,
+        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
+        updatedAt: now.toISOString(),
+        skippedReason: "active-jobs",
+      });
+      return;
+    }
+
+    const nextDispatchedCount = dispatchedCount + 1;
+    const completionTarget = await this.resolveScheduleCompletionTarget(1);
+    await this.jobs.createBatch({
+      name: formatScheduleBatchName(slot, nextDispatchedCount),
+      mode: "sequential",
+      count: 1,
+      worker: await this.jobs.getWorkerSnapshot(),
+      ...(completionTarget ? { completionTarget } : {}),
+    });
+
+    if (nextDispatchedCount >= slot.count) {
+      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+        lastSlotKey: slot.slotKey,
+        pendingSlotKey: "",
+        scheduledAt: scheduledAt.toISOString(),
+        randomDispatchedCount: nextDispatchedCount,
+        nextAdvanceMs: 0,
+        updatedAt: now.toISOString(),
+        skippedReason: "",
+      });
+      return;
+    }
+
+    const nextScheduledAt = pickRandomScheduledRuntimeAt(slot, nextDispatchedCount, slot.count);
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      lastSlotKey: cursor.lastSlotKey || "",
+      pendingSlotKey: slot.slotKey,
+      scheduledAt: nextScheduledAt.toISOString(),
+      randomDispatchedCount: nextDispatchedCount,
       nextAdvanceMs: 0,
       updatedAt: now.toISOString(),
       skippedReason: "",
@@ -432,6 +513,51 @@ function pickScheduledRuntimeAt(slot: ResolvedScheduleSlot, advanceMs = 0): Date
   const offset = Math.floor(Math.random() * (availableRange + 1));
   const scheduledAt = slot.start.getTime() + offset - Math.max(0, Math.round(Number(advanceMs || 0)));
   return new Date(Math.max(slot.start.getTime(), scheduledAt));
+}
+
+function pickRandomScheduledRuntimeAt(
+  slot: ResolvedScheduleSlot,
+  runIndex: number,
+  runCount: number,
+  advanceMs = 0,
+): Date {
+  const count = Math.max(1, Math.round(Number(runCount || 1)));
+  const index = clampScheduleCount(runIndex, 0, count - 1);
+  const slotStart = slot.start.getTime();
+  const slotEnd = slot.end.getTime();
+  const slotDuration = Math.max(0, slotEnd - slotStart);
+  const segmentStart = slotStart + Math.floor(slotDuration * index / count);
+  const segmentEnd = index >= count - 1
+    ? slotEnd
+    : slotStart + Math.floor(slotDuration * (index + 1) / count);
+  const latestTriggerAt = Math.max(segmentStart, segmentEnd - MIN_SCHEDULE_GAP_MS);
+  const availableRange = latestTriggerAt - segmentStart;
+  if (availableRange <= 0) {
+    return new Date(segmentStart);
+  }
+  const offset = Math.floor(Math.random() * (availableRange + 1));
+  const scheduledAt = segmentStart + offset - Math.max(0, Math.round(Number(advanceMs || 0)));
+  return new Date(Math.max(segmentStart, scheduledAt));
+}
+
+function parseScheduleDate(value: unknown): Date | null {
+  const parsed = new Date(String(value || ""));
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function clampScheduleCount(value: unknown, min: number, max: number): number {
+  const parsed = Math.round(Number(value ?? min));
+  if (!Number.isFinite(parsed)) {
+    return min;
+  }
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function formatScheduleBatchName(slot: ResolvedScheduleSlot, runIndex: number): string {
+  if (slot.mode === "random" && slot.count > 1) {
+    return `Schedule-${slot.slotKey}-${runIndex}/${slot.count}`;
+  }
+  return `Schedule-${slot.slotKey}`;
 }
 
 function resolveScheduleWindow(now: Date, windowStart: string, windowEnd: string): { start: Date; end: Date } | null {

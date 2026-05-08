@@ -39,7 +39,17 @@ export type SmsActivationBindingStore = {
   getCooldownReadyActivation?(
     provider: string,
     ignoredActivationIds?: readonly string[],
-  ): Promise<{ activationId: string; phoneNumber: string; round: number } | null>;
+  ): Promise<{ activationId: string; phoneNumber: string; round: number; nodeProxy?: string | null } | null>;
+  getActivationNodeProxy?(binding: {
+    provider: string;
+    activationId: string;
+  }): Promise<string | null>;
+  setActivationNodeProxy?(binding: {
+    provider: string;
+    activationId: string;
+    phoneNumber: string;
+    nodeProxy: string;
+  }): Promise<void>;
   recordAttempt?(binding: SmsBindingDraft): Promise<void>;
   confirmSuccess?(binding: SmsBindingSuccess): Promise<{ successfulTokenBindings: number; confirmed: boolean }>;
   markActivationClosed?(binding: {
@@ -68,6 +78,12 @@ type ActivationUsage = {
   activatedAt: Date;
   successCount: number;
   failureCount: number;
+};
+
+export type SmsActivationIdentity = {
+  provider: string;
+  activationId: string;
+  phoneNumber: string;
 };
 
 type AttemptRecord = {
@@ -249,6 +265,42 @@ export class ActivationBroker<
     return {
       successfulTokenBindings: await this.getSuccessfulTokenBindings(activation),
     };
+  }
+
+  getCurrentActivationIdentity(): SmsActivationIdentity | null {
+    const activation = this.currentActivation;
+    if (!activation) {
+      return null;
+    }
+    return {
+      provider: this.providerName,
+      activationId: activation.activationId,
+      phoneNumber: activation.phoneNumber,
+    };
+  }
+
+  async getCurrentActivationNodeProxy(): Promise<string | null> {
+    const activation = this.currentActivation;
+    if (!activation) {
+      return null;
+    }
+    return this.bindingStore?.getActivationNodeProxy?.({
+      provider: this.providerName,
+      activationId: activation.activationId,
+    }) ?? null;
+  }
+
+  async setCurrentActivationNodeProxy(nodeProxy: string): Promise<void> {
+    const activation = this.currentActivation;
+    if (!activation) {
+      throw new Error("当前没有可绑定代理节点的 SMS activation");
+    }
+    await this.bindingStore?.setActivationNodeProxy?.({
+      provider: this.providerName,
+      activationId: activation.activationId,
+      phoneNumber: activation.phoneNumber,
+      nodeProxy,
+    });
   }
 
   async discardCurrentActivationIfUnused(reason = "unused"): Promise<boolean> {

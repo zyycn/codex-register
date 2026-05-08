@@ -179,6 +179,7 @@ function ensureSchema(sqlite: Database.Database): void {
       status TEXT NOT NULL,
       round INTEGER NOT NULL,
       cooldown_until TEXT,
+      node_proxy TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -211,6 +212,7 @@ function ensureSchema(sqlite: Database.Database): void {
   ensureColumn(sqlite, "accounts", "sub2api_message TEXT");
   ensureColumn(sqlite, "accounts", "sub2api_updated_at TEXT");
   ensureColumn(sqlite, "sms_activation_bindings", "cooldown_until TEXT");
+  ensureColumn(sqlite, "sms_activation_bindings", "node_proxy TEXT");
 }
 
 function ensureColumn(sqlite: Database.Database, table: string, definition: string): void {

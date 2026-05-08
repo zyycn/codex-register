@@ -250,6 +250,42 @@ describe("SmsProviderService", () => {
     await expect(store.getCooldownReadyActivation("sms-pool")).resolves.toBeNull();
   });
 
+  it("persists node proxy per activation and restores it for later phone reuse", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-node",
+      phoneNumber: "15551234567",
+      email: "first@example.com",
+      runId: "run-node-1",
+      round: 1,
+    });
+    await store.setActivationNodeProxy({
+      provider: "sms-pool",
+      activationId: "order-node",
+      phoneNumber: "15551234567",
+      nodeProxy: "HK 01",
+    });
+    await store.markActivationCooldown({
+      provider: "sms-pool",
+      activationId: "order-node",
+      cooldownUntil: new Date(Date.now() - 1000),
+    });
+
+    await expect(store.getActivationNodeProxy({
+      provider: "sms-pool",
+      activationId: "order-node",
+    })).resolves.toBe("HK 01");
+    await expect(store.getCooldownReadyActivation("sms-pool")).resolves.toEqual({
+      activationId: "order-node",
+      phoneNumber: "15551234567",
+      round: 1,
+      nodeProxy: "HK 01",
+    });
+  });
+
   it("treats blocked activations as fully used so active provider orders are skipped", async () => {
     const db = createInMemoryDb();
     const store = new SqliteSmsActivationBindingStore(db as any);
@@ -359,6 +395,7 @@ describe("SmsProviderService", () => {
       activationId: "order-cooldown",
       phoneNumber: "15551234567",
       round: 1,
+      nodeProxy: null,
     });
   });
 });
