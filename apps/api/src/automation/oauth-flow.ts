@@ -818,13 +818,29 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           continue;
         }
 
-        params.logger?.warn("OAuth 判定已绑定手机号触发手机验证频率限制，释放当前 attempt 并结束本轮", {
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          canReplacePhone
+            ? "OAuth 判定已绑定手机号触发手机验证频率限制，拉黑当前号码并更换新号"
+            : "OAuth 判定已绑定手机号触发手机验证频率限制，已拉黑当前号码但到达最大换号次数",
+          {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
           successfulTokenBindings: usage.successfulTokenBindings,
           phoneAttempt,
-        });
-        await broker.releaseAttempt().catch(() => undefined);
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+          },
+        );
+        if (broker.blockCurrentActivation) {
+          await broker.blockCurrentActivation("phone_verification_rate_limited").catch(() => undefined);
+        } else {
+          await broker.discardAndCancelCurrentActivation("phone_verification_rate_limited").catch(() => undefined);
+        }
+        if (canReplacePhone) {
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          continue;
+        }
         throw error;
       }
       if (isOAuthPhoneCodeInputMissingError(error)) {

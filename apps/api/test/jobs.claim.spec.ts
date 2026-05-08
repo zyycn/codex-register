@@ -680,19 +680,53 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("does not start automation when node proxy activation fails", async () => {
+  it("continues automation when node proxy activation fails", async () => {
     const automation = {
-      runOnce: jest.fn(),
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        const selection = await options.onSmsActivationReady({
+          provider: "sms-pool",
+          activationId: "order-1",
+          phoneNumber: "15551234567",
+          isNewActivation: false,
+          requestedAnotherSms: true,
+          round: 2,
+          existingNodeProxy: "HK 01",
+          setNodeProxy: jest.fn().mockResolvedValue(undefined),
+        });
+        await options.onStart({
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
+          email: "",
+          browser: {},
+          startedAt: new Date().toISOString(),
+          finalUrl: "https://chatgpt.com/",
+          mode: "run",
+          logs: [],
+        });
+        return {
+          runId: options.runId,
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          artifactsDir: options.artifactsDir,
+          finalUrl: "https://chatgpt.com/",
+          email: "",
+          browser: {},
+          logs: [],
+          result: { nodeProxy: selection },
+        };
+      }),
     };
     const nodeProxy = {
-      activateRandomNode: jest.fn().mockRejectedValue(new Error("节点代理切换失败")),
+      activateRandomNode: jest.fn(),
+      activateNode: jest.fn().mockRejectedValue(new Error("Clash 控制接口失败: HTTP 504 {\"message\":\"Timeout\"}")),
     };
     const { sqlite, db } = createDb();
     const service = new JobsService(
       { db } as any,
       automation as any,
       {} as any,
-      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }) } as any,
       nodeProxy as any,
     );
 
@@ -702,11 +736,14 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    expect(automation.runOnce).not.toHaveBeenCalled();
-    expect(result.status).toBe("failed");
-    expect(result.error).toBe("节点代理切换失败");
-    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, result.runId));
-    expect(run?.status).toBe("running");
+    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01");
+    expect(nodeProxy.activateRandomNode).not.toHaveBeenCalled();
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    expect(result.status).toBe("completed");
+    expect(result.result?.nodeProxy).toBeNull();
+    const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
+    expect(eventRows.some((item) => item.message === "节点代理切换失败，跳过本轮代理切换继续任务")).toBe(true);
+    expect(eventRows.some((item) => item.metaJson.includes("HTTP 504"))).toBe(true);
     sqlite.close();
   });
 

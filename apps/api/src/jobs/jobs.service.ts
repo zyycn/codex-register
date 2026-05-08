@@ -488,8 +488,39 @@ export class JobsService {
           meta: selectedProxy ?? {},
         });
       };
+      const logNodeProxyFailure = async (error: unknown, meta: Record<string, unknown> = {}) => {
+        const timestamp = nowIso();
+        const message = "节点代理切换失败，跳过本轮代理切换继续任务";
+        const eventMeta = {
+          message: formatError(error),
+          ...meta,
+        };
+        appendRunLogEvent(this.drizzle.db, preflightRun.runId, {
+          timestamp,
+          level: "warn",
+          emoji: "⚠️",
+          message,
+          meta: eventMeta,
+        }, -3);
+        await appendSequencedRunEvent(this.drizzle.db, {
+          runId: preflightRun.runId,
+          eventType: "status",
+          timestamp,
+          level: "warn",
+          emoji: "⚠️",
+          message,
+          meta: eventMeta,
+        });
+      };
       if (this.nodeProxy && config.sms.provider === "none") {
-        await logSelectedProxy(await this.nodeProxy.activateRandomNode(), "new");
+        try {
+          await logSelectedProxy(await this.nodeProxy.activateRandomNode(), "new");
+        } catch (error) {
+          await logNodeProxyFailure(error, {
+            phase: "pre_start",
+            smsProvider: config.sms.provider,
+          });
+        }
       }
       const result = await this.automation.runOnce({
         config,
@@ -579,17 +610,29 @@ export class JobsService {
             return null;
           }
           const existingNode = String(activation.existingNodeProxy || "").trim();
-          if (existingNode) {
-            const restored = await this.nodeProxy.activateNode(existingNode);
-            await logSelectedProxy(restored, "reuse");
-            return restored ? { ...restored, mode: "reuse" } : null;
-          }
+          try {
+            if (existingNode) {
+              const restored = await this.nodeProxy.activateNode(existingNode);
+              await logSelectedProxy(restored, "reuse");
+              return restored ? { ...restored, mode: "reuse" } : null;
+            }
 
-          const next = await this.nodeProxy.activateRandomNode();
-          if (next) {
-            await activation.setNodeProxy(next.node);
-            await logSelectedProxy(next, "new");
-            return { ...next, mode: "new" };
+            const next = await this.nodeProxy.activateRandomNode();
+            if (next) {
+              await activation.setNodeProxy(next.node);
+              await logSelectedProxy(next, "new");
+              return { ...next, mode: "new" };
+            }
+          } catch (error) {
+            await logNodeProxyFailure(error, {
+              phase: "sms_activation_ready",
+              provider: activation.provider,
+              activationId: activation.activationId,
+              isNewActivation: activation.isNewActivation,
+              requestedAnotherSms: activation.requestedAnotherSms,
+              round: activation.round,
+              existingNodeProxy: existingNode || null,
+            });
           }
           return null;
         },

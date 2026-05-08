@@ -2153,6 +2153,124 @@ describe("handleOAuthAddPhoneState", () => {
     expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks a previously bound phone on verification rate limit and retries with a new number", async () => {
+    const firstLease = {
+      activationId: "act-rate-limited",
+      phoneNumber: "14795894291",
+      isNewActivation: false,
+      requestedAnotherSms: true,
+      round: 2,
+      waitForVerificationCode: jest.fn(),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "13344835678",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      getCurrentUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+      blockCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      releaseAttempt: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let clickCount = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => clickCount >= 3
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : "https://auth.openai.com/add-phone"),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        clickCount += 1;
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => clickCount <= 1
+        ? "你请求手机验证的次数过多。请稍后再试。"
+        : ""),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "input[name='phone_number']"
+          || selector === "button[type='submit']"
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        if (selector === "input[name='code']" && clickCount >= 2) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_verification_rate_limited");
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
+    expect(broker.releaseAttempt).not.toHaveBeenCalled();
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "OAuth 判定已绑定手机号触发手机验证频率限制，拉黑当前号码并更换新号",
+      expect.objectContaining({
+        activationId: "act-rate-limited",
+        successfulTokenBindings: 1,
+        phoneAttempt: 1,
+      }),
+    );
+  });
+
   it("uses a short page-state window for phone-code readiness in real runs", () => {
     expect(oauthFlowTestExports.resolveOAuthPhoneCodeReadyTimeoutMs(120000)).toBe(15000);
     expect(oauthFlowTestExports.resolveOAuthPhoneCodeReadyTimeoutMs(100)).toBe(100);
