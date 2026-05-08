@@ -2976,6 +2976,14 @@ async function fillOAuthPhoneVerificationCode(page: AutomationPage, code: string
     throw new Error(`未找到手机验证码输入框: ${OAUTH_PHONE_CODE_SELECTORS.join(" | ")}`);
   }
 
+  await typeLikeHuman(page, selector, expected, timeoutMs, {
+    charDelayMs: Math.max(25, Math.round(resolveFlowDelayMs(page) / 3)),
+    postTypeDelayMs: resolveFlowDelayMs(page),
+  });
+  if (await readPhoneVerificationCodeValue(page, selector) === expected) {
+    return selector;
+  }
+
   const written = await page.evaluate(({ selector: targetSelector, value }: { selector: string; value: string }) => {
     const input = document.querySelector<HTMLInputElement>(targetSelector);
     if (!input) {
@@ -3001,16 +3009,22 @@ async function fillOAuthPhoneVerificationCode(page: AutomationPage, code: string
 
   if (String(written || "").trim() !== expected) {
     await fillFirstVisibleSelector(page, [selector], expected, timeoutMs);
-    const readValue = (page as { $eval?: (selector: string, callback: (element: HTMLInputElement) => string) => Promise<string> }).$eval;
-    if (typeof readValue === "function") {
-      const actual = await readValue.call(page, selector, element => String(element.value || "").trim()).catch(() => "");
-      if (actual !== expected) {
-        throw new Error(`手机验证码未写入目标值: targetLength=${expected.length}, actualLength=${actual.length}`);
-      }
-    }
+  }
+
+  const actual = await readPhoneVerificationCodeValue(page, selector);
+  if (actual && actual !== expected) {
+    throw new Error(`手机验证码未写入目标值: targetLength=${expected.length}, actualLength=${actual.length}`);
   }
 
   return selector;
+}
+
+async function readPhoneVerificationCodeValue(page: AutomationPage, selector: string): Promise<string> {
+  const readValue = (page as { $eval?: (selector: string, callback: (element: HTMLInputElement) => string) => Promise<string> }).$eval;
+  if (typeof readValue !== "function") {
+    return "";
+  }
+  return readValue.call(page, selector, element => String(element.value || "").trim()).catch(() => "");
 }
 
 type OAuthPhoneInput = {

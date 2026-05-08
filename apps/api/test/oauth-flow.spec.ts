@@ -1554,7 +1554,7 @@ describe("waitForOAuthPhoneOtpSubmissionTransition", () => {
 });
 
 describe("fillOAuthPhoneVerificationCode", () => {
-  it("writes the phone code through the DOM setter and verifies the input value", async () => {
+  it("writes the phone code through the human typing helper first", async () => {
     let inputValue = "";
     const page = {
       __flowDelayMs: 1,
@@ -1568,6 +1568,47 @@ describe("fillOAuthPhoneVerificationCode", () => {
           dispose: async () => undefined,
         };
       }),
+      $eval: jest.fn(async () => "612348"),
+      evaluate: jest.fn(async (_callback: unknown, arg?: { value?: string }) => {
+        inputValue = String(arg?.value || "");
+        return inputValue;
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.fillOAuthPhoneVerificationCode(asOAuthPage(page), "612348", 500),
+    ).resolves.toBe("input[name='code']");
+
+    expect(mockedTypeLikeHuman).toHaveBeenCalledWith(
+      asOAuthPage(page),
+      "input[name='code']",
+      "612348",
+      500,
+      expect.objectContaining({
+        charDelayMs: expect.any(Number),
+        postTypeDelayMs: expect.any(Number),
+      }),
+    );
+    expect(page.evaluate).not.toHaveBeenCalled();
+  });
+
+  it("falls back to DOM setter when human typing does not populate the phone code", async () => {
+    let inputValue = "";
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      $eval: jest.fn()
+        .mockResolvedValueOnce("")
+        .mockResolvedValueOnce("612348"),
       evaluate: jest.fn(async (_callback: unknown, arg?: { value?: string }) => {
         inputValue = String(arg?.value || "");
         return inputValue;
