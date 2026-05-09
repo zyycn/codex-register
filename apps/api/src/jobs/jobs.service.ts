@@ -49,6 +49,7 @@ const PERSISTENCE_ERROR_PREFIX = "任务结果持久化失败";
 const RUN_LOG_SUMMARY_LIMIT = 20;
 const MAILBOX_POOL_EXHAUSTED_ERROR = "MailPool 邮箱池已耗尽";
 const MAILBOX_POOL_EMPTY_WARNING = "邮箱池已空，请补充账号";
+const SMS_PROVIDER_NO_BALANCE_WARNING = "SMS 余额不足，已停止任务和定时任务";
 export const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
   intervalMs: 0,
 } as const;
@@ -788,6 +789,7 @@ export class JobsService {
 
   async failJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
     const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
+    const smsProviderNoBalance = isSmsProviderNoBalance(result.error);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
     const persistedErrorText = persistedResult.error ?? "";
     this.drizzle.db.transaction((tx) => {
@@ -827,7 +829,10 @@ export class JobsService {
     await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
       runId: persistedResult.runId,
     });
-    if (job.batchId) {
+    if (smsProviderNoBalance) {
+      await this.pauseRuntimeForSmsProviderNoBalance(result.error, persistedResult.runId);
+    }
+    if (job.batchId && !smsProviderNoBalance) {
       await this.replenishSmsBindingBatch(job.batchId, false);
     }
   }
@@ -948,8 +953,44 @@ export class JobsService {
     }
   }
 
+  private async pauseRuntimeForSmsProviderNoBalance(detail: string | null | undefined, currentRunId?: string): Promise<void> {
+    await this.automation.stopAllActiveRuns("sms-provider-no-balance");
+
+    const now = nowIso();
+    await this.disableRuntimeScheduleForTerminalIssue("sms-provider-no-balance", now);
+    const { runningRunIds } = await this.failOpenRuntimeRecords(SMS_PROVIDER_NO_BALANCE_WARNING, now);
+
+    const targetRunIds = Array.from(new Set([
+      ...runningRunIds,
+      String(currentRunId || "").trim(),
+    ].filter(Boolean)));
+
+    for (const runId of targetRunIds) {
+      await appendSequencedRunEvent(this.drizzle.db, {
+        runId,
+        eventType: "status",
+        timestamp: now,
+        level: "error",
+        emoji: "💸",
+        message: SMS_PROVIDER_NO_BALANCE_WARNING,
+        meta: {
+          reason: "sms-provider-no-balance",
+          error: SMS_PROVIDER_NO_BALANCE_WARNING,
+          sourceError: detail,
+        },
+      });
+    }
+  }
+
   private async disableRuntimeScheduleForTerminalMailboxIssue(
     skippedReason: "mailbox-pool-empty" | "mail-provider-config-invalid",
+    updatedAt: string,
+  ): Promise<void> {
+    await this.disableRuntimeScheduleForTerminalIssue(skippedReason, updatedAt);
+  }
+
+  private async disableRuntimeScheduleForTerminalIssue(
+    skippedReason: "mailbox-pool-empty" | "mail-provider-config-invalid" | "sms-provider-no-balance",
     updatedAt: string,
   ): Promise<void> {
     const schedule = normalizeRuntimeScheduleConfig(
@@ -2032,6 +2073,10 @@ function isMailboxPoolExhausted(errorText: unknown): boolean {
 function isMailProviderConfigInvalid(errorText: unknown): boolean {
   const detail = String(errorText || "").trim();
   return detail.includes("MailPool 配置不完整") || detail.includes("CFWorker 配置不完整");
+}
+
+function isSmsProviderNoBalance(errorText: unknown): boolean {
+  return classifyAutomationError(errorText)?.code === "sms_provider_no_balance";
 }
 
 function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): AutomationRunResult {

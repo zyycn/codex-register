@@ -25,6 +25,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies SMSPool insufficient balance failures as provider errors", () => {
+    expect(classifyAutomationError("SMSPool /purchase/sms 请求失败: <p>Pool <b>Foxtrot</b>: Insufficient balance, the price is: 0.07 while you only have: 0.02</p>")).toEqual(
+      expect.objectContaining({
+        code: "sms_provider_no_balance",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+  });
+
   it("classifies HeroSMS network failures as retryable provider errors", () => {
     expect(classifyAutomationError("HeroSMS getNumberV2 网络请求失败: fetch failed; url=https://hero-sms.com/stubs/handler_api.php?action=getNumberV2")).toEqual(
       expect.objectContaining({

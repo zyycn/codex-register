@@ -1430,6 +1430,163 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("pauses runtime and schedule when SMS provider has no balance", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobBatches).values({
+      id: "b-sms-no-balance",
+      name: "batch",
+      mode: "sequential",
+      totalCount: 1,
+      completedCount: 0,
+      status: "running",
+      payloadTemplateJson: JSON.stringify({
+        startUrl: "https://chatgpt.com",
+        __config: {
+          completionTarget: { kind: "sms-bindings", count: 1 },
+        },
+      }),
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    await db.insert(schema.jobs).values([
+      {
+        id: "j-sms-no-balance-running",
+        batchId: "b-sms-no-balance",
+        sequenceIndex: 1,
+        mode: "run",
+        status: "running",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        runId: "r-sms-no-balance-running",
+        artifactsDir: "/tmp/run-sms-no-balance-running",
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "j-sms-no-balance-pending",
+        batchId: "b-sms-no-balance",
+        sequenceIndex: 2,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+
+    await db.insert(schema.runs).values({
+      id: "r-sms-no-balance-running",
+      jobId: "j-sms-no-balance-running",
+      status: "running",
+      startedAt: now,
+      finishedAt: now,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/tmp/run-sms-no-balance-running",
+      browserJson: JSON.stringify({ lifecycleState: "open" }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = {
+      stopAllActiveRuns: jest.fn().mockResolvedValue(1),
+    };
+    const settings = {
+      setNumber: jest.fn().mockResolvedValue(undefined),
+      getJson: jest.fn(async (key, fallback) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            timezone: "Asia/Shanghai",
+            windows: [],
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobsService({ db } as any, automation as any, {} as any, settings as any);
+    const error = "SMSPool /purchase/sms 请求失败: <p>Pool <b>Foxtrot</b>: Insufficient balance, the price is: 0.07 while you only have: 0.02</p>";
+    const result = {
+      runId: "r-sms-no-balance-running",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-sms-no-balance-running",
+      finalUrl: null,
+      email: "user@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error,
+    };
+
+    await service.failJob(
+      {
+        id: "j-sms-no-balance-running",
+        batchId: "b-sms-no-balance",
+      },
+      result as any,
+    );
+
+    const stoppedJobs = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
+    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-sms-no-balance"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-sms-no-balance-running"));
+    const events = await db.select().from(schema.runEvents).where(eq(schema.runEvents.runId, "r-sms-no-balance-running"));
+
+    expect(automation.stopAllActiveRuns).toHaveBeenCalledWith("sms-provider-no-balance");
+    expect(stoppedJobs).toHaveLength(2);
+    expect(stoppedJobs.map((job) => job.status)).toEqual(["failed", "failed"]);
+    expect(stoppedJobs.map((job) => job.errorText)).toEqual([
+      error,
+      "SMS 余额不足，已停止任务和定时任务",
+    ]);
+    expect(batch?.status).toBe("failed");
+    expect(run?.status).toBe("failed");
+    expect(run?.errorText).toBe(error);
+    expect(settings.setJson).toHaveBeenCalledWith(
+      "runtime_schedule_config",
+      expect.objectContaining({
+        enabled: false,
+      }),
+    );
+    expect(settings.setJson).toHaveBeenCalledWith(
+      "runtime_schedule_cursor",
+      expect.objectContaining({
+        pendingSlotKey: "",
+        nextAdvanceMs: 0,
+        skippedReason: "sms-provider-no-balance",
+      }),
+    );
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: "error",
+          message: "SMS 余额不足，已停止任务和定时任务",
+        }),
+      ]),
+    );
+
+    sqlite.close();
+  });
+
   it("reconciles stale starting jobs when the browser never comes up", async () => {
     const { sqlite, db } = createDb();
     const startedAt = new Date(Date.now() - 181_000).toISOString();

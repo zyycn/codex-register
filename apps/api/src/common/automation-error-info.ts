@@ -69,6 +69,9 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     detail.includes("NO_BALANCE")
     || detail.includes("Payment Required")
     || detail.includes("余额不足")
+    || detail.includes("Insufficient balance")
+    || detail.includes("insufficient balance")
+    || detail.includes("not enough balance")
   ) {
     return {
       code: "sms_provider_no_balance",

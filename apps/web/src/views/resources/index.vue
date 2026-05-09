@@ -247,7 +247,7 @@ onMounted(() => {
         <div class="flex rounded-(--ui-radius-md) bg-(--ui-control) p-1">
           <button
             type="button"
-            class="rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
+            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
             :class="activePool === 'mailbox' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
             @click="activePool = 'mailbox'"
           >
@@ -255,7 +255,7 @@ onMounted(() => {
           </button>
           <button
             type="button"
-            class="rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
+            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
             :class="activePool === 'oauth' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
             @click="activePool = 'oauth'"
           >
