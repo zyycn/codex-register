@@ -11,13 +11,23 @@ const Database = requireFromApi("better-sqlite3");
 const DEFAULT_DB_PATH = "runtime/data/data.db";
 const DEFAULT_SMTP_HOST = "smtp-relay.brevo.com";
 const DEFAULT_SMTP_PORT = 587;
+const DEFAULT_SMTP_COMMAND_TIMEOUT = 30;
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const smtpConfig = readSmtpConfig(args);
   const db = new Database(args.db);
   const mailConfig = readRuntimeMailConfig(db);
-  const targets = readTargets(db, args.limit, args.status, args.order, args.includeTestedDisabled);
+  const targets = readTargets(
+    db,
+    args.limit,
+    args.status,
+    args.order,
+    args.includeTestedDisabled,
+    args.emailDomain,
+    args.email,
+    args.excludeNoteContains,
+  );
 
   if (targets.length === 0) {
     console.log("没有需要检测的 OAuth 邮箱。");
@@ -40,33 +50,50 @@ async function main() {
     console.log("当前是只检测模式：失败邮箱不会被停用，disabled 命中也不会恢复。");
   }
 
-  let sendResults;
-  try {
-    sendResults = await sendTestMessages(prepared, smtpConfig, args.sendDelay, args.stopAfterSendFailures);
-  } catch (error) {
-    console.error(`SMTP 连接或认证失败，未改动数据库: ${error.message}`);
-    return 2;
+  const delivered = [];
+  const timedOut = [];
+  const refused = [];
+  const sendFailed = [];
+  const batchSize = Math.max(1, Number(args.batchSize || prepared.length) || prepared.length);
+
+  for (let index = 0; index < prepared.length; index += batchSize) {
+    const batch = prepared.slice(index, index + batchSize);
+    const batchIndex = Math.floor(index / batchSize) + 1;
+    const batchCount = Math.ceil(prepared.length / batchSize);
+    console.log(`批次 ${batchIndex}/${batchCount}: size=${batch.length}`);
+
+    let sendResults;
+    try {
+      sendResults = await sendTestMessages(batch, smtpConfig, args.sendDelay, args.stopAfterSendFailures);
+    } catch (error) {
+      console.error(`SMTP 连接或认证失败，未改动数据库: ${error.message}`);
+      return 2;
+    }
+
+    const batchRefused = sendResults.filter((item) => item.status === "recipient_refused");
+    if (batchRefused.length > 0) {
+      disableEntries(db, batchRefused, campaign, "smtp_recipient_refused", args.noDisable);
+      refused.push(...batchRefused);
+    }
+
+    const pending = sendResults.filter((item) => item.status === "sent");
+    const batchDelivered = await waitForDelivery(pending, mailConfig, args.timeout, args.pollInterval, args.mailLimit);
+    const deliveredIds = new Set(batchDelivered.map((item) => item.id));
+
+    if (batchDelivered.length > 0) {
+      markDeliveredEntries(db, batchDelivered, campaign, args.noDisable);
+      delivered.push(...batchDelivered);
+    }
+
+    const batchTimedOut = pending.filter((item) => !deliveredIds.has(item.id));
+    if (batchTimedOut.length > 0) {
+      disableEntries(db, batchTimedOut, campaign, "delivery_timeout", args.noDisable);
+      timedOut.push(...batchTimedOut);
+    }
+
+    sendFailed.push(...sendResults.filter((item) => item.status === "send_failed"));
   }
 
-  const refused = sendResults.filter((item) => item.status === "recipient_refused");
-  if (refused.length > 0) {
-    disableEntries(db, refused, campaign, "smtp_recipient_refused", args.noDisable);
-  }
-
-  const pending = sendResults.filter((item) => item.status === "sent");
-  const delivered = await waitForDelivery(pending, mailConfig, args.timeout, args.pollInterval, args.mailLimit);
-  const deliveredIds = new Set(delivered.map((item) => item.id));
-
-  if (delivered.length > 0) {
-    markDeliveredEntries(db, delivered, campaign, args.noDisable);
-  }
-
-  const timedOut = pending.filter((item) => !deliveredIds.has(item.id));
-  if (timedOut.length > 0) {
-    disableEntries(db, timedOut, campaign, "delivery_timeout", args.noDisable);
-  }
-
-  const sendFailed = sendResults.filter((item) => item.status === "send_failed");
   printSummary(delivered, timedOut, refused, sendFailed);
   return timedOut.length > 0 || refused.length > 0 || sendFailed.length > 0 ? 1 : 0;
 }
@@ -81,6 +108,11 @@ function parseArgs(argv) {
     pollInterval: 5,
     mailLimit: 200,
     sendDelay: 0.2,
+    batchSize: 0,
+    emailDomain: "",
+    email: [],
+    excludeNoteContains: "",
+    smtpCommandTimeout: DEFAULT_SMTP_COMMAND_TIMEOUT,
     stopAfterSendFailures: 3,
     noDisable: false,
     includeTestedDisabled: false,
@@ -125,6 +157,21 @@ function parseArgs(argv) {
         break;
       case "--send-delay":
         args.sendDelay = Number(next());
+        break;
+      case "--batch-size":
+        args.batchSize = Number(next());
+        break;
+      case "--email-domain":
+        args.emailDomain = next();
+        break;
+      case "--email":
+        args.email.push(next());
+        break;
+      case "--exclude-note-contains":
+        args.excludeNoteContains = next();
+        break;
+      case "--smtp-command-timeout":
+        args.smtpCommandTimeout = Number(next());
         break;
       case "--stop-after-send-failures":
         args.stopAfterSendFailures = Number(next());
@@ -186,6 +233,11 @@ function printHelp() {
   --timeout 180                 等待投递秒数
   --poll-interval 5             轮询 CFWorker 秒数
   --send-delay 0.2              发信间隔秒数
+  --batch-size 0                每批发信数量；0 表示一次处理全部
+  --email-domain passinbox.com  只检测指定邮箱域名
+  --email user@example.com      只检测指定邮箱；可重复传入
+  --exclude-note-contains text  排除 note 已包含指定文本的地址，便于中断后续跑
+  --smtp-command-timeout 30     SMTP 连接和命令超时秒数
   --stop-after-send-failures 3  连续发信失败后停止当前批次
   --no-disable                  只检测，不写库
   --include-tested-disabled     disabled 复测时包含已经复测过的地址
@@ -199,6 +251,7 @@ function readSmtpConfig(args) {
     user: String(args.smtpUser || "").trim(),
     pass: String(args.smtpPass || "").trim(),
     from: String(args.smtpFrom || "").trim(),
+    commandTimeoutMs: Math.max(1, Number(args.smtpCommandTimeout || DEFAULT_SMTP_COMMAND_TIMEOUT)) * 1000,
   };
   const missing = Object.entries(config)
     .filter(([, value]) => !value)
@@ -224,20 +277,37 @@ function readRuntimeMailConfig(db) {
   return { apiBase, adminPassword, adminToken };
 }
 
-function readTargets(db, limit, statuses, order, includeTestedDisabled) {
+function readTargets(db, limit, statuses, order, includeTestedDisabled, emailDomain, exactEmails, excludeNoteContains) {
   const placeholders = statuses.map(() => "?").join(",");
   const orderSql = order === "newest"
     ? "updated_at desc, created_at desc, id desc"
     : "created_at asc, id asc";
+  const domain = String(emailDomain || "").trim().toLowerCase().replace(/^@/, "");
+  const emails = exactEmails.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean);
+  const emailSql = emails.length > 0
+    ? `and lower(email) in (${emails.map(() => "?").join(",")})`
+    : "";
+  const excludedNote = String(excludeNoteContains || "").trim();
   let sql = `
     select id, email, status, note
     from oauth_mailbox_pool_entries
     where status in (${placeholders})
       and (status != 'active' or note is null or note not like '%delivery-test verified%')
       and (? = 1 or status != 'disabled' or note is null or note not like '%delivery-test retested%')
+      and (? = '' or lower(email) like ?)
+      and (? = '' or note is null or note not like ?)
+      ${emailSql}
     order by ${orderSql}
   `;
-  const params = [...statuses, includeTestedDisabled ? 1 : 0];
+  const params = [
+    ...statuses,
+    includeTestedDisabled ? 1 : 0,
+    domain,
+    `%@${domain}`,
+    excludedNote,
+    `%${excludedNote}%`,
+    ...emails,
+  ];
   if (limit > 0) {
     sql += " limit ?";
     params.push(limit);
@@ -313,11 +383,19 @@ class SmtpClient {
       ? tls.connect({ host: this.config.host, port: this.config.port, servername: this.config.host })
       : net.connect({ host: this.config.host, port: this.config.port });
     this.socket.setEncoding("utf8");
+    this.socket.setTimeout(this.config.commandTimeoutMs);
     this.socket.on("data", (chunk) => this.handleData(chunk));
     this.socket.on("error", (error) => {
       for (const pending of this.pending.splice(0)) {
         pending.reject(error);
       }
+    });
+    this.socket.on("timeout", () => {
+      const error = new Error(`SMTP timeout after ${this.config.commandTimeoutMs / 1000}s`);
+      for (const pending of this.pending.splice(0)) {
+        pending.reject(error);
+      }
+      this.socket.destroy(error);
     });
 
     await onceConnect(this.socket);
@@ -329,7 +407,15 @@ class SmtpClient {
       this.buffer = "";
       this.pending = [];
       this.socket.setEncoding("utf8");
+      this.socket.setTimeout(this.config.commandTimeoutMs);
       this.socket.on("data", (chunk) => this.handleData(chunk));
+      this.socket.on("timeout", () => {
+        const error = new Error(`SMTP timeout after ${this.config.commandTimeoutMs / 1000}s`);
+        for (const pending of this.pending.splice(0)) {
+          pending.reject(error);
+        }
+        this.socket.destroy(error);
+      });
       await this.command(`EHLO ${smtpLocalName()}`, [250]);
     }
     await this.command("AUTH LOGIN", [334]);
