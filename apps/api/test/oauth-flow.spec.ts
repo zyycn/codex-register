@@ -6,6 +6,14 @@ jest.mock("../src/automation/browser.utils", () => ({
       return false;
     }
   }),
+  isCloudflareChallengeUrl: jest.fn((rawUrl: string) => {
+    const url = String(rawUrl || "").toLowerCase();
+    return url.includes("challenges.cloudflare.com")
+      || url.includes("/cdn-cgi/challenge-platform")
+      || url.includes("/cdn-cgi/")
+      || url.includes("__cf_chl")
+      || url.includes("cf_chl_");
+  }),
   recordPageSnapshot: jest.fn(async () => undefined),
   resolveFlowDelayMs: jest.fn(() => 1),
   runGuardedPageAction: jest.fn(async (_page: unknown, _timeoutMs: number, execute: () => Promise<void>) => execute()),
@@ -29,7 +37,7 @@ import {
   waitForOAuthOtpSubmissionTransition,
   waitForOAuthPhoneCodeReady,
 } from "../src/automation/oauth-flow";
-import { isCloudflareChallengePage, recordPageSnapshot, resolveFlowDelayMs, saveScreenshot, typeLikeHuman } from "../src/automation/browser.utils";
+import { isCloudflareChallengePage, isCloudflareChallengeUrl, recordPageSnapshot, resolveFlowDelayMs, saveScreenshot, typeLikeHuman } from "../src/automation/browser.utils";
 import { SmsResendCooldownError } from "../src/automation/sms/provider";
 
 const asOAuthPage = <T extends object>(page: T) => {
@@ -310,6 +318,37 @@ describe("detectOAuthPageState", () => {
         consentPathFragment: "/consent",
       }),
     ).resolves.toBe("cloudflare");
+  });
+
+  it("detects authorize URLs with Cloudflare tokens as Cloudflare transitions", async () => {
+    const page = buildPage("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=token");
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(false);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("cloudflare");
+    expect(isCloudflareChallengeUrl).toHaveBeenCalledWith("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=token");
+  });
+
+  it("prefers a visible OTP input over a stale Cloudflare token on authorize", async () => {
+    const page = buildPage("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=token", ["input[name='code']"]);
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(false);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("email_otp");
   });
 
   it("detects about-you pages", async () => {

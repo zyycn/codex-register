@@ -1,4 +1,5 @@
 import {
+  isCloudflareChallengeUrl,
   isOpenAiErrorPage,
   isTransientNavigationFailure,
   recoverNavigationWithFreshPage,
@@ -104,6 +105,7 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
   preSettleMs: 300,
   postSettleMs: 500,
 };
+const SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
 const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
 const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
 
@@ -304,9 +306,9 @@ function buildChatgptSignupSteps(params: {
         await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
         await waitForAnySuccess({
           page,
-          timeoutMs,
+          timeoutMs: Math.max(timeoutMs, SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS),
           selectors: [CHATGPT_PASSWORD_INPUT, "input[name='current-password']", CHATGPT_OTP_INPUT],
-          urls: ["/create-account/password", "/log-in/password", "/oauth/authorize", "/api/accounts/authorize"],
+          urls: ["/create-account/password", "/log-in/password", "/email-verification", "/email-otp", "/oauth/authorize", "/api/accounts/authorize"],
           logger,
         });
       },
@@ -1230,7 +1232,7 @@ export async function waitForAnySuccess({
 
     if (urls.length) {
       const currentUrl = String(page.url() || "");
-      if (urls.some((url) => isSuccessUrlMatch(currentUrl, url))) {
+      if (!isCloudflareChallengeUrl(currentUrl) && urls.some((url) => isSuccessUrlMatch(currentUrl, url))) {
         return;
       }
     }
@@ -1251,7 +1253,7 @@ export async function waitForAnySuccess({
       continue;
     }
 
-    if (await waitForCloudflareClear(page, Math.min(15000, Math.max(1000, deadline - Date.now())), undefined, "Signup").catch(() => false)) {
+    if (await waitForCloudflareClear(page, Math.min(15000, Math.max(1000, deadline - Date.now())), logger, "Signup").catch(() => false)) {
       await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
       continue;
     }
@@ -1700,6 +1702,10 @@ export async function isSignupOtpStepAlreadyComplete(page: AutomationPage): Prom
 
 export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
   const url = String(rawUrl || "");
+  if (isCloudflareChallengeUrl(url)) {
+    return false;
+  }
+
   return (
     url.includes("/about-you")
     || url.includes("/sign-in-with-chatgpt")
@@ -1724,7 +1730,10 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (url.includes("/log-in/password")) {
     return "oauth_handoff";
   }
-  if (url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize") || url.includes("/sign-in-with-chatgpt")) {
+  if (
+    !isCloudflareChallengeUrl(url)
+    && (url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize") || url.includes("/sign-in-with-chatgpt"))
+  ) {
     return "oauth_handoff";
   }
   if (await isSignupEmailVerifiedConfirmationPage(page)) {

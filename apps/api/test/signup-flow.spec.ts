@@ -6,6 +6,7 @@ import {
   ensureSignupPasswordStepReady,
   isSignupEmailStepAlreadyComplete,
   isSignupEntryAlreadyVisible,
+  isSignupOAuthContinuationUrl,
   isSignupOtpStepAlreadyComplete,
   isSignupPasswordStepAlreadyComplete,
   shouldRunSignupEmailStep,
@@ -432,6 +433,17 @@ describe("signup flow password step gating", () => {
     };
 
     await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+  });
+
+  it("keeps authorize URLs with Cloudflare tokens out of completed signup handoff states", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=token",
+      $: async () => null,
+      evaluate: async () => "",
+    };
+
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+    expect(isSignupOAuthContinuationUrl(page.url())).toBe(false);
   });
 
   it("treats logged-in ChatGPT onboarding as completed for the OTP step", async () => {
@@ -1222,6 +1234,25 @@ describe("signup flow password step gating", () => {
         logger: asRunLogger({ warn: jest.fn() }),
       }),
     ).rejects.toThrow("未找到目标元素");
+  });
+
+  it("does not finish success waits on an authorize URL while Cloudflare is still redirecting", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=token",
+      evaluate: async () => "",
+      waitForLoadState: async () => undefined,
+      $: async () => null,
+    };
+
+    await expect(
+      waitForAnySuccess({
+        page: asSignupPage(page),
+        timeoutMs: 100,
+        urls: ["/api/accounts/authorize"],
+        logger: asRunLogger({ warn: jest.fn(), step: jest.fn() }),
+      }),
+    ).rejects.toThrow("页面未进入目标 URL");
   });
 
   it("fails with a dedicated error after repeated unrecoverable route-error pages", async () => {

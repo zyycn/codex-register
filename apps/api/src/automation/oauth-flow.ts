@@ -9,6 +9,7 @@ import {
 import {
   createManagedPage,
   isCloudflareChallengePage,
+  isCloudflareChallengeUrl,
   recordPageSnapshot,
   recoverNavigationWithFreshPage,
   resolveFlowDelayMs,
@@ -1543,10 +1544,6 @@ export async function detectOAuthPageState(
     return "unsupported_country";
   }
 
-  if (await isCloudflareChallengePage(page)) {
-    return "cloudflare";
-  }
-
   if (isOAuthAuthorizeUrl(url, oauth)) {
     if (
       Number(authorizeObservation?.status || 0) >= 400
@@ -1560,6 +1557,10 @@ export async function detectOAuthPageState(
 
   if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
     return "email_otp";
+  }
+
+  if (await isCloudflareChallengePage(page) || isCloudflareChallengeUrl(url)) {
+    return "cloudflare";
   }
 
   if (isOAuthAuthorizeUrl(url, oauth)) {
@@ -2068,6 +2069,19 @@ async function waitForOAuthTransientChallenge(
   const remainingMs = deadline - Date.now();
   if (remainingMs <= 0) {
     return false;
+  }
+
+  if (isCloudflareChallengeUrl(String(page.url?.() || ""))) {
+    logger?.warn(`${label} 触发 Cloudflare 验证`, {
+      url: String(page.url?.() || ""),
+    });
+    await waitForCloudflareClear(
+      page,
+      Math.min(OAUTH_CLOUDFLARE_WAIT_MS, Math.max(1000, remainingMs)),
+      logger,
+      label,
+    ).catch(() => false);
+    return true;
   }
 
   return waitForCloudflareClear(

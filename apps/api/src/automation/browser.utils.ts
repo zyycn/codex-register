@@ -1113,6 +1113,10 @@ function getCloudflareScopes(page: AutomationPage): AutomationPageScope[] {
 }
 
 async function collectCloudflareIframeBoxes(page: AutomationPage): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
+  if (typeof page.$$ !== "function") {
+    return [];
+  }
+
   const handles = await page.$$("iframe").catch(() => []);
   const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
 
@@ -1479,12 +1483,7 @@ function delay(timeoutMs: number): Promise<void> {
 export async function isCloudflareChallengePage(
   page: Pick<AutomationPage, "evaluate"> & { url?: () => string },
 ): Promise<boolean> {
-  const url = safePageUrl(page).toLowerCase();
-  if (
-    url.includes("challenges.cloudflare.com")
-    || url.includes("/cdn-cgi/challenge-platform")
-    || url.includes("/cdn-cgi/")
-  ) {
+  if (isCloudflareChallengeUrl(safePageUrl(page))) {
     return true;
   }
 
@@ -1514,6 +1513,15 @@ export async function isCloudflareChallengePage(
     ];
     return cloudflarePatterns.some((pattern) => bodyText.includes(pattern) || title.includes(pattern));
   }).catch(() => false);
+}
+
+export function isCloudflareChallengeUrl(rawUrl: string): boolean {
+  const url = String(rawUrl || "").toLowerCase();
+  return url.includes("challenges.cloudflare.com")
+    || url.includes("/cdn-cgi/challenge-platform")
+    || url.includes("/cdn-cgi/")
+    || url.includes("__cf_chl")
+    || url.includes("cf_chl_");
 }
 
 function safePageUrl(page: { url?: () => string } | null | undefined): string {

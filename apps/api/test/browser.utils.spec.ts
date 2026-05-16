@@ -6,6 +6,7 @@ import {
   buildLaunchArgs,
   buildInvisibleBrowserEnv,
   isOpenAiErrorPage,
+  isCloudflareChallengeUrl,
   isRetryableBrowserLaunchError,
   recoverNavigationWithFreshPage,
   releaseDebugPort,
@@ -125,6 +126,11 @@ describe("waitForCloudflareClear", () => {
     expect(checkboxClicks).toBe(1);
     expect(logs.some((line) => line.includes("识别到确认框"))).toBe(true);
     expect(page.reload).not.toHaveBeenCalled();
+  });
+
+  it("recognizes Cloudflare clearance token URLs as challenge transitions", () => {
+    expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=abc")).toBe(true);
+    expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?foo=bar")).toBe(false);
   });
 
   it("falls back to clicking the Cloudflare iframe when selectors are unavailable", async () => {
