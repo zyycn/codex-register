@@ -119,6 +119,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies delayed OAuth email OTP transitions as retryable UI failures", () => {
+    expect(classifyAutomationError("OAuth 切换一次性验证码登录后页面未进入验证码页")).toEqual(
+      expect.objectContaining({
+        code: "oauth_email_otp_transition_timeout",
+        category: "ui",
+        retryable: true,
+      }),
+    );
+  });
+
   it("classifies unrecoverable otp pages", () => {
     expect(classifyAutomationError("otp_page_unrecoverable: resend_button_missing_after_recovery: test@example.com")).toEqual(
       expect.objectContaining({

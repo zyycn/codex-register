@@ -12,6 +12,8 @@ const ERROR_LABELS: Record<string, string> = {
   mailbox_code_timeout: "验证码超时",
   browser_start_failed: "浏览器启动失败",
   browser_disconnected: "浏览器退出",
+  oauth_authorize_blocked: "OAuth 授权被拦截",
+  oauth_email_otp_transition_timeout: "OAuth 验证码页等待超时",
   ui_selector_missing: "页面元素缺失",
   persistence_failed: "持久化失败",
   mailbox_pool_exhausted: "邮箱池已空",

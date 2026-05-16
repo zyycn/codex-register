@@ -222,7 +222,9 @@ const OAUTH_OTP_LOGIN_TEXTS = [
 ];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
 const OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS = 3;
-const OAUTH_CLOUDFLARE_WAIT_MS = 15000;
+const OAUTH_CLOUDFLARE_WAIT_MS = 60000;
+const OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
+const OAUTH_OTP_SWITCH_TRANSITION_WAIT_MS = 90000;
 
 export async function completeAboutYou({
   page,
@@ -1261,6 +1263,7 @@ async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<O
     params.oauthPage,
     params.consentPathFragment,
     params.oauthTimeoutMs,
+    params.logger,
   );
   await saveScreenshot(params.oauthPage, params.artifactsDir, `11-oauth-email-${nextStepIndex}`);
   if (nextState === "password") {
@@ -1454,6 +1457,11 @@ function isOAuthAuthorizeUrl(candidate: string, oauth: AutomationConfig["oauth"]
   if (!url || !issuer || !url.startsWith(issuer)) {
     return false;
   }
+  return isOAuthAuthorizePath(url);
+}
+
+function isOAuthAuthorizePath(candidate: string): boolean {
+  const url = String(candidate || "").trim().toLowerCase();
   return url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize");
 }
 
@@ -1535,11 +1543,14 @@ export async function detectOAuthPageState(
     ) {
       return "authorize_blocked";
     }
-    return "authorize";
   }
 
   if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
     return "email_otp";
+  }
+
+  if (isOAuthAuthorizeUrl(url, oauth)) {
+    return "authorize";
   }
 
   if (url.includes("/log-in/password")) {
@@ -1855,8 +1866,9 @@ export async function waitForOAuthEmailSubmissionTransition(
   page: AutomationPage,
   consentPathFragment: string,
   timeoutMs: number,
+  logger?: RunLogger,
 ): Promise<OAuthEmailSubmissionState> {
-  const deadline = Date.now() + Math.min(timeoutMs, 20000);
+  const deadline = Date.now() + Math.min(timeoutMs, OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
   while (Date.now() < deadline) {
@@ -1886,6 +1898,10 @@ export async function waitForOAuthEmailSubmissionTransition(
     }
     if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
       return "email_otp";
+    }
+
+    if (await waitForOAuthTransientChallenge(page, deadline, logger, "OAuth 邮箱提交")) {
+      continue;
     }
 
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
@@ -2008,17 +2024,45 @@ async function switchToEmailOtpLogin(
     url: page.url(),
   });
 
-  const deadline = Date.now() + Math.min(timeoutMs, 25000);
+  const deadline = Date.now() + Math.min(timeoutMs, OAUTH_OTP_SWITCH_TRANSITION_WAIT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
       return;
     }
+    if (await waitForOAuthTransientChallenge(page, deadline, logger, "OAuth 切换验证码登录")) {
+      continue;
+    }
+    if (isOAuthAuthorizePath(page.url())) {
+      await waitForPageSettled(page, Math.min(5000, Math.max(1000, deadline - Date.now())), {
+        timeoutMs: 1500,
+        postIdleDelayMs: resolveFlowDelayMs(page),
+      }).catch(() => undefined);
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
   throw new Error("OAuth 切换一次性验证码登录后页面未进入验证码页");
+}
+
+async function waitForOAuthTransientChallenge(
+  page: AutomationPage,
+  deadline: number,
+  logger: RunLogger | undefined,
+  label: string,
+): Promise<boolean> {
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) {
+    return false;
+  }
+
+  return waitForCloudflareClear(
+    page,
+    Math.min(OAUTH_CLOUDFLARE_WAIT_MS, Math.max(1000, remainingMs)),
+    logger,
+    label,
+  ).catch(() => false);
 }
 
 async function fillAboutYouExtraFields(
@@ -2056,17 +2100,7 @@ async function ensureAboutYouBirthdateBeforeSubmit(
   logger?: RunLogger,
 ): Promise<void> {
   const hasVisibleBirthdateControl = await hasVisibleAboutYouBirthdateControl(page, Math.min(timeoutMs, 3000));
-  if (!hasVisibleBirthdateControl && await hasVisibleSelector(page, AGE_SELECTORS, Math.min(timeoutMs, 1000))) {
-    const ageState = await readAboutYouAgeState(page);
-    logger?.action("AboutYou 年龄提交前状态记录", {
-      targetAge: context.age,
-      ageValue: ageState.ageValue,
-      hiddenBirthday: ageState.hiddenBirthday,
-    });
-    return;
-  }
-
-  if (!hasVisibleBirthdateControl && !(await readHiddenBirthdayInputValue(page))) {
+  if (!hasVisibleBirthdateControl) {
     return;
   }
 
@@ -3353,23 +3387,6 @@ async function readHiddenBirthdayInputValue(page: AutomationPage): Promise<strin
     const input = document.querySelector(selector) as HTMLInputElement | null;
     return String(input?.value || "").trim();
   }, BIRTHDAY_HIDDEN_SELECTOR).catch(() => "");
-}
-
-async function readAboutYouAgeState(page: AutomationPage): Promise<{ ageValue: string; hiddenBirthday: string }> {
-  const [ageValue, hiddenBirthday] = await Promise.all([
-    page.evaluate((selectors: string[]) => {
-      for (const selector of selectors) {
-        const input = document.querySelector(selector) as HTMLInputElement | null;
-        const value = String(input?.value || "").trim();
-        if (value) {
-          return value;
-        }
-      }
-      return "";
-    }, AGE_SELECTORS).catch(() => ""),
-    readHiddenBirthdayInputValue(page),
-  ]);
-  return { ageValue, hiddenBirthday };
 }
 
 async function readAboutYouBirthdayState(page: AutomationPage): Promise<AboutYouBirthdayState> {

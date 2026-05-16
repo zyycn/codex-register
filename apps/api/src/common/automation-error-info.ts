@@ -126,6 +126,15 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (detail.includes("OAuth 切换一次性验证码登录后页面未进入验证码页")) {
+    return {
+      code: "oauth_email_otp_transition_timeout",
+      category: "ui",
+      retryable: true,
+      detail,
+    };
+  }
+
   if (detail.includes("signup_register_429")) {
     return {
       code: "signup_register_rate_limited",

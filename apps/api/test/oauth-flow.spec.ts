@@ -354,6 +354,20 @@ describe("detectOAuthPageState", () => {
     ).resolves.toBe("phone_verification");
   });
 
+  it("recognizes an OTP code input even while the URL is still on authorize", async () => {
+    const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar", ["input[name='code']"]);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("email_otp");
+  });
+
   it("detects authorize transition pages before consent or callback settles", async () => {
     const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar");
 
@@ -758,6 +772,7 @@ describe("fillAboutYouExtraFields", () => {
       }),
       evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
     };
+    const logger = { action: jest.fn() };
     testGlobals.document = {
       querySelector: (selector: string) => {
         if (selector === "input[name='age']") {
@@ -780,8 +795,12 @@ describe("fillAboutYouExtraFields", () => {
           name: "Test User",
           age: "27",
           birthdate: "1999-01-09",
-        }, 50, { action: jest.fn() } as never),
+        }, 50, logger as never),
       ).resolves.toBeUndefined();
+      expect(logger.action).not.toHaveBeenCalledWith(
+        "AboutYou 年龄提交前状态记录",
+        expect.any(Object),
+      );
     } finally {
       testGlobals.document = originalDocument;
     }
@@ -804,6 +823,7 @@ describe("fillAboutYouExtraFields", () => {
       }),
       evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => callback(arg)),
     };
+    const logger = { action: jest.fn() };
     testGlobals.document = {
       querySelector: (selector: string) => {
         if (selector === "input[name='age']") {
@@ -826,8 +846,12 @@ describe("fillAboutYouExtraFields", () => {
           name: "Test User",
           age: "32",
           birthdate: "1994-01-09",
-        }, 50, { action: jest.fn() } as never),
+        }, 50, logger as never),
       ).resolves.toBeUndefined();
+      expect(logger.action).not.toHaveBeenCalledWith(
+        "AboutYou 年龄提交前状态记录",
+        expect.any(Object),
+      );
     } finally {
       testGlobals.document = originalDocument;
     }
@@ -1372,6 +1396,33 @@ describe("waitForOAuthEmailSubmissionTransition", () => {
       waitForOAuthEmailSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 1200),
     ).resolves.toBe("password");
   });
+
+  it("waits through an authorize Cloudflare transition after email submission", async () => {
+    let checks = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => checks >= 4
+        ? "https://auth.openai.com/email-verification"
+        : "https://auth.openai.com/api/accounts/authorize"),
+      evaluate: jest.fn(async () => false),
+      $: jest.fn(async (selector: string) => {
+        checks += 1;
+        if (checks < 4 || selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    await expect(
+      waitForOAuthEmailSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 500),
+    ).resolves.toBe("email_otp");
+  });
 });
 
 describe("waitForOAuthPasswordOtpSwitchReady", () => {
@@ -1450,6 +1501,44 @@ describe("switchToEmailOtpLogin", () => {
 
     await expect(
       oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 100),
+    ).resolves.toBeUndefined();
+  });
+
+  it("waits through Cloudflare on authorize before deciding whether the OTP page opened", async () => {
+    let switched = false;
+    let otpVisibleChecks = 0;
+    const page = {
+      __flowDelayMs: 1,
+      waitForLoadState: jest.fn(async () => undefined),
+      url: jest.fn(() => otpVisibleChecks >= 3
+        ? "https://auth.openai.com/email-verification"
+        : "https://auth.openai.com/api/accounts/authorize"),
+      evaluate: jest.fn(async (_fn: unknown, patterns?: string[]) => {
+        if (Array.isArray(patterns)) {
+          switched = true;
+          return true;
+        }
+        return false;
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (!switched || selector !== "input[name='code']") {
+          return null;
+        }
+        otpVisibleChecks += 1;
+        if (otpVisibleChecks < 3) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+
+    await expect(
+      oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 1000),
     ).resolves.toBeUndefined();
   });
 });
