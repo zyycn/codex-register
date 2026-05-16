@@ -65,6 +65,9 @@ type ActiveRunEntry = {
   liveRecordTimer: NodeJS.Timeout | null;
 };
 
+const AUTOMATION_RUN_WATCHDOG_TIMEOUT_MS = 45 * 60 * 1000;
+const AUTOMATION_RUN_WATCHDOG_REASON = "run_watchdog_timeout";
+
 @Injectable()
 export class AutomationService {
   private activeRuns = new Map<
@@ -134,13 +137,19 @@ export class AutomationService {
     const mailProvider = await this.mailProviderService.create(config, logger);
     const smsActivationBroker = this.smsProviderService.create(config, logger);
     const stopState = { stopped: false, reason: "" };
+    const runWatchdogTimeoutMs = resolveRunWatchdogTimeoutMs(config);
+    let runWatchdogTriggered = false;
 
     const ensureNotStopped = async () => {
+      if (!stopState.stopped && runWatchdogTriggered) {
+        stopState.stopped = true;
+        stopState.reason = AUTOMATION_RUN_WATCHDOG_REASON;
+      }
       if (stopState.stopped) {
         logger.warn("任务已停止，终止当前流程", {
           reason: stopState.reason || "manual",
         });
-        throw new Error("任务已停止");
+        throw createAutomationStopError(stopState, runWatchdogTimeoutMs);
       }
     };
     identity.assertNotStopped = ensureNotStopped;
@@ -255,6 +264,28 @@ export class AutomationService {
     let onStartNotified = false;
     const maxBrowserLaunchRetries = 1;
     const maxBrowserRestartReplays = oauthOnly ? 0 : 1;
+    const runWatchdogTimer = setTimeout(() => {
+      runWatchdogTriggered = true;
+      stopState.stopped = true;
+      stopState.reason = AUTOMATION_RUN_WATCHDOG_REASON;
+      logger.error("任务运行超过最大时长，触发自动终止", {
+        runId,
+        timeoutMs: runWatchdogTimeoutMs,
+      });
+      const activeRun = this.activeRuns.get(runId);
+      if (!activeRun) {
+        return;
+      }
+      this.activeRuns.delete(runId);
+      this.closeRunResources(activeRun)
+        .catch(() => {})
+        .finally(() => {
+          if (activeRun.ownsDebugPort) {
+            releaseDebugPort(activeRun.browserInfo.debugPort);
+          }
+        });
+    }, runWatchdogTimeoutMs);
+    runWatchdogTimer.unref?.();
 
     try {
       while (true) {
@@ -581,7 +612,7 @@ export class AutomationService {
         } catch (rawError) {
           let error = rawError instanceof Error ? rawError : new Error(String(rawError || "automation failed"));
           if (stopState.stopped) {
-            error = new Error("任务已停止");
+            error = createAutomationStopError(stopState, runWatchdogTimeoutMs);
           }
           if (isOAuthPhoneMaxUsageExceededError(error) || isOAuthPhoneNumberInUseAfterBindingError(error)) {
             const message = error.message;
@@ -785,6 +816,7 @@ export class AutomationService {
         }
       }
     } finally {
+      clearTimeout(runWatchdogTimer);
       if (identity.reservedSmsActivation) {
         const reason = runCompletedSuccessfully
           ? "preacquired_run_completed_without_phone"
@@ -1024,6 +1056,25 @@ function buildPreflightBrowserInfo(config: AutomationConfig): BrowserInfo {
     fingerprintSeedUsed: config.browser.fingerprintSeed,
     lifecycleState: "closed",
   };
+}
+
+function resolveRunWatchdogTimeoutMs(config: AutomationConfig): number {
+  const navigationTimeoutMs = Number(config.package.navigationTimeoutMs);
+  const derivedTimeoutMs = Number.isFinite(navigationTimeoutMs) && navigationTimeoutMs > 0
+    ? navigationTimeoutMs * 90
+    : 0;
+  return Math.max(AUTOMATION_RUN_WATCHDOG_TIMEOUT_MS, derivedTimeoutMs);
+}
+
+function createAutomationStopError(
+  stopState: { reason: string },
+  watchdogTimeoutMs: number,
+): Error {
+  if (stopState.reason === AUTOMATION_RUN_WATCHDOG_REASON) {
+    const timeoutMinutes = Math.round(watchdogTimeoutMs / 60000);
+    return new Error(`任务运行超过最大时长: ${timeoutMinutes} 分钟`);
+  }
+  return new Error("任务已停止");
 }
 
 function writeRunRecord(artifactsDir: string, record: Record<string, unknown>): void {

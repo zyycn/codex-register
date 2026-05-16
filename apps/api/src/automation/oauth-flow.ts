@@ -633,12 +633,13 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
     let verificationWait: Promise<SmsVerificationCode> | null = null;
     let verificationWaitAbandoned = false;
-    const startVerificationWait = () => {
+    const shouldPrimeSmsProviderBeforeSubmit = shouldPrimeOAuthSmsProviderBeforePhoneSubmit(lease);
+    const startVerificationWait = (options: { suppressImmediateResendAction?: boolean } = {}) => {
       if (!verificationWait) {
         const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
         const waitResult = lease.waitForVerificationCode({
-          resendImmediately: lease.requestedAnotherSms,
-          suppressImmediateResendAction: lease.requestedAnotherSms,
+          resendImmediately: shouldPrimeSmsProviderBeforeSubmit,
+          suppressImmediateResendAction: options.suppressImmediateResendAction ?? lease.requestedAnotherSms,
           keepAttemptOpenOnFailure: true,
           ...smsWaitOptions,
           assertNotStopped: params.context.assertNotStopped,
@@ -656,16 +657,17 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       return verificationWait;
     };
 
-    const smsWaitOptions = resolveOAuthSmsWaitOptions(lease);
-
     try {
       await fillOAuthPhoneNumber(params.oauthPage, phoneInput, params.oauthTimeoutMs, params.logger);
-      startVerificationWait();
+      if (shouldPrimeSmsProviderBeforeSubmit) {
+        startVerificationWait({ suppressImmediateResendAction: true });
+      }
       await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
       await waitForOAuthPhoneCodeReady(
         params.oauthPage,
         resolveOAuthPhoneCodeReadyTimeoutMs(params.oauthTimeoutMs),
       );
+      startVerificationWait();
     } catch (error) {
       verificationWaitAbandoned = true;
       lastError = error;
@@ -1168,6 +1170,17 @@ function resolveOAuthSmsWaitOptions(lease: { round: number; requestedAnotherSms:
     resendIntervalMs: OAUTH_SMS_CODE_RESEND_INTERVAL_MS,
     maxResendAttempts: OAUTH_SMS_CODE_MAX_RESEND_ATTEMPTS,
   };
+}
+
+function shouldPrimeOAuthSmsProviderBeforePhoneSubmit(
+  lease: Pick<ActivationLease, "isNewActivation" | "requestedAnotherSms" | "reusedExisting" | "round">,
+): boolean {
+  return Boolean(
+    lease.requestedAnotherSms
+    || lease.reusedExisting
+    || !lease.isNewActivation
+    || lease.round > 1,
+  );
 }
 
 function resolveOAuthPhoneCodeReadyTimeoutMs(oauthTimeoutMs: number): number {

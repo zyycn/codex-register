@@ -10,6 +10,7 @@ const ERROR_LABELS: Record<string, string> = {
   signup_risk_control: "注册风控",
   signup_abuse_warning: "注册滥用警告",
   mailbox_code_timeout: "验证码超时",
+  run_watchdog_timeout: "运行超时",
   browser_start_failed: "浏览器启动失败",
   browser_disconnected: "浏览器退出",
   oauth_authorize_blocked: "OAuth 授权被拦截",

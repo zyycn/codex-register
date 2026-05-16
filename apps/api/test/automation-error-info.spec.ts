@@ -109,6 +109,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies automation watchdog timeouts as retryable runtime errors", () => {
+    expect(classifyAutomationError("任务运行超过最大时长: 45 分钟")).toEqual(
+      expect.objectContaining({
+        code: "run_watchdog_timeout",
+        category: "runtime",
+        retryable: true,
+      }),
+    );
+  });
+
   it("classifies blocked OAuth authorize failures", () => {
     expect(classifyAutomationError("OAuth authorize 请求被拒绝: https://auth.openai.com/api/accounts/authorize?foo=bar")).toEqual(
       expect.objectContaining({

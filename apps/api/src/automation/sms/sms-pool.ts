@@ -24,9 +24,10 @@ const SMS_POOL_DEFAULT_POLL_ATTEMPTS = 48;
 const SMS_POOL_DEFAULT_POLL_INTERVAL_MS = 5000;
 const SMS_POOL_NUMBER_RETRY_TIMEOUT_MS = 2 * 60 * 1000;
 const SMS_POOL_NUMBER_RETRY_INTERVAL_MS = 5000;
-const SMS_POOL_REQUEST_RETRY_ATTEMPTS = 3;
+const SMS_POOL_REQUEST_TIMEOUT_MS = 15000;
+const SMS_POOL_REQUEST_RETRY_ATTEMPTS = 6;
 const SMS_POOL_REQUEST_RETRY_BASE_DELAY_MS = 1000;
-const SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS = 5000;
+const SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS = 10000;
 const SMS_POOL_RESEND_INTERVAL_MS = 60 * 1000;
 const SMS_POOL_MAX_RESEND_ATTEMPTS = 3;
 const SMS_POOL_CODE_PATTERN = /(?<!\d)(\d{4,8})(?!\d)/;
@@ -467,13 +468,28 @@ async function smsPoolFetch(
   input: string | URL,
   init: UndiciRequestInit = {},
 ) {
+  const timeoutController = new AbortController();
+  const timeout = setTimeout(() => {
+    timeoutController.abort();
+  }, SMS_POOL_REQUEST_TIMEOUT_MS);
+  timeout.unref?.();
+
   try {
     return await undiciFetch(input, {
       ...init,
       dispatcher: buildDispatcher(config),
+      signal: init.signal ?? timeoutController.signal,
     } satisfies UndiciRequestInit);
   } catch (error) {
-    throw createTransportError(endpoint, input, error);
+    throw createTransportError(
+      endpoint,
+      input,
+      timeoutController.signal.aborted
+        ? new Error(`request timeout after ${SMS_POOL_REQUEST_TIMEOUT_MS}ms`)
+        : error,
+    );
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -608,6 +624,7 @@ function isRetryableSmsPoolApiError(error: unknown): error is SmsPoolApiError {
   const message = error.message.toLowerCase();
   return message.includes("timeout")
     || message.includes("network")
+    || message.includes("abort")
     || message.includes("fetch failed")
     || message.includes("econnreset")
     || message.includes("temporarily");
@@ -661,7 +678,8 @@ function formatSmsPoolError(error: unknown): string {
 }
 
 function resolveSmsPoolRequestRetryDelayMs(attempt: number): number {
-  const delayMs = SMS_POOL_REQUEST_RETRY_BASE_DELAY_MS * Math.max(1, attempt);
+  const retryIndex = Math.max(0, attempt - 1);
+  const delayMs = SMS_POOL_REQUEST_RETRY_BASE_DELAY_MS * (2 ** retryIndex);
   return Math.min(delayMs, SMS_POOL_REQUEST_RETRY_MAX_DELAY_MS);
 }
 

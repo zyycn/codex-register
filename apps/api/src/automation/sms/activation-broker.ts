@@ -152,7 +152,11 @@ export class ActivationBroker<
         const activation = await this.requestUsableActivation();
         await this.activate(activation);
         this.startAttempt();
-        return this.buildLease(activation, !activation.reusedExisting, Boolean(activation.requiresAnotherSms));
+        return this.buildLease(
+          activation,
+          !activation.reusedExisting,
+          Boolean(activation.requiresAnotherSms),
+        );
       }
 
       let requestedAnotherSms = false;
@@ -170,7 +174,11 @@ export class ActivationBroker<
           this.provider.ignoreActivation?.(this.currentActivation.activationId);
           const activation = await this.replaceCurrentActivation();
           this.startAttempt();
-          return this.buildLease(activation, !activation.reusedExisting, Boolean(activation.requiresAnotherSms));
+          return this.buildLease(
+            activation,
+            !activation.reusedExisting,
+            Boolean(activation.requiresAnotherSms),
+          );
         }
         requestedAnotherSms = true;
       }
@@ -718,6 +726,7 @@ export class ActivationBroker<
       countryIso: activation.countryIso,
       countryDialCode: activation.countryDialCode,
       canRequestAnotherSms: activation.canRequestAnotherSms,
+      reusedExisting: activation.reusedExisting,
       isNewActivation,
       requestedAnotherSms,
       round: this.round,

@@ -272,6 +272,51 @@ describe("createSmsPoolProvider", () => {
     expect(paths).toEqual(["/request/active", "/request/price"]);
   });
 
+  it("retries transient SMSPool transport failures with a request timeout signal", async () => {
+    jest.useFakeTimers();
+    const logger = {
+      warn: jest.fn(),
+      info: jest.fn(),
+    };
+    mockedFetch
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockRejectedValueOnce(new Error("fetch failed"))
+      .mockResolvedValueOnce(jsonResponse([{
+        order_code: "order-retry-1",
+        cc: "1",
+        number: "5551234567",
+        phonenumber: "15551234567",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      }]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1", logger: logger as any });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+    });
+
+    await jest.advanceTimersByTimeAsync(1000);
+    await jest.advanceTimersByTimeAsync(2000);
+    await expect(activationPromise).resolves.toEqual(expect.objectContaining({
+      activationId: "order-retry-1",
+      phoneNumber: "15551234567",
+      reusedExisting: true,
+    }));
+
+    expect(mockedFetch).toHaveBeenCalledTimes(3);
+    const retryLogs = logger.warn.mock.calls.filter(([message]) => message === "SMSPool 请求失败，准备重试");
+    expect(retryLogs).toEqual([
+      ["SMSPool 请求失败，准备重试", expect.objectContaining({ attempt: 1, maxAttempts: 6, delayMs: 1000 })],
+      ["SMSPool 请求失败，准备重试", expect.objectContaining({ attempt: 2, maxAttempts: 6, delayMs: 2000 })],
+    ]);
+    for (const [, init] of mockedFetch.mock.calls) {
+      expect((init as any).signal).toBeDefined();
+    }
+  });
+
   it("reuses active SMSPool orders when the active order service is a service name", async () => {
     mockedFetch.mockResolvedValueOnce(jsonResponse([{
       order_code: "order-active-1",

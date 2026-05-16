@@ -56,6 +56,15 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (detail.includes("任务运行超过最大时长")) {
+    return {
+      code: "run_watchdog_timeout",
+      category: "runtime",
+      retryable: true,
+      detail,
+    };
+  }
+
   if (detail.includes("任务结果持久化失败")) {
     return {
       code: "persistence_failed",
