@@ -897,6 +897,13 @@ export async function waitForCloudflareClear(
     await delay(Math.max(120, resolveFlowDelayMs(page)));
   }
 
+  if (!(await isCloudflareChallengePage(page))) {
+    logger?.success(`${label} Cloudflare 已放行`, {
+      url: safePageUrl(page),
+    });
+    return true;
+  }
+
   logger?.warn(`${label} Cloudflare 超时`, {
     url: safePageUrl(page),
   });

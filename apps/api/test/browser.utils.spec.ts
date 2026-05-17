@@ -133,6 +133,36 @@ describe("waitForCloudflareClear", () => {
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?foo=bar")).toBe(false);
   });
 
+  it("rechecks clearance at the timeout edge before logging Cloudflare timeout", async () => {
+    let urlChecks = 0;
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 20,
+      url: () => {
+        urlChecks += 1;
+        return urlChecks >= 3
+          ? "https://auth.openai.com/email-verification"
+          : "https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=abc";
+      },
+      evaluate: jest.fn(async () => false),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 10, asRunLogger(logger), "Signup"),
+    ).resolves.toBe(true);
+    expect(logger.success).toHaveBeenCalledWith(
+      expect.stringContaining("已放行"),
+      expect.objectContaining({ url: "https://auth.openai.com/email-verification" }),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("超时"),
+      expect.any(Object),
+    );
+  });
+
   it("falls back to clicking the Cloudflare iframe when selectors are unavailable", async () => {
     let challengeActive = true;
     const mouseClicks: Array<{ x: number; y: number }> = [];

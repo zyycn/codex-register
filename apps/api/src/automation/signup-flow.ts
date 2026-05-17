@@ -105,6 +105,7 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
   preSettleMs: 300,
   postSettleMs: 500,
 };
+const SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS = 60000;
 const SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
 const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
 const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
@@ -1253,7 +1254,12 @@ export async function waitForAnySuccess({
       continue;
     }
 
-    if (await waitForCloudflareClear(page, Math.min(15000, Math.max(1000, deadline - Date.now())), logger, "Signup").catch(() => false)) {
+    if (await waitForCloudflareClear(
+      page,
+      Math.min(SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS, Math.max(1000, deadline - Date.now())),
+      logger,
+      "Signup",
+    ).catch(() => false)) {
       await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
       continue;
     }
