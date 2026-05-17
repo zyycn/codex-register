@@ -49,6 +49,10 @@ const CHATGPT_EMAIL_VERIFICATION_URL_MARKERS = [
   "/email-verification",
   "/email-otp",
 ];
+const CHATGPT_AUTHORIZE_TRANSITION_URL_MARKERS = [
+  "/oauth/authorize",
+  "/api/accounts/authorize",
+];
 const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
 const CHATGPT_CONTINUE_SUBMIT_BUTTONS = [
   CHATGPT_OTP_SUBMIT,
@@ -105,10 +109,15 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
   preSettleMs: 300,
   postSettleMs: 500,
 };
+const SIGNUP_AUTHORIZE_TRANSITION_STABLE_MS = 30000;
 const SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS = 60000;
 const SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
 const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
 const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
+const SIGNUP_URL_SUCCESS_STABLE_MS = 1200;
+const SIGNUP_URL_SUCCESS_SETTLE_MS = 3000;
+
+const signupStableAuthorizeHandoffs = new WeakMap<object, string>();
 
 type SignupStepResult = {
   name: string;
@@ -525,6 +534,7 @@ async function shouldRunOptionalStep(params: {
   isAlreadyComplete?: () => Promise<boolean>;
 }): Promise<boolean> {
   const { page, timeoutMs, logger, name, shouldRun, isAlreadyComplete } = params;
+  await waitForCurrentStepEntryReady(page, timeoutMs, logger, name);
   if (isAlreadyComplete && await isAlreadyComplete()) {
     return false;
   }
@@ -549,6 +559,64 @@ async function shouldRunOptionalStep(params: {
   }
 
   return shouldRun();
+}
+
+async function waitForCurrentStepEntryReady(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger: RunLogger,
+  stepName: string,
+): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS);
+  let authorizeTransitionFirstSeenAt = 0;
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = String(page.url?.() || "");
+
+    if (isCloudflareChallengeUrl(currentUrl)) {
+      await waitForCloudflareClear(
+        page,
+        Math.min(SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS, Math.max(1000, deadline - Date.now())),
+        logger,
+        "Signup",
+      ).catch(() => false);
+      await waitForPageSettled(page, timeoutMs, {
+        timeoutMs: Math.min(SIGNUP_URL_SUCCESS_SETTLE_MS, Math.max(1000, deadline - Date.now())),
+        postIdleDelayMs: resolveFlowDelayMs(page),
+      }).catch(() => undefined);
+      continue;
+    }
+
+    if (!isSignupAuthorizeTransitionUrl(currentUrl) || isStableSignupAuthorizeHandoff(page, currentUrl)) {
+      return;
+    }
+
+    if (authorizeTransitionFirstSeenAt <= 0) {
+      authorizeTransitionFirstSeenAt = Date.now();
+      logger?.step?.("Signup 等待当前步骤入口稳定", {
+        step: stepName,
+        url: currentUrl,
+      });
+    }
+
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(SIGNUP_URL_SUCCESS_SETTLE_MS, Math.max(1000, deadline - Date.now())),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+
+    const nextUrl = String(page.url?.() || "");
+    if (!isSignupAuthorizeTransitionUrl(nextUrl)) {
+      return;
+    }
+
+    if (Date.now() - authorizeTransitionFirstSeenAt >= SIGNUP_AUTHORIZE_TRANSITION_STABLE_MS) {
+      markStableSignupAuthorizeHandoff(page, nextUrl);
+      return;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
 }
 
 export async function shouldRunSignupOtpStep(page: AutomationPage, hasPassword: boolean): Promise<boolean> {
@@ -1208,6 +1276,9 @@ export async function waitForAnySuccess({
   const deadline = Date.now() + timeoutMs;
   let errorPageRecoveryCount = 0;
   let lastSignupState = "";
+  let authorizeTransitionFirstSeenAt = 0;
+  let urlSuccessCandidate = "";
+  let urlSuccessFirstSeenAt = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const abortError = abortWhen?.();
@@ -1233,8 +1304,49 @@ export async function waitForAnySuccess({
 
     if (urls.length) {
       const currentUrl = String(page.url() || "");
-      if (!isCloudflareChallengeUrl(currentUrl) && urls.some((url) => isSuccessUrlMatch(currentUrl, url))) {
-        return;
+      let urlSuccessMatched = false;
+      if (isSignupAuthorizeTransitionUrl(currentUrl)) {
+        if (authorizeTransitionFirstSeenAt <= 0) {
+          authorizeTransitionFirstSeenAt = Date.now();
+        }
+        if (
+          !isCloudflareChallengeUrl(currentUrl)
+          && Date.now() - authorizeTransitionFirstSeenAt >= SIGNUP_AUTHORIZE_TRANSITION_STABLE_MS
+          && urls.some((url) => isSuccessUrlMatch(currentUrl, url))
+        ) {
+          markStableSignupAuthorizeHandoff(page, currentUrl);
+          return;
+        }
+      } else {
+        authorizeTransitionFirstSeenAt = 0;
+      }
+
+      if (
+        !isSignupAuthorizeTransitionUrl(currentUrl)
+        && !isCloudflareChallengeUrl(currentUrl)
+        && urls.some((url) => isSuccessUrlMatch(currentUrl, url))
+      ) {
+        urlSuccessMatched = true;
+      }
+
+      if (urlSuccessMatched) {
+        if (urlSuccessCandidate !== currentUrl) {
+          urlSuccessCandidate = currentUrl;
+          urlSuccessFirstSeenAt = Date.now();
+          await waitForPageSettled(page, timeoutMs, {
+            timeoutMs: Math.min(SIGNUP_URL_SUCCESS_SETTLE_MS, Math.max(1000, deadline - Date.now())),
+            postIdleDelayMs: resolveFlowDelayMs(page),
+          }).catch(() => undefined);
+          await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+          continue;
+        }
+
+        if (Date.now() - urlSuccessFirstSeenAt >= SIGNUP_URL_SUCCESS_STABLE_MS) {
+          return;
+        }
+      } else {
+        urlSuccessCandidate = "";
+        urlSuccessFirstSeenAt = 0;
       }
     }
 
@@ -1717,8 +1829,7 @@ export function isSignupOAuthContinuationUrl(rawUrl: string): boolean {
     || url.includes("/sign-in-with-chatgpt")
     || url.includes("/log-in/password")
     || url.includes("email-verification")
-    || url.includes("/oauth/authorize")
-    || url.includes("/api/accounts/authorize")
+    || isSignupAuthorizeTransitionUrl(url)
   );
 }
 
@@ -1738,7 +1849,7 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   }
   if (
     !isCloudflareChallengeUrl(url)
-    && (url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize") || url.includes("/sign-in-with-chatgpt"))
+    && ((isSignupAuthorizeTransitionUrl(url) && isStableSignupAuthorizeHandoff(page, url)) || url.includes("/sign-in-with-chatgpt"))
   ) {
     return "oauth_handoff";
   }
@@ -1792,7 +1903,37 @@ function isSuccessUrlMatch(currentUrl: string, expectedUrl: string): boolean {
   if (CHATGPT_EMAIL_VERIFICATION_URL_MARKERS.some((marker) => expected.includes(marker))) {
     return false;
   }
+  if (isSignupAuthorizeTransitionUrl(expected)) {
+    return isSignupAuthorizeTransitionUrl(currentUrl);
+  }
+  if (isSignupAuthorizeTransitionUrl(currentUrl)) {
+    return false;
+  }
   return currentUrl.includes(expected);
+}
+
+function isSignupAuthorizeTransitionUrl(rawUrl: string): boolean {
+  const url = String(rawUrl || "");
+  return CHATGPT_AUTHORIZE_TRANSITION_URL_MARKERS.some((marker) => url.includes(marker));
+}
+
+function markStableSignupAuthorizeHandoff(page: AutomationPage, rawUrl: string): void {
+  signupStableAuthorizeHandoffs.set(page, normalizeSignupAuthorizeHandoffUrl(rawUrl));
+}
+
+function isStableSignupAuthorizeHandoff(page: AutomationPage, rawUrl: string): boolean {
+  const stableUrl = signupStableAuthorizeHandoffs.get(page);
+  return Boolean(stableUrl && stableUrl === normalizeSignupAuthorizeHandoffUrl(rawUrl));
+}
+
+function normalizeSignupAuthorizeHandoffUrl(rawUrl: string): string {
+  const url = String(rawUrl || "");
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (error) {
+    return url.split("?")[0] || url;
+  }
 }
 
 async function isSignupEmailVerifiedConfirmationPage(page: AutomationPage): Promise<boolean> {

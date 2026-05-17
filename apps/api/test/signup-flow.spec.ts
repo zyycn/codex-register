@@ -426,13 +426,14 @@ describe("signup flow password step gating", () => {
     ).rejects.toThrow("signup_inline_required_fields_not_ready");
   });
 
-  it("treats the authorize page as a completed signup handoff for the submit-email step", async () => {
+  it("does not treat the authorize page as a completed signup handoff before it stays stable", async () => {
     const page = {
       url: () => "https://auth.openai.com/api/accounts/authorize",
       $: async () => null,
     };
 
-    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(true);
+    await expect(isSignupEmailStepAlreadyComplete(asSignupPage(page))).resolves.toBe(false);
+    expect(isSignupOAuthContinuationUrl(page.url())).toBe(true);
   });
 
   it("keeps authorize URLs with Cloudflare tokens out of completed signup handoff states", async () => {
@@ -565,13 +566,13 @@ describe("signup flow password step gating", () => {
     await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
   });
 
-  it("treats the authorize page as already visible for the modal open step", async () => {
+  it("does not treat the authorize page as already visible before the step entry stabilizes it", async () => {
     const page = {
       url: () => "https://auth.openai.com/api/accounts/authorize",
       $: async () => null,
     };
 
-    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(true);
+    await expect(isSignupEntryAlreadyVisible(asSignupPage(page))).resolves.toBe(false);
   });
 
   it("stops waiting for the signup modal when the page already advanced to password", async () => {
@@ -1253,6 +1254,122 @@ describe("signup flow password step gating", () => {
         logger: asRunLogger({ warn: jest.fn(), step: jest.fn() }),
       }),
     ).rejects.toThrow("页面未进入目标 URL");
+  });
+
+  it("keeps waiting on authorize until the email verification page is actually ready", async () => {
+    let checks = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: () => checks >= 4
+        ? "https://auth.openai.com/email-verification"
+        : "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+      evaluate: async () => "",
+      waitForLoadState: async () => undefined,
+      $: async (selector: string) => {
+        checks += 1;
+        if (checks < 4 || selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      },
+    };
+
+    await expect(
+      waitForAnySuccess({
+        page: asSignupPage(page),
+        timeoutMs: 1000,
+        selectors: ["input[name='code']"],
+        urls: ["/email-verification"],
+        logger: asRunLogger({ warn: jest.fn(), step: jest.fn() }),
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("allows a stable authorize page to finish as an existing-account handoff", async () => {
+    const nowSpy = jest.spyOn(Date, "now");
+    let nowCalls = 0;
+    nowSpy.mockImplementation(() => {
+      nowCalls += 1;
+      return nowCalls <= 3 ? 1000 : 32000;
+    });
+
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+      evaluate: async () => "",
+      waitForLoadState: async () => undefined,
+      $: async () => null,
+    };
+
+    try {
+      await expect(
+        waitForAnySuccess({
+          page: asSignupPage(page),
+          timeoutMs: 60000,
+          urls: ["/api/accounts/authorize"],
+          logger: asRunLogger({ warn: jest.fn(), step: jest.fn() }),
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("waits for the next step entry instead of skipping while authorize is still redirecting", async () => {
+    let urlChecks = 0;
+    const info = jest.fn();
+    const logger = {
+      info,
+      success: jest.fn(),
+      step: jest.fn(),
+      warn: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: () => {
+        urlChecks += 1;
+        return urlChecks >= 5
+          ? "https://auth.openai.com/email-verification"
+          : "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup";
+      },
+      waitForLoadState: async () => undefined,
+      evaluate: async () => "",
+      $: async (selector: string) => {
+        if (urlChecks < 5 || selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => {},
+        };
+      },
+    };
+
+    await signupFlowTestExports.runChatgptSignup({
+      page: asSignupPage(page),
+      context: {
+        email: "user@example.com",
+        password: "",
+        mailProvider: {
+          getVerificationCode: async () => "123456",
+        },
+        mailboxAccount: { email: "user@example.com" },
+      } as any,
+      artifactsDir: "/tmp",
+      timeoutMs: 1000,
+      logger: asRunLogger(logger),
+      stepResults: [] as any,
+    }).catch(() => undefined);
+
+    expect(info).not.toHaveBeenCalledWith(
+      "步骤跳过: fill-verification-code",
+      expect.objectContaining({ reason: "run-condition-not-met" }),
+    );
   });
 
   it("fails with a dedicated error after repeated unrecoverable route-error pages", async () => {
