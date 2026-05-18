@@ -3,6 +3,12 @@ import utc from "dayjs/plugin/utc";
 
 dayjs.extend(utc);
 
+type FakerModule = Awaited<ReturnType<typeof importFakerModule>>;
+type FakerLike = InstanceType<FakerModule["Faker"]>;
+
+let fakerModulePromise: ReturnType<typeof importFakerModule> | null = null;
+const generatedReadableLocalParts = new Set<string>();
+
 export type MailMessage = {
   emailId?: unknown;
   id?: unknown;
@@ -504,6 +510,70 @@ export function generateLocalPart(): string {
   }
 
   return value;
+}
+
+export function reserveReadableLocalPart(value: string): boolean {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (!normalized || generatedReadableLocalParts.has(normalized)) {
+    return false;
+  }
+  generatedReadableLocalParts.add(normalized);
+  return true;
+}
+
+export async function generateReadableLocalPart(): Promise<string> {
+  try {
+    const { Faker, en_US, en, base } = await loadFakerModule();
+    const faker = new Faker({ locale: [en_US, en, base] });
+    const options = { length: { min: 4, max: 8 }, strategy: "closest" as const };
+
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const words = [
+        normalizeLocalPartWord(faker.word.noun(options)),
+        normalizeLocalPartWord(faker.word.noun(options)),
+        normalizeLocalPartWord(faker.word.verb(options)),
+      ];
+      const localPart = words.join("-");
+      if (
+        words.every(Boolean)
+        && new Set(words).size === words.length
+        && reserveReadableLocalPart(localPart)
+      ) {
+        return localPart;
+      }
+    }
+  } catch {
+    return generateUniqueFallbackLocalPart();
+  }
+
+  return generateUniqueFallbackLocalPart();
+}
+
+async function loadFakerModule(): Promise<FakerModule> {
+  fakerModulePromise ??= importFakerModule();
+  return fakerModulePromise;
+}
+
+async function importFakerModule() {
+  return import("@faker-js/faker");
+}
+
+function normalizeLocalPartWord(value: unknown): string {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z]/g, "")
+    .slice(0, 12);
+}
+
+function generateUniqueFallbackLocalPart(): string {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const localPart = generateLocalPart();
+    if (reserveReadableLocalPart(localPart)) {
+      return localPart;
+    }
+  }
+  return `${generateLocalPart()}${Date.now().toString(36).slice(-4)}`;
 }
 
 export function maskSecret(value: string): string {

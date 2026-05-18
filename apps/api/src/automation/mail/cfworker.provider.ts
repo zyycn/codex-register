@@ -3,16 +3,19 @@ import type { MailboxAccount, RunLogger } from "../automation.types";
 import {
   delayWithStopCheck,
   fetchWithRetry,
-  generateLocalPart,
+  generateReadableLocalPart,
   inspectVerificationMessages,
   maskSecret,
   normalizeDomain,
+  reserveReadableLocalPart,
   resolveMessageId,
   summarizeMailMessages,
   delay,
 } from "./utils";
 
 export class CFWorkerProvider {
+  private static readonly createInboxAttempts = 8;
+
   private apiBase: string;
   private adminPassword: string;
   private adminToken: string;
@@ -47,20 +50,42 @@ export class CFWorkerProvider {
   async createInbox(): Promise<MailboxAccount> {
     this.ensureConfigured();
 
-    const payload = {
-      enablePrefix: true,
-      name: generateLocalPart(),
-      domain: this.mailDomain(),
-    };
+    let data: Record<string, unknown> = {};
+    let lastError: unknown;
 
-    const data = await this.requestJsonObject("/admin/new_address", {
-      method: "POST",
-      body: payload,
-    });
+    for (let attempt = 1; attempt <= CFWorkerProvider.createInboxAttempts; attempt += 1) {
+      const payload = {
+        enablePrefix: true,
+        name: await generateReadableLocalPart(),
+        domain: this.mailDomain(),
+      };
+
+      try {
+        data = await this.requestJsonObject("/admin/new_address", {
+          method: "POST",
+          body: payload,
+          retryNonOk: false,
+        });
+        break;
+      } catch (error) {
+        lastError = error;
+        if (!isDuplicateAddressError(error) || attempt >= CFWorkerProvider.createInboxAttempts) {
+          throw error;
+        }
+        reserveReadableLocalPart(payload.name);
+        this.logger?.warn("自建邮箱地址已存在，换一个单词地址重试", {
+          provider: "cfworker",
+          name: payload.name,
+          attempt,
+          message: formatError(error),
+        });
+      }
+    }
+
     const email = String(data.address || data.email || "").trim();
 
     if (!email) {
-      throw new Error(`CFWorker 创建邮箱失败: ${JSON.stringify(data)}`);
+      throw new Error(`CFWorker 创建邮箱失败: ${JSON.stringify(data || {}) || formatError(lastError)}`);
     }
 
     const account = {
@@ -207,9 +232,9 @@ export class CFWorkerProvider {
     return records.filter(isRecord);
   }
 
-  async requestJson(pathname: string, options: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown> | Record<string, unknown>[]> {
-    const { method = "GET", body } = options;
-    const attempts = 3;
+  async requestJson(pathname: string, options: { method?: string; body?: unknown; retryNonOk?: boolean } = {}): Promise<Record<string, unknown> | Record<string, unknown>[]> {
+    const { method = "GET", body, retryNonOk = true } = options;
+    const attempts = retryNonOk ? 3 : 1;
     let lastError: Error | null = null;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -249,7 +274,7 @@ export class CFWorkerProvider {
         }
       }
 
-      if (attempt < attempts) {
+      if (attempt < attempts && (retryNonOk || response.ok)) {
         this.logger?.warn("邮箱接口响应异常，准备重试", {
           provider: "cfworker",
           pathname,
@@ -275,7 +300,7 @@ export class CFWorkerProvider {
     return this.subdomain ? `${this.subdomain}.${this.domain}` : this.domain;
   }
 
-  private async requestJsonObject(pathname: string, options: { method?: string; body?: unknown } = {}): Promise<Record<string, unknown>> {
+  private async requestJsonObject(pathname: string, options: { method?: string; body?: unknown; retryNonOk?: boolean } = {}): Promise<Record<string, unknown>> {
     const payload = await this.requestJson(pathname, options);
     return Array.isArray(payload) ? {} : payload;
   }
@@ -290,4 +315,19 @@ function formatError(error: unknown): string {
     return error.message;
   }
   return String(error || "");
+}
+
+function isDuplicateAddressError(error: unknown): boolean {
+  const message = formatError(error).toLowerCase();
+  return [
+    "duplicate",
+    "already exists",
+    "already exist",
+    "exists",
+    "exist",
+    "conflict",
+    "重复",
+    "已存在",
+    "存在",
+  ].some((needle) => message.includes(needle));
 }
