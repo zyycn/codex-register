@@ -932,6 +932,12 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
             codeLength: String(verification.code || "").length,
           });
           await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+          params.logger?.action("OAuth 手机验证码提交动作已触发", {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            attempt,
+            url: params.oauthPage.url(),
+          });
         });
 
         const transition = await waitForOAuthPhoneOtpSubmissionTransition(
@@ -944,6 +950,12 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           break;
         }
         if (transition !== "invalid" || attempt >= maxPhoneCodeAttempts) {
+          await recordOAuthPhoneCodeSubmissionFailure(params, lease, phoneNumber, {
+            attempt,
+            maxPhoneCodeAttempts,
+            phoneAttempt,
+            transition,
+          });
           throw new Error(`OAuth 手机验证码提交未通过: ${transition}`);
         }
 
@@ -1157,6 +1169,47 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
   const nextStepIndex = params.stepIndex + 1;
   await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-phone-${nextStepIndex}`).catch(() => {});
   return { action: "continue", stepIndex: nextStepIndex };
+}
+
+async function recordOAuthPhoneCodeSubmissionFailure(
+  params: OAuthStateHandlerParams,
+  lease: ActivationLease,
+  phoneNumber: string,
+  details: {
+    attempt: number;
+    maxPhoneCodeAttempts: number;
+    phoneAttempt: number;
+    transition: "invalid" | "stalled";
+  },
+): Promise<void> {
+  const title = typeof params.oauthPage.title === "function"
+    ? await params.oauthPage.title().catch(() => "")
+    : "";
+  const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
+  const url = typeof params.oauthPage.url === "function" ? params.oauthPage.url() : "";
+  const meta = {
+    activationId: lease.activationId,
+    phoneNumber: maskPhoneNumber(phoneNumber),
+    ...details,
+    url,
+    title,
+    body: summarizeDiagnosticText(body, 600),
+  };
+
+  params.logger?.warn("OAuth 手机验证码提交后页面未推进，已保存 OAuth 页证据", meta);
+  await recordPageSnapshot(params.oauthPage, {
+    label: "oauth-phone-code-submission-failed",
+    level: "warn",
+    emoji: "📵",
+    message: "OAuth 手机验证码提交后页面未推进",
+    meta,
+    bodyMaxLength: 1200,
+  }).catch(() => undefined);
+  await saveScreenshot(
+    params.oauthPage,
+    params.artifactsDir,
+    `13-oauth-phone-code-${details.transition}-${params.stepIndex + details.phoneAttempt}-${details.attempt}`,
+  ).catch(() => undefined);
 }
 
 function resolveOAuthSmsWaitOptions(lease: { round: number; requestedAnotherSms: boolean }) {
@@ -1620,6 +1673,8 @@ export async function waitForOAuthOtpSubmissionTransition(
 
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
+
+  throw new Error(`OAuth 邮箱验证码提交未推进: ${String(page.url?.() || "").trim()}`);
 }
 
 export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs: number): Promise<void> {
@@ -3261,7 +3316,7 @@ async function selectOAuthPhoneCountry(page: AutomationPage, countryCode: string
 }
 
 export async function submitPrimaryAction(page: AutomationPage, timeoutMs: number): Promise<void> {
-  const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
+  const selector = await findFirstEnabledSelector(page, SUBMIT_SELECTORS, timeoutMs);
   if (!selector) {
     throw new Error(`未找到可提交按钮: ${SUBMIT_SELECTORS.join(" | ")}`);
   }
@@ -3281,7 +3336,7 @@ export async function submitPrimaryAction(page: AutomationPage, timeoutMs: numbe
 }
 
 async function clickPrimaryActionNow(page: AutomationPage, timeoutMs: number): Promise<void> {
-  const selector = await findFirstVisibleSelector(page, SUBMIT_SELECTORS, timeoutMs);
+  const selector = await findFirstEnabledSelector(page, SUBMIT_SELECTORS, timeoutMs);
   if (!selector) {
     throw new Error(`未找到可提交按钮: ${SUBMIT_SELECTORS.join(" | ")}`);
   }
@@ -3314,6 +3369,20 @@ async function findFirstVisibleSelector(page: AutomationPage, selectors: string[
     await assertPageNotStopped(page);
     for (const selector of selectors) {
       if (await isSelectorVisible(page, selector)) {
+        return selector;
+      }
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return "";
+}
+
+async function findFirstEnabledSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    for (const selector of selectors) {
+      if (await isSelectorVisibleAndEnabled(page, selector)) {
         return selector;
       }
     }
@@ -3378,6 +3447,32 @@ async function isSelectorVisible(page: AutomationPage, selector: string): Promis
       return false;
     }
     return await handle.isVisible();
+  } catch (error) {
+    return false;
+  } finally {
+    await handle.dispose().catch(() => {});
+  }
+}
+
+async function isSelectorVisibleAndEnabled(page: AutomationPage, selector: string): Promise<boolean> {
+  const handle = await page.$(selector).catch(() => null);
+  if (!handle) {
+    return false;
+  }
+
+  try {
+    const box = await handle.boundingBox();
+    if (!box || box.width <= 0 || box.height <= 0) {
+      return false;
+    }
+    const visible = await handle.isVisible();
+    if (!visible) {
+      return false;
+    }
+    if (typeof handle.isEnabled === "function") {
+      return await handle.isEnabled();
+    }
+    return true;
   } catch (error) {
     return false;
   } finally {

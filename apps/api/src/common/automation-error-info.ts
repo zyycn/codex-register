@@ -135,10 +135,22 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
-  if (detail.includes("OAuth 切换一次性验证码登录后页面未进入验证码页")) {
+  if (
+    detail.includes("OAuth 切换一次性验证码登录后页面未进入验证码页")
+    || detail.includes("OAuth 邮箱验证码提交未推进")
+  ) {
     return {
       code: "oauth_email_otp_transition_timeout",
       category: "ui",
+      retryable: true,
+      detail,
+    };
+  }
+
+  if (detail.includes("OAuth 手机验证码提交未通过")) {
+    return {
+      code: "oauth_phone_otp_submission_failed",
+      category: "phone",
       retryable: true,
       detail,
     };

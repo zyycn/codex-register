@@ -1425,6 +1425,28 @@ describe("waitForOAuthOtpSubmissionTransition", () => {
       waitForOAuthOtpSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 500),
     ).resolves.toBeUndefined();
   });
+
+  it("fails when OAuth OTP submission stays on the same code page", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/email-verification"),
+      evaluate: jest.fn(async () => "检查你的收件箱\n验证码\n继续"),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(
+      waitForOAuthOtpSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 100),
+    ).rejects.toThrow("OAuth 邮箱验证码提交未推进");
+  });
 });
 
 describe("waitForOAuthEmailSubmissionTransition", () => {
@@ -3508,6 +3530,31 @@ describe("submitPrimaryAction", () => {
     await submitPrimaryAction(asOAuthPage(page), 500);
 
     expect(page.click).toHaveBeenCalledWith("form button");
+  });
+
+  it("waits for a visible submit button to become enabled before clicking", async () => {
+    let checks = 0;
+    const page = {
+      __flowDelayMs: 1,
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "button[type='submit']") {
+          return null;
+        }
+        checks += 1;
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          isEnabled: async () => checks >= 3,
+          dispose: async () => undefined,
+        };
+      }),
+      click: jest.fn(async () => undefined),
+    };
+
+    await submitPrimaryAction(asOAuthPage(page), 500);
+
+    expect(checks).toBeGreaterThanOrEqual(3);
+    expect(page.click).toHaveBeenCalledWith("button[type='submit']");
   });
 });
 
