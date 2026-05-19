@@ -6,6 +6,7 @@ const DEFAULT_UPLOAD_RETRY_ATTEMPTS = 3;
 const DEFAULT_UPLOAD_RETRY_DELAY_MS = 2000;
 const DEFAULT_EXPIRES_IN = 863999;
 const DEFAULT_PLAN_TYPE = "free";
+const DEFAULT_ACCOUNT_PRIORITY = 1;
 const OPENAI_OAUTH_RESPONSES_WEBSOCKETS_V2_MODE = "ctx_pool";
 
 export type Sub2ApiConfig = {
@@ -13,7 +14,19 @@ export type Sub2ApiConfig = {
   apiUrl: string;
   apiKey: string;
   groupIds: string;
+  accountPriority: number;
   clientId: string;
+};
+
+export type Sub2ApiGroup = {
+  id: number;
+  name: string;
+  description: string;
+  platform: string;
+  status: string;
+  accountCount: number;
+  activeAccountCount: number;
+  sortOrder: number;
 };
 
 export type Sub2ApiUploadResult = {
@@ -60,8 +73,31 @@ export class Sub2ApiService {
       apiUrl: String(source.sub2apiApiUrl ?? "").trim(),
       apiKey: String(source.sub2apiApiKey ?? "").trim(),
       groupIds: String(source.sub2apiGroupIds ?? "").trim(),
+      accountPriority: normalizeAccountPriority(source.sub2apiAccountPriority),
       clientId: String(oauth?.clientId ?? DEFAULT_CLIENT_ID).trim() || DEFAULT_CLIENT_ID,
     };
+  }
+
+  async listGroups(config: Pick<Sub2ApiConfig, "apiUrl" | "apiKey">): Promise<Sub2ApiGroup[]> {
+    if (!config.apiUrl || !config.apiKey) {
+      return [];
+    }
+    const baseUrl = config.apiUrl.replace(/\/+$/, "");
+    const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/groups`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: `${baseUrl}/admin/groups`,
+        "x-api-key": config.apiKey,
+      },
+    }, 30000);
+
+    if (!response.ok) {
+      const message = await extractResponseMessage(response, `读取分组失败: HTTP ${response.status}`);
+      throw new Error(message);
+    }
+
+    return parseGroups(await readJsonResponse(response));
   }
 
   async uploadAccount(params: {
@@ -84,6 +120,7 @@ export class Sub2ApiService {
     const payload = buildSub2ApiPayload({
       token,
       groupIds: parseGroupIds(config.groupIds),
+      priority: config.accountPriority,
       clientId: config.clientId || DEFAULT_CLIENT_ID,
     });
 
@@ -179,6 +216,7 @@ async function findExistingSub2ApiAccount(input: {
 function buildSub2ApiPayload(params: {
   token: Sub2ApiTokenSnapshot;
   groupIds: number[];
+  priority: number;
   clientId: string;
 }): Record<string, unknown> {
   const accessPayload = decodeJwtPayload(params.token.accessToken);
@@ -211,7 +249,7 @@ function buildSub2ApiPayload(params: {
     },
     group_ids: params.groupIds,
     concurrency: 10,
-    priority: 1,
+    priority: normalizeAccountPriority(params.priority),
     auto_pause_on_expired: true,
   };
 }
@@ -243,6 +281,66 @@ function parseGroupIds(raw: unknown): number[] {
   }
 
   return values.length ? values : [...DEFAULT_GROUP_IDS];
+}
+
+function normalizeAccountPriority(value: unknown): number {
+  const parsed = Math.round(Number(value));
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_ACCOUNT_PRIORITY;
+  }
+  return Math.max(0, parsed);
+}
+
+function parseGroups(payload: unknown): Sub2ApiGroup[] {
+  return extractGroupItems(payload)
+    .map(parseGroup)
+    .filter((group): group is Sub2ApiGroup => Boolean(group));
+}
+
+function extractGroupItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+  const object = readObject(payload);
+  if (!object) {
+    return [];
+  }
+
+  for (const key of ["items", "groups", "records", "rows", "list"]) {
+    if (Array.isArray(object[key])) {
+      return object[key] as unknown[];
+    }
+  }
+
+  for (const key of ["data", "result"]) {
+    const nested = extractGroupItems(object[key]);
+    if (nested.length) {
+      return nested;
+    }
+  }
+
+  return [];
+}
+
+function parseGroup(value: unknown): Sub2ApiGroup | null {
+  const source = readObject(value);
+  if (!source) {
+    return null;
+  }
+  const id = readPositiveInteger(source.id);
+  if (id === null) {
+    return null;
+  }
+  return {
+    id,
+    name: String(source.name ?? source.title ?? `#${id}`).trim() || `#${id}`,
+    description: String(source.description ?? "").trim(),
+    platform: String(source.platform ?? "").trim(),
+    status: String(source.status ?? "").trim(),
+    accountCount: readNonNegativeInteger(source.account_count ?? source.accountCount),
+    activeAccountCount: readNonNegativeInteger(source.active_account_count ?? source.activeAccountCount),
+    sortOrder: readNonNegativeInteger(source.sort_order ?? source.sortOrder),
+  };
 }
 
 function decodeJwtPayload(token: string): JwtPayload {
@@ -387,9 +485,17 @@ function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiA
 }
 
 function readAccountId(object: Record<string, unknown>): number | null {
-  const raw = object.id;
-  const id = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  return readPositiveInteger(object.id);
+}
+
+function readPositiveInteger(value: unknown): number | null {
+  const id = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+function readNonNegativeInteger(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
 function isTransientTlsError(error: unknown): boolean {

@@ -218,13 +218,14 @@ export class SettingsService {
   async ensureRuntimeOverrides(fallback: RuntimeConfigOverrides = defaultRuntimeOverridesFromEnv()): Promise<RuntimeConfigOverrides> {
     const mail = await this.ensureJson<RuntimeMailOverrides>(RUNTIME_MAIL_SETTINGS_KEY, fallback.mail ?? {});
     const sms = await this.ensureJson<RuntimeSmsOverrides>(RUNTIME_SMS_SETTINGS_KEY, fallback.sms ?? {});
-    const sub2api = await this.ensureJson<Pick<RuntimeConfigOverrides, "sub2apiEnabled" | "sub2apiApiUrl" | "sub2apiApiKey" | "sub2apiGroupIds">>(
+    const sub2api = await this.ensureJson<Pick<RuntimeConfigOverrides, "sub2apiEnabled" | "sub2apiApiUrl" | "sub2apiApiKey" | "sub2apiGroupIds" | "sub2apiAccountPriority">>(
       RUNTIME_SUB2API_SETTINGS_KEY,
       {
         sub2apiEnabled: fallback.sub2apiEnabled ?? false,
         sub2apiApiUrl: fallback.sub2apiApiUrl ?? "",
         sub2apiApiKey: fallback.sub2apiApiKey ?? "",
         sub2apiGroupIds: fallback.sub2apiGroupIds ?? "",
+        sub2apiAccountPriority: fallback.sub2apiAccountPriority ?? 1,
       },
     );
 
@@ -235,6 +236,7 @@ export class SettingsService {
       sub2apiApiUrl: sub2api.sub2apiApiUrl,
       sub2apiApiKey: sub2api.sub2apiApiKey,
       sub2apiGroupIds: sub2api.sub2apiGroupIds,
+      sub2apiAccountPriority: sub2api.sub2apiAccountPriority,
     };
   }
 }

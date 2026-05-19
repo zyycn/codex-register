@@ -7,6 +7,7 @@ import type {
   NodeProxySelectorsResponse,
   NodeProxySettings,
   ScheduleSettings,
+  Sub2ApiGroupsResponse,
   SmsCountriesResponse,
   SmsOperatorsResponse,
   SmsPoolPoolsResponse,
@@ -25,6 +26,13 @@ export async function updateIntegrationSettings(input: IntegrationSettings): Pro
     method: "put",
     url: "/settings/integrations",
     data: input,
+  });
+}
+
+export async function getSub2ApiGroups(): Promise<Sub2ApiGroupsResponse> {
+  return request<Sub2ApiGroupsResponse>({
+    method: "get",
+    url: "/settings/sub2api/groups",
   });
 }
 

@@ -26,6 +26,22 @@ export interface IntegrationSettings {
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
+  sub2apiAccountPriority: number;
+}
+
+export interface Sub2ApiGroup {
+  id: number;
+  name: string;
+  description: string;
+  platform: string;
+  status: string;
+  accountCount: number;
+  activeAccountCount: number;
+  sortOrder: number;
+}
+
+export interface Sub2ApiGroupsResponse {
+  groups: Sub2ApiGroup[];
 }
 
 export interface SmsCountry {

@@ -11,6 +11,7 @@ import {
   getSmsPoolServices as fetchSmsPoolServices,
 } from "../automation/sms/sms-pool";
 import { NodeProxyService } from "../integrations/node-proxy/node-proxy.service";
+import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
@@ -42,6 +43,7 @@ export class SettingsController {
   constructor(
     private readonly settings: SettingsService,
     private readonly nodeProxy?: NodeProxyService,
+    private readonly sub2api?: Sub2ApiService,
   ) {}
 
   @Get("integrations")
@@ -78,7 +80,21 @@ export class SettingsController {
       sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
       sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
+      sub2apiAccountPriority: normalizeNonNegativeInteger(runtimeOverrides.sub2apiAccountPriority, 1),
     };
+  }
+
+  @Get("sub2api/groups")
+  async getSub2ApiGroups(): Promise<Record<string, unknown>> {
+    if (!this.sub2api) {
+      return { groups: [] };
+    }
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const groups = await this.sub2api.listGroups({
+      apiUrl: String(runtimeOverrides.sub2apiApiUrl ?? "").trim(),
+      apiKey: String(runtimeOverrides.sub2apiApiKey ?? "").trim(),
+    });
+    return { groups };
   }
 
   @Get("sms/countries")
@@ -261,6 +277,9 @@ export class SettingsController {
     const nextSub2ApiGroupIds = body.sub2apiGroupIds !== undefined
       ? body.sub2apiGroupIds
       : runtimeOverrides.sub2apiGroupIds;
+    const nextSub2ApiAccountPriority = body.sub2apiAccountPriority !== undefined
+      ? body.sub2apiAccountPriority
+      : runtimeOverrides.sub2apiAccountPriority;
 
     await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
     await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
@@ -268,6 +287,7 @@ export class SettingsController {
       sub2apiApiUrl: String(nextSub2ApiUrl ?? "").trim(),
       sub2apiApiKey: String(nextSub2ApiKey ?? "").trim(),
       sub2apiGroupIds: String(nextSub2ApiGroupIds ?? "").trim(),
+      sub2apiAccountPriority: normalizeNonNegativeInteger(nextSub2ApiAccountPriority, 1),
       sub2apiEnabled: Boolean(String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
     });
 
@@ -424,6 +444,10 @@ function normalizeNonNegativeNumber(value: unknown, fallback: number): number {
     return fallback;
   }
   return parsed;
+}
+
+function normalizeNonNegativeInteger(value: unknown, fallback: number): number {
+  return Math.round(normalizeNonNegativeNumber(value, fallback));
 }
 
 function normalizeSmsPoolPricingOption(value: unknown): number {

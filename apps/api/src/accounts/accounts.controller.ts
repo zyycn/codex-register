@@ -34,7 +34,7 @@ export class AccountsController {
   @Post(":id/upload-sub2api")
   async uploadSub2Api(
     @Param("id") id: string,
-    @Body() body: { apiUrl?: string; apiKey?: string; groupIds?: string },
+    @Body() body: { apiUrl?: string; apiKey?: string; groupIds?: string; accountPriority?: number | string },
   ): Promise<{ ok: boolean; message: string }> {
     const account = await this.accounts.findById(id);
     if (!account) {
@@ -55,6 +55,7 @@ export class AccountsController {
       apiUrl: body.apiUrl?.trim() || baseConfig.apiUrl,
       apiKey: body.apiKey?.trim() || baseConfig.apiKey,
       groupIds: body.groupIds?.trim() || baseConfig.groupIds,
+      accountPriority: normalizeAccountPriority(body.accountPriority, baseConfig.accountPriority),
     };
 
     const result = await this.sub2api.uploadAccount({
@@ -84,4 +85,15 @@ export class AccountsController {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return applyRuntimeOverrides(config, overrides);
   }
+}
+
+function normalizeAccountPriority(value: unknown, fallback: number): number {
+  if (value === undefined) {
+    return fallback;
+  }
+  const parsed = Math.round(Number(value));
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  return Math.max(0, parsed);
 }

@@ -56,6 +56,7 @@ export type RuntimeConfigOverrides = {
   sub2apiApiUrl?: string;
   sub2apiApiKey?: string;
   sub2apiGroupIds?: string;
+  sub2apiAccountPriority?: number;
 };
 
 export function loadConfigFromEnv(source?: Record<string, string | undefined>): AutomationConfig {
@@ -99,6 +100,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     sub2apiApiUrl: "",
     sub2apiApiKey: "",
     sub2apiGroupIds: "",
+    sub2apiAccountPriority: 1,
   };
 }
 
@@ -177,6 +179,7 @@ export function normalizeAutomationConfig(parsed: Record<string, unknown>): Auto
     sub2apiApiUrl: String(source.sub2apiApiUrl ?? "").trim(),
     sub2apiApiKey: String(source.sub2apiApiKey ?? "").trim(),
     sub2apiGroupIds: String(source.sub2apiGroupIds ?? "").trim(),
+    sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(source.sub2apiAccountPriority, 1)),
   };
 
   if (config.browser.path && !fs.existsSync(config.browser.path)) {
@@ -227,6 +230,9 @@ export function applyRuntimeOverrides(
   }
   if (overrides.sub2apiGroupIds !== undefined) {
     config.sub2apiGroupIds = String(overrides.sub2apiGroupIds ?? "").trim();
+  }
+  if (overrides.sub2apiAccountPriority !== undefined) {
+    config.sub2apiAccountPriority = Math.round(resolveNonNegativeNumber(overrides.sub2apiAccountPriority, 1));
   }
 
   if (!config.sub2apiApiUrl || !config.sub2apiApiKey) {
