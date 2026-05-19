@@ -591,6 +591,125 @@ describe("signup flow password step gating", () => {
     await expect(ensureSignupEmailEntered(asSignupPage(page), "user@example.com", 1000)).resolves.toBeUndefined();
   });
 
+  it("reopens and refills email after an auth error falls back to ChatGPT home", async () => {
+    const stepResults: unknown[] = [];
+    const logger = {
+      info: jest.fn(),
+      success: jest.fn(),
+      step: jest.fn(),
+      warn: jest.fn(),
+    };
+    let state: "email" | "auth-error" | "home" | "password" = "email";
+    let typedEmails = 0;
+    let signupClicks = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: () => {
+        if (state === "auth-error") {
+          return "https://chatgpt.com/api/auth/error?error=OAuthCallback";
+        }
+        if (state === "password") {
+          return "https://auth.openai.com/create-account/password";
+        }
+        return "https://chatgpt.com/";
+      },
+      title: async () => state === "auth-error" ? "糟糕，出错了！" : "ChatGPT",
+      waitForLoadState: async () => undefined,
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (source.includes("document.body?.innerText")) {
+          if (state === "auth-error") {
+            return "糟糕，出错了！ 验证过程中出错";
+          }
+          if (state === "home") {
+            return "登录 ChatGPT 免费注册";
+          }
+          return "";
+        }
+        return undefined;
+      },
+      $: async (selector: string) => {
+        if (state === "email" && selector === "input[name='email']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+        if (state === "home" && selector === "[data-testid='signup-button']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+        if (state === "password" && selector === "input[name='new-password']") {
+          return {
+            boundingBox: async () => ({ width: 100, height: 20 }),
+            isVisible: async () => true,
+            dispose: async () => {},
+          };
+        }
+        return null;
+      },
+      $eval: async () => "",
+      click: async (selector: string) => {
+        if (selector === "[data-testid='signup-button']" && state === "home") {
+          signupClicks += 1;
+          state = "email";
+          return;
+        }
+        if (selector === "button[type='submit']" && state === "email") {
+          state = "password";
+        }
+      },
+      keyboard: {
+        press: async () => undefined,
+      },
+      waitForSelector: async () => undefined,
+      focus: async () => undefined,
+      type: async () => {
+        typedEmails += 1;
+        if (typedEmails === 1) {
+          state = "auth-error";
+        }
+      },
+      reload: async () => {
+        if (state === "auth-error") {
+          state = "home";
+        }
+      },
+    };
+
+    await signupFlowTestExports.runChatgptSignup({
+      page: asSignupPage(page),
+      context: {
+        email: "user@example.com",
+        password: "",
+      } as any,
+      artifactsDir: "/tmp",
+      timeoutMs: 1000,
+      logger: asRunLogger(logger),
+      stepResults: stepResults as any,
+    }).catch(() => undefined);
+
+    expect(typedEmails).toBeGreaterThanOrEqual(2);
+    expect(signupClicks).toBeGreaterThanOrEqual(1);
+    expect(stepResults).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        name: "fill-email",
+        skipped: false,
+      }),
+    ]));
+    expect(logger.warn).toHaveBeenCalledWith(
+      "步骤执行失败，准备重试",
+      expect.objectContaining({
+        step: "fill-email",
+        message: expect.stringContaining("signup_email_entry_error_page"),
+      }),
+    );
+  });
+
   it("reopens the signup form when the email input is missing", async () => {
     let opened = false;
     const page = {
@@ -1235,6 +1354,40 @@ describe("signup flow password step gating", () => {
         logger: asRunLogger({ warn: jest.fn() }),
       }),
     ).rejects.toThrow("未找到目标元素");
+  });
+
+  it("does not finish email submission after auth error falls back to ChatGPT home", async () => {
+    let checks = 0;
+    const urls = [
+      "https://chatgpt.com/api/auth/error?error=OAuthCallback",
+      "https://chatgpt.com/",
+    ];
+    const page = {
+      __flowDelayMs: 1,
+      url: () => urls[Math.min(checks++, urls.length - 1)],
+      title: async () => "ChatGPT",
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (source.includes("document.body?.innerText")) {
+          return checks <= 1 ? "糟糕，出错了！ 验证过程中出错" : "登录 ChatGPT 免费注册";
+        }
+        return "";
+      },
+      isVisible: async () => false,
+      click: async () => undefined,
+      reload: async () => undefined,
+      waitForLoadState: async () => undefined,
+      $: async () => null,
+    };
+
+    await expect(
+      waitForAnySuccess({
+        page: asSignupPage(page),
+        timeoutMs: 100,
+        urls: ["/api/accounts/authorize"],
+        logger: asRunLogger({ warn: jest.fn(), step: jest.fn() }),
+      }),
+    ).rejects.toThrow("页面未进入目标 URL");
   });
 
   it("does not finish success waits on an authorize URL while Cloudflare is still redirecting", async () => {

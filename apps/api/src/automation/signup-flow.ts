@@ -240,6 +240,7 @@ async function runChatgptSignup({
         ...shared,
         shouldRun: step.shouldRun,
         isAlreadyComplete: step.isAlreadyComplete,
+        reloadOnRetry: step.reloadOnRetry,
       });
       continue;
     }
@@ -290,13 +291,14 @@ function buildChatgptSignupSteps(params: {
       selector: CHATGPT_EMAIL_INPUT,
       shouldRun: async () => shouldRunSignupEmailStep(page),
       isAlreadyComplete: async () => isSignupEmailStepAlreadyComplete(page),
-      reloadOnRetry: false,
+      reloadOnRetry: true,
       execute: async () => {
         if (await isSignupEmailStepAlreadyComplete(page)) {
           return;
         }
         await ensureSignupEmailForm(page, timeoutMs, logger);
         await ensureSignupEmailEntered(page, context.email, timeoutMs);
+        await assertSignupEmailEntryStillUsable(page);
       },
     },
     {
@@ -492,6 +494,7 @@ async function runOptionalNamedStep({
   total: number;
   execute: () => Promise<void>;
   isAlreadyComplete?: () => Promise<boolean>;
+  reloadOnRetry?: boolean;
   artifactsDir: string;
 }): Promise<void> {
   const allowed = await shouldRunOptionalStep({
@@ -559,6 +562,17 @@ async function shouldRunOptionalStep(params: {
   }
 
   return shouldRun();
+}
+
+async function assertSignupEmailEntryStillUsable(page: AutomationPage): Promise<void> {
+  if (await isOpenAiErrorPage(page)) {
+    throw new Error(`signup_email_entry_error_page: ${String(page.url?.() || "")}`);
+  }
+
+  const state = await detectSignupPageState(page);
+  if (state === "unknown") {
+    throw new Error(`signup_email_entry_lost: ${String(page.url?.() || "")}`);
+  }
 }
 
 async function waitForCurrentStepEntryReady(

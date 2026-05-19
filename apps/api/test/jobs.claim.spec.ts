@@ -647,6 +647,7 @@ describe("JobsService.claimNextJob", () => {
       })),
     };
     const nodeProxy = {
+      isNodeSelected: jest.fn().mockResolvedValue(true),
       activateRandomNode: jest.fn(),
       activateNode: jest.fn().mockResolvedValue({
         selector: "GLOBAL",
@@ -677,6 +678,70 @@ describe("JobsService.claimNextJob", () => {
     expect(setNodeProxy).not.toHaveBeenCalled();
     const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
     expect(eventRows.some((item) => item.message.includes("手机号绑定节点已恢复"))).toBe(true);
+    sqlite.close();
+  });
+
+  it("selects a new random node when the SMS phone bound node is no longer checked", async () => {
+    const setNodeProxy = jest.fn().mockResolvedValue(undefined);
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => ({
+        runId: options.runId,
+        status: "completed",
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        artifactsDir: options.artifactsDir,
+        finalUrl: "https://chatgpt.com/",
+        email: "",
+        browser: {},
+        logs: [],
+        result: {
+          nodeProxy: await options.onSmsActivationReady({
+            provider: "sms-pool",
+            activationId: "order-1",
+            phoneNumber: "15551234567",
+            isNewActivation: false,
+            requestedAnotherSms: true,
+            round: 2,
+            existingNodeProxy: "DE 01",
+            setNodeProxy,
+          }),
+        },
+      })),
+    };
+    const nodeProxy = {
+      isNodeSelected: jest.fn().mockResolvedValue(false),
+      activateRandomNode: jest.fn().mockResolvedValue({
+        selector: "GLOBAL",
+        selectors: ["GLOBAL"],
+        node: "HK 01",
+        delayMs: 66,
+        testedNodes: 2,
+        availableNodes: 1,
+      }),
+      activateNode: jest.fn(),
+    };
+    const { sqlite, db } = createDb();
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }) } as any,
+      nodeProxy as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    expect(nodeProxy.isNodeSelected).toHaveBeenCalledWith("DE 01");
+    expect(nodeProxy.activateNode).not.toHaveBeenCalled();
+    expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
+    expect(setNodeProxy).toHaveBeenCalledWith("HK 01");
+    const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
+    expect(eventRows.some((item) => item.message.includes("手机号已绑定新节点"))).toBe(true);
+    expect(eventRows.some((item) => item.message.includes("手机号绑定节点已恢复"))).toBe(false);
     sqlite.close();
   });
 
@@ -718,6 +783,7 @@ describe("JobsService.claimNextJob", () => {
       }),
     };
     const nodeProxy = {
+      isNodeSelected: jest.fn().mockResolvedValue(true),
       activateRandomNode: jest.fn(),
       activateNode: jest.fn().mockRejectedValue(new Error("Clash 控制接口失败: HTTP 504 {\"message\":\"Timeout\"}")),
     };

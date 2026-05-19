@@ -612,7 +612,7 @@ export class JobsService {
           }
           const existingNode = String(activation.existingNodeProxy || "").trim();
           try {
-            if (existingNode) {
+            if (existingNode && await this.nodeProxy.isNodeSelected(existingNode)) {
               const restored = await this.nodeProxy.activateNode(existingNode);
               await logSelectedProxy(restored, "reuse");
               return restored ? { ...restored, mode: "reuse" } : null;

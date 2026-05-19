@@ -83,6 +83,18 @@ export class NodeProxyService {
     });
   }
 
+  async isNodeSelected(nodeName: string): Promise<boolean> {
+    const name = String(nodeName || "").trim();
+    if (!name) {
+      return false;
+    }
+    const config = await this.getConfig();
+    if (!config.enabled) {
+      return false;
+    }
+    return config.nodes.some((node) => node.enabled && node.name.trim() === name);
+  }
+
   async listClashSelectors(input: Pick<RuntimeNodeProxyConfig, "controllerUrl" | "secret">): Promise<NodeProxySelector[]> {
     const config = normalizeRuntimeNodeProxyConfig({
       enabled: true,

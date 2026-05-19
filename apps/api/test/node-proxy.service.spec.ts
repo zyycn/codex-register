@@ -124,6 +124,24 @@ describe("NodeProxyService", () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it("reports whether a node is currently checked", async () => {
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "GLOBAL",
+      nodes: [
+        { name: "US 01", enabled: true },
+        { name: "DE 01", enabled: false },
+      ],
+    });
+    const service = new NodeProxyService(settings as any);
+
+    await expect(service.isNodeSelected("US 01")).resolves.toBe(true);
+    await expect(service.isNodeSelected("DE 01")).resolves.toBe(false);
+    await expect(service.isNodeSelected("")).resolves.toBe(false);
+  });
+
   it("does not choose the current Clash node when another checked node is available", async () => {
     const settings = createSettings({
       enabled: true,
