@@ -5,6 +5,20 @@ describe("NodeProxyService", () => {
     jest.restoreAllMocks();
   });
 
+  function createSettings(config: Record<string, unknown>, store: Record<string, unknown> = {}) {
+    return {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_node_proxy_config") {
+          return config;
+        }
+        return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : fallback;
+      }),
+      setJson: jest.fn(async (key: string, value: unknown) => {
+        store[key] = value;
+      }),
+    };
+  }
+
   it("lists only leaf proxy nodes from the selected Clash selector", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
@@ -50,20 +64,18 @@ describe("NodeProxyService", () => {
   });
 
   it("tests checked nodes before switching and only chooses an available node", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
       secret: "",
       selector: "GLOBAL",
       selectors: ["GLOBAL"],
       nodes: [
-          { name: "HK 01", enabled: true },
-          { name: "US 01", enabled: true },
-          { name: "JP 01", enabled: false },
-        ],
-      }),
-    };
+        { name: "HK 01", enabled: true },
+        { name: "US 01", enabled: true },
+        { name: "JP 01", enabled: false },
+      ],
+    });
     const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       const href = String(url);
       if (href.includes("/proxies/HK%2001/delay")) {
@@ -113,19 +125,17 @@ describe("NodeProxyService", () => {
   });
 
   it("does not choose the current Clash node when another checked node is available", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
       secret: "",
       selector: "OpenAI",
       selectors: ["OpenAI"],
       nodes: [
-          { name: "US 01", enabled: true },
-          { name: "JP 01", enabled: true },
-        ],
-      }),
-    };
+        { name: "US 01", enabled: true },
+        { name: "JP 01", enabled: true },
+      ],
+    });
     jest.spyOn(Math, "random").mockReturnValue(0);
     let selectorReads = 0;
     const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
@@ -166,20 +176,18 @@ describe("NodeProxyService", () => {
   });
 
   it("spreads random node selection across all available nodes before repeating", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
-        secret: "",
-        selector: "OpenAI",
-        selectors: ["OpenAI"],
-        nodes: [
-          { name: "US 01", enabled: true },
-          { name: "JP 01", enabled: true },
-          { name: "HK 01", enabled: true },
-        ],
-      }),
-    };
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "OpenAI",
+      selectors: ["OpenAI"],
+      nodes: [
+        { name: "US 01", enabled: true },
+        { name: "JP 01", enabled: true },
+        { name: "HK 01", enabled: true },
+      ],
+    });
     const selectedNodes: string[] = [];
     let currentNode = "";
     jest.spyOn(Math, "random").mockReturnValue(0);
@@ -222,17 +230,71 @@ describe("NodeProxyService", () => {
     expect(new Set(selectedNodes)).toEqual(new Set(["US 01", "JP 01", "HK 01"]));
   });
 
-  it("applies the selected node to every configured Clash selector", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
-        secret: "",
-        selector: "OpenAI",
-        selectors: ["OpenAI", "Fallback"],
-        nodes: [{ name: "US 01", enabled: true }],
-      }),
+  it("keeps rotation state across service instances so checked nodes are not reshuffled from the start", async () => {
+    const config = {
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "OpenAI",
+      selectors: ["OpenAI"],
+      nodes: [
+        { name: "US 01", enabled: true },
+        { name: "JP 01", enabled: true },
+        { name: "KR 01", enabled: true },
+      ],
     };
+    const store: Record<string, unknown> = {};
+    const settings = createSettings(config, store);
+    const selectedNodes: string[] = [];
+    let currentNode = "";
+    jest.spyOn(Math, "random").mockReturnValue(0);
+    jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const href = String(url);
+      if (
+        href.includes("/proxies/US%2001/delay")
+        || href.includes("/proxies/JP%2001/delay")
+        || href.includes("/proxies/KR%2001/delay")
+      ) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ delay: 180 }),
+        } as Response;
+      }
+      if (href.endsWith("/proxies/OpenAI")) {
+        if (init?.method === "GET") {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ now: currentNode }),
+          } as Response;
+        }
+        currentNode = JSON.parse(String(init?.body)).name;
+        selectedNodes.push(currentNode);
+        return {
+          ok: true,
+          status: 204,
+        } as Response;
+      }
+      throw new Error(`unexpected fetch: ${href}`);
+    });
+
+    await new NodeProxyService(settings as any).activateRandomNode();
+    await new NodeProxyService(settings as any).activateRandomNode();
+    await new NodeProxyService(settings as any).activateRandomNode();
+
+    expect(selectedNodes).toEqual(["JP 01", "KR 01", "US 01"]);
+  });
+
+  it("applies the selected node to every configured Clash selector", async () => {
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "OpenAI",
+      selectors: ["OpenAI", "Fallback"],
+      nodes: [{ name: "US 01", enabled: true }],
+    });
     const reads: Record<string, number> = {};
     const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       const href = String(url);
@@ -308,16 +370,14 @@ describe("NodeProxyService", () => {
   });
 
   it("fails when Clash does not apply the selected node", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
-        secret: "",
-        selector: "OpenAI",
-        selectors: ["OpenAI"],
-        nodes: [{ name: "US 01", enabled: true }],
-      }),
-    };
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "OpenAI",
+      selectors: ["OpenAI"],
+      nodes: [{ name: "US 01", enabled: true }],
+    });
     jest.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
       const href = String(url);
       if (href.includes("/proxies/US%2001/delay")) {
@@ -348,19 +408,17 @@ describe("NodeProxyService", () => {
   });
 
   it("fails before switching when every checked node is unavailable", async () => {
-    const settings = {
-      getJson: jest.fn().mockResolvedValue({
-        enabled: true,
-        controllerUrl: "http://127.0.0.1:9090",
-        secret: "",
-        selector: "GLOBAL",
-        selectors: ["GLOBAL"],
-        nodes: [
-          { name: "HK 01", enabled: true },
-          { name: "US 01", enabled: true },
-        ],
-      }),
-    };
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "GLOBAL",
+      selectors: ["GLOBAL"],
+      nodes: [
+        { name: "HK 01", enabled: true },
+        { name: "US 01", enabled: true },
+      ],
+    });
     const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: false,
       status: 504,

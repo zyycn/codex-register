@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import {
   defaultRuntimeNodeProxyConfig,
   normalizeRuntimeNodeProxyConfig,
+  RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RuntimeNodeProxyConfig,
   RuntimeNodeProxyItem,
@@ -31,10 +32,13 @@ export type NodeProxySelector = {
   type: string;
 };
 
+type NodeProxyRotationState = {
+  signature: string;
+  queue: string[];
+};
+
 @Injectable()
 export class NodeProxyService {
-  private readonly rotationBySignature = new Map<string, string[]>();
-
   constructor(private readonly settings: SettingsService) {}
 
   async activateRandomNode(): Promise<NodeProxySelection | null> {
@@ -51,7 +55,7 @@ export class NodeProxyService {
       throw new Error("节点代理已启用，但已勾选节点测速全部不可用");
     }
     const before = await getClashSelectorNow(config);
-    const selected = selectEvenlyDistributedNode(this.rotationBySignature, config, availableNodes, before);
+    const selected = await this.selectEvenlyDistributedNode(config, availableNodes, before, candidates);
     return switchAndVerifyClashNode(config, selected.node, {
       delayMs: selected.delayMs,
       testedNodes: candidates.length,
@@ -152,6 +156,35 @@ export class NodeProxyService {
       ),
     );
   }
+
+  private async selectEvenlyDistributedNode(
+    config: RuntimeNodeProxyConfig,
+    availableNodes: AvailableNodeProxy[],
+    currentNode: string,
+    checkedNodes: RuntimeNodeProxyItem[],
+  ): Promise<AvailableNodeProxy> {
+    const names = availableNodes.map(item => item.node.name);
+    const signature = buildNodeRotationSignature(config, checkedNodes.map(node => node.name));
+    const state = normalizeNodeProxyRotationState(
+      await this.settings.getJson<NodeProxyRotationState>(
+        RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
+        { signature: "", queue: [] },
+      ),
+    );
+    let queue = state.signature === signature
+      ? state.queue.filter(name => names.includes(name))
+      : [];
+    if (queue.length === 0) {
+      queue = shuffleNodes(names);
+    }
+
+    const selected = selectFromRotationQueue(queue, availableNodes, currentNode);
+    await this.settings.setJson(RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY, {
+      signature,
+      queue: selected.remainingQueue,
+    });
+    return selected.node;
+  }
 }
 
 type ClashProxyInfo = {
@@ -202,47 +235,39 @@ type AvailableNodeProxy = {
   delayMs: number;
 };
 
-function selectEvenlyDistributedNode(
-  rotationBySignature: Map<string, string[]>,
-  config: RuntimeNodeProxyConfig,
+function selectFromRotationQueue(
+  queue: string[],
   nodes: AvailableNodeProxy[],
   currentNode: string,
-): AvailableNodeProxy {
+): { node: AvailableNodeProxy; remainingQueue: string[] } {
   if (nodes.length === 0) {
     throw new Error("节点代理已启用，但已勾选节点测速全部不可用");
   }
   if (nodes.length === 1) {
-    return nodes[0];
+    return { node: nodes[0], remainingQueue: [] };
   }
 
   const names = nodes.map(item => item.node.name);
-  const signature = buildNodeRotationSignature(config, names);
-  let queue = rotationBySignature.get(signature)?.filter(name => names.includes(name)) ?? [];
-  if (queue.length === 0) {
-    queue = shuffleNodes(names);
-    rotationBySignature.set(signature, queue);
-  }
+  const remainingQueue = queue.filter(name => names.includes(name));
 
   const normalizedCurrentNode = String(currentNode || "").trim();
-  let selectedName = queue[0];
-  if (normalizedCurrentNode && queue.length > 1 && selectedName === normalizedCurrentNode) {
-    const alternateIndex = queue.findIndex(name => name !== normalizedCurrentNode);
+  let selectedName = remainingQueue[0];
+  if (normalizedCurrentNode && remainingQueue.length > 1 && selectedName === normalizedCurrentNode) {
+    const alternateIndex = remainingQueue.findIndex(name => name !== normalizedCurrentNode);
     if (alternateIndex > 0) {
-      selectedName = queue[alternateIndex];
-      queue.splice(alternateIndex, 1);
+      selectedName = remainingQueue[alternateIndex];
+      remainingQueue.splice(alternateIndex, 1);
     } else {
-      queue.shift();
+      remainingQueue.shift();
     }
   } else {
-    queue.shift();
-  }
-  if (queue.length === 0) {
-    rotationBySignature.delete(signature);
-  } else {
-    rotationBySignature.set(signature, queue);
+    remainingQueue.shift();
   }
 
-  return nodes.find(item => item.node.name === selectedName) ?? nodes[0];
+  return {
+    node: nodes.find(item => item.node.name === selectedName) ?? nodes[0],
+    remainingQueue,
+  };
 }
 
 function buildNodeRotationSignature(config: RuntimeNodeProxyConfig, names: string[]): string {
@@ -251,6 +276,16 @@ function buildNodeRotationSignature(config: RuntimeNodeProxyConfig, names: strin
     selectors: resolveTargetSelectors(config),
     nodes: [...names].sort(),
   });
+}
+
+function normalizeNodeProxyRotationState(value: unknown): NodeProxyRotationState {
+  const source = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return {
+    signature: String(source.signature || "").trim(),
+    queue: Array.isArray(source.queue)
+      ? source.queue.map(item => String(item || "").trim()).filter(Boolean)
+      : [],
+  };
 }
 
 function shuffleNodes(names: string[]): string[] {

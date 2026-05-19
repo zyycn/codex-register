@@ -390,7 +390,11 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
           round: binding.round,
           cooldownUntil: null,
           updatedAt: now,
-          nodeProxy: sql`coalesce(${smsActivationBindings.nodeProxy}, excluded.node_proxy)`,
+          nodeProxy: sql`case
+            when ${smsActivationBindings.activationId} = excluded.activation_id
+              then coalesce(${smsActivationBindings.nodeProxy}, excluded.node_proxy)
+            else excluded.node_proxy
+          end`,
         },
       })
       .onConflictDoNothing({

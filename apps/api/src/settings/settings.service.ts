@@ -14,6 +14,7 @@ export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
 export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
+export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rotation";
 
 export type RuntimeScheduleConfig = {
   enabled: boolean;

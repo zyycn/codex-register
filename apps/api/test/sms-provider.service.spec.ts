@@ -286,6 +286,51 @@ describe("SmsProviderService", () => {
     });
   });
 
+  it("does not carry an old run node proxy when the same run switches to a new activation", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsActivationBindingStore(db as any);
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-old",
+      phoneNumber: "15550000001",
+      email: "user@example.com",
+      runId: "run-switch",
+      round: 2,
+    });
+    await store.setActivationNodeProxy({
+      provider: "sms-pool",
+      activationId: "order-old",
+      phoneNumber: "15550000001",
+      nodeProxy: "DE 01",
+    });
+
+    await store.recordAttempt({
+      provider: "sms-pool",
+      activationId: "order-new",
+      phoneNumber: "15550000002",
+      email: "user@example.com",
+      runId: "run-switch",
+      round: 1,
+    });
+
+    const rows = await db.db
+      .select()
+      .from(smsActivationBindings)
+      .orderBy(smsActivationBindings.createdAt);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toEqual(expect.objectContaining({
+      activationId: "order-new",
+      phoneNumber: "15550000002",
+      nodeProxy: null,
+      round: 1,
+    }));
+    await expect(store.getActivationNodeProxy({
+      provider: "sms-pool",
+      activationId: "order-new",
+    })).resolves.toBeNull();
+  });
+
   it("treats blocked activations as fully used so active provider orders are skipped", async () => {
     const db = createInMemoryDb();
     const store = new SqliteSmsActivationBindingStore(db as any);
