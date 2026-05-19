@@ -137,6 +137,23 @@ describe("automation error info", () => {
         retryable: true,
       }),
     );
+    expect(classifyAutomationError("OAuth 邮箱验证码提交未推进: https://auth.openai.com/email-verification")).toEqual(
+      expect.objectContaining({
+        code: "oauth_email_otp_transition_timeout",
+        category: "ui",
+        retryable: true,
+      }),
+    );
+  });
+
+  it("classifies OAuth phone OTP submission failures as retryable phone errors", () => {
+    expect(classifyAutomationError("OAuth 手机验证码提交未通过: stalled")).toEqual(
+      expect.objectContaining({
+        code: "oauth_phone_otp_submission_failed",
+        category: "phone",
+        retryable: true,
+      }),
+    );
   });
 
   it("classifies unrecoverable otp pages", () => {
