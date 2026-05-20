@@ -119,6 +119,7 @@ export interface AutomationConfig {
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
+  sub2apiAccountPriority: number;
 }
 
 export interface LoggerEntry {

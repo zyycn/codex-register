@@ -27,6 +27,7 @@ describe("Sub2ApiService", () => {
         apiUrl: "https://sub2api.example.com",
         apiKey: "secret",
         groupIds: "2",
+        accountPriority: 7,
         clientId: "client-id",
       },
     });
@@ -43,6 +44,7 @@ describe("Sub2ApiService", () => {
         credentials: expect.objectContaining({
           plan_type: "free",
         }),
+        priority: 7,
         extra: expect.objectContaining({
           plan_type: "free",
           openai_oauth_responses_websockets_v2_mode: "ctx_pool",
@@ -84,6 +86,7 @@ describe("Sub2ApiService", () => {
         apiUrl: "https://sub2api.example.com",
         apiKey: "secret",
         groupIds: "2",
+        accountPriority: 1,
         clientId: "client-id",
       },
     });
@@ -130,6 +133,7 @@ describe("Sub2ApiService", () => {
         apiUrl: "https://sub2api.example.com",
         apiKey: "secret",
         groupIds: "2",
+        accountPriority: 1,
         clientId: "client-id",
       },
     });
@@ -140,6 +144,59 @@ describe("Sub2ApiService", () => {
       syncStatus: "failed",
     }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists Sub2API groups from the admin API", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({
+        code: 0,
+        data: {
+          items: [
+            {
+              id: 3,
+              name: "新兵",
+              description: "fresh accounts",
+              platform: "openai",
+              status: "active",
+              account_count: 12,
+              active_account_count: 10,
+              sort_order: 2,
+            },
+          ],
+        },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const service = new Sub2ApiService();
+
+    const groups = await service.listGroups({
+      apiUrl: "https://sub2api.example.com/",
+      apiKey: "secret",
+    });
+
+    expect(groups).toEqual([
+      {
+        id: 3,
+        name: "新兵",
+        description: "fresh accounts",
+        platform: "openai",
+        status: "active",
+        accountCount: 12,
+        activeAccountCount: 10,
+        sortOrder: 2,
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://sub2api.example.com/api/v1/admin/groups",
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({
+          "x-api-key": "secret",
+        }),
+      }),
+    );
   });
 });
 

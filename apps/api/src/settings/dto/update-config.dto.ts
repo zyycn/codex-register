@@ -98,4 +98,7 @@ export class UpdateConfigDto {
   @IsOptional()
   @IsString()
   sub2apiGroupIds?: string;
+
+  @IsOptional()
+  sub2apiAccountPriority?: number | string;
 }

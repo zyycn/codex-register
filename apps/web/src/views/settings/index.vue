@@ -14,12 +14,13 @@ import {
   getSmsPoolCountries,
   getSmsPoolPools,
   getSmsPoolServices,
+  getSub2ApiGroups,
   updateIntegrationSettings,
   updateNodeProxySettings,
   getScheduleSettings,
   updateScheduleSettings,
 } from "@/api/settings";
-import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
+import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService, Sub2ApiGroup } from "@/api/settings/type";
 import MailSettingsCard from "./components/MailSettingsCard.vue";
 import NodeProxySettingsCard from "./components/NodeProxySettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
@@ -49,6 +50,8 @@ const heroSmsOperatorsLoading = shallowRef(false);
 const smsPoolCountriesLoading = shallowRef(false);
 const smsPoolServicesLoading = shallowRef(false);
 const smsPoolPoolsLoading = shallowRef(false);
+const sub2ApiGroups = ref<Sub2ApiGroup[]>([]);
+const sub2ApiGroupsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
   mailProvider: "mailpool",
   mailApiBase: "",
@@ -77,6 +80,7 @@ const integrationSettings = ref<IntegrationSettings>({
   sub2apiApiUrl: "",
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
+  sub2apiAccountPriority: 1,
 });
 const scheduleSettings = ref<ScheduleSettings>({
   enabled: false,
@@ -144,7 +148,35 @@ async function loadSettings(): Promise<void> {
   await Promise.all([
     loadSmsMetadata(),
     loadNodeProxySelectors({ silent: true }),
+    loadSub2ApiGroups({ silent: true }),
   ]);
+}
+
+async function loadSub2ApiGroups(options: { silent?: boolean } = {}): Promise<void> {
+  if (sub2ApiGroupsLoading.value) {
+    return;
+  }
+  if (!canLoadSub2ApiGroups()) {
+    sub2ApiGroups.value = [];
+    return;
+  }
+  sub2ApiGroupsLoading.value = true;
+  try {
+    const response = await getSub2ApiGroups();
+    sub2ApiGroups.value = response.groups;
+    if (!options.silent) {
+      showNotice("success", "Sub2API 分组已更新", `已拉取 ${response.groups.length} 个分组。`);
+    }
+  }
+  catch {
+    sub2ApiGroups.value = [];
+    if (!options.silent) {
+      showNotice("error", "拉取失败", "无法读取 Sub2API 分组，请检查 URL 和 Key。");
+    }
+  }
+  finally {
+    sub2ApiGroupsLoading.value = false;
+  }
 }
 
 async function loadSmsMetadata(): Promise<void> {
@@ -279,6 +311,13 @@ function canLoadSmsPoolMetadata(): boolean {
   return integrationSettings.value.smsProvider === "sms-pool";
 }
 
+function canLoadSub2ApiGroups(): boolean {
+  return Boolean(
+    String(integrationSettings.value.sub2apiApiUrl || "").trim()
+    && String(integrationSettings.value.sub2apiApiKey || "").trim(),
+  );
+}
+
 function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): void {
   const currentSettings = integrationSettings.value;
   const providerChanged = currentSettings.smsProvider !== nextSettings.smsProvider;
@@ -297,11 +336,16 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
   const smsPoolServicesSourceChanged = providerChanged
     || smsPoolSourceChanged
     || Number(currentSettings.smsPoolCountry) !== Number(nextSettings.smsPoolCountry);
+  const sub2ApiSourceChanged = currentSettings.sub2apiApiUrl !== nextSettings.sub2apiApiUrl
+    || currentSettings.sub2apiApiKey !== nextSettings.sub2apiApiKey;
 
   integrationSettings.value = heroOperatorsSourceChanged
     ? { ...nextSettings, heroSmsOperator: "" }
     : nextSettings;
 
+  if (sub2ApiSourceChanged) {
+    sub2ApiGroups.value = [];
+  }
   if (providerChanged) {
     void loadSmsMetadata();
     return;
@@ -331,6 +375,9 @@ async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Pro
   try {
     await updateIntegrationSettings(integrationSettings.value);
     showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
+    if (section === "sub2api") {
+      await loadSub2ApiGroups({ silent: true });
+    }
   }
   catch {
     showNotice("error", "保存失败", `${integrationSaveTitle(section)}保存失败，请稍后重试。`);
@@ -670,7 +717,10 @@ onBeforeUnmount(() => {
         <Sub2ApiSettingsCard
           :model-value="integrationSettings"
           :saving="savingSub2Api"
+          :groups="sub2ApiGroups"
+          :loading-groups="sub2ApiGroupsLoading"
           @update:model-value="handleIntegrationSettingsUpdate"
+          @load-groups="loadSub2ApiGroups"
           @save="saveIntegrationSettings('sub2api')"
         />
       </div>

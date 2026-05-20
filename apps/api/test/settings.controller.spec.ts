@@ -48,6 +48,7 @@ describe("SettingsController", () => {
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
+        sub2apiAccountPriority: 1,
       }),
     } as any);
 
@@ -70,6 +71,7 @@ describe("SettingsController", () => {
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
+        sub2apiAccountPriority: 1,
       }),
       setJson,
     } as any);
@@ -78,6 +80,7 @@ describe("SettingsController", () => {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
+      sub2apiAccountPriority: "7",
     });
 
     expect(result).toEqual({ ok: true });
@@ -91,7 +94,37 @@ describe("SettingsController", () => {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
+      sub2apiAccountPriority: 7,
       sub2apiEnabled: true,
+    });
+  });
+
+  it("returns Sub2API groups from the configured admin API", async () => {
+    const listGroups = jest.fn().mockResolvedValue([
+      {
+        id: 3,
+        name: "新兵",
+        description: "",
+        platform: "openai",
+        status: "active",
+        accountCount: 12,
+        activeAccountCount: 10,
+        sortOrder: 2,
+      },
+    ]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sub2apiApiUrl: "https://sub2api.example.com",
+        sub2apiApiKey: "secret",
+      }),
+    } as any, undefined, { listGroups } as any);
+
+    await expect(controller.getSub2ApiGroups()).resolves.toEqual({
+      groups: [expect.objectContaining({ id: 3, name: "新兵" })],
+    });
+    expect(listGroups).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
     });
   });
 

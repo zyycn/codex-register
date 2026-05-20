@@ -64,6 +64,7 @@ const buildBrowserArgsConfig = (browserVisible: boolean): AutomationConfig => ({
   sub2apiApiUrl: "",
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
+  sub2apiAccountPriority: 1,
 });
 
 describe("waitForCloudflareClear", () => {

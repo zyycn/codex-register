@@ -97,6 +97,7 @@ describe("automation config env loading", () => {
       smsPoolPollIntervalMs: 2000,
     });
     expect(resolved.sub2apiApiUrl).toBe("");
+    expect(resolved.sub2apiAccountPriority).toBe(1);
   });
 
   it("uses SMS env values as runtime defaults for database-backed settings", () => {
@@ -165,6 +166,7 @@ describe("automation config env loading", () => {
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
     }));
+    expect(defaults.sub2apiAccountPriority).toBe(1);
   });
 
   it("applies runtime overrides from db over env boot config", () => {
@@ -189,6 +191,7 @@ describe("automation config env loading", () => {
     overrides.sub2apiApiUrl = "https://relay.example.com";
     overrides.sub2apiApiKey = "secret-key";
     overrides.sub2apiGroupIds = "8,9";
+    overrides.sub2apiAccountPriority = 6;
 
     const resolved = applyRuntimeOverrides(bootConfig, overrides);
 
@@ -202,6 +205,7 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiApiUrl).toBe("https://relay.example.com");
     expect(resolved.sub2apiApiKey).toBe("secret-key");
     expect(resolved.sub2apiGroupIds).toBe("8,9");
+    expect(resolved.sub2apiAccountPriority).toBe(6);
   });
 
   it("requires an external browser path for the fingerprint-chromium profile", () => {
