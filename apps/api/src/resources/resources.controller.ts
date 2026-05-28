@@ -2,7 +2,13 @@ import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Q
 import { IsArray, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from "class-validator";
 import { Type } from "class-transformer";
 
-import type { MailboxPoolEntry, MailboxPoolEntryListPage, OAuthMailboxPoolEntry } from "./resources.service";
+import type {
+  MailboxPoolEntry,
+  MailboxPoolEntryListPage,
+  OAuthMailboxPoolEntry,
+  Sub2ApiDisabledAccount,
+  Sub2ApiErrorMailboxListPage,
+} from "./resources.service";
 import { ResourcesService } from "./resources.service";
 import { SettingsService } from "../settings/settings.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
@@ -59,6 +65,15 @@ class GeneratePrivacyPortalMailboxDto {
   @Min(1)
   @Max(200)
   count!: number;
+}
+
+class DisableSub2ApiErrorMailboxDto {
+  @IsString()
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  reason?: string;
 }
 
 @Controller("resources")
@@ -142,7 +157,7 @@ export class ResourcesController {
   async listSub2ApiErrorMailboxes(
     @Query("page") page?: string,
     @Query("pageSize") pageSize?: string,
-  ) {
+  ): Promise<Sub2ApiErrorMailboxListPage> {
     const runtimeOverrides = await this.settings.ensureRuntimeOverrides();
     const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown>);
     return this.resources.listSub2ApiErrorMailboxEntries({
@@ -151,6 +166,24 @@ export class ResourcesController {
       page: Number(page || 1),
       pageSize: Number(pageSize || 20),
     });
+  }
+
+  @Post("sub2api-error-mailboxes/:id/disabled")
+  async disableSub2ApiErrorMailbox(
+    @Param("id") id: string,
+    @Body() body: DisableSub2ApiErrorMailboxDto,
+  ): Promise<Sub2ApiDisabledAccount> {
+    return this.resources.markSub2ApiErrorAccountDisabled({
+      accountId: Number(id),
+      email: body.email,
+      reason: body.reason,
+    });
+  }
+
+  @Delete("sub2api-error-mailboxes/:id/disabled")
+  async enableSub2ApiErrorMailbox(@Param("id") id: string): Promise<{ ok: true }> {
+    await this.resources.markSub2ApiErrorAccountEnabled(Number(id));
+    return { ok: true };
   }
 
   @Post("oauth-mailboxes")

@@ -1230,6 +1230,79 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("adds failed Sub2API recovery accounts to the local disabled list", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const payload = {
+      mailboxSource: "sub2api-error",
+      sub2apiAccountId: 42,
+    };
+    const resources = {
+      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
+    };
+    const service = new (JobsService as any)(
+      { db },
+      {},
+      {},
+      {},
+      undefined,
+      resources,
+    );
+    await db.insert(schema.jobs).values({
+      id: "job-sub2api-recovery-failed",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "oauth-only",
+      status: "running",
+      payloadJson: JSON.stringify(payload),
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+    const result = {
+      runId: "run-sub2api-recovery-failed",
+      status: "failed" as const,
+      startedAt: now,
+      finishedAt: now,
+      artifactsDir: "/tmp/run-sub2api-recovery-failed",
+      finalUrl: "https://chatgpt.com/",
+      email: "recover@example.com",
+      browser: {
+        provider: "cloakbrowser",
+        requestedExecutablePath: "",
+        actualExecutablePath: "",
+        browserVersion: "",
+        headless: false,
+        fingerprintSeedUsed: "",
+      },
+      logs: [],
+      error: "429 Resource has been exhausted",
+      tokenSnapshot: null,
+      accountSnapshot: null,
+    };
+
+    await service.failJob(
+      {
+        id: "job-sub2api-recovery-failed",
+        batchId: null,
+        payloadJson: JSON.stringify(payload),
+      },
+      result as any,
+    );
+
+    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
+      accountId: 42,
+      email: "recover@example.com",
+      reason: "429 Resource has been exhausted",
+    });
+
+    sqlite.close();
+  });
+
   it("does not persist accounts when a run fails after account data has been captured", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();

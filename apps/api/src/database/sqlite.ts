@@ -207,6 +207,13 @@ function ensureSchema(sqlite: Database.Database): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sub2api_disabled_accounts (
+      account_id INTEGER PRIMARY KEY,
+      email TEXT NOT NULL,
+      reason TEXT,
+      disabled_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
   ensureColumn(sqlite, "accounts", "sub2api_status TEXT");
   ensureColumn(sqlite, "accounts", "sub2api_message TEXT");

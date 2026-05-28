@@ -85,6 +85,24 @@ export async function listSub2ApiErrorMailboxEntries(params: PaginationParams = 
   });
 }
 
+export async function disableSub2ApiErrorMailboxEntry(item: Pick<Sub2ApiErrorMailboxRecord, "id" | "email" | "errorMessage">): Promise<void> {
+  await request<void>({
+    method: "post",
+    url: `/resources/sub2api-error-mailboxes/${item.id}/disabled`,
+    data: {
+      email: item.email,
+      reason: item.errorMessage || "manual disabled",
+    },
+  });
+}
+
+export async function enableSub2ApiErrorMailboxEntry(id: number): Promise<void> {
+  await request<void>({
+    method: "delete",
+    url: `/resources/sub2api-error-mailboxes/${id}/disabled`,
+  });
+}
+
 export async function createOAuthMailboxEntry(email: string, note?: string): Promise<void> {
   await request<void>({
     method: "post",

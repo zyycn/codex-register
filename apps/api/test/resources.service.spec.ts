@@ -305,6 +305,210 @@ describe("ResourcesService", () => {
     });
   });
 
+  it("keeps disabled Sub2API errored accounts in the list but skips them for runtime inventory", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 51,
+            email: "first-error@example.com",
+            status: "error",
+            errorMessage: "429 Resource has been exhausted",
+            updatedAt: "2026-05-27T10:00:00Z",
+          },
+          {
+            id: 52,
+            email: "second-error@example.com",
+            status: "error",
+            errorMessage: "token revoked",
+            updatedAt: "2026-05-27T09:00:00Z",
+          },
+        ],
+        total: 2,
+        page: 1,
+        pageSize: 20,
+        totalPages: 1,
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    await resources.markSub2ApiErrorAccountDisabled({
+      accountId: 51,
+      email: "first-error@example.com",
+      reason: "429 Resource has been exhausted",
+    });
+
+    const listed = await resources.listSub2ApiErrorMailboxEntries({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      page: 1,
+      pageSize: 20,
+    });
+    const scheduledMail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+    });
+    const selectedDisabledMail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+      sub2apiAccountId: 51,
+    });
+
+    expect(listed.items).toEqual([
+      expect.objectContaining({
+        id: 51,
+        disabled: true,
+        disabledReason: "429 Resource has been exhausted",
+        disabledAt: expect.any(String),
+      }),
+      expect.objectContaining({
+        id: 52,
+        disabled: false,
+        disabledReason: null,
+        disabledAt: null,
+      }),
+    ]);
+    expect(scheduledMail.mailPoolEmail).toBe(JSON.stringify({
+      id: "sub2api:52",
+      email: "second-error@example.com",
+    }));
+    expect(selectedDisabledMail.mailPoolEmail).toBe("");
+
+    await resources.markSub2ApiErrorAccountEnabled(51);
+    const selectedRestoredMail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+      sub2apiAccountId: 51,
+    });
+
+    expect(selectedRestoredMail.mailPoolEmail).toBe(JSON.stringify({
+      id: "sub2api:51",
+      email: "first-error@example.com",
+    }));
+  });
+
+  it("continues past disabled Sub2API errored accounts when selecting scheduled recovery inventory", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockImplementation(async (options: { page?: number }) => {
+        if (options.page === 2) {
+          return {
+            items: [
+              {
+                id: 52,
+                email: "second-error@example.com",
+                status: "error",
+                errorMessage: "token revoked",
+                updatedAt: "2026-05-27T09:00:00Z",
+              },
+            ],
+            total: 2,
+            page: 2,
+            pageSize: 100,
+            totalPages: 2,
+          };
+        }
+        return {
+          items: [
+            {
+              id: 51,
+              email: "first-error@example.com",
+              status: "error",
+              errorMessage: "429 Resource has been exhausted",
+              updatedAt: "2026-05-27T10:00:00Z",
+            },
+          ],
+          total: 2,
+          page: 1,
+          pageSize: 100,
+          totalPages: 2,
+        };
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    await resources.markSub2ApiErrorAccountDisabled({
+      accountId: 51,
+      email: "first-error@example.com",
+      reason: "429 Resource has been exhausted",
+    });
+
+    const mail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+    });
+
+    expect(mail.mailPoolEmail).toBe(JSON.stringify({
+      id: "sub2api:52",
+      email: "second-error@example.com",
+    }));
+    expect(sub2api.listErroredOAuthAccounts).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      page: 2,
+      pageSize: 100,
+    });
+  });
+
   it("marks only the selected OAuth mailbox entry as used", async () => {
     const { resources } = createService();
     const [first, second] = await resources.createOAuthMailboxPoolEntries([

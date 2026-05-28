@@ -16,6 +16,9 @@ export interface Sub2ApiErrorMailboxRecord {
   status: string;
   errorMessage: string;
   updatedAt: string;
+  disabled: boolean;
+  disabledReason?: string | null;
+  disabledAt?: string | null;
 }
 
 export interface MailboxImportInput {

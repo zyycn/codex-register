@@ -34,6 +34,7 @@ import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import type { NodeProxySelection } from "../integrations/node-proxy/node-proxy.service";
 import { DrizzleService } from "../database/drizzle.service";
 import { accounts, jobBatches, jobs, runs, smsActivationBindings, tokens } from "../database/schema";
+import { ResourcesService } from "../resources/resources.service";
 import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "../runs/run-events";
 
 const ACTIVE_JOB_STATUSES = ["starting", "running"] as const;
@@ -90,6 +91,7 @@ export class JobsService {
     private readonly sub2api: Sub2ApiService,
     private readonly settings: SettingsService,
     private readonly nodeProxy?: NodeProxyService,
+    private readonly resources?: ResourcesService,
   ) {}
 
   async listJobs(options: { limit?: number; status?: string } = {}): Promise<ApiJobRecord[]> {
@@ -795,7 +797,10 @@ export class JobsService {
     await syncRunLogEvents(this.drizzle.db, result.runId, result.logs ?? []);
   }
 
-  async failJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
+  async failJob(
+    job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
+    result: AutomationRunResult,
+  ): Promise<void> {
     const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
     const smsProviderNoBalance = isSmsProviderNoBalance(result.error);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
@@ -834,6 +839,7 @@ export class JobsService {
         finalUrl: persistedResult.finalUrl ?? null,
       },
     });
+    await this.disableFailedSub2ApiRecoveryAccount(job, persistedResult);
     await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
       runId: persistedResult.runId,
     });
@@ -843,6 +849,44 @@ export class JobsService {
     if (job.batchId && !smsProviderNoBalance) {
       await this.replenishSmsBindingBatch(job.batchId, false);
     }
+  }
+
+  private async disableFailedSub2ApiRecoveryAccount(
+    job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
+    result: AutomationRunResult,
+  ): Promise<void> {
+    if (!this.resources || !job.payloadJson) {
+      return;
+    }
+    const payload = parsePayload(job.payloadJson);
+    if (payload.mailboxSource !== "sub2api-error") {
+      return;
+    }
+    const accountId = Number(payload.sub2apiAccountId);
+    const email = String(result.email || "").trim().toLowerCase();
+    if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
+      return;
+    }
+    const reason = String(result.error || "").trim() || "recovery failed";
+
+    await this.resources.markSub2ApiErrorAccountDisabled({
+      accountId,
+      email,
+      reason,
+    });
+    await appendSequencedRunEvent(this.drizzle.db, {
+      runId: result.runId,
+      eventType: "integration",
+      timestamp: result.finishedAt,
+      level: "warn",
+      emoji: "⛔",
+      message: "Sub2API 异常账号已加入本地禁用名单",
+      meta: {
+        accountId,
+        email,
+        reason,
+      },
+    });
   }
 
   async failJobPersistence(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult, error: unknown): Promise<void> {

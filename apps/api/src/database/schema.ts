@@ -162,3 +162,11 @@ export const oauthMailboxPoolEntries = sqliteTable("oauth_mailbox_pool_entries",
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+export const sub2ApiDisabledAccounts = sqliteTable("sub2api_disabled_accounts", {
+  accountId: integer("account_id").primaryKey(),
+  email: text("email").notNull(),
+  reason: text("reason"),
+  disabledAt: text("disabled_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

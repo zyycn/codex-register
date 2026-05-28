@@ -19,6 +19,7 @@ describe("sqlite schema", () => {
       "run_sync_records",
       "runs",
       "sms_activation_bindings",
+      "sub2api_disabled_accounts",
       "tokens",
     ]);
 

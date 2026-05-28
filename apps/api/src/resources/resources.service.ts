@@ -6,12 +6,21 @@ import { fetch as undiciFetch } from "undici";
 import type { MailConfig } from "../automation/automation.types";
 import { addMsToIso, nowIso, toIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
-import { mailboxPoolEntries, oauthMailboxPoolEntries } from "../database/schema";
+import { mailboxPoolEntries, oauthMailboxPoolEntries, sub2ApiDisabledAccounts } from "../database/schema";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
-import type { Sub2ApiAccountListPage } from "../integrations/sub2api/sub2api.service";
+import type { Sub2ApiAccountListItem, Sub2ApiAccountListPage } from "../integrations/sub2api/sub2api.service";
 
 export type MailboxPoolEntry = typeof mailboxPoolEntries.$inferSelect;
 export type OAuthMailboxPoolEntry = typeof oauthMailboxPoolEntries.$inferSelect;
+export type Sub2ApiDisabledAccount = typeof sub2ApiDisabledAccounts.$inferSelect;
+export type Sub2ApiErrorMailboxEntry = Sub2ApiAccountListItem & {
+  disabled: boolean;
+  disabledReason: string | null;
+  disabledAt: string | null;
+};
+export type Sub2ApiErrorMailboxListPage = Omit<Sub2ApiAccountListPage, "items"> & {
+  items: Sub2ApiErrorMailboxEntry[];
+};
 export type PrivacyPortalGeneratedMailbox = {
   email: string;
 };
@@ -160,11 +169,73 @@ export class ResourcesService {
     apiKey: string;
     page?: number;
     pageSize?: number;
-  }): Promise<Sub2ApiAccountListPage> {
+  }): Promise<Sub2ApiErrorMailboxListPage> {
     if (!this.sub2api) {
       throw new Error("Sub2API service unavailable");
     }
-    return this.sub2api.listErroredOAuthAccounts(options);
+    const page = await this.sub2api.listErroredOAuthAccounts(options);
+    const disabledById = await this.listSub2ApiDisabledAccountsByIds(page.items.map((item) => item.id));
+    return {
+      ...page,
+      items: page.items.map((item) => {
+        const disabled = disabledById.get(item.id);
+        return {
+          ...item,
+          disabled: Boolean(disabled),
+          disabledReason: disabled?.reason ?? null,
+          disabledAt: disabled?.disabledAt ?? null,
+        };
+      }),
+    };
+  }
+
+  async markSub2ApiErrorAccountDisabled(input: {
+    accountId: number;
+    email: string;
+    reason?: string | null;
+  }): Promise<Sub2ApiDisabledAccount> {
+    const accountId = normalizeSub2ApiAccountId(input.accountId);
+    const email = normalizeEmail(input.email);
+    const reason = normalizeOptionalText(input.reason ?? "");
+    const now = nowIso();
+    const existing = await this.findSub2ApiDisabledAccount(accountId);
+
+    if (existing) {
+      await this.drizzle.db
+        .update(sub2ApiDisabledAccounts)
+        .set({
+          email,
+          reason,
+          updatedAt: now,
+        })
+        .where(eq(sub2ApiDisabledAccounts.accountId, accountId));
+    } else {
+      await this.drizzle.db.insert(sub2ApiDisabledAccounts).values({
+        accountId,
+        email,
+        reason,
+        disabledAt: now,
+        updatedAt: now,
+      });
+    }
+
+    const disabled = await this.findSub2ApiDisabledAccount(accountId);
+    if (!disabled) {
+      throw new Error("Sub2API 本地禁用账号创建后未找到");
+    }
+    return disabled;
+  }
+
+  async markSub2ApiErrorAccountEnabled(accountIdInput: number): Promise<boolean> {
+    const accountId = normalizeSub2ApiAccountId(accountIdInput);
+    const existing = await this.findSub2ApiDisabledAccount(accountId);
+    if (!existing) {
+      return false;
+    }
+    await this.drizzle.db
+      .delete(sub2ApiDisabledAccounts)
+      .where(eq(sub2ApiDisabledAccounts.accountId, accountId));
+    return true;
   }
 
   async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
@@ -470,15 +541,11 @@ export class ResourcesService {
       if (!this.sub2api || !apiUrl || !apiKey) {
         return { ...baseMail, mailPoolEmail: "" };
       }
-      const accounts = await this.sub2api.listErroredOAuthAccounts({
+      const account = await this.selectSub2ApiErrorRecoveryAccount({
         apiUrl,
         apiKey,
-        page: 1,
-        pageSize: 100,
+        accountId: Number.isInteger(accountId) && accountId > 0 ? accountId : undefined,
       });
-      const account = Number.isInteger(accountId) && accountId > 0
-        ? accounts.items.find(item => item.id === accountId)
-        : accounts.items.find(item => String(item.email || "").trim());
       return {
         ...baseMail,
         mailPoolEmail: account
@@ -542,6 +609,69 @@ export class ResourcesService {
       .limit(1);
     return rows[0] ?? null;
   }
+
+  private async selectSub2ApiErrorRecoveryAccount(options: {
+    apiUrl: string;
+    apiKey: string;
+    accountId?: number;
+  }): Promise<Sub2ApiAccountListItem | null> {
+    if (!this.sub2api) {
+      return null;
+    }
+    const selectedAccountId = Number(options.accountId);
+    const selectedOnly = Number.isInteger(selectedAccountId) && selectedAccountId > 0;
+    let page = 1;
+    let totalPages = 1;
+
+    do {
+      const accounts = await this.sub2api.listErroredOAuthAccounts({
+        apiUrl: options.apiUrl,
+        apiKey: options.apiKey,
+        page,
+        pageSize: 100,
+      });
+      totalPages = Math.max(1, Math.round(Number(accounts.totalPages || 1)));
+      const disabledById = await this.listSub2ApiDisabledAccountsByIds(accounts.items.map((item) => item.id));
+      const availableAccounts = accounts.items.filter((item) => {
+        return !disabledById.has(item.id) && String(item.email || "").trim();
+      });
+      const account = selectedOnly
+        ? availableAccounts.find(item => item.id === selectedAccountId)
+        : availableAccounts[0];
+      if (account) {
+        return account;
+      }
+      if (selectedOnly) {
+        return null;
+      }
+      page += 1;
+    } while (page <= totalPages);
+
+    return null;
+  }
+
+  private async findSub2ApiDisabledAccount(accountId: number): Promise<Sub2ApiDisabledAccount | null> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(sub2ApiDisabledAccounts)
+      .where(eq(sub2ApiDisabledAccounts.accountId, accountId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  private async listSub2ApiDisabledAccountsByIds(accountIds: number[]): Promise<Map<number, Sub2ApiDisabledAccount>> {
+    const ids = Array.from(new Set(accountIds
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0)));
+    if (ids.length === 0) {
+      return new Map();
+    }
+    const rows = await this.drizzle.db
+      .select()
+      .from(sub2ApiDisabledAccounts)
+      .where(inArray(sub2ApiDisabledAccounts.accountId, ids));
+    return new Map(rows.map((row) => [row.accountId, row]));
+  }
 }
 
 function normalizeEmail(value: string): string {
@@ -556,6 +686,14 @@ function normalizeId(value: string): string {
   const normalized = String(value || "").trim();
   if (!normalized) {
     throw new Error("资源 ID 不能为空");
+  }
+  return normalized;
+}
+
+function normalizeSub2ApiAccountId(value: number): number {
+  const normalized = Number(value);
+  if (!Number.isInteger(normalized) || normalized <= 0) {
+    throw new Error("Sub2API 账号 ID 无效");
   }
   return normalized;
 }

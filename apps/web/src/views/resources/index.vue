@@ -13,6 +13,8 @@ import {
   createOAuthMailboxEntry,
   deleteMailboxEntry,
   deleteOAuthMailboxEntry,
+  disableSub2ApiErrorMailboxEntry,
+  enableSub2ApiErrorMailboxEntry,
   importMailboxEntries,
   importOAuthMailboxEntries,
   listMailboxEntries,
@@ -34,6 +36,7 @@ const mailboxActionId = ref<string | null>(null);
 const mailboxActionType = ref<"toggle" | "delete" | null>(null);
 const activePool = ref<"mailbox" | "oauth" | "sub2api-error">("mailbox");
 const recoveringAccountId = ref<number | null>(null);
+const sub2ApiErrorActionId = ref<number | null>(null);
 const pageSizeOptions = [
   { label: "20 / 页", value: "20" },
   { label: "50 / 页", value: "50" },
@@ -220,7 +223,7 @@ const handleActivePaginationChange = (event: { page: number; pageSize: string })
 };
 
 const createRecoveryJob = async (item: Sub2ApiErrorMailboxRecord) => {
-  if (recoveringAccountId.value) {
+  if (recoveringAccountId.value || sub2ApiErrorActionId.value || item.disabled) {
     return;
   }
   recoveringAccountId.value = item.id;
@@ -230,6 +233,24 @@ const createRecoveryJob = async (item: Sub2ApiErrorMailboxRecord) => {
   }
   finally {
     recoveringAccountId.value = null;
+  }
+};
+
+const toggleSub2ApiErrorMailboxDisabled = async (item: Sub2ApiErrorMailboxRecord) => {
+  if (recoveringAccountId.value || sub2ApiErrorActionId.value) {
+    return;
+  }
+  sub2ApiErrorActionId.value = item.id;
+  try {
+    if (item.disabled) {
+      await enableSub2ApiErrorMailboxEntry(item.id);
+    } else {
+      await disableSub2ApiErrorMailboxEntry(item);
+    }
+    await loadSub2ApiErrorMailboxes(sub2ApiErrorPage.value);
+  }
+  finally {
+    sub2ApiErrorActionId.value = null;
   }
 };
 
@@ -261,6 +282,13 @@ const statusPillClass = (item: MailboxEntryRecord) => {
     return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
   }
   return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
+};
+
+const sub2ApiErrorStatusPillClass = (item: Sub2ApiErrorMailboxRecord) => {
+  if (item.disabled) {
+    return "inline-flex w-fit items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
+  }
+  return "inline-flex w-fit items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
 };
 
 onMounted(() => {
@@ -359,6 +387,7 @@ watch(activePool, value => {
           <th class="py-3">邮箱</th>
           <th class="py-3">远端 ID</th>
           <th class="py-3">状态</th>
+          <th class="py-3 w-32">禁用名单</th>
           <th class="py-3">错误</th>
           <th class="py-3">更新时间</th>
           <th class="py-3">操作</th>
@@ -371,6 +400,16 @@ watch(activePool, value => {
               {{ item.status || "error" }}
             </span>
           </td>
+          <td class="py-3 w-32">
+            <div class="flex flex-col items-start gap-1">
+              <span :class="sub2ApiErrorStatusPillClass(item)">
+                {{ item.disabled ? "已禁用" : "可恢复" }}
+              </span>
+              <span v-if="item.disabledAt" class="text-xs text-(--ui-text-muted)">
+                {{ formatChinaTime(item.disabledAt) }}
+              </span>
+            </div>
+          </td>
           <td class="py-3 max-w-[320px] truncate text-xs text-(--ui-text-muted)" :title="item.errorMessage">
             {{ item.errorMessage || "-" }}
           </td>
@@ -378,14 +417,24 @@ watch(activePool, value => {
             {{ item.updatedAt ? formatChinaTime(item.updatedAt) : "-" }}
           </td>
           <td class="py-3">
-            <BaseButton
-              variant="primary"
-              size="sm"
-              :disabled="Boolean(recoveringAccountId)"
-              @click="createRecoveryJob(item)"
-            >
-              {{ recoveringAccountId === item.id ? "提交中" : "恢复" }}
-            </BaseButton>
+            <div class="flex flex-wrap gap-2">
+              <BaseButton
+                variant="primary"
+                size="sm"
+                :disabled="Boolean(recoveringAccountId || sub2ApiErrorActionId) || item.disabled"
+                @click="createRecoveryJob(item)"
+              >
+                {{ recoveringAccountId === item.id ? "提交中" : "恢复" }}
+              </BaseButton>
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                :disabled="Boolean(recoveringAccountId || sub2ApiErrorActionId)"
+                @click="toggleSub2ApiErrorMailboxDisabled(item)"
+              >
+                {{ sub2ApiErrorActionId === item.id ? "处理中" : item.disabled ? "恢复名单" : "加入禁用" }}
+              </BaseButton>
+            </div>
           </td>
         </tr>
       </BaseTable>
