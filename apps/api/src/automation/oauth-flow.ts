@@ -1603,6 +1603,7 @@ export async function detectOAuthPageState(
       || pageText.includes("403")
       || pageText.includes("forbidden")
       || pageText.includes("access denied")
+      || pageText.includes("operation timed out")
     ) {
       return "authorize_blocked";
     }

@@ -129,6 +129,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies OAuth operation timeout pages as blocked authorize failures", () => {
+    expect(classifyAutomationError("OAuth authorize 请求被拒绝: https://auth.openai.com/api/accounts/authorize?error=Operation%20timed%20out")).toEqual(
+      expect.objectContaining({
+        code: "oauth_authorize_blocked",
+        category: "runtime",
+        retryable: true,
+      }),
+    );
+  });
+
   it("classifies delayed OAuth email OTP transitions as retryable UI failures", () => {
     expect(classifyAutomationError("OAuth 切换一次性验证码登录后页面未进入验证码页")).toEqual(
       expect.objectContaining({

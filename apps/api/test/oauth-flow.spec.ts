@@ -438,6 +438,23 @@ describe("detectOAuthPageState", () => {
     ).resolves.toBe("authorize_blocked");
   });
 
+  it("detects OpenAI operation timeout pages as blocked authorize pages", async () => {
+    const page = buildPage("https://auth.openai.com/api/accounts/authorize?foo=bar", [], {
+      evaluateResult: "糟糕，出错了！ Operation timed out 重试",
+    });
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(false);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("authorize_blocked");
+  });
+
   it("prefers the current login page over a stale authorize observation", async () => {
     const page = buildPage("https://auth.openai.com/log-in", ["input[name='email']"]);
 
