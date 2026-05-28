@@ -57,10 +57,36 @@ describe("Sub2ApiService", () => {
     expect(payload).not.toHaveProperty("plan_type");
   });
 
-  it("refreshes only tokens and restores scheduling for an existing Sub2API account", async () => {
+  it("preserves existing account configuration when refreshing tokens and restoring scheduling", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ items: [{ id: 42, name: "user@example.com" }] }), {
+        new Response(JSON.stringify({
+          items: [
+            {
+              id: 42,
+              name: "user@example.com",
+              platform: "openai",
+              type: "oauth",
+              status: "rate_limited",
+              notes: "keep me",
+              group_ids: [9],
+              concurrency: 5,
+              priority: 33,
+              credentials: {
+                access_token: "old-access",
+                refresh_token: "old-refresh",
+                plan_type: "free",
+                client_id: "existing-client",
+              },
+              extra: {
+                plan_type: "free",
+                openai_oauth_responses_websockets_v2_mode: "ctx_pool",
+                openai_oauth_responses_websockets_v2_enabled: true,
+              },
+              updated_at: "2026-05-28T12:00:00Z",
+            },
+          ],
+        }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
@@ -107,18 +133,29 @@ describe("Sub2ApiService", () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
     expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PUT" }));
     const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
-    expect(payload).toEqual({
-      credentials: {
+    expect(payload).toEqual(expect.objectContaining({
+      name: "user@example.com",
+      type: "oauth",
+      status: "rate_limited",
+      notes: "keep me",
+      group_ids: [9],
+      concurrency: 5,
+      priority: 33,
+      credentials: expect.objectContaining({
         access_token: accessToken,
         refresh_token: "refresh-token",
-      },
-    });
-    expect(payload).not.toHaveProperty("name");
-    expect(payload).not.toHaveProperty("type");
-    expect(payload).not.toHaveProperty("extra");
-    expect(payload).not.toHaveProperty("group_ids");
-    expect(payload).not.toHaveProperty("concurrency");
-    expect(payload).not.toHaveProperty("priority");
+        plan_type: "free",
+        client_id: "existing-client",
+      }),
+      extra: expect.objectContaining({
+        plan_type: "free",
+        openai_oauth_responses_websockets_v2_mode: "ctx_pool",
+        openai_oauth_responses_websockets_v2_enabled: true,
+      }),
+    }));
+    expect(payload).not.toHaveProperty("id");
+    expect(payload).not.toHaveProperty("platform");
+    expect(payload).not.toHaveProperty("updated_at");
     expect(fetchMock.mock.calls[2]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42/schedulable");
     expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({
       method: "POST",
@@ -169,13 +206,14 @@ describe("Sub2ApiService", () => {
 
     expect(result.ok).toBe(true);
     const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
-    expect(payload).toEqual({
-      credentials: {
+    expect(payload).toEqual(expect.objectContaining({
+      name: "user@example.com",
+      credentials: expect.objectContaining({
         access_token: accessToken,
         refresh_token: "refresh-token",
-      },
+      }),
       status: "active",
-    });
+    }));
   });
 
   it("does not create a duplicate when an existing remote account has no returned id", async () => {

@@ -80,6 +80,7 @@ type ExistingSub2ApiAccount = {
   found: boolean;
   id: number | null;
   status: string | null;
+  data: Record<string, unknown> | null;
 };
 
 @Injectable()
@@ -263,7 +264,7 @@ async function findExistingSub2ApiAccount(input: {
 }): Promise<ExistingSub2ApiAccount> {
   const email = String(input.email || "").trim().toLowerCase();
   if (!email) {
-    return { found: false, id: null, status: null };
+    return { found: false, id: null, status: null, data: null };
   }
   const baseUrl = input.apiUrl.replace(/\/+$/, "");
   const url = `${baseUrl}/api/v1/admin/accounts?search=${encodeURIComponent(email)}`;
@@ -277,11 +278,11 @@ async function findExistingSub2ApiAccount(input: {
       },
     }, 30000);
     if (!response.ok) {
-      return { found: false, id: null, status: null };
+      return { found: false, id: null, status: null, data: null };
     }
     return findAccountInPayload(await readJsonResponse(response), email);
   } catch {
-    return { found: false, id: null, status: null };
+    return { found: false, id: null, status: null, data: null };
   }
 }
 
@@ -330,15 +331,36 @@ function buildSub2ApiTokenRefreshPayload(
   token: Sub2ApiTokenSnapshot,
   existingAccount: ExistingSub2ApiAccount,
 ): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
+  const source = existingAccount.data ?? {};
+  const sourceCredentials = readObject(source.credentials) ?? {};
+  const payload = stripReadonlyAccountFields({
+    ...source,
     credentials: {
+      ...sourceCredentials,
       access_token: token.accessToken,
       refresh_token: token.refreshToken,
     },
-  };
+  });
   if (existingAccount.status === "error") {
     payload.status = "active";
   }
+  return payload;
+}
+
+function stripReadonlyAccountFields(source: Record<string, unknown>): Record<string, unknown> {
+  const {
+    id,
+    platform,
+    created_at,
+    createdAt,
+    updated_at,
+    updatedAt,
+    last_used_at,
+    lastUsedAt,
+    error_message,
+    errorMessage,
+    ...payload
+  } = source;
   return payload;
 }
 
@@ -650,16 +672,16 @@ function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiA
         return matched;
       }
     }
-    return { found: false, id: null, status: null };
+    return { found: false, id: null, status: null, data: null };
   }
   const object = readObject(payload);
   if (!object) {
-    return { found: false, id: null, status: null };
+    return { found: false, id: null, status: null, data: null };
   }
 
   for (const key of ["email", "name"]) {
     if (String(object[key] || "").trim().toLowerCase() === email) {
-      return { found: true, id: readAccountId(object), status: readAccountStatus(object) };
+      return { found: true, id: readAccountId(object), status: readAccountStatus(object), data: { ...object } };
     }
   }
 
@@ -681,7 +703,7 @@ function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiA
     }
   }
 
-  return { found: false, id: null, status: null };
+  return { found: false, id: null, status: null, data: null };
 }
 
 function readAccountId(object: Record<string, unknown>): number | null {

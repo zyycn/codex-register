@@ -520,7 +520,7 @@ export class JobsService {
           meta: eventMeta,
         });
       };
-      if (this.nodeProxy && config.sms.provider === "none") {
+      if (this.nodeProxy && (oauthOnly || config.sms.provider === "none")) {
         try {
           await logSelectedProxy(await this.nodeProxy.activateRandomNode(), "new");
         } catch (error) {

@@ -566,6 +566,68 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("selects a fresh node proxy before each oauth-only run even when SMS is enabled", async () => {
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        await options.onStart({
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
+          email: "",
+          browser: {},
+          startedAt: new Date().toISOString(),
+          finalUrl: "https://chatgpt.com/",
+          mode: "oauth-only",
+          logs: [],
+        });
+        return {
+          runId: options.runId,
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          artifactsDir: options.artifactsDir,
+          finalUrl: "https://chatgpt.com/",
+          email: "",
+          browser: {},
+          logs: [],
+        };
+      }),
+    };
+    const nodeProxy = {
+      activateRandomNode: jest.fn().mockResolvedValue({
+        selector: "GLOBAL",
+        selectors: ["GLOBAL"],
+        node: "JP 01",
+        delayMs: 77,
+        testedNodes: 3,
+        availableNodes: 2,
+      }),
+      activateNode: jest.fn(),
+    };
+    const { sqlite, db } = createDb();
+    const service = new JobsService(
+      { db } as any,
+      automation as any,
+      {} as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }) } as any,
+      nodeProxy as any,
+    );
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "oauth-only",
+      payloadJson: "{}",
+    });
+
+    expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
+    expect(nodeProxy.activateNode).not.toHaveBeenCalled();
+    const runOptions = automation.runOnce.mock.calls[0][0];
+    expect(runOptions.oauthOnly).toBe(true);
+    const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
+    expect(eventRows.some((item) => item.message.includes("手机号已绑定新节点"))).toBe(true);
+    expect(eventRows.some((item) => item.message === "运行开始" && item.metaJson.includes("\"node\":\"JP 01\""))).toBe(true);
+    sqlite.close();
+  });
+
   it("binds a random node proxy to the preacquired SMS phone before starting automation", async () => {
     const automation = {
       runOnce: jest.fn().mockImplementation(async (options: any) => {
