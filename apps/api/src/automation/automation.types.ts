@@ -313,4 +313,5 @@ export interface JobPayload {
   note?: string;
   mailboxSource?: "sub2api-error";
   sub2apiAccountId?: number;
+  sub2apiAccountEmail?: string;
 }

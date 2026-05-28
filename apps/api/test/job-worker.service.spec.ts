@@ -774,16 +774,19 @@ describe("JobWorkerService.execute", () => {
           oauthOnly: true,
           mailboxSource: "sub2api-error",
           sub2apiAccountId: 101,
+          sub2apiAccountEmail: "first-error@example.com",
         },
         {
           oauthOnly: true,
           mailboxSource: "sub2api-error",
           sub2apiAccountId: 102,
+          sub2apiAccountEmail: "second-error@example.com",
         },
         {
           oauthOnly: true,
           mailboxSource: "sub2api-error",
           sub2apiAccountId: 103,
+          sub2apiAccountEmail: "third-error@example.com",
         },
       ],
       worker: {

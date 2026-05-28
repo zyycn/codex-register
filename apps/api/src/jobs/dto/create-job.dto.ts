@@ -23,4 +23,8 @@ export class CreateJobDto {
   @IsInt()
   @Min(1)
   sub2apiAccountId?: number;
+
+  @IsOptional()
+  @IsString()
+  sub2apiAccountEmail?: string;
 }

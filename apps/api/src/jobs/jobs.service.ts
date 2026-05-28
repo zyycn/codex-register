@@ -826,7 +826,8 @@ export class JobsService {
     job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
     result: AutomationRunResult,
   ): Promise<void> {
-    const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
+    const sub2ApiErrorRecovery = isSub2ApiErrorRecoveryJob(job);
+    const mailboxPoolExhausted = !sub2ApiErrorRecovery && isMailboxPoolExhausted(result.error);
     const smsProviderNoBalance = isSmsProviderNoBalance(result.error);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
     const persistedErrorText = persistedResult.error ?? "";
@@ -865,9 +866,11 @@ export class JobsService {
       },
     });
     await this.disableFailedSub2ApiRecoveryAccount(job, persistedResult);
-    await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
-      runId: persistedResult.runId,
-    });
+    if (!sub2ApiErrorRecovery) {
+      await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
+        runId: persistedResult.runId,
+      });
+    }
     if (smsProviderNoBalance) {
       await this.pauseRuntimeForSmsProviderNoBalance(result.error, persistedResult.runId);
     }
@@ -888,7 +891,7 @@ export class JobsService {
       return;
     }
     const accountId = Number(payload.sub2apiAccountId);
-    const email = String(result.email || "").trim().toLowerCase();
+    const email = String(result.email || payload.sub2apiAccountEmail || "").trim().toLowerCase();
     if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
       return;
     }
@@ -1513,6 +1516,12 @@ export class JobsService {
       return;
     }
 
+    if (isSub2ApiErrorRecoveryJob(job)) {
+      await this.disableStaleSub2ApiRecoveryAccount(job, errorText, finishedAt);
+      this.updateBatchProgress(job.batchId);
+      return;
+    }
+
     await this.drizzle.db
       .update(jobs)
       .set({
@@ -1867,6 +1876,41 @@ export class JobsService {
     });
   }
 
+  private async disableStaleSub2ApiRecoveryAccount(job: JobRow, errorText: string, finishedAt: string): Promise<void> {
+    if (!this.resources) {
+      return;
+    }
+    const payload = parsePayload(job.payloadJson);
+    const accountId = Number(payload.sub2apiAccountId);
+    const email = String(payload.sub2apiAccountEmail || "").trim().toLowerCase();
+    if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
+      return;
+    }
+
+    await this.resources.markSub2ApiErrorAccountDisabled({
+      accountId,
+      email,
+      reason: errorText,
+    });
+    const runId = String(job.runId || "").trim();
+    if (!runId) {
+      return;
+    }
+    await appendSequencedRunEvent(this.drizzle.db, {
+      runId,
+      eventType: "integration",
+      timestamp: finishedAt,
+      level: "warn",
+      emoji: "⛔",
+      message: "Sub2API 异常账号已加入本地禁用名单",
+      meta: {
+        accountId,
+        email,
+        reason: errorText,
+      },
+    });
+  }
+
   private buildFailedResult(
     job: Pick<JobRow, "id">,
     error: unknown,
@@ -2209,6 +2253,10 @@ function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): Automa
     error: MAILBOX_POOL_EMPTY_WARNING,
     result: mergeErrorInfoIntoResult(result.result, MAILBOX_POOL_EMPTY_WARNING) ?? result.result,
   };
+}
+
+function isSub2ApiErrorRecoveryJob(job: Partial<Pick<JobRow, "payloadJson">>): boolean {
+  return parsePayload(job.payloadJson || "{}").mailboxSource === "sub2api-error";
 }
 
 function parsePayload(raw: string): JobPayloadWithConfig {

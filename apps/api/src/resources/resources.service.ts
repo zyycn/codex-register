@@ -613,11 +613,16 @@ export class ResourcesService {
         apiKey,
         accountId: Number.isInteger(accountId) && accountId > 0 ? accountId : undefined,
       });
+      if (!account) {
+        throw new Error(
+          Number.isInteger(accountId) && accountId > 0
+            ? `Sub2API 异常账号 #${accountId} 不可用，跳过恢复`
+            : "Sub2API 异常账号池为空，跳过恢复",
+        );
+      }
       return {
         ...baseMail,
-        mailPoolEmail: account
-          ? JSON.stringify({ id: `sub2api:${account.id}`, email: account.email })
-          : "",
+        mailPoolEmail: JSON.stringify({ id: `sub2api:${account.id}`, email: account.email }),
       };
     }
 

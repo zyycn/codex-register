@@ -246,6 +246,40 @@ describe("ResourcesService", () => {
     });
   });
 
+  it("reports a missing selected Sub2API recovery account without falling back to local mailbox pool exhaustion", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 20,
+        totalPages: 1,
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    await expect(resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+      sub2apiAccountId: 42,
+    })).rejects.toThrow("Sub2API 异常账号 #42 不可用，跳过恢复");
+  });
+
   it("exports the first Sub2API errored account for scheduled recovery jobs", async () => {
     const sub2api = {
       listErroredOAuthAccounts: jest.fn().mockResolvedValue({
@@ -363,7 +397,7 @@ describe("ResourcesService", () => {
         apiKey: "secret",
       },
     });
-    const selectedDisabledMail = await resources.applyMailInventory({
+    const selectedDisabledMail = resources.applyMailInventory({
       provider: "sub2api-error-mailpool",
       apiBase: "",
       adminEmail: "",
@@ -402,7 +436,7 @@ describe("ResourcesService", () => {
       id: "sub2api:52",
       email: "second-error@example.com",
     }));
-    expect(selectedDisabledMail.mailPoolEmail).toBe("");
+    await expect(selectedDisabledMail).rejects.toThrow("Sub2API 异常账号 #51 不可用，跳过恢复");
 
     await resources.markSub2ApiErrorAccountEnabled(51);
     const selectedRestoredMail = await resources.applyMailInventory({

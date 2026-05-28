@@ -252,6 +252,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       oauthOnly: true,
       mailboxSource: "sub2api-error" as const,
       sub2apiAccountId: account.id,
+      sub2apiAccountEmail: account.email,
     }));
     await this.jobs.createBatch({
       name: `Sub2API-Recovery-${formatLocalSlotKey(now)}`,
