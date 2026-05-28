@@ -13,11 +13,13 @@ export const RUNTIME_SMS_SETTINGS_KEY = "runtime_sms_config";
 export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
+export const RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_sub2api_error_schedule_cursor";
 export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
 export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rotation";
 
 export type RuntimeScheduleConfig = {
   enabled: boolean;
+  sub2apiErrorMonitorEnabled: boolean;
   unit: "minutes" | "hours";
   every: number;
   count: number;
@@ -77,6 +79,7 @@ export function normalizeRuntimeNodeProxyConfig(value: Partial<RuntimeNodeProxyC
 export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
   return {
     enabled: false,
+    sub2apiErrorMonitorEnabled: false,
     unit: "minutes",
     every: 60,
     count: 1,
@@ -94,6 +97,7 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
   const requestedEvery = Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every));
   return {
     enabled: Boolean(value?.enabled ?? fallback.enabled),
+    sub2apiErrorMonitorEnabled: Boolean(value?.sub2apiErrorMonitorEnabled ?? fallback.sub2apiErrorMonitorEnabled),
     unit,
     every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode),
     count,

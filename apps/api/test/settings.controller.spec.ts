@@ -445,6 +445,7 @@ describe("SettingsController", () => {
 
     await expect(controller.getSchedule()).resolves.toEqual({
       enabled: false,
+      sub2apiErrorMonitorEnabled: false,
       unit: "minutes",
       every: 60,
       count: 1,
@@ -462,6 +463,7 @@ describe("SettingsController", () => {
 
     const result = await controller.updateSchedule({
       enabled: true,
+      sub2apiErrorMonitorEnabled: true,
       unit: "hours",
       every: 2,
       count: 3,
@@ -472,6 +474,7 @@ describe("SettingsController", () => {
 
     expect(result).toEqual({
       enabled: true,
+      sub2apiErrorMonitorEnabled: true,
       unit: "hours",
       every: 2,
       count: 3,
@@ -481,6 +484,7 @@ describe("SettingsController", () => {
     });
     expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
       enabled: true,
+      sub2apiErrorMonitorEnabled: true,
       unit: "hours",
       every: 2,
       count: 3,

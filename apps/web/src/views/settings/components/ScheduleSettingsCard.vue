@@ -81,6 +81,14 @@ const isContinuousMode = computed(() => {
             label="启用定时任务"
             @update:model-value="updateField('enabled', Boolean($event))"
           />
+          <BaseCheckbox
+            :model-value="props.modelValue.sub2apiErrorMonitorEnabled"
+            label="异常号池自动恢复"
+            @update:model-value="updateField('sub2apiErrorMonitorEnabled', Boolean($event))"
+          />
+        </div>
+        <div class="mt-2 text-xs text-(--ui-text-muted)">
+          异常号池自动恢复可在定时任务关闭时独立运行，执行节奏复用下方策略。
         </div>
       </div>
 

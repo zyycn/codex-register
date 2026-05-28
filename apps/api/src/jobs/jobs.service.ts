@@ -260,6 +260,21 @@ export class JobsService {
     return this.getBatch(id);
   }
 
+  async hasAvailableSub2ApiErrorRecoveryAccount(): Promise<boolean> {
+    if (!this.resources || typeof this.settings.ensureRuntimeOverrides !== "function") {
+      return false;
+    }
+    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
+    if (!config.apiUrl || !config.apiKey) {
+      return false;
+    }
+    return this.resources.hasAvailableSub2ApiErrorRecoveryAccount({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+    });
+  }
+
   async startRuntime(params: {
     count: number;
     intervalMs?: number;

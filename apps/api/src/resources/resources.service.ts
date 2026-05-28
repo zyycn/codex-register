@@ -238,6 +238,13 @@ export class ResourcesService {
     return true;
   }
 
+  async hasAvailableSub2ApiErrorRecoveryAccount(options: {
+    apiUrl: string;
+    apiKey: string;
+  }): Promise<boolean> {
+    return Boolean(await this.selectSub2ApiErrorRecoveryAccount(options));
+  }
+
   async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
     const now = nowIso();
     const email = normalizeEmail(input.email);

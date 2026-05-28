@@ -310,6 +310,7 @@ export class SettingsController {
     const mode = normalizeScheduleMode(body.mode);
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
+      sub2apiErrorMonitorEnabled: Boolean(body.sub2apiErrorMonitorEnabled),
       unit,
       every: normalizeScheduleIntervalForMode(
         Math.max(1, Math.round(Number(body.every || 1))),

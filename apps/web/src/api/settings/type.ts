@@ -96,6 +96,7 @@ export interface SmsPoolPoolsResponse {
 
 export interface ScheduleSettings {
   enabled: boolean;
+  sub2apiErrorMonitorEnabled: boolean;
   unit: "minutes" | "hours";
   every: number;
   count: number;
