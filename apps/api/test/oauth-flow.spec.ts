@@ -1791,6 +1791,26 @@ describe("fillOAuthPhoneVerificationCode", () => {
 });
 
 describe("handleOAuthPhoneVerificationState", () => {
+  it("fails fast when a Sub2API recovery account reaches phone verification", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/phone-verification",
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthPhoneVerificationState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        failFastOnPhoneVerification: true,
+      } as any,
+      logger: {} as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).rejects.toThrow("OAuth 流程进入手机号验证");
+  });
+
   it("fails fast when a standalone phone-verification page shows an invalid code", async () => {
     const page = {
       __flowDelayMs: 1,
@@ -1836,6 +1856,28 @@ describe("handleOAuthPhoneVerificationState", () => {
 });
 
 describe("handleOAuthAddPhoneState", () => {
+  it("fails fast when a Sub2API recovery account reaches add-phone", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/add-phone",
+      title: jest.fn().mockResolvedValue("Add phone"),
+      evaluate: jest.fn().mockResolvedValue("查看你的手机"),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        failFastOnPhoneVerification: true,
+      } as any,
+      logger: {} as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).rejects.toThrow("OAuth 流程进入手机号验证");
+  });
+
   it("cancels an unbound invalid phone and retries on the add-phone page with a new number", async () => {
     const firstLease = {
       activationId: "act-invalid",

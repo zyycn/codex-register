@@ -892,7 +892,7 @@ export class JobsService {
     if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
       return;
     }
-    const reason = String(result.error || "").trim() || "recovery failed";
+    const reason = normalizeSub2ApiRecoveryDisableReason(result.error);
 
     await this.resources.markSub2ApiErrorAccountDisabled({
       accountId,
@@ -2154,6 +2154,14 @@ function isMailProviderConfigInvalid(errorText: unknown): boolean {
 
 function isSmsProviderNoBalance(errorText: unknown): boolean {
   return classifyAutomationError(errorText)?.code === "sms_provider_no_balance";
+}
+
+function normalizeSub2ApiRecoveryDisableReason(errorText: unknown): string {
+  const errorInfo = classifyAutomationError(errorText);
+  if (errorInfo?.code === "phone_required") {
+    return "手机号验证";
+  }
+  return String(errorText || "").trim() || "recovery failed";
 }
 
 function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): AutomationRunResult {

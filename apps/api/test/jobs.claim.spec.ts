@@ -1303,6 +1303,78 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("marks failed Sub2API recovery accounts with phone verification reason", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    const payload = {
+      mailboxSource: "sub2api-error",
+      sub2apiAccountId: 42,
+    };
+    const resources = {
+      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
+    };
+    const service = new (JobsService as any)(
+      { db },
+      {},
+      {},
+      {},
+      undefined,
+      resources,
+    );
+    await db.insert(schema.jobs).values({
+      id: "job-sub2api-phone-required",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "oauth-only",
+      status: "running",
+      payloadJson: JSON.stringify(payload),
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+
+    await service.failJob(
+      {
+        id: "job-sub2api-phone-required",
+        batchId: null,
+        payloadJson: JSON.stringify(payload),
+      },
+      {
+        runId: "run-sub2api-phone-required",
+        status: "failed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-sub2api-phone-required",
+        finalUrl: "https://auth.openai.com/phone-verification",
+        email: "recover@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        error: "OAuth 流程进入手机号验证",
+        tokenSnapshot: null,
+        accountSnapshot: null,
+      } as any,
+    );
+
+    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
+      accountId: 42,
+      email: "recover@example.com",
+      reason: "手机号验证",
+    });
+
+    sqlite.close();
+  });
+
   it("does not persist accounts when a run fails after account data has been captured", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();

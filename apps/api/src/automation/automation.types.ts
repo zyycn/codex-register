@@ -189,6 +189,7 @@ export interface AutomationIdentity {
   mailVerificationRequestedAtMs?: number;
   smsActivationBroker?: SmsActivationBroker | null;
   reservedSmsActivation?: ActivationLease | null;
+  failFastOnPhoneVerification?: boolean;
   runId?: string;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;

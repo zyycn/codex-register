@@ -581,6 +581,10 @@ async function handleOAuthAuthorizeBlockedState(params: OAuthStateHandlerParams)
 }
 
 async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  if (params.context.failFastOnPhoneVerification) {
+    throw new Error("OAuth 流程进入手机号验证");
+  }
+
   const broker = params.context.smsActivationBroker;
   if (!broker) {
     const title = await params.oauthPage.title().catch(() => "");
@@ -1263,6 +1267,10 @@ export const __test__ = {
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  if (params.context.failFastOnPhoneVerification) {
+    throw new Error("OAuth 流程进入手机号验证");
+  }
+
   const transition = await waitForOAuthPhoneOtpSubmissionTransition(
     params.oauthPage,
     params.consentPathFragment,
