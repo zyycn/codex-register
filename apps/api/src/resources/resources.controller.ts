@@ -4,6 +4,8 @@ import { Type } from "class-transformer";
 
 import type { MailboxPoolEntry, MailboxPoolEntryListPage, OAuthMailboxPoolEntry } from "./resources.service";
 import { ResourcesService } from "./resources.service";
+import { SettingsService } from "../settings/settings.service";
+import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 
 class CreateMailboxPoolEntryDto {
   @IsString()
@@ -61,7 +63,11 @@ class GeneratePrivacyPortalMailboxDto {
 
 @Controller("resources")
 export class ResourcesController {
-  constructor(private readonly resources: ResourcesService) {}
+  constructor(
+    private readonly resources: ResourcesService,
+    private readonly settings: SettingsService,
+    private readonly sub2api: Sub2ApiService,
+  ) {}
 
   @Get("mailboxes")
   async listMailboxes(
@@ -129,6 +135,21 @@ export class ResourcesController {
       page: Number(page || 1),
       pageSize: Number(pageSize || 20),
       search,
+    });
+  }
+
+  @Get("sub2api-error-mailboxes")
+  async listSub2ApiErrorMailboxes(
+    @Query("page") page?: string,
+    @Query("pageSize") pageSize?: string,
+  ) {
+    const runtimeOverrides = await this.settings.ensureRuntimeOverrides();
+    const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown>);
+    return this.resources.listSub2ApiErrorMailboxEntries({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+      page: Number(page || 1),
+      pageSize: Number(pageSize || 20),
     });
   }
 

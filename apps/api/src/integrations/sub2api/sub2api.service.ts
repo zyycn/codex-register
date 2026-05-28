@@ -29,6 +29,24 @@ export type Sub2ApiGroup = {
   sortOrder: number;
 };
 
+export type Sub2ApiAccountListItem = {
+  id: number;
+  email: string;
+  platform: string;
+  type: string;
+  status: string;
+  errorMessage: string;
+  updatedAt: string;
+};
+
+export type Sub2ApiAccountListPage = {
+  items: Sub2ApiAccountListItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
 export type Sub2ApiUploadResult = {
   attempted: boolean;
   ok: boolean;
@@ -61,6 +79,7 @@ type JwtPayload = Record<string, unknown> & {
 type ExistingSub2ApiAccount = {
   found: boolean;
   id: number | null;
+  status: string | null;
 };
 
 @Injectable()
@@ -98,6 +117,43 @@ export class Sub2ApiService {
     }
 
     return parseGroups(await readJsonResponse(response));
+  }
+
+  async listErroredOAuthAccounts(config: Pick<Sub2ApiConfig, "apiUrl" | "apiKey"> & {
+    page?: number;
+    pageSize?: number;
+  }): Promise<Sub2ApiAccountListPage> {
+    if (!config.apiUrl || !config.apiKey) {
+      return emptyAccountListPage(config.page, config.pageSize);
+    }
+
+    const pageSize = clampAccountPageSize(config.pageSize);
+    const page = Math.max(1, Math.round(Number(config.page || 1)));
+    const baseUrl = config.apiUrl.replace(/\/+$/, "");
+    const search = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+      platform: "openai",
+      type: "oauth",
+      status: "error",
+      sort_by: "updated_at",
+      sort_order: "desc",
+    });
+    const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts?${search.toString()}`, {
+      method: "GET",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Referer: `${baseUrl}/admin/accounts`,
+        "x-api-key": config.apiKey,
+      },
+    }, 30000);
+
+    if (!response.ok) {
+      const message = await extractResponseMessage(response, `读取异常账号失败: HTTP ${response.status}`);
+      throw new Error(message);
+    }
+
+    return parseAccountListPage(await readJsonResponse(response), page, pageSize);
   }
 
   async uploadAccount(params: {
@@ -143,7 +199,7 @@ export class Sub2ApiService {
       ? `${baseUrl}/api/v1/admin/accounts/${existingAccount.id}`
       : `${baseUrl}/api/v1/admin/accounts`;
     const method = existingAccount.id != null ? "PUT" : "POST";
-    const requestPayload = existingAccount.id != null ? buildSub2ApiUpdatePayload(payload) : payload;
+    const requestPayload = existingAccount.id != null ? buildSub2ApiTokenRefreshPayload(token, existingAccount) : payload;
     const headers = {
       "Content-Type": "application/json",
       Accept: "application/json, text/plain, */*",
@@ -160,10 +216,26 @@ export class Sub2ApiService {
         }, 30000);
 
         if (response.ok) {
+          if (existingAccount.id != null) {
+            const scheduleResult = await restoreSub2ApiAccountScheduling({
+              apiUrl: config.apiUrl,
+              apiKey: config.apiKey,
+              accountId: existingAccount.id,
+            });
+            if (!scheduleResult.ok) {
+              return {
+                attempted: true,
+                ok: false,
+                message: scheduleResult.message,
+                syncStatus: "failed",
+                statusCode: scheduleResult.statusCode,
+              };
+            }
+          }
           return {
             attempted: true,
             ok: true,
-            message: syncStatus === "updated" ? "已更新" : "已上传",
+            message: syncStatus === "updated" ? "已更新并恢复调度" : "已上传",
             syncStatus,
             statusCode: response.status,
           };
@@ -191,7 +263,7 @@ async function findExistingSub2ApiAccount(input: {
 }): Promise<ExistingSub2ApiAccount> {
   const email = String(input.email || "").trim().toLowerCase();
   if (!email) {
-    return { found: false, id: null };
+    return { found: false, id: null, status: null };
   }
   const baseUrl = input.apiUrl.replace(/\/+$/, "");
   const url = `${baseUrl}/api/v1/admin/accounts?search=${encodeURIComponent(email)}`;
@@ -205,11 +277,11 @@ async function findExistingSub2ApiAccount(input: {
       },
     }, 30000);
     if (!response.ok) {
-      return { found: false, id: null };
+      return { found: false, id: null, status: null };
     }
     return findAccountInPayload(await readJsonResponse(response), email);
   } catch {
-    return { found: false, id: null };
+    return { found: false, id: null, status: null };
   }
 }
 
@@ -254,9 +326,45 @@ function buildSub2ApiPayload(params: {
   };
 }
 
-function buildSub2ApiUpdatePayload(payload: Record<string, unknown>): Record<string, unknown> {
-  const { platform, ...updatePayload } = payload;
-  return updatePayload;
+function buildSub2ApiTokenRefreshPayload(
+  token: Sub2ApiTokenSnapshot,
+  existingAccount: ExistingSub2ApiAccount,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    credentials: {
+      access_token: token.accessToken,
+      refresh_token: token.refreshToken,
+    },
+  };
+  if (existingAccount.status === "error") {
+    payload.status = "active";
+  }
+  return payload;
+}
+
+async function restoreSub2ApiAccountScheduling(input: {
+  apiUrl: string;
+  apiKey: string;
+  accountId: number;
+}): Promise<{ ok: boolean; message: string; statusCode?: number }> {
+  const baseUrl = input.apiUrl.replace(/\/+$/, "");
+  const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}/schedulable`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/plain, */*",
+      Referer: `${baseUrl}/admin/accounts`,
+      "x-api-key": input.apiKey,
+    },
+    body: JSON.stringify({ schedulable: true }),
+  }, 30000);
+
+  if (response.ok) {
+    return { ok: true, message: "已恢复调度", statusCode: response.status };
+  }
+
+  const message = await extractResponseMessage(response, `恢复调度失败: HTTP ${response.status}`);
+  return { ok: false, message, statusCode: response.status };
 }
 
 function parseGroupIds(raw: unknown): number[] {
@@ -291,10 +399,102 @@ function normalizeAccountPriority(value: unknown): number {
   return Math.max(0, parsed);
 }
 
+function clampAccountPageSize(value: unknown): number {
+  const parsed = Math.round(Number(value || 20));
+  if (!Number.isFinite(parsed)) {
+    return 20;
+  }
+  return Math.max(1, Math.min(parsed, 100));
+}
+
 function parseGroups(payload: unknown): Sub2ApiGroup[] {
   return extractGroupItems(payload)
     .map(parseGroup)
     .filter((group): group is Sub2ApiGroup => Boolean(group));
+}
+
+function emptyAccountListPage(pageInput?: number, pageSizeInput?: number): Sub2ApiAccountListPage {
+  const pageSize = clampAccountPageSize(pageSizeInput);
+  const page = Math.max(1, Math.round(Number(pageInput || 1)));
+  return {
+    items: [],
+    total: 0,
+    page,
+    pageSize,
+    totalPages: 1,
+  };
+}
+
+function parseAccountListPage(payload: unknown, page: number, pageSize: number): Sub2ApiAccountListPage {
+  const object = readObject(payload);
+  const data = readObject(object?.data) ?? readObject(object?.result) ?? object;
+  const items = extractAccountItems(payload)
+    .map(parseAccountListItem)
+    .filter((item): item is Sub2ApiAccountListItem => Boolean(item));
+  const total = readNonNegativeInteger(
+    data?.total
+    ?? data?.total_count
+    ?? data?.totalCount
+    ?? object?.total
+    ?? items.length,
+  );
+
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+  };
+}
+
+function extractAccountItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+  const object = readObject(payload);
+  if (!object) {
+    return [];
+  }
+
+  for (const key of ["items", "accounts", "records", "rows", "list"]) {
+    if (Array.isArray(object[key])) {
+      return object[key] as unknown[];
+    }
+  }
+
+  for (const key of ["data", "result"]) {
+    const nested = extractAccountItems(object[key]);
+    if (nested.length) {
+      return nested;
+    }
+  }
+
+  return [];
+}
+
+function parseAccountListItem(value: unknown): Sub2ApiAccountListItem | null {
+  const source = readObject(value);
+  if (!source) {
+    return null;
+  }
+  const id = readPositiveInteger(source.id);
+  if (id === null) {
+    return null;
+  }
+  const email = String(source.email ?? source.name ?? readObject(source.extra)?.email ?? "").trim().toLowerCase();
+  if (!email) {
+    return null;
+  }
+  return {
+    id,
+    email,
+    platform: String(source.platform ?? "").trim(),
+    type: String(source.type ?? "").trim(),
+    status: String(source.status ?? "").trim(),
+    errorMessage: String(source.error_message ?? source.errorMessage ?? source.message ?? "").trim(),
+    updatedAt: String(source.updated_at ?? source.updatedAt ?? "").trim(),
+  };
 }
 
 function extractGroupItems(payload: unknown): unknown[] {
@@ -450,16 +650,16 @@ function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiA
         return matched;
       }
     }
-    return { found: false, id: null };
+    return { found: false, id: null, status: null };
   }
   const object = readObject(payload);
   if (!object) {
-    return { found: false, id: null };
+    return { found: false, id: null, status: null };
   }
 
   for (const key of ["email", "name"]) {
     if (String(object[key] || "").trim().toLowerCase() === email) {
-      return { found: true, id: readAccountId(object) };
+      return { found: true, id: readAccountId(object), status: readAccountStatus(object) };
     }
   }
 
@@ -481,11 +681,16 @@ function findAccountInPayload(payload: unknown, email: string): ExistingSub2ApiA
     }
   }
 
-  return { found: false, id: null };
+  return { found: false, id: null, status: null };
 }
 
 function readAccountId(object: Record<string, unknown>): number | null {
   return readPositiveInteger(object.id);
+}
+
+function readAccountStatus(object: Record<string, unknown>): string | null {
+  const status = String(object.status || "").trim().toLowerCase();
+  return status || null;
 }
 
 function readPositiveInteger(value: unknown): number | null {

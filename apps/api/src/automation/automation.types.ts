@@ -310,4 +310,6 @@ export interface JobPayload {
   oauthOnly?: boolean;
   startUrl?: string;
   note?: string;
+  mailboxSource?: "sub2api-error";
+  sub2apiAccountId?: number;
 }

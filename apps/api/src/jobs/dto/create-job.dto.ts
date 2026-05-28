@@ -1,4 +1,5 @@
-import { IsBoolean, IsOptional, IsString } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
+import { Type } from "class-transformer";
 
 export class CreateJobDto {
   @IsOptional()
@@ -12,4 +13,14 @@ export class CreateJobDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @IsOptional()
+  @IsIn(["sub2api-error"])
+  mailboxSource?: "sub2api-error";
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  sub2apiAccountId?: number;
 }

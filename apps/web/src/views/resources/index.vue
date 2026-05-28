@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
@@ -8,6 +8,7 @@ import BasePagination from "@/components/ui/BasePagination.vue";
 import BaseTable from "@/components/ui/BaseTable.vue";
 import { formatChinaTime, isFutureTime } from "@/lib/datetime";
 import {
+  createSub2ApiRecoveryJob,
   createMailboxEntry,
   createOAuthMailboxEntry,
   deleteMailboxEntry,
@@ -16,10 +17,11 @@ import {
   importOAuthMailboxEntries,
   listMailboxEntries,
   listOAuthMailboxEntries,
+  listSub2ApiErrorMailboxEntries,
   updateMailboxEntryStatus,
   updateOAuthMailboxEntryStatus,
 } from "@/api/resources";
-import type { MailboxEntryRecord } from "@/api/resources/type";
+import type { MailboxEntryRecord, Sub2ApiErrorMailboxRecord } from "@/api/resources/type";
 import { usePaginatedList } from "@/composables/use-paginated-list";
 import MailboxImportDialog from "./components/MailboxImportDialog.vue";
 import TemporaryMailboxDialog from "./components/TemporaryMailboxDialog.vue";
@@ -30,7 +32,8 @@ const importDialogOpen = ref(false);
 const temporaryMailboxDialogOpen = ref(false);
 const mailboxActionId = ref<string | null>(null);
 const mailboxActionType = ref<"toggle" | "delete" | null>(null);
-const activePool = ref<"mailbox" | "oauth">("mailbox");
+const activePool = ref<"mailbox" | "oauth" | "sub2api-error">("mailbox");
+const recoveringAccountId = ref<number | null>(null);
 const pageSizeOptions = [
   { label: "20 / 页", value: "20" },
   { label: "50 / 页", value: "50" },
@@ -60,12 +63,29 @@ const {
   applySearch: applyOAuthSearch,
   resetSearch: resetOAuthSearch,
 } = usePaginatedList<MailboxEntryRecord>(listOAuthMailboxEntries);
+const {
+  items: sub2ApiErrorMailboxes,
+  loading: sub2ApiErrorLoading,
+  page: sub2ApiErrorPage,
+  pageSize: sub2ApiErrorPageSize,
+  total: sub2ApiErrorTotal,
+  load: loadSub2ApiErrorMailboxes,
+  handlePaginationChange: handleSub2ApiErrorPaginationChange,
+} = usePaginatedList<Sub2ApiErrorMailboxRecord>(listSub2ApiErrorMailboxEntries);
 
 const activeItems = computed(() => activePool.value === "oauth" ? oauthMailboxes.value : mailboxes.value);
-const activeLoading = computed(() => activePool.value === "oauth" ? oauthLoading.value : loading.value);
+const activeLoading = computed(() => {
+  if (activePool.value === "sub2api-error") {
+    return sub2ApiErrorLoading.value;
+  }
+  return activePool.value === "oauth" ? oauthLoading.value : loading.value;
+});
 const activeSearchDraft = computed({
   get: () => activePool.value === "oauth" ? oauthSearchDraft.value : searchDraft.value,
   set: (value: string) => {
+    if (activePool.value === "sub2api-error") {
+      return;
+    }
     if (activePool.value === "oauth") {
       oauthSearchDraft.value = value;
     } else {
@@ -73,14 +93,25 @@ const activeSearchDraft = computed({
     }
   },
 });
-const activePage = computed(() => activePool.value === "oauth" ? oauthPage.value : page.value);
-const activePageSize = computed(() => activePool.value === "oauth" ? oauthPageSize.value : pageSize.value);
-const activeTotal = computed(() => activePool.value === "oauth" ? oauthTotal.value : total.value);
-const pageTitle = computed(() => activePool.value === "oauth" ? "OAuth 邮箱池" : "邮箱池");
-const pageDescription = computed(() => activePool.value === "oauth"
-  ? "维护已注册账号邮箱，运行时直接进入 OAuth 鉴权流程。"
-  : "统一维护可用邮箱资源，支持分页查看和批量智能导入。");
+const activePage = computed(() => activePool.value === "sub2api-error" ? sub2ApiErrorPage.value : activePool.value === "oauth" ? oauthPage.value : page.value);
+const activePageSize = computed(() => activePool.value === "sub2api-error" ? sub2ApiErrorPageSize.value : activePool.value === "oauth" ? oauthPageSize.value : pageSize.value);
+const activeTotal = computed(() => activePool.value === "sub2api-error" ? sub2ApiErrorTotal.value : activePool.value === "oauth" ? oauthTotal.value : total.value);
+const pageTitle = computed(() => {
+  if (activePool.value === "sub2api-error") {
+    return "异常邮箱池";
+  }
+  return activePool.value === "oauth" ? "OAuth 邮箱池" : "邮箱池";
+});
+const pageDescription = computed(() => {
+  if (activePool.value === "sub2api-error") {
+    return "从 Sub2API 拉取错误状态账号，使用自建邮箱恢复 OAuth token。";
+  }
+  return activePool.value === "oauth"
+    ? "维护已注册账号邮箱，运行时直接进入 OAuth 鉴权流程。"
+    : "统一维护可用邮箱资源，支持分页查看和批量智能导入。";
+});
 const activeImporter = computed(() => activePool.value === "oauth" ? importOAuthMailboxEntries : importMailboxEntries);
+const isSub2ApiErrorPool = computed(() => activePool.value === "sub2api-error");
 
 const createMailbox = async () => {
   const email = String(mailboxDraft.value || "").trim();
@@ -153,6 +184,10 @@ const handleImported = async () => {
 };
 
 const applyActiveSearch = () => {
+  if (activePool.value === "sub2api-error") {
+    loadSub2ApiErrorMailboxes(1);
+    return;
+  }
   if (activePool.value === "oauth") {
     applyOAuthSearch();
     return;
@@ -161,6 +196,10 @@ const applyActiveSearch = () => {
 };
 
 const resetActiveSearch = () => {
+  if (activePool.value === "sub2api-error") {
+    loadSub2ApiErrorMailboxes(1);
+    return;
+  }
   if (activePool.value === "oauth") {
     resetOAuthSearch();
     return;
@@ -169,11 +208,29 @@ const resetActiveSearch = () => {
 };
 
 const handleActivePaginationChange = (event: { page: number; pageSize: string }) => {
+  if (activePool.value === "sub2api-error") {
+    handleSub2ApiErrorPaginationChange(event);
+    return;
+  }
   if (activePool.value === "oauth") {
     handleOAuthPaginationChange(event);
     return;
   }
   handlePaginationChange(event);
+};
+
+const createRecoveryJob = async (item: Sub2ApiErrorMailboxRecord) => {
+  if (recoveringAccountId.value) {
+    return;
+  }
+  recoveringAccountId.value = item.id;
+  try {
+    await createSub2ApiRecoveryJob(item.id);
+    await loadSub2ApiErrorMailboxes(sub2ApiErrorPage.value);
+  }
+  finally {
+    recoveringAccountId.value = null;
+  }
 };
 
 const isCoolingDown = (item: MailboxEntryRecord) => {
@@ -210,6 +267,12 @@ onMounted(() => {
   load();
   loadOAuthMailboxes();
 });
+
+watch(activePool, value => {
+  if (value === "sub2api-error") {
+    loadSub2ApiErrorMailboxes(sub2ApiErrorPage.value);
+  }
+});
 </script>
 
 <template>
@@ -219,7 +282,7 @@ onMounted(() => {
       :title="pageTitle"
       :description="pageDescription"
     >
-      <div class="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:items-center">
+      <div v-if="!isSub2ApiErrorPool" class="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:items-center">
         <div class="w-full md:w-72 md:flex-none">
           <BaseInput
             v-model="mailboxDraft"
@@ -261,8 +324,16 @@ onMounted(() => {
           >
             OAuth 邮箱池
           </button>
+          <button
+            type="button"
+            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
+            :class="activePool === 'sub2api-error' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
+            @click="activePool = 'sub2api-error'"
+          >
+            异常邮箱池
+          </button>
         </div>
-        <div class="flex flex-wrap items-center justify-end gap-2">
+        <div v-if="!isSub2ApiErrorPool" class="flex flex-wrap items-center justify-end gap-2">
         <div class="w-72 flex-none">
           <BaseInput
             v-model="activeSearchDraft"
@@ -278,9 +349,48 @@ onMounted(() => {
           重置
         </BaseButton>
         </div>
+        <BaseButton v-else variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="loadSub2ApiErrorMailboxes(activePage)">
+          刷新
+        </BaseButton>
       </div>
 
-      <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
+      <BaseTable v-if="isSub2ApiErrorPool" class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
+        <template #head>
+          <th class="py-3">邮箱</th>
+          <th class="py-3">远端 ID</th>
+          <th class="py-3">状态</th>
+          <th class="py-3">错误</th>
+          <th class="py-3">更新时间</th>
+          <th class="py-3">操作</th>
+        </template>
+        <tr v-for="item in sub2ApiErrorMailboxes" :key="item.id">
+          <td class="py-3 break-all">{{ item.email }}</td>
+          <td class="py-3 whitespace-nowrap font-mono text-xs text-(--ui-text-muted)">#{{ item.id }}</td>
+          <td class="py-3">
+            <span class="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)">
+              {{ item.status || "error" }}
+            </span>
+          </td>
+          <td class="py-3 max-w-[320px] truncate text-xs text-(--ui-text-muted)" :title="item.errorMessage">
+            {{ item.errorMessage || "-" }}
+          </td>
+          <td class="py-3 whitespace-nowrap text-xs text-(--ui-text-muted)">
+            {{ item.updatedAt ? formatChinaTime(item.updatedAt) : "-" }}
+          </td>
+          <td class="py-3">
+            <BaseButton
+              variant="primary"
+              size="sm"
+              :disabled="Boolean(recoveringAccountId)"
+              @click="createRecoveryJob(item)"
+            >
+              {{ recoveringAccountId === item.id ? "提交中" : "恢复" }}
+            </BaseButton>
+          </td>
+        </tr>
+      </BaseTable>
+
+      <BaseTable v-else class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
@@ -332,8 +442,8 @@ onMounted(() => {
         :total="activeTotal"
         :disabled="activeLoading"
         :page-size-options="pageSizeOptions"
-        @update:page="activePool === 'oauth' ? (oauthPage = $event) : (page = $event)"
-        @update:pageSize="activePool === 'oauth' ? (oauthPageSize = $event) : (pageSize = $event)"
+        @update:page="activePool === 'sub2api-error' ? (sub2ApiErrorPage = $event) : activePool === 'oauth' ? (oauthPage = $event) : (page = $event)"
+        @update:pageSize="activePool === 'sub2api-error' ? (sub2ApiErrorPageSize = $event) : activePool === 'oauth' ? (oauthPageSize = $event) : (pageSize = $event)"
         @change="handleActivePaginationChange"
       />
     </div>

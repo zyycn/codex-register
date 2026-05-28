@@ -429,7 +429,14 @@ export class JobsService {
     if (payload.startUrl) {
       config.startUrl = String(payload.startUrl);
     }
-    const oauthOnly = job.mode === "oauth-only" || Boolean(payload.oauthOnly) || config.mail.provider === "oauth-mailpool";
+    if (payload.mailboxSource === "sub2api-error") {
+      config.mail.provider = "sub2api-error-mailpool";
+      config.mail.mailPoolEmail = "";
+    }
+    const oauthOnly = job.mode === "oauth-only"
+      || Boolean(payload.oauthOnly)
+      || config.mail.provider === "oauth-mailpool"
+      || config.mail.provider === "sub2api-error-mailpool";
     const preflightRun = await this.createStartingRun(job.id, config, oauthOnly);
     activeRunId = preflightRun.runId;
     try {
@@ -526,6 +533,7 @@ export class JobsService {
       const result = await this.automation.runOnce({
         config,
         oauthOnly,
+        sub2apiAccountId: payload.mailboxSource === "sub2api-error" ? payload.sub2apiAccountId : undefined,
         runId: preflightRun.runId,
         artifactsDir: preflightRun.artifactsDir,
         onStart: async (meta) => {

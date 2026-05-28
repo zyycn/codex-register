@@ -103,8 +103,16 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
           </div>
         </template>
 
-        <div v-if="props.modelValue.mailProvider === 'mailpool' || props.modelValue.mailProvider === 'oauth-mailpool'" class="text-xs text-(--ui-text-muted) lg:col-span-3">
-          {{ props.modelValue.mailProvider === "oauth-mailpool" ? "OAuth 邮箱池资源已独立，去" : "邮箱池资源已独立，去" }}
+        <div
+          v-if="props.modelValue.mailProvider === 'mailpool' || props.modelValue.mailProvider === 'oauth-mailpool' || props.modelValue.mailProvider === 'sub2api-error-mailpool'"
+          class="text-xs text-(--ui-text-muted) lg:col-span-3"
+        >
+          <template v-if="props.modelValue.mailProvider === 'sub2api-error-mailpool'">
+            从 Sub2API 异常邮箱池自动拉取错误账号，使用自建邮箱恢复 OAuth token，去
+          </template>
+          <template v-else>
+            {{ props.modelValue.mailProvider === "oauth-mailpool" ? "OAuth 邮箱池资源已独立，去" : "邮箱池资源已独立，去" }}
+          </template>
           <router-link class="text-(--ui-info)" to="/resources">资源页</router-link>
           管理。
         </div>

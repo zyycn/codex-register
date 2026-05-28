@@ -142,6 +142,27 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("creates Sub2API recovery jobs as oauth-only with the selected remote account", async () => {
+    const { sqlite, db } = createDb();
+    const service = createJobsService({ drizzle: { db } });
+
+    const job = await service.createJob({
+      oauthOnly: true,
+      mailboxSource: "sub2api-error",
+      sub2apiAccountId: 42,
+    } as any);
+
+    expect(job?.mode).toBe("oauth-only");
+    const [row] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, job!.id));
+    expect(JSON.parse(row!.payloadJson)).toEqual(expect.objectContaining({
+      oauthOnly: true,
+      mailboxSource: "sub2api-error",
+      sub2apiAccountId: 42,
+    }));
+
+    sqlite.close();
+  });
+
   it("claims exactly one job at a time from a three-job sequential batch", async () => {
     const { sqlite, db } = createDb();
     const service = createJobsService({ drizzle: { db } });

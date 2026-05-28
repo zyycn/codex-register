@@ -57,7 +57,7 @@ describe("Sub2ApiService", () => {
     expect(payload).not.toHaveProperty("plan_type");
   });
 
-  it("updates the existing Sub2API account when the remote account already exists", async () => {
+  it("refreshes only tokens and restores scheduling for an existing Sub2API account", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ items: [{ id: 42, name: "user@example.com" }] }), {
@@ -70,12 +70,19 @@ describe("Sub2ApiService", () => {
           status: 200,
           headers: { "Content-Type": "application/json" },
         }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
       );
     const service = new Sub2ApiService();
+    const accessToken = buildJwt({ exp: 2_000_000_000 });
 
     const result = await service.uploadAccount({
       token: {
-        accessToken: buildJwt({ exp: 2_000_000_000 }),
+        accessToken,
         refreshToken: "refresh-token",
         idToken: buildJwt({}),
         accountId: "account-id",
@@ -93,21 +100,82 @@ describe("Sub2ApiService", () => {
 
     expect(result).toEqual(expect.objectContaining({
       ok: true,
-      message: "已更新",
+      message: "已更新并恢复调度",
       syncStatus: "updated",
     }));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
     expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PUT" }));
     const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
-    expect(payload).not.toHaveProperty("platform");
-    expect(payload).toEqual(expect.objectContaining({
-      name: "user@example.com",
-      type: "oauth",
-      credentials: expect.objectContaining({
+    expect(payload).toEqual({
+      credentials: {
+        access_token: accessToken,
         refresh_token: "refresh-token",
-      }),
+      },
+    });
+    expect(payload).not.toHaveProperty("name");
+    expect(payload).not.toHaveProperty("type");
+    expect(payload).not.toHaveProperty("extra");
+    expect(payload).not.toHaveProperty("group_ids");
+    expect(payload).not.toHaveProperty("concurrency");
+    expect(payload).not.toHaveProperty("priority");
+    expect(fetchMock.mock.calls[2]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42/schedulable");
+    expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ schedulable: true }),
     }));
+  });
+
+  it("sets an existing errored Sub2API account back to active when refreshing tokens", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ items: [{ id: 42, name: "user@example.com", status: "error" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const service = new Sub2ApiService();
+    const accessToken = buildJwt({ exp: 2_000_000_000 });
+
+    const result = await service.uploadAccount({
+      token: {
+        accessToken,
+        refreshToken: "refresh-token",
+        idToken: buildJwt({}),
+        accountId: "account-id",
+        email: "user@example.com",
+      },
+      config: {
+        enabled: true,
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+        groupIds: "2",
+        accountPriority: 1,
+        clientId: "client-id",
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
+    expect(payload).toEqual({
+      credentials: {
+        access_token: accessToken,
+        refresh_token: "refresh-token",
+      },
+      status: "active",
+    });
   });
 
   it("does not create a duplicate when an existing remote account has no returned id", async () => {
@@ -144,6 +212,109 @@ describe("Sub2ApiService", () => {
       syncStatus: "failed",
     }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("lists errored OpenAI OAuth accounts from Sub2API", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        data: {
+          items: [
+            {
+              id: 42,
+              name: "user@example.com",
+              platform: "openai",
+              type: "oauth",
+              status: "error",
+              error_message: "429 Resource has been exhausted",
+              updated_at: "2026-05-27T10:00:00Z",
+            },
+          ],
+          total: 1,
+        },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const service = new Sub2ApiService();
+
+    const result = await service.listErroredOAuthAccounts({
+      apiUrl: "https://sub2api.example.com/",
+      apiKey: "secret",
+      page: 2,
+      pageSize: 50,
+    });
+
+    expect(result.total).toBe(1);
+    expect(result.items).toEqual([
+      {
+        id: 42,
+        email: "user@example.com",
+        platform: "openai",
+        type: "oauth",
+        status: "error",
+        errorMessage: "429 Resource has been exhausted",
+        updatedAt: "2026-05-27T10:00:00Z",
+      },
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://sub2api.example.com/api/v1/admin/accounts?page=2&page_size=50&platform=openai&type=oauth&status=error&sort_by=updated_at&sort_order=desc",
+      expect.objectContaining({
+        method: "GET",
+        headers: expect.objectContaining({
+          "x-api-key": "secret",
+        }),
+      }),
+    );
+  });
+
+  it("reports failure when an existing Sub2API account cannot be restored to schedulable", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ items: [{ id: 42, name: "user@example.com" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "schedulable denied" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const service = new Sub2ApiService();
+
+    const result = await service.uploadAccount({
+      token: {
+        accessToken: buildJwt({ exp: 2_000_000_000 }),
+        refreshToken: "refresh-token",
+        idToken: buildJwt({}),
+        accountId: "account-id",
+        email: "user@example.com",
+      },
+      config: {
+        enabled: true,
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+        groupIds: "2",
+        accountPriority: 1,
+        clientId: "client-id",
+      },
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      ok: false,
+      message: "schedulable denied",
+      syncStatus: "failed",
+      statusCode: 503,
+    }));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it("lists Sub2API groups from the admin API", async () => {

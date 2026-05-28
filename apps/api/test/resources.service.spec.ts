@@ -36,10 +36,10 @@ describe("ResourcesService", () => {
     mockedFetch.mockReset();
   });
 
-  function createService() {
+  function createService(sub2api: object = {}) {
     const handle = createInMemoryDb();
     const drizzle = { db: handle.db } as any;
-    const resources = new ResourcesService(drizzle);
+    const resources = new ResourcesService(drizzle, sub2api as any);
     return { handle, resources };
   }
 
@@ -191,6 +191,118 @@ describe("ResourcesService", () => {
       { id: created[0]?.id, email: "oauth@example.com" },
       { id: created[1]?.id, email: "oauth@example.com" },
     ]));
+  });
+
+  it("exports selected Sub2API errored account email to runtime inventory without local edits", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 42,
+            email: "recover@example.com",
+            status: "error",
+            errorMessage: "429 Resource has been exhausted",
+            updatedAt: "2026-05-27T10:00:00Z",
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+        totalPages: 1,
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    const mail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+      sub2apiAccountId: 42,
+    });
+
+    expect(mail.mailPoolEmail).toBe(JSON.stringify({
+      id: "sub2api:42",
+      email: "recover@example.com",
+    }));
+    expect(sub2api.listErroredOAuthAccounts).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      page: 1,
+      pageSize: 100,
+    });
+  });
+
+  it("exports the first Sub2API errored account for scheduled recovery jobs", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 51,
+            email: "first-error@example.com",
+            status: "error",
+            errorMessage: "refresh token reused",
+            updatedAt: "2026-05-27T10:00:00Z",
+          },
+          {
+            id: 52,
+            email: "second-error@example.com",
+            status: "error",
+            errorMessage: "token revoked",
+            updatedAt: "2026-05-27T09:00:00Z",
+          },
+        ],
+        total: 2,
+        page: 1,
+        pageSize: 20,
+        totalPages: 1,
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    const mail = await resources.applyMailInventory({
+      provider: "sub2api-error-mailpool",
+      apiBase: "",
+      adminEmail: "",
+      adminPassword: "",
+      adminToken: "",
+      domain: "",
+      subdomain: "",
+      mailPoolEmail: "",
+      otpTimeoutMs: 180000,
+      pollIntervalMs: 3000,
+      email: "",
+      codes: [],
+    }, {
+      sub2api: {
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      },
+    });
+
+    expect(mail.mailPoolEmail).toBe(JSON.stringify({
+      id: "sub2api:51",
+      email: "first-error@example.com",
+    }));
+    expect(sub2api.listErroredOAuthAccounts).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      page: 1,
+      pageSize: 100,
+    });
   });
 
   it("marks only the selected OAuth mailbox entry as used", async () => {

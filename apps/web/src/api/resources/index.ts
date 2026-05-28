@@ -5,6 +5,7 @@ import type {
   MailboxImportInput,
   PrivacyPortalMailboxGenerateInput,
   PrivacyPortalMailboxGenerateResult,
+  Sub2ApiErrorMailboxRecord,
 } from "./type";
 import type { PaginatedResult, PaginationParams } from "@/types/pagination";
 
@@ -73,6 +74,17 @@ export async function listOAuthMailboxEntries(params: PaginationParams = {}): Pr
   });
 }
 
+export async function listSub2ApiErrorMailboxEntries(params: PaginationParams = {}): Promise<PaginatedResult<Sub2ApiErrorMailboxRecord>> {
+  return request<PaginatedResult<Sub2ApiErrorMailboxRecord>>({
+    method: "get",
+    url: "/resources/sub2api-error-mailboxes",
+    params: {
+      page: params.page,
+      pageSize: params.pageSize,
+    },
+  });
+}
+
 export async function createOAuthMailboxEntry(email: string, note?: string): Promise<void> {
   await request<void>({
     method: "post",
@@ -101,5 +113,17 @@ export async function deleteOAuthMailboxEntry(id: string): Promise<void> {
   await request<void>({
     method: "delete",
     url: `/resources/oauth-mailboxes/${id}`,
+  });
+}
+
+export async function createSub2ApiRecoveryJob(accountId: number): Promise<void> {
+  await request<void>({
+    method: "post",
+    url: "/jobs",
+    data: {
+      oauthOnly: true,
+      mailboxSource: "sub2api-error",
+      sub2apiAccountId: accountId,
+    },
   });
 }

@@ -10,12 +10,25 @@ import { ResourcesService } from "../resources/resources.service";
 export class MailProviderService {
   constructor(private readonly resources: ResourcesService) {}
 
-  async create(config: AutomationConfig, logger: RunLogger | undefined): Promise<MailProvider | null> {
-    const resolvedMail = await this.resources.applyMailInventory(config.mail);
+  async create(
+    config: AutomationConfig,
+    logger: RunLogger | undefined,
+    options: { sub2apiAccountId?: number } = {},
+  ): Promise<MailProvider | null> {
+    const resolvedMail = await this.resources.applyMailInventory(config.mail, {
+      sub2api: {
+        apiUrl: config.sub2apiApiUrl,
+        apiKey: config.sub2apiApiKey,
+      },
+      sub2apiAccountId: options.sub2apiAccountId,
+    });
     return createMailProvider({ ...config, mail: resolvedMail }, logger);
   }
 
   async markMailboxUsed(config: AutomationConfig, mailboxAccount: MailboxAccount): Promise<void> {
+    if (config.mail.provider === "sub2api-error-mailpool") {
+      return;
+    }
     if (config.mail.provider === "oauth-mailpool") {
       const poolEntryId = String(mailboxAccount?.poolEntryId || "").trim();
       if (!poolEntryId) {
@@ -41,6 +54,9 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
+    if (config.mail.provider === "sub2api-error-mailpool") {
+      return false;
+    }
     if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
@@ -84,6 +100,9 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
+    if (config.mail.provider === "sub2api-error-mailpool") {
+      return false;
+    }
     if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
@@ -121,6 +140,9 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
+    if (config.mail.provider === "sub2api-error-mailpool") {
+      return false;
+    }
     if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
@@ -154,7 +176,7 @@ export class MailProviderService {
 }
 
 function isMailboxPoolProvider(provider: string): boolean {
-  return provider === "mailpool" || provider === "oauth-mailpool";
+  return provider === "mailpool" || provider === "oauth-mailpool" || provider === "sub2api-error-mailpool";
 }
 
 function resolveMailboxPoolTarget(
@@ -165,7 +187,7 @@ function resolveMailboxPoolTarget(
   if (!email) {
     return null;
   }
-  if (config.mail.provider === "oauth-mailpool") {
+  if (config.mail.provider === "oauth-mailpool" || config.mail.provider === "sub2api-error-mailpool") {
     const id = String(mailboxAccount?.poolEntryId || "").trim();
     return id ? { kind: "oauth-mailbox", email, id } : null;
   }

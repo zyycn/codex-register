@@ -85,6 +85,7 @@ export class AutomationService {
   async runOnce(options: {
     config: AutomationConfig;
     oauthOnly?: boolean;
+    sub2apiAccountId?: number;
     runId?: string;
     artifactsDir?: string;
     onStart?: (meta: {
@@ -134,7 +135,9 @@ export class AutomationService {
       onEntry: options.onLog,
     });
     const identity = await this.identityService.generate();
-    const mailProvider = await this.mailProviderService.create(config, logger);
+    const mailProvider = await this.mailProviderService.create(config, logger, {
+      sub2apiAccountId: options.sub2apiAccountId,
+    });
     const smsActivationBroker = this.smsProviderService.create(config, logger);
     const stopState = { stopped: false, reason: "" };
     const runWatchdogTimeoutMs = resolveRunWatchdogTimeoutMs(config);
