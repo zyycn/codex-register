@@ -238,6 +238,29 @@ export class ResourcesService {
     return true;
   }
 
+  async markSub2ApiErrorAccountPhoneVerification(input: {
+    apiUrl: string;
+    apiKey: string;
+    accountId: number;
+    email: string;
+  }): Promise<{ ok: boolean; message?: string; statusCode?: number }> {
+    const accountId = normalizeSub2ApiAccountId(input.accountId);
+    normalizeEmail(input.email);
+    if (!this.sub2api) {
+      return { ok: false, message: "Sub2API service unavailable" };
+    }
+
+    const result = await this.sub2api.markAccountPhoneVerification({
+      apiUrl: input.apiUrl,
+      apiKey: input.apiKey,
+      accountId,
+    });
+    if (result.ok) {
+      await this.markSub2ApiErrorAccountEnabled(accountId);
+    }
+    return result;
+  }
+
   async hasAvailableSub2ApiErrorRecoveryAccount(options: {
     apiUrl: string;
     apiKey: string;

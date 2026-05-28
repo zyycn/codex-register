@@ -55,6 +55,12 @@ export type Sub2ApiUploadResult = {
   statusCode?: number;
 };
 
+export type Sub2ApiAccountMutationResult = {
+  ok: boolean;
+  message: string;
+  statusCode?: number;
+};
+
 export type Sub2ApiTokenSnapshot = {
   accessToken: string;
   refreshToken: string;
@@ -255,6 +261,102 @@ export class Sub2ApiService {
 
     return { attempted: true, ok: false, message: "上传失败：重试次数耗尽", syncStatus: "failed" };
   }
+
+  async markAccountPhoneVerification(input: {
+    apiUrl: string;
+    apiKey: string;
+    accountId: number;
+  }): Promise<Sub2ApiAccountMutationResult> {
+    const account = await getSub2ApiAccount({
+      apiUrl: input.apiUrl,
+      apiKey: input.apiKey,
+      accountId: input.accountId,
+    });
+    if (!account.ok) {
+      return account;
+    }
+
+    const updateResult = await updateSub2ApiAccountStatus({
+      apiUrl: input.apiUrl,
+      apiKey: input.apiKey,
+      accountId: input.accountId,
+      account: account.data,
+      status: "active",
+    });
+    if (!updateResult.ok) {
+      return updateResult;
+    }
+
+    const scheduleResult = await setSub2ApiAccountSchedulable({
+      apiUrl: input.apiUrl,
+      apiKey: input.apiKey,
+      accountId: input.accountId,
+      schedulable: false,
+    });
+    if (!scheduleResult.ok) {
+      return scheduleResult;
+    }
+
+    return { ok: true, message: "已标记手机号验证", statusCode: scheduleResult.statusCode };
+  }
+}
+
+async function getSub2ApiAccount(input: {
+  apiUrl: string;
+  apiKey: string;
+  accountId: number;
+}): Promise<Sub2ApiAccountMutationResult & { data?: Record<string, unknown> }> {
+  const baseUrl = input.apiUrl.replace(/\/+$/, "");
+  const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}`, {
+    method: "GET",
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      Referer: `${baseUrl}/admin/accounts`,
+      "x-api-key": input.apiKey,
+    },
+  }, 30000);
+
+  if (!response.ok) {
+    const message = await extractResponseMessage(response, `读取账号失败: HTTP ${response.status}`);
+    return { ok: false, message, statusCode: response.status };
+  }
+
+  const account = extractAccountObject(await readJsonResponse(response));
+  if (!account) {
+    return { ok: false, message: "读取账号失败: 响应缺少账号数据", statusCode: response.status };
+  }
+  return { ok: true, message: "已读取账号", statusCode: response.status, data: account };
+}
+
+async function updateSub2ApiAccountStatus(input: {
+  apiUrl: string;
+  apiKey: string;
+  accountId: number;
+  account?: Record<string, unknown>;
+  status: string;
+}): Promise<Sub2ApiAccountMutationResult> {
+  const baseUrl = input.apiUrl.replace(/\/+$/, "");
+  const payload = stripReadonlyAccountFields({
+    ...(input.account ?? {}),
+    status: input.status,
+  });
+  const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/plain, */*",
+      Referer: `${baseUrl}/admin/accounts`,
+      "x-api-key": input.apiKey,
+    },
+    body: JSON.stringify(payload),
+  }, 30000);
+
+  if (response.ok) {
+    return { ok: true, message: "已更新账号状态", statusCode: response.status };
+  }
+
+  const message = await extractResponseMessage(response, `更新账号状态失败: HTTP ${response.status}`);
+  return { ok: false, message, statusCode: response.status };
 }
 
 async function findExistingSub2ApiAccount(input: {
@@ -369,6 +471,18 @@ async function restoreSub2ApiAccountScheduling(input: {
   apiKey: string;
   accountId: number;
 }): Promise<{ ok: boolean; message: string; statusCode?: number }> {
+  return setSub2ApiAccountSchedulable({
+    ...input,
+    schedulable: true,
+  });
+}
+
+async function setSub2ApiAccountSchedulable(input: {
+  apiUrl: string;
+  apiKey: string;
+  accountId: number;
+  schedulable: boolean;
+}): Promise<{ ok: boolean; message: string; statusCode?: number }> {
   const baseUrl = input.apiUrl.replace(/\/+$/, "");
   const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}/schedulable`, {
     method: "POST",
@@ -378,14 +492,14 @@ async function restoreSub2ApiAccountScheduling(input: {
       Referer: `${baseUrl}/admin/accounts`,
       "x-api-key": input.apiKey,
     },
-    body: JSON.stringify({ schedulable: true }),
+    body: JSON.stringify({ schedulable: input.schedulable }),
   }, 30000);
 
   if (response.ok) {
-    return { ok: true, message: "已恢复调度", statusCode: response.status };
+    return { ok: true, message: input.schedulable ? "已恢复调度" : "已设为不可调度", statusCode: response.status };
   }
 
-  const message = await extractResponseMessage(response, `恢复调度失败: HTTP ${response.status}`);
+  const message = await extractResponseMessage(response, `${input.schedulable ? "恢复调度" : "禁用调度"}失败: HTTP ${response.status}`);
   return { ok: false, message, statusCode: response.status };
 }
 
@@ -517,6 +631,19 @@ function parseAccountListItem(value: unknown): Sub2ApiAccountListItem | null {
     errorMessage: String(source.error_message ?? source.errorMessage ?? source.message ?? "").trim(),
     updatedAt: String(source.updated_at ?? source.updatedAt ?? "").trim(),
   };
+}
+
+function extractAccountObject(payload: unknown): Record<string, unknown> | null {
+  const object = readObject(payload);
+  if (!object) {
+    return null;
+  }
+  const data = readObject(object.data) ?? readObject(object.result) ?? object;
+  if (readPositiveInteger(data.id) !== null) {
+    return data;
+  }
+  const nested = readObject(data.account) ?? readObject(data.item);
+  return nested && readPositiveInteger(nested.id) !== null ? nested : null;
 }
 
 function extractGroupItems(payload: unknown): unknown[] {

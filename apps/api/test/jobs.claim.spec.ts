@@ -19,6 +19,7 @@ const createJobsService = (params: {
   sub2api?: object;
   settings?: object;
   nodeProxy?: object;
+  resources?: object;
 } = {}) => {
   return new JobsService(
     (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
@@ -26,6 +27,7 @@ const createJobsService = (params: {
     (params.sub2api ?? {}) as ConstructorParameters<typeof JobsService>[2],
     (params.settings ?? {}) as ConstructorParameters<typeof JobsService>[3],
     params.nodeProxy as ConstructorParameters<typeof JobsService>[4],
+    params.resources as ConstructorParameters<typeof JobsService>[5],
   );
 };
 
@@ -1303,7 +1305,7 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("marks failed Sub2API recovery accounts with phone verification reason", async () => {
+  it("marks phone-required Sub2API recovery accounts normal and unschedulable remotely", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
     const payload = {
@@ -1311,16 +1313,22 @@ describe("JobsService.claimNextJob", () => {
       sub2apiAccountId: 42,
     };
     const resources = {
+      markSub2ApiErrorAccountPhoneVerification: jest.fn().mockResolvedValue({ ok: true }),
       markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
     };
-    const service = new (JobsService as any)(
-      { db },
-      {},
-      {},
-      {},
-      undefined,
+    const service = createJobsService({
+      drizzle: { db },
+      sub2api: {
+        resolveConfig: jest.fn().mockReturnValue({
+          apiUrl: "https://sub2api.example.com",
+          apiKey: "secret",
+        }),
+      },
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({}),
+      },
       resources,
-    );
+    });
     await db.insert(schema.jobs).values({
       id: "job-sub2api-phone-required",
       batchId: null,
@@ -1366,11 +1374,13 @@ describe("JobsService.claimNextJob", () => {
       } as any,
     );
 
-    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
+    expect(resources.markSub2ApiErrorAccountPhoneVerification).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
       accountId: 42,
       email: "recover@example.com",
-      reason: "手机号验证",
     });
+    expect(resources.markSub2ApiErrorAccountDisabled).not.toHaveBeenCalled();
 
     sqlite.close();
   });

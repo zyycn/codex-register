@@ -892,7 +892,14 @@ export class JobsService {
     if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
       return;
     }
-    const reason = normalizeSub2ApiRecoveryDisableReason(result.error);
+    const errorInfo = classifyAutomationError(result.error);
+    if (errorInfo?.code === "phone_required") {
+      const handled = await this.markSub2ApiRecoveryAccountPhoneVerification(accountId, email, result);
+      if (handled) {
+        return;
+      }
+    }
+    const reason = String(result.error || "").trim() || "recovery failed";
 
     await this.resources.markSub2ApiErrorAccountDisabled({
       accountId,
@@ -912,6 +919,45 @@ export class JobsService {
         reason,
       },
     });
+  }
+
+  private async markSub2ApiRecoveryAccountPhoneVerification(
+    accountId: number,
+    email: string,
+    result: AutomationRunResult,
+  ): Promise<boolean> {
+    if (!this.resources || typeof this.settings.ensureRuntimeOverrides !== "function") {
+      return false;
+    }
+    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
+    if (!config.apiUrl || !config.apiKey) {
+      return false;
+    }
+    const updateResult = await this.resources.markSub2ApiErrorAccountPhoneVerification({
+      apiUrl: config.apiUrl,
+      apiKey: config.apiKey,
+      accountId,
+      email,
+    });
+    if (!updateResult.ok) {
+      return false;
+    }
+
+    await appendSequencedRunEvent(this.drizzle.db, {
+      runId: result.runId,
+      eventType: "integration",
+      timestamp: result.finishedAt,
+      level: "warn",
+      emoji: "📵",
+      message: "Sub2API 异常账号已标记为手机号验证并设为不可调度",
+      meta: {
+        accountId,
+        email,
+        reason: "手机号验证",
+      },
+    });
+    return true;
   }
 
   async failJobPersistence(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult, error: unknown): Promise<void> {
@@ -2154,14 +2200,6 @@ function isMailProviderConfigInvalid(errorText: unknown): boolean {
 
 function isSmsProviderNoBalance(errorText: unknown): boolean {
   return classifyAutomationError(errorText)?.code === "sms_provider_no_balance";
-}
-
-function normalizeSub2ApiRecoveryDisableReason(errorText: unknown): string {
-  const errorInfo = classifyAutomationError(errorText);
-  if (errorInfo?.code === "phone_required") {
-    return "手机号验证";
-  }
-  return String(errorText || "").trim() || "recovery failed";
 }
 
 function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): AutomationRunResult {

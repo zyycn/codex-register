@@ -432,6 +432,35 @@ describe("ResourcesService", () => {
     }));
   });
 
+  it("marks a phone-required Sub2API errored account remotely without local disable", async () => {
+    const sub2api = {
+      markAccountPhoneVerification: jest.fn().mockResolvedValue({ ok: true }),
+    };
+    const { resources } = createService(sub2api);
+
+    await resources.markSub2ApiErrorAccountDisabled({
+      accountId: 51,
+      email: "first-error@example.com",
+      reason: "old local disable",
+    });
+
+    const result = await resources.markSub2ApiErrorAccountPhoneVerification({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      accountId: 51,
+      email: "first-error@example.com",
+    });
+    const enabled = await resources.markSub2ApiErrorAccountEnabled(51);
+
+    expect(result).toEqual({ ok: true });
+    expect(sub2api.markAccountPhoneVerification).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      accountId: 51,
+    });
+    expect(enabled).toBe(false);
+  });
+
   it("continues past disabled Sub2API errored accounts when selecting scheduled recovery inventory", async () => {
     const sub2api = {
       listErroredOAuthAccounts: jest.fn().mockImplementation(async (options: { page?: number }) => {

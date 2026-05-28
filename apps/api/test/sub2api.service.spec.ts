@@ -216,6 +216,70 @@ describe("Sub2ApiService", () => {
     }));
   });
 
+  it("marks an account active and unschedulable for phone verification recovery failures", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          id: 42,
+          name: "user@example.com",
+          platform: "openai",
+          type: "oauth",
+          status: "error",
+          notes: "keep me",
+          credentials: {
+            access_token: "old-access",
+            refresh_token: "old-refresh",
+          },
+          updated_at: "2026-05-28T12:00:00Z",
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const service = new Sub2ApiService();
+
+    const result = await service.markAccountPhoneVerification({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      accountId: 42,
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      ok: true,
+      message: "已标记手机号验证",
+    }));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ method: "GET" }));
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PUT" }));
+    const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
+    expect(payload).toEqual(expect.objectContaining({
+      name: "user@example.com",
+      status: "active",
+      notes: "keep me",
+    }));
+    expect(payload).not.toHaveProperty("id");
+    expect(payload).not.toHaveProperty("platform");
+    expect(payload).not.toHaveProperty("updated_at");
+    expect(fetchMock.mock.calls[2]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42/schedulable");
+    expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ schedulable: false }),
+    }));
+  });
+
   it("does not create a duplicate when an existing remote account has no returned id", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
