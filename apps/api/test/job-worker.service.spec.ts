@@ -700,12 +700,39 @@ describe("JobWorkerService.execute", () => {
   });
 
   it("creates Sub2API recovery batches when error monitoring is enabled even if regular schedule is disabled", async () => {
-    jest.spyOn(Math, "random").mockReturnValue(0);
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
-      listActiveJobs: jest.fn().mockResolvedValue([]),
+      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
       createBatch: jest.fn().mockResolvedValue({ id: "batch-sub2api-error" }),
-      hasAvailableSub2ApiErrorRecoveryAccount: jest.fn().mockResolvedValue(true),
+      listSub2ApiErrorRecoveryAccounts: jest.fn().mockResolvedValue([
+        {
+          id: 101,
+          email: "first-error@example.com",
+          platform: "openai",
+          type: "oauth",
+          status: "error",
+          errorMessage: "token revoked",
+          updatedAt: "2026-04-15T01:00:00.000Z",
+        },
+        {
+          id: 102,
+          email: "second-error@example.com",
+          platform: "openai",
+          type: "oauth",
+          status: "error",
+          errorMessage: "429",
+          updatedAt: "2026-04-15T01:01:00.000Z",
+        },
+        {
+          id: 103,
+          email: "third-error@example.com",
+          platform: "openai",
+          type: "oauth",
+          status: "error",
+          errorMessage: "token refresh failed",
+          updatedAt: "2026-04-15T01:02:00.000Z",
+        },
+      ]),
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
@@ -713,16 +740,17 @@ describe("JobWorkerService.execute", () => {
           return {
             enabled: false,
             sub2apiErrorMonitorEnabled: true,
+            sub2apiErrorMonitorEveryMinutes: 10,
             unit: "minutes",
-            every: 18,
+            every: 60,
             count: 3,
             mode: "sequential",
             windowStart: "09:00",
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
-          return { lastSlotKey: "" };
+        if (key === "runtime_sub2api_error_schedule_cursor") {
+          return { lastSlotKey: "", lastCheckedAt: "" };
         }
         return fallback;
       }),
@@ -730,36 +758,50 @@ describe("JobWorkerService.execute", () => {
     };
     const service = new JobWorkerService(jobs as any, settings as any);
 
-    await service.processScheduledRuntime(new Date("2026-04-15T09:18:00+08:00"));
+    await service.processScheduledRuntime(new Date("2026-04-15T09:10:00+08:00"));
 
-    expect(jobs.hasAvailableSub2ApiErrorRecoveryAccount).toHaveBeenCalledTimes(1);
+    expect(jobs.listSub2ApiErrorRecoveryAccounts).toHaveBeenCalledWith(3);
     expect(jobs.createBatch).toHaveBeenCalledWith({
-      name: "Sub2API-Recovery-2026-04-15T09:18",
+      name: "Sub2API-Recovery-2026-04-15T09:10",
       mode: "sequential",
       count: 3,
       payload: {
         oauthOnly: true,
         mailboxSource: "sub2api-error",
       },
+      jobPayloads: [
+        {
+          oauthOnly: true,
+          mailboxSource: "sub2api-error",
+          sub2apiAccountId: 101,
+        },
+        {
+          oauthOnly: true,
+          mailboxSource: "sub2api-error",
+          sub2apiAccountId: 102,
+        },
+        {
+          oauthOnly: true,
+          mailboxSource: "sub2api-error",
+          sub2apiAccountId: 103,
+        },
+      ],
       worker: {
         intervalMs: 0,
       },
     });
     expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sub2api_error_schedule_cursor", expect.objectContaining({
-      lastSlotKey: "sub2api-error:2026-04-15T09:18",
+      lastCheckedAt: "2026-04-15T01:10:00.000Z",
       skippedReason: "",
     }));
-
-    (Math.random as jest.Mock).mockRestore();
   });
 
   it("does not create Sub2API recovery batches when the errored account pool has no available accounts", async () => {
-    jest.spyOn(Math, "random").mockReturnValue(0);
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
-      listActiveJobs: jest.fn().mockResolvedValue([]),
+      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
       createBatch: jest.fn(),
-      hasAvailableSub2ApiErrorRecoveryAccount: jest.fn().mockResolvedValue(false),
+      listSub2ApiErrorRecoveryAccounts: jest.fn().mockResolvedValue([]),
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
@@ -767,6 +809,7 @@ describe("JobWorkerService.execute", () => {
           return {
             enabled: false,
             sub2apiErrorMonitorEnabled: true,
+            sub2apiErrorMonitorEveryMinutes: 10,
             unit: "minutes",
             every: 18,
             count: 3,
@@ -775,8 +818,8 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
-          return { lastSlotKey: "" };
+        if (key === "runtime_sub2api_error_schedule_cursor") {
+          return { lastSlotKey: "", lastCheckedAt: "" };
         }
         return fallback;
       }),
@@ -788,19 +831,17 @@ describe("JobWorkerService.execute", () => {
 
     expect(jobs.createBatch).not.toHaveBeenCalled();
     expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sub2api_error_schedule_cursor", expect.objectContaining({
-      lastSlotKey: "",
+      lastCheckedAt: "2026-04-15T01:18:00.000Z",
       skippedReason: "sub2api-error-empty",
     }));
-
-    (Math.random as jest.Mock).mockRestore();
   });
 
-  it("creates continuous Sub2API recovery batches with the recovery payload", async () => {
+  it("does not check Sub2API error accounts before the monitor interval elapses", async () => {
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
       countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
-      createBatch: jest.fn().mockResolvedValue({ id: "batch-sub2api-continuous" }),
-      hasAvailableSub2ApiErrorRecoveryAccount: jest.fn().mockResolvedValue(true),
+      createBatch: jest.fn(),
+      listSub2ApiErrorRecoveryAccounts: jest.fn(),
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
@@ -808,12 +849,21 @@ describe("JobWorkerService.execute", () => {
           return {
             enabled: false,
             sub2apiErrorMonitorEnabled: true,
+            sub2apiErrorMonitorEveryMinutes: 10,
             unit: "minutes",
-            every: 1,
+            every: 60,
             count: 2,
-            mode: "continuous",
+            mode: "sequential",
             windowStart: "09:00",
             windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_sub2api_error_schedule_cursor") {
+          return {
+            lastSlotKey: "",
+            lastCheckedAt: "2026-04-15T01:10:00.000Z",
+            skippedReason: "",
+            updatedAt: "2026-04-15T01:10:00.000Z",
           };
         }
         return fallback;
@@ -822,24 +872,11 @@ describe("JobWorkerService.execute", () => {
     };
     const service = new JobWorkerService(jobs as any, settings as any);
 
-    await service.processScheduledRuntime(new Date("2026-04-15T09:34:00+08:00"));
+    await service.processScheduledRuntime(new Date("2026-04-15T09:15:00+08:00"));
 
-    expect(jobs.createBatch).toHaveBeenCalledWith({
-      name: "Sub2API-Recovery-Continuous-2026-04-15T09:34",
-      mode: "parallel",
-      count: 2,
-      payload: {
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      },
-      worker: {
-        intervalMs: 0,
-      },
-    });
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_sub2api_error_schedule_cursor", expect.objectContaining({
-      scheduledAt: "2026-04-15T01:34:00.000Z",
-      skippedReason: "",
-    }));
+    expect(jobs.listSub2ApiErrorRecoveryAccounts).not.toHaveBeenCalled();
+    expect(jobs.createBatch).not.toHaveBeenCalled();
+    expect(settings.setJson).not.toHaveBeenCalled();
   });
 
   it("creates one sequential three-job batch for an 18-minute schedule slot", async () => {

@@ -245,6 +245,43 @@ export class ResourcesService {
     return Boolean(await this.selectSub2ApiErrorRecoveryAccount(options));
   }
 
+  async listSub2ApiErrorRecoveryAccounts(options: {
+    apiUrl: string;
+    apiKey: string;
+    limit: number;
+  }): Promise<Sub2ApiAccountListItem[]> {
+    if (!this.sub2api) {
+      return [];
+    }
+    const limit = Math.max(1, Math.round(Number(options.limit || 1)));
+    const selected: Sub2ApiAccountListItem[] = [];
+    let page = 1;
+    let totalPages = 1;
+
+    do {
+      const accounts = await this.sub2api.listErroredOAuthAccounts({
+        apiUrl: options.apiUrl,
+        apiKey: options.apiKey,
+        page,
+        pageSize: 100,
+      });
+      totalPages = Math.max(1, Math.round(Number(accounts.totalPages || 1)));
+      const disabledById = await this.listSub2ApiDisabledAccountsByIds(accounts.items.map((item) => item.id));
+      for (const account of accounts.items) {
+        if (disabledById.has(account.id) || !String(account.email || "").trim()) {
+          continue;
+        }
+        selected.push(account);
+        if (selected.length >= limit) {
+          return selected;
+        }
+      }
+      page += 1;
+    } while (page <= totalPages);
+
+    return selected;
+  }
+
   async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
     const now = nowIso();
     const email = normalizeEmail(input.email);

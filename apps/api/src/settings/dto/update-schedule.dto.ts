@@ -8,6 +8,11 @@ export class UpdateScheduleDto {
   @IsBoolean()
   sub2apiErrorMonitorEnabled?: boolean;
 
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  sub2apiErrorMonitorEveryMinutes?: number;
+
   @IsIn(["minutes", "hours"])
   unit!: "minutes" | "hours";
 

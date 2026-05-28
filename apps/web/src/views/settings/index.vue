@@ -85,6 +85,7 @@ const integrationSettings = ref<IntegrationSettings>({
 const scheduleSettings = ref<ScheduleSettings>({
   enabled: false,
   sub2apiErrorMonitorEnabled: false,
+  sub2apiErrorMonitorEveryMinutes: 10,
   unit: "minutes",
   every: 60,
   count: 1,
@@ -421,6 +422,7 @@ async function saveScheduleSettings(): Promise<void> {
     const savedScheduleSettings = await updateScheduleSettings({
       enabled: scheduleSettings.value.enabled,
       sub2apiErrorMonitorEnabled: scheduleSettings.value.sub2apiErrorMonitorEnabled,
+      sub2apiErrorMonitorEveryMinutes: Math.max(1, Math.round(Number(scheduleSettings.value.sub2apiErrorMonitorEveryMinutes || 10))),
       unit: scheduleSettings.value.unit,
       every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
       count: Math.max(1, Math.round(Number(scheduleSettings.value.count || 1))),

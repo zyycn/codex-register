@@ -311,6 +311,7 @@ export class SettingsController {
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
       sub2apiErrorMonitorEnabled: Boolean(body.sub2apiErrorMonitorEnabled),
+      sub2apiErrorMonitorEveryMinutes: Math.max(1, Math.round(Number(body.sub2apiErrorMonitorEveryMinutes || 10))),
       unit,
       every: normalizeScheduleIntervalForMode(
         Math.max(1, Math.round(Number(body.every || 1))),

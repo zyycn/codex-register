@@ -20,6 +20,7 @@ export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rota
 export type RuntimeScheduleConfig = {
   enabled: boolean;
   sub2apiErrorMonitorEnabled: boolean;
+  sub2apiErrorMonitorEveryMinutes: number;
   unit: "minutes" | "hours";
   every: number;
   count: number;
@@ -30,6 +31,7 @@ export type RuntimeScheduleConfig = {
 
 export type RuntimeScheduleCursor = {
   lastSlotKey: string;
+  lastCheckedAt?: string;
   pendingSlotKey?: string;
   scheduledAt?: string;
   lastContinuousFinishedAt?: string;
@@ -80,6 +82,7 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
   return {
     enabled: false,
     sub2apiErrorMonitorEnabled: false,
+    sub2apiErrorMonitorEveryMinutes: 10,
     unit: "minutes",
     every: 60,
     count: 1,
@@ -98,6 +101,10 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
   return {
     enabled: Boolean(value?.enabled ?? fallback.enabled),
     sub2apiErrorMonitorEnabled: Boolean(value?.sub2apiErrorMonitorEnabled ?? fallback.sub2apiErrorMonitorEnabled),
+    sub2apiErrorMonitorEveryMinutes: Math.max(
+      1,
+      Math.round(Number(value?.sub2apiErrorMonitorEveryMinutes ?? fallback.sub2apiErrorMonitorEveryMinutes) || fallback.sub2apiErrorMonitorEveryMinutes),
+    ),
     unit,
     every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode),
     count,

@@ -509,6 +509,73 @@ describe("ResourcesService", () => {
     });
   });
 
+  it("lists distinct available Sub2API errored accounts for recovery batches", async () => {
+    const sub2api = {
+      listErroredOAuthAccounts: jest.fn().mockImplementation(async (options: { page?: number }) => {
+        if (options.page === 2) {
+          return {
+            items: [
+              {
+                id: 53,
+                email: "third-error@example.com",
+                status: "error",
+                errorMessage: "token revoked",
+                updatedAt: "2026-05-27T08:00:00Z",
+              },
+            ],
+            total: 3,
+            page: 2,
+            pageSize: 100,
+            totalPages: 2,
+          };
+        }
+        return {
+          items: [
+            {
+              id: 51,
+              email: "first-error@example.com",
+              status: "error",
+              errorMessage: "429 Resource has been exhausted",
+              updatedAt: "2026-05-27T10:00:00Z",
+            },
+            {
+              id: 52,
+              email: "second-error@example.com",
+              status: "error",
+              errorMessage: "token revoked",
+              updatedAt: "2026-05-27T09:00:00Z",
+            },
+          ],
+          total: 3,
+          page: 1,
+          pageSize: 100,
+          totalPages: 2,
+        };
+      }),
+    };
+    const { resources } = createService(sub2api);
+
+    await resources.markSub2ApiErrorAccountDisabled({
+      accountId: 51,
+      email: "first-error@example.com",
+      reason: "429 Resource has been exhausted",
+    });
+
+    const accounts = await resources.listSub2ApiErrorRecoveryAccounts({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      limit: 2,
+    });
+
+    expect(accounts.map(account => account.id)).toEqual([52, 53]);
+    expect(sub2api.listErroredOAuthAccounts).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+      page: 2,
+      pageSize: 100,
+    });
+  });
+
   it("marks only the selected OAuth mailbox entry as used", async () => {
     const { resources } = createService();
     const [first, second] = await resources.createOAuthMailboxPoolEntries([

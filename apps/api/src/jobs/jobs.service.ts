@@ -215,10 +215,15 @@ export class JobsService {
     mode: "sequential" | "parallel";
     count: number;
     payload?: JobPayload;
+    jobPayloads?: JobPayload[];
     worker?: WorkerRuntimeSnapshot;
     completionTarget?: BatchCompletionTarget;
   }): Promise<JobBatchRow | null> {
     const payload = params.payload ?? {};
+    const jobPayloads = params.jobPayloads?.length
+      ? params.jobPayloads
+      : Array.from({ length: params.count }).map(() => payload);
+    const count = jobPayloads.length;
     const now = nowIso();
     const id = randomUUID();
     const payloadTemplate = attachPayloadConfig(payload, {
@@ -229,7 +234,7 @@ export class JobsService {
       id,
       name: params.name,
       mode: params.mode,
-      totalCount: params.completionTarget?.count ?? params.count,
+      totalCount: params.completionTarget?.count ?? count,
       completedCount: 0,
       status: "pending",
       payloadTemplateJson: JSON.stringify(payloadTemplate),
@@ -237,13 +242,13 @@ export class JobsService {
       updatedAt: now,
     });
 
-    const jobRows = Array.from({ length: params.count }).map((_, index) => ({
+    const jobRows = jobPayloads.map((jobPayload, index) => ({
       id: randomUUID(),
       batchId: id,
       sequenceIndex: params.mode === "sequential" ? index + 1 : null,
-      mode: payload.oauthOnly ? "oauth-only" : "run",
+      mode: jobPayload.oauthOnly ? "oauth-only" : "run",
       status: "pending",
-      payloadJson: JSON.stringify(payload),
+      payloadJson: JSON.stringify(jobPayload),
       createdAt: now,
       startedAt: null,
       finishedAt: null,
@@ -261,17 +266,22 @@ export class JobsService {
   }
 
   async hasAvailableSub2ApiErrorRecoveryAccount(): Promise<boolean> {
+    return (await this.listSub2ApiErrorRecoveryAccounts(1)).length > 0;
+  }
+
+  async listSub2ApiErrorRecoveryAccounts(limit: number): Promise<Awaited<ReturnType<ResourcesService["listSub2ApiErrorRecoveryAccounts"]>>> {
     if (!this.resources || typeof this.settings.ensureRuntimeOverrides !== "function") {
-      return false;
+      return [];
     }
     const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
     const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
     if (!config.apiUrl || !config.apiKey) {
-      return false;
+      return [];
     }
-    return this.resources.hasAvailableSub2ApiErrorRecoveryAccount({
+    return this.resources.listSub2ApiErrorRecoveryAccounts({
       apiUrl: config.apiUrl,
       apiKey: config.apiKey,
+      limit,
     });
   }
 

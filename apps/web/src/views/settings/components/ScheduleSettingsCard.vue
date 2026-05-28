@@ -88,12 +88,25 @@ const isContinuousMode = computed(() => {
           />
         </div>
         <div class="mt-2 text-xs text-(--ui-text-muted)">
-          异常号池自动恢复可在定时任务关闭时独立运行，执行节奏复用下方策略。
+          异常号池自动恢复可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
+        </div>
+        <div class="mt-3 grid gap-3 lg:grid-cols-4">
+          <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">异常号池检测间隔（分钟）</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.sub2apiErrorMonitorEveryMinutes"
+                type="number"
+                size="sm"
+                @update:model-value="updateField('sub2apiErrorMonitorEveryMinutes', Number($event))"
+              />
+            </div>
+          </div>
         </div>
       </div>
 
       <div class="border-t border-(--ui-border) pt-3">
-        <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">执行频率</div>
+        <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">恢复任务策略</div>
         <div class="grid gap-3 lg:grid-cols-4">
           <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">每隔</label>

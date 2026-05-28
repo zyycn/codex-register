@@ -19,7 +19,6 @@ import { ApiJobRecord, JobsService } from "./jobs.service";
 const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
 const SCHEDULE_ADVANCE_PER_TASK_MS = 3 * 60_000;
 const CONTINUOUS_SCHEDULE_FINISH_GAP_MS = 10_000;
-const SUB2API_ERROR_SCHEDULE_PREFIX = "sub2api-error:";
 
 @Injectable()
 export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -108,33 +107,24 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    if (config.mode === "continuous") {
-      if (config.sub2apiErrorMonitorEnabled) {
-        const dispatched = await this.processSub2ApiErrorContinuousRuntime(now, config);
-        if (dispatched) {
-          return;
-        }
-      }
-      if (!config.enabled) {
-        return;
-      }
-      await this.processContinuousRuntime(now, config);
-      return;
-    }
-
-    const slot = resolveScheduleSlot(now, config);
-    if (!slot) {
-      return;
-    }
-
     if (config.sub2apiErrorMonitorEnabled) {
-      const dispatched = await this.processSub2ApiErrorScheduleSlot(now, slot);
+      const dispatched = await this.processSub2ApiErrorMonitor(now, config);
       if (dispatched) {
         return;
       }
     }
 
     if (!config.enabled) {
+      return;
+    }
+
+    if (config.mode === "continuous") {
+      await this.processContinuousRuntime(now, config);
+      return;
+    }
+
+    const slot = resolveScheduleSlot(now, config);
+    if (!slot) {
       return;
     }
 
@@ -207,11 +197,16 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async processSub2ApiErrorScheduleSlot(now: Date, slot: ResolvedScheduleSlot): Promise<boolean> {
+  private async processSub2ApiErrorMonitor(now: Date, config: RuntimeScheduleConfig): Promise<boolean> {
+    if (!isWithinScheduleWindow(now, config)) {
+      return false;
+    }
+
     const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
       RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
       {
         lastSlotKey: "",
+        lastCheckedAt: "",
         pendingSlotKey: "",
         scheduledAt: "",
         nextAdvanceMs: 0,
@@ -219,60 +214,33 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         updatedAt: "",
       },
     );
-    const scopedSlotKey = `${SUB2API_ERROR_SCHEDULE_PREFIX}${slot.slotKey}`;
-    if (cursor.lastSlotKey === scopedSlotKey) {
+    const lastCheckedAt = parseScheduleDate(cursor.lastCheckedAt);
+    const intervalMs = Math.max(1, Math.round(Number(config.sub2apiErrorMonitorEveryMinutes || 10))) * 60_000;
+    if (lastCheckedAt && now.getTime() - lastCheckedAt.getTime() < intervalMs) {
       return false;
     }
 
-    if (slot.mode === "random") {
-      return this.processSub2ApiErrorRandomScheduleSlot(now, {
-        ...slot,
-        slotKey: scopedSlotKey,
-      }, cursor);
-    }
-
-    const { scheduledAt, cursorUpdated } = await ensureScheduledRuntimeAt(
-      this.settings,
-      now,
-      {
-        ...slot,
-        slotKey: scopedSlotKey,
-      },
-      cursor,
-      RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
-    );
-    if (cursorUpdated) {
-      cursor.pendingSlotKey = scopedSlotKey;
-      cursor.scheduledAt = scheduledAt.toISOString();
-      cursor.updatedAt = now.toISOString();
-      cursor.skippedReason = "";
-    }
-
-    if (now.getTime() < scheduledAt.getTime()) {
-      return false;
-    }
-
-    const activeJobs = await this.jobs.listActiveJobs(10);
-    if (activeJobs.length > 0) {
+    const activeOrPending = await this.jobs.countActiveOrPendingJobs();
+    if (activeOrPending > 0) {
       await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: cursor.lastSlotKey || "",
-        pendingSlotKey: scopedSlotKey,
-        scheduledAt: scheduledAt.toISOString(),
-        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
+        ...cursor,
+        lastCheckedAt: cursor.lastCheckedAt || "",
         updatedAt: now.toISOString(),
-        skippedReason: "active-jobs",
+        skippedReason: "active-or-pending-jobs",
       });
       return false;
     }
 
-    const hasAvailableAccount = typeof this.jobs.hasAvailableSub2ApiErrorRecoveryAccount === "function"
-      ? await this.jobs.hasAvailableSub2ApiErrorRecoveryAccount()
-      : false;
-    if (!hasAvailableAccount) {
+    const requestedCount = config.mode === "random" ? 1 : Math.max(1, Math.round(Number(config.count || 1)));
+    const accounts = typeof this.jobs.listSub2ApiErrorRecoveryAccounts === "function"
+      ? await this.jobs.listSub2ApiErrorRecoveryAccounts(requestedCount)
+      : [];
+    if (accounts.length === 0) {
       await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: cursor.lastSlotKey || "",
+        ...cursor,
+        lastCheckedAt: now.toISOString(),
         pendingSlotKey: "",
-        scheduledAt: scheduledAt.toISOString(),
+        scheduledAt: now.toISOString(),
         nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
         updatedAt: now.toISOString(),
         skippedReason: "sub2api-error-empty",
@@ -280,21 +248,28 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
 
+    const jobPayloads = accounts.map(account => ({
+      oauthOnly: true,
+      mailboxSource: "sub2api-error" as const,
+      sub2apiAccountId: account.id,
+    }));
     await this.jobs.createBatch({
-      name: `Sub2API-Recovery-${slot.slotKey}`,
-      mode: slot.mode === "sequential" ? "sequential" : slot.count > 1 ? "parallel" : "sequential",
-      count: slot.count,
+      name: `Sub2API-Recovery-${formatLocalSlotKey(now)}`,
+      mode: config.mode === "sequential" || config.mode === "random" ? "sequential" : config.count > 1 ? "parallel" : "sequential",
+      count: jobPayloads.length,
       payload: {
         oauthOnly: true,
         mailboxSource: "sub2api-error",
       },
+      jobPayloads,
       worker: await this.jobs.getWorkerSnapshot(),
     });
 
     await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-      lastSlotKey: scopedSlotKey,
+      ...cursor,
+      lastCheckedAt: now.toISOString(),
       pendingSlotKey: "",
-      scheduledAt: scheduledAt.toISOString(),
+      scheduledAt: now.toISOString(),
       nextAdvanceMs: 0,
       updatedAt: now.toISOString(),
       skippedReason: "",
@@ -376,187 +351,6 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       updatedAt: now.toISOString(),
       skippedReason: "",
     });
-  }
-
-  private async processSub2ApiErrorRandomScheduleSlot(
-    now: Date,
-    slot: ResolvedScheduleSlot,
-    cursor: RuntimeScheduleCursor,
-  ): Promise<boolean> {
-    const dispatchedCount = cursor.pendingSlotKey === slot.slotKey
-      ? clampScheduleCount(cursor.randomDispatchedCount, 0, slot.count)
-      : 0;
-    let scheduledAt = parseScheduleDate(cursor.pendingSlotKey === slot.slotKey ? cursor.scheduledAt : "");
-
-    if (!scheduledAt) {
-      scheduledAt = pickRandomScheduledRuntimeAt(slot, dispatchedCount, slot.count, cursor.nextAdvanceMs);
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: cursor.lastSlotKey || "",
-        pendingSlotKey: slot.slotKey,
-        scheduledAt: scheduledAt.toISOString(),
-        randomDispatchedCount: dispatchedCount,
-        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "",
-      });
-    }
-
-    if (now.getTime() < scheduledAt.getTime()) {
-      return false;
-    }
-
-    const activeJobs = await this.jobs.listActiveJobs(10);
-    if (activeJobs.length > 0) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: cursor.lastSlotKey || "",
-        pendingSlotKey: slot.slotKey,
-        scheduledAt: scheduledAt.toISOString(),
-        randomDispatchedCount: dispatchedCount,
-        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "active-jobs",
-      });
-      return false;
-    }
-
-    const hasAvailableAccount = typeof this.jobs.hasAvailableSub2ApiErrorRecoveryAccount === "function"
-      ? await this.jobs.hasAvailableSub2ApiErrorRecoveryAccount()
-      : false;
-    if (!hasAvailableAccount) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: cursor.lastSlotKey || "",
-        pendingSlotKey: "",
-        scheduledAt: scheduledAt.toISOString(),
-        randomDispatchedCount: dispatchedCount,
-        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "sub2api-error-empty",
-      });
-      return false;
-    }
-
-    const nextDispatchedCount = dispatchedCount + 1;
-    await this.jobs.createBatch({
-      name: formatSub2ApiErrorScheduleBatchName(slot, nextDispatchedCount),
-      mode: "sequential",
-      count: 1,
-      payload: {
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      },
-      worker: await this.jobs.getWorkerSnapshot(),
-    });
-
-    if (nextDispatchedCount >= slot.count) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        lastSlotKey: slot.slotKey,
-        pendingSlotKey: "",
-        scheduledAt: scheduledAt.toISOString(),
-        randomDispatchedCount: nextDispatchedCount,
-        nextAdvanceMs: 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "",
-      });
-      return true;
-    }
-
-    const nextScheduledAt = pickRandomScheduledRuntimeAt(slot, nextDispatchedCount, slot.count);
-    await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-      lastSlotKey: cursor.lastSlotKey || "",
-      pendingSlotKey: slot.slotKey,
-      scheduledAt: nextScheduledAt.toISOString(),
-      randomDispatchedCount: nextDispatchedCount,
-      nextAdvanceMs: 0,
-      updatedAt: now.toISOString(),
-      skippedReason: "",
-    });
-    return true;
-  }
-
-  private async processSub2ApiErrorContinuousRuntime(now: Date, config: RuntimeScheduleConfig): Promise<boolean> {
-    if (!isWithinScheduleWindow(now, config)) {
-      return false;
-    }
-
-    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
-      {
-        lastSlotKey: "",
-        pendingSlotKey: "",
-        scheduledAt: "",
-        nextAdvanceMs: 0,
-        skippedReason: "",
-        updatedAt: "",
-      },
-    );
-    const lastFinishedAt = new Date(String(cursor.lastContinuousFinishedAt || ""));
-    if (
-      Number.isFinite(lastFinishedAt.getTime())
-      && now.getTime() - lastFinishedAt.getTime() < CONTINUOUS_SCHEDULE_FINISH_GAP_MS
-    ) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        ...cursor,
-        lastSlotKey: "",
-        pendingSlotKey: "",
-        scheduledAt: now.toISOString(),
-        nextAdvanceMs: 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "continuous-finish-gap",
-      });
-      return false;
-    }
-
-    const activeOrPending = await this.jobs.countActiveOrPendingJobs();
-    if (activeOrPending > 0) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        ...cursor,
-        lastSlotKey: "",
-        pendingSlotKey: "",
-        scheduledAt: now.toISOString(),
-        nextAdvanceMs: 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "active-or-pending-jobs",
-      });
-      return false;
-    }
-
-    const hasAvailableAccount = typeof this.jobs.hasAvailableSub2ApiErrorRecoveryAccount === "function"
-      ? await this.jobs.hasAvailableSub2ApiErrorRecoveryAccount()
-      : false;
-    if (!hasAvailableAccount) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        ...cursor,
-        lastSlotKey: "",
-        pendingSlotKey: "",
-        scheduledAt: now.toISOString(),
-        nextAdvanceMs: 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "sub2api-error-empty",
-      });
-      return false;
-    }
-
-    await this.jobs.createBatch({
-      name: `Sub2API-Recovery-Continuous-${formatLocalSlotKey(now)}`,
-      mode: config.count > 1 ? "parallel" : "sequential",
-      count: config.count,
-      payload: {
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      },
-      worker: await this.jobs.getWorkerSnapshot(),
-    });
-
-    await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-      ...cursor,
-      lastSlotKey: "",
-      pendingSlotKey: "",
-      scheduledAt: now.toISOString(),
-      nextAdvanceMs: 0,
-      updatedAt: now.toISOString(),
-      skippedReason: "",
-    });
-    return true;
   }
 
   private async processContinuousRuntime(now: Date, config: RuntimeScheduleConfig): Promise<void> {
@@ -857,16 +651,6 @@ function formatScheduleBatchName(slot: ResolvedScheduleSlot, runIndex: number): 
     return `Schedule-${slot.slotKey}-${runIndex}/${slot.count}`;
   }
   return `Schedule-${slot.slotKey}`;
-}
-
-function formatSub2ApiErrorScheduleBatchName(slot: ResolvedScheduleSlot, runIndex: number): string {
-  const slotKey = slot.slotKey.startsWith(SUB2API_ERROR_SCHEDULE_PREFIX)
-    ? slot.slotKey.slice(SUB2API_ERROR_SCHEDULE_PREFIX.length)
-    : slot.slotKey;
-  if (slot.mode === "random" && slot.count > 1) {
-    return `Sub2API-Recovery-${slotKey}-${runIndex}/${slot.count}`;
-  }
-  return `Sub2API-Recovery-${slotKey}`;
 }
 
 function resolveScheduleWindow(now: Date, windowStart: string, windowEnd: string): { start: Date; end: Date } | null {
