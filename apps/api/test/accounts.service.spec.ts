@@ -112,3 +112,116 @@ describe("AccountsService.list", () => {
     sqlite.close();
   });
 });
+
+describe("AccountsService.exportSub2ApiAccounts", () => {
+  it("exports selected account tokens in import JSON format", async () => {
+    const { sqlite, db } = createInMemoryDb();
+    const service = new AccountsService({ db } as any);
+
+    await db.insert(schema.accounts).values([
+      createAccount({
+        id: "account-1",
+        runId: "run-1",
+        email: "alpha@example.com",
+        name: "Alpha",
+        createdAt: "2024-01-01T00:00:00Z",
+        updatedAt: "2024-01-01T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-2",
+        runId: "run-2",
+        email: "beta@example.com",
+        name: "Beta",
+        createdAt: "2024-01-02T00:00:00Z",
+        updatedAt: "2024-01-02T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-3",
+        runId: "run-3",
+        email: "missing-token@example.com",
+        name: "Missing",
+        createdAt: "2024-01-03T00:00:00Z",
+        updatedAt: "2024-01-03T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-4",
+        runId: "run-4",
+        email: "disabled@example.com",
+        name: "Disabled",
+        status: "disabled",
+        createdAt: "2024-01-04T00:00:00Z",
+        updatedAt: "2024-01-04T00:00:00Z",
+      }),
+    ]);
+    await db.insert(schema.tokens).values([
+      {
+        id: "token-1",
+        runId: "run-1",
+        email: "alpha@example.com",
+        accessToken: "access-alpha",
+        refreshToken: "refresh-alpha",
+        idToken: "id-alpha",
+        expiresIn: 3600,
+        accountId: "remote-account-1",
+        createdAt: "2024-01-01T00:10:00Z",
+      },
+      {
+        id: "token-2",
+        runId: "run-2",
+        email: "beta@example.com",
+        accessToken: "access-beta",
+        refreshToken: "refresh-beta",
+        idToken: "id-beta",
+        expiresIn: 3600,
+        accountId: "remote-account-2",
+        createdAt: "2024-01-02T00:10:00Z",
+      },
+      {
+        id: "token-4",
+        runId: "run-4",
+        email: "disabled@example.com",
+        accessToken: "access-disabled",
+        refreshToken: "refresh-disabled",
+        idToken: "id-disabled",
+        expiresIn: 3600,
+        accountId: "remote-account-4",
+        createdAt: "2024-01-04T00:10:00Z",
+      },
+    ]);
+
+    const exported = await service.exportSub2ApiAccounts([
+      "account-2",
+      "account-1",
+      "account-2",
+      "missing-account",
+      "account-3",
+      "account-4",
+    ]);
+
+    expect(exported).toEqual({
+      accounts: [
+        {
+          token: "access-beta",
+          refreshToken: "refresh-beta",
+          label: "beta@example.com",
+        },
+        {
+          token: "access-alpha",
+          refreshToken: "refresh-alpha",
+          label: "alpha@example.com",
+        },
+      ],
+    });
+
+    sqlite.close();
+  });
+
+  it("returns an empty import JSON payload when no ids are selected", async () => {
+    const { sqlite, db } = createInMemoryDb();
+    const service = new AccountsService({ db } as any);
+
+    await expect(service.exportSub2ApiAccounts([])).resolves.toEqual({ accounts: [] });
+
+    sqlite.close();
+  });
+});

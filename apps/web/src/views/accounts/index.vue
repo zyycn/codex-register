@@ -6,6 +6,30 @@
         title="帐号管理"
         description="查看账号状态、Sub2API 同步结果和最近更新时间"
       >
+        <div class="inline-flex h-9 items-center gap-2 rounded-(--ui-radius-sm) bg-(--ui-control) px-3 text-xs text-(--ui-text-muted)">
+          <AppIcon name="icon-[mdi--checkbox-marked-outline]" :size="14" />
+          <span class="whitespace-nowrap">已选 {{ selectedCount }} 个</span>
+        </div>
+        <BaseButton
+          variant="outline"
+          size="md"
+          class="w-auto flex-none whitespace-nowrap"
+          :disabled="selectedCount === 0 || exportLoading"
+          @click="clearSelectedAccounts"
+        >
+          清空
+        </BaseButton>
+        <BaseButton
+          variant="primary"
+          size="md"
+          class="w-auto flex-none whitespace-nowrap"
+          :disabled="selectedCount === 0"
+          :loading="exportLoading"
+          @click="downloadSelectedAccounts"
+        >
+          <AppIcon name="icon-[mdi--download]" :size="14" />
+          下载选中
+        </BaseButton>
         <div class="w-64 flex-none">
           <BaseInput
             v-model="searchDraft"
@@ -21,16 +45,33 @@
           重置
         </BaseButton>
       </AppPageHeader>
+      <div v-if="exportError" class="mt-3 rounded-(--ui-radius-sm) border border-[color-mix(in_srgb,var(--ui-danger)_28%,transparent)] bg-[color-mix(in_srgb,var(--ui-danger)_10%,transparent)] px-3 py-2 text-sm text-(--ui-danger)">
+        {{ exportError }}
+      </div>
     </div>
     <BaseTable class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="loading">
       <template #head>
+        <th class="w-12 py-3">
+          <BaseCheckbox v-model="currentPageSelected" bare :disabled="loading || accounts.length === 0" />
+        </th>
         <th class="py-3">邮箱</th>
         <th class="py-3">状态</th>
         <th class="py-3">Sub2API</th>
         <th class="py-3">更新时间</th>
         <th class="py-3">操作</th>
       </template>
-      <tr v-for="account in accounts" :key="account.id">
+      <tr
+        v-for="account in accounts"
+        :key="account.id"
+        :class="isAccountSelected(account.id) ? 'bg-[color-mix(in_srgb,var(--ui-accent)_8%,transparent)]' : ''"
+      >
+        <td class="py-3">
+          <BaseCheckbox
+            bare
+            :model-value="isAccountSelected(account.id)"
+            @update:model-value="checked => setAccountSelected(account.id, checked)"
+          />
+        </td>
         <td class="py-3">{{ account.email }}</td>
         <td class="py-3">
           <span :class="accountStatusPillClass()">
@@ -124,19 +165,24 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import AppIcon from "@/components/AppIcon.vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
+import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BasePagination from "@/components/ui/BasePagination.vue";
 import BaseTable from "@/components/ui/BaseTable.vue";
-import { listAccounts, uploadAccountSub2Api } from "@/api/accounts";
-import type { AccountRecord } from "@/api/accounts/type";
+import { exportSub2ApiAccounts, listAccounts, uploadAccountSub2Api } from "@/api/accounts";
+import type { AccountExportPayload, AccountRecord } from "@/api/accounts/type";
 import { usePaginatedList } from "@/composables/use-paginated-list";
 import { formatChinaTime } from "@/lib/datetime";
 
 const uploadingId = ref<string | null>(null);
+const exportLoading = ref(false);
+const exportError = ref("");
+const selectedAccountIds = ref<string[]>([]);
 const revealedAccountIds = ref<string[]>([]);
 const accountDialogOpen = ref(false);
 const selectedAccount = ref<AccountRecord | null>(null);
@@ -158,6 +204,25 @@ const {
   resetSearch,
 } = usePaginatedList<AccountRecord>(listAccounts);
 
+const selectedCount = computed(() => selectedAccountIds.value.length);
+const currentPageAccountIds = computed(() => accounts.value.map(account => account.id));
+const currentPageSelected = computed({
+  get: () =>
+    currentPageAccountIds.value.length > 0
+    && currentPageAccountIds.value.every(id => selectedAccountIds.value.includes(id)),
+  set: (selected: boolean) => {
+    if (selected) {
+      selectedAccountIds.value = [
+        ...selectedAccountIds.value,
+        ...currentPageAccountIds.value.filter(id => !selectedAccountIds.value.includes(id)),
+      ];
+      return;
+    }
+    const currentPageIds = new Set(currentPageAccountIds.value);
+    selectedAccountIds.value = selectedAccountIds.value.filter(id => !currentPageIds.has(id));
+  },
+});
+
 const upload = async (id: string) => {
   if (uploadingId.value) {
     return;
@@ -168,6 +233,46 @@ const upload = async (id: string) => {
     await load();
   } finally {
     uploadingId.value = null;
+  }
+};
+
+const isAccountSelected = (accountId: string) => selectedAccountIds.value.includes(accountId);
+
+const setAccountSelected = (accountId: string, selected: boolean) => {
+  exportError.value = "";
+  if (selected) {
+    if (!selectedAccountIds.value.includes(accountId)) {
+      selectedAccountIds.value = [...selectedAccountIds.value, accountId];
+    }
+    return;
+  }
+  selectedAccountIds.value = selectedAccountIds.value.filter(id => id !== accountId);
+};
+
+const clearSelectedAccounts = () => {
+  selectedAccountIds.value = [];
+  exportError.value = "";
+};
+
+const downloadSelectedAccounts = async () => {
+  if (exportLoading.value || selectedAccountIds.value.length === 0) {
+    return;
+  }
+  exportLoading.value = true;
+  exportError.value = "";
+  try {
+    const payload = await exportSub2ApiAccounts(selectedAccountIds.value);
+    if (payload.accounts.length === 0) {
+      exportError.value = "选中的账号没有可导出的 token";
+      return;
+    }
+    downloadJson(payload, `sub2api-accounts-${formatDownloadTimestamp()}.json`);
+  }
+  catch (error) {
+    exportError.value = error instanceof Error ? error.message : "导出失败";
+  }
+  finally {
+    exportLoading.value = false;
   }
 };
 
@@ -285,6 +390,20 @@ const canUpload = (account: AccountRecord) =>
 
 const isSuccessfulSub2ApiStatus = (status?: string | null) =>
   status === "success" || status === "uploaded" || status === "updated";
+
+const downloadJson = (payload: AccountExportPayload, filename: string) => {
+  const blob = new Blob([JSON.stringify(payload, null, 2), "\n"], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+};
+
+const formatDownloadTimestamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
 onMounted(load);
 </script>

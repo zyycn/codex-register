@@ -7,15 +7,18 @@ const props = withDefaults(
   defineProps<{
     label?: string;
     disabled?: boolean;
+    bare?: boolean;
   }>(),
   {
     label: "",
     disabled: false,
+    bare: false,
   },
 );
 
 const shellClass = computed(() => [
-  "inline-flex max-w-full min-w-0 self-start items-center gap-3 rounded-(--ui-radius-sm) ui-control-sunken pl-3 pr-4 py-2 text-sm text-(--ui-text)",
+  "inline-flex max-w-full min-w-0 self-start items-center text-sm text-(--ui-text)",
+  props.bare ? "gap-0 p-0" : "gap-3 rounded-(--ui-radius-sm) ui-control-sunken pl-3 pr-4 py-2",
   props.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
 ]);
 
@@ -23,7 +26,9 @@ const boxClass = computed(() => [
   "flex h-5 w-5 items-center justify-center rounded-[10px] border transition duration-200",
   model.value
     ? "border-(--ui-border-strong) bg-[linear-gradient(135deg,var(--ui-primary-start),var(--ui-primary-end))] text-white shadow-(--ui-shadow-soft)"
-    : "ui-control-sunken border-(--ui-border) text-transparent",
+    : props.bare
+      ? "border-(--ui-border-strong) bg-transparent text-transparent"
+      : "ui-control-sunken border-(--ui-border) text-transparent",
 ]);
 </script>
 

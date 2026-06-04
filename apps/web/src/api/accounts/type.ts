@@ -10,3 +10,13 @@ export interface AccountRecord {
   sub2apiMessage?: string;
   sub2apiUpdatedAt?: string | null;
 }
+
+export interface AccountExportItem {
+  token: string;
+  refreshToken: string;
+  label: string;
+}
+
+export interface AccountExportPayload {
+  accounts: AccountExportItem[];
+}

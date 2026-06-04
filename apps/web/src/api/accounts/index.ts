@@ -1,6 +1,6 @@
 import request from "@/lib/request";
 
-import type { AccountRecord } from "./type";
+import type { AccountExportPayload, AccountRecord } from "./type";
 import type { PaginatedResult, PaginationParams } from "@/types/pagination";
 
 export async function listAccounts(params: PaginationParams): Promise<PaginatedResult<AccountRecord>> {
@@ -20,5 +20,13 @@ export async function uploadAccountSub2Api(id: string): Promise<void> {
     method: "post",
     url: `/accounts/${id}/upload-sub2api`,
     data: {},
+  });
+}
+
+export async function exportSub2ApiAccounts(accountIds: string[]): Promise<AccountExportPayload> {
+  return request<AccountExportPayload>({
+    method: "post",
+    url: "/accounts/export-sub2api",
+    data: { accountIds },
   });
 }

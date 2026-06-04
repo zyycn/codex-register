@@ -29,6 +29,16 @@ export type AccountListPage = {
   totalPages: number;
 };
 
+export type Sub2ApiImportAccount = {
+  token: string;
+  refreshToken: string;
+  label: string;
+};
+
+export type Sub2ApiImportPayload = {
+  accounts: Sub2ApiImportAccount[];
+};
+
 @Injectable()
 export class AccountsService {
   constructor(private readonly drizzle: DrizzleService) {}
@@ -123,6 +133,39 @@ export class AccountsService {
     return token ?? null;
   }
 
+  async exportSub2ApiAccounts(accountIds: string[]): Promise<Sub2ApiImportPayload> {
+    const selectedIds = dedupeAccountIds(accountIds);
+    if (selectedIds.length === 0) {
+      return { accounts: [] };
+    }
+
+    const rows = await this.drizzle.db
+      .select({
+        id: accounts.id,
+        email: accounts.email,
+        token: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+      })
+      .from(accounts)
+      .innerJoin(tokens, eq(tokens.runId, accounts.runId))
+      .where(and(
+        inArray(accounts.id, selectedIds),
+        eq(accounts.status, "completed"),
+      ));
+    const rowById = new Map(rows.map((row) => [row.id, row]));
+
+    return {
+      accounts: selectedIds
+        .map((id) => rowById.get(id))
+        .filter((row): row is NonNullable<typeof row> => Boolean(row))
+        .map((row) => ({
+          token: row.token,
+          refreshToken: row.refreshToken,
+          label: row.email,
+        })),
+    };
+  }
+
   async updateSub2ApiStatus(
     id: string,
     params: { status: string; message: string },
@@ -149,4 +192,18 @@ export class AccountsService {
       })
       .where(eq(accounts.id, id));
   }
+}
+
+function dedupeAccountIds(accountIds: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of accountIds) {
+    const value = String(id || "").trim();
+    if (!value || seen.has(value)) {
+      continue;
+    }
+    seen.add(value);
+    result.push(value);
+  }
+  return result;
 }

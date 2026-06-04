@@ -7,7 +7,7 @@ import {
 import type { AutomationConfig } from "../automation/automation.types";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { SettingsService } from "../settings/settings.service";
-import type { AccountListPage } from "./accounts.service";
+import type { AccountListPage, Sub2ApiImportPayload } from "./accounts.service";
 import { AccountsService } from "./accounts.service";
 
 @Controller("accounts")
@@ -29,6 +29,14 @@ export class AccountsController {
       pageSize: pageSize ? Number.parseInt(pageSize, 10) : undefined,
       search,
     });
+  }
+
+  @Post("export-sub2api")
+  async exportSub2Api(
+    @Body() body: { accountIds?: unknown },
+  ): Promise<Sub2ApiImportPayload> {
+    const accountIds = Array.isArray(body.accountIds) ? body.accountIds.map((id) => String(id)) : [];
+    return this.accounts.exportSub2ApiAccounts(accountIds);
   }
 
   @Post(":id/upload-sub2api")
