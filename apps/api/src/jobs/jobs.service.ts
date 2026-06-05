@@ -897,12 +897,16 @@ export class JobsService {
     }
     const errorInfo = classifyAutomationError(result.error);
     if (errorInfo?.code === "phone_required") {
-      const handled = await this.markSub2ApiRecoveryAccountPhoneVerification(accountId, email, result);
-      if (handled) {
-        return;
+      if (!await this.isSmsDisabledForRecovery()) {
+        const handled = await this.markSub2ApiRecoveryAccountPhoneVerification(accountId, email, result);
+        if (handled) {
+          return;
+        }
       }
     }
-    const reason = String(result.error || "").trim() || "recovery failed";
+    const reason = errorInfo?.code === "phone_required"
+      ? "手机号验证"
+      : String(result.error || "").trim() || "recovery failed";
 
     await this.resources.markSub2ApiErrorAccountDisabled({
       accountId,
@@ -922,6 +926,14 @@ export class JobsService {
         reason,
       },
     });
+  }
+
+  private async isSmsDisabledForRecovery(): Promise<boolean> {
+    if (typeof this.settings.ensureRuntimeOverrides !== "function") {
+      return true;
+    }
+    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    return String(runtimeOverrides?.sms?.provider || "none").trim().toLowerCase() === "none";
   }
 
   private async markSub2ApiRecoveryAccountPhoneVerification(

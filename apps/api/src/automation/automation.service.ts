@@ -157,7 +157,9 @@ export class AutomationService {
     };
     identity.assertNotStopped = ensureNotStopped;
     identity.smsActivationBroker = smsActivationBroker;
-    identity.failFastOnPhoneVerification = oauthOnly && config.mail.provider === "sub2api-error-mailpool";
+    identity.failFastOnPhoneVerification = oauthOnly
+      && config.mail.provider === "sub2api-error-mailpool"
+      && config.sms.provider === "none";
 
     const { runId, artifactsDir } = buildBrowserSessionPaths(config, {
       runId: options.runId,
