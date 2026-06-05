@@ -1271,6 +1271,24 @@ async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams
     throw new Error("OAuth 流程进入手机号验证");
   }
 
+  if (!params.context.smsActivationBroker) {
+    const title = await params.oauthPage.title().catch(() => "");
+    const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
+    await recordPageSnapshot(params.oauthPage, {
+      label: "oauth-phone-verification",
+      level: "warn",
+      emoji: "📵",
+      message: "OAuth 进入 phone-verification",
+      meta: {
+        url: params.oauthPage.url(),
+        title,
+        body: summarizeDiagnosticText(body),
+      },
+    });
+    await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-phone-verification-${params.stepIndex + 1}`).catch(() => {});
+    throw new Error("OAuth 流程进入手机号验证（电话号码必填），但未配置 SMS provider");
+  }
+
   const transition = await waitForOAuthPhoneOtpSubmissionTransition(
     params.oauthPage,
     params.consentPathFragment,

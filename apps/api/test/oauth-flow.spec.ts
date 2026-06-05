@@ -1811,6 +1811,31 @@ describe("handleOAuthPhoneVerificationState", () => {
     })).rejects.toThrow("OAuth 流程进入手机号验证");
   });
 
+  it("fails fast on phone-verification when SMS is not configured", async () => {
+    const page = {
+      url: () => "https://auth.openai.com/phone-verification",
+      title: jest.fn().mockResolvedValue("Phone verification"),
+      evaluate: jest.fn().mockResolvedValue("查看你的手机 继续 重新发送短信"),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthPhoneVerificationState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {} as any,
+      logger: {} as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).rejects.toThrow("OAuth 流程进入手机号验证（电话号码必填），但未配置 SMS provider");
+
+    expect(mockedRecordPageSnapshot).toHaveBeenCalledWith(asOAuthPage(page), expect.objectContaining({
+      label: "oauth-phone-verification",
+      message: "OAuth 进入 phone-verification",
+    }));
+  });
+
   it("fails fast when a standalone phone-verification page shows an invalid code", async () => {
     const page = {
       __flowDelayMs: 1,
@@ -1845,7 +1870,9 @@ describe("handleOAuthPhoneVerificationState", () => {
       oauthPage: asOAuthPage(page),
       oauthTimeoutMs: 1000,
       artifactsDir: "/tmp",
-      context: {} as any,
+      context: {
+        smsActivationBroker: {},
+      } as any,
       logger: {} as any,
       callbackState: { callbackUrl: "" },
       stepIndex: 0,
