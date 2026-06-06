@@ -9,7 +9,7 @@ interface ApiErrorPayload {
   error?: string;
 }
 
-export class ApiRequestError extends Error {
+class ApiRequestError extends Error {
   readonly status: number;
   readonly detail: string;
 

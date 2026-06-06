@@ -3,7 +3,7 @@ import type { RuntimeStatsResponse } from "@/api/dashboard/type";
 import type { DashboardRunRecord } from "@/api/dashboard/type";
 import type { RunLogEntry } from "@/api/runs/type";
 
-export type RuntimeNoticeVariant = "success" | "error" | "info" | "warning";
+type RuntimeNoticeVariant = "success" | "error" | "info" | "warning";
 export type RuntimeLogFilter = "all" | "success" | "warn" | "error";
 
 export interface RuntimeNotice {

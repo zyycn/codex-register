@@ -5,11 +5,11 @@ import utc from "dayjs/plugin/utc";
 dayjs.extend(utc);
 dayjs.extend(timezone);
 
-export const APP_TIME_ZONE = "Asia/Shanghai";
+const APP_TIME_ZONE = "Asia/Shanghai";
 
 dayjs.tz.setDefault(APP_TIME_ZONE);
 
-export const toAppTime = (value?: string | number | Date | null) => {
+const toAppTime = (value?: string | number | Date | null) => {
   if (!value) {
     return null;
   }

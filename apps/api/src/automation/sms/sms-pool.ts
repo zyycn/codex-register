@@ -17,7 +17,7 @@ import {
   type SmsPoolLocalCountry,
 } from "./sms-pool-countries";
 
-export const SMS_POOL_DEFAULT_BASE_URL = "https://api.smspool.net";
+const SMS_POOL_DEFAULT_BASE_URL = "https://api.smspool.net";
 const SMS_POOL_DEFAULT_SERVICE = "671";
 const SMS_POOL_DEFAULT_COUNTRY = 1;
 const SMS_POOL_DEFAULT_POLL_ATTEMPTS = 48;
@@ -47,7 +47,7 @@ export interface SmsPoolProviderConfig {
   logger?: RunLogger;
 }
 
-export interface SmsPoolNumberRequestOptions {
+interface SmsPoolNumberRequestOptions {
   service: string | number;
   country: string | number;
   pool?: string | number;
@@ -56,7 +56,7 @@ export interface SmsPoolNumberRequestOptions {
   pricingOption?: number;
 }
 
-export interface SmsPoolActivation extends SmsActivation {
+interface SmsPoolActivation extends SmsActivation {
   activationId: string;
   phoneNumber: string;
   expiry?: number;
@@ -67,14 +67,14 @@ export interface SmsPoolActivation extends SmsActivation {
   cost?: number;
 }
 
-export interface SmsPoolVerificationCode extends SmsVerificationCode {
+interface SmsPoolVerificationCode extends SmsVerificationCode {
   code: string;
   source: "sms" | "status";
   text?: string;
   rawStatus: unknown;
 }
 
-export interface SmsPoolWaitForCodeOptions extends SmsWaitForCodeOptions {
+interface SmsPoolWaitForCodeOptions extends SmsWaitForCodeOptions {
   completeOnCode?: boolean;
   pollAttempts?: number;
   pollIntervalMs?: number;
@@ -120,7 +120,7 @@ export interface SmsPoolPoolOption {
   disabled: boolean;
 }
 
-export class SmsPoolApiError extends Error {
+class SmsPoolApiError extends Error {
   readonly endpoint: string;
   readonly httpStatus?: number;
   readonly payload?: unknown;
@@ -1849,11 +1849,3 @@ export async function getSmsPoolPools(
     .filter((item): item is SmsPoolPoolOption => item != null)
     .sort((left, right) => left.id - right.id);
 }
-
-export const SMS_POOL_DEFAULTS = {
-  baseUrl: SMS_POOL_DEFAULT_BASE_URL,
-  service: SMS_POOL_DEFAULT_SERVICE,
-  country: SMS_POOL_DEFAULT_COUNTRY,
-  pollAttempts: SMS_POOL_DEFAULT_POLL_ATTEMPTS,
-  pollIntervalMs: SMS_POOL_DEFAULT_POLL_INTERVAL_MS,
-} as const;

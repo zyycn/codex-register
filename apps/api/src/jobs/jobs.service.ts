@@ -51,7 +51,7 @@ const RUN_LOG_SUMMARY_LIMIT = 20;
 const MAILBOX_POOL_EXHAUSTED_ERROR = "MailPool 邮箱池已耗尽";
 const MAILBOX_POOL_EMPTY_WARNING = "邮箱池已空，请补充账号";
 const SMS_PROVIDER_NO_BALANCE_WARNING = "SMS 余额不足，已停止任务和定时任务";
-export const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
+const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
   intervalMs: 0,
 } as const;
 

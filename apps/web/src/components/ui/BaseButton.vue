@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Component } from "vue";
 import { computed } from "vue";
 
 const props = withDefaults(
@@ -8,9 +7,6 @@ const props = withDefaults(
     size?: "sm" | "md" | "lg";
     full?: boolean;
     active?: boolean;
-    as?: string | Component;
-    to?: string;
-    href?: string;
     type?: "button" | "submit" | "reset";
     disabled?: boolean;
     loading?: boolean;
@@ -20,7 +16,6 @@ const props = withDefaults(
     size: "md",
     full: false,
     active: false,
-    as: "button",
     type: "button",
     disabled: false,
     loading: false,
@@ -53,11 +48,8 @@ const isDisabled = computed(() => props.disabled || props.loading);
 </script>
 
 <template>
-  <component
-    :is="props.as"
-    :to="props.to"
-    :href="props.href"
-    :type="props.as === 'button' ? props.type : undefined"
+  <button
+    :type="props.type"
     :disabled="isDisabled"
     :aria-busy="props.loading"
     :class="[
@@ -71,7 +63,7 @@ const isDisabled = computed(() => props.disabled || props.loading);
   >
     <span v-if="props.loading" class="base-button__spinner" aria-hidden="true" />
     <slot />
-  </component>
+  </button>
 </template>
 
 <style scoped>

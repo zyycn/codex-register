@@ -169,7 +169,7 @@ export interface HeroSmsNumberRequestOptions {
   phoneException?: string | string[];
 }
 
-export interface HeroSmsActivation extends SmsActivation {
+interface HeroSmsActivation extends SmsActivation {
   activationId: string;
   phoneNumber: string;
   expiresAt?: Date;
@@ -183,7 +183,7 @@ export interface HeroSmsActivation extends SmsActivation {
   activationOperator?: string;
 }
 
-export interface HeroSmsStatusPayload {
+interface HeroSmsStatusPayload {
   verificationType?: number;
   sms?: {
     dateTime?: string;
@@ -200,7 +200,7 @@ export interface HeroSmsStatusPayload {
   };
 }
 
-export interface HeroSmsVerificationCode extends SmsVerificationCode {
+interface HeroSmsVerificationCode extends SmsVerificationCode {
   code: string;
   source: "sms" | "call" | "status";
   text?: string;
@@ -209,7 +209,7 @@ export interface HeroSmsVerificationCode extends SmsVerificationCode {
   rawStatus: unknown;
 }
 
-export interface HeroSmsWaitForCodeOptions extends SmsWaitForCodeOptions {
+interface HeroSmsWaitForCodeOptions extends SmsWaitForCodeOptions {
   markReady?: boolean;
   completeOnCode?: boolean;
   pollAttempts?: number;
@@ -256,7 +256,7 @@ type HeroSmsOperatorOffer = HeroSmsOperatorOption & {
   verificationsOffers?: unknown;
 };
 
-export class HeroSmsApiError extends Error {
+class HeroSmsApiError extends Error {
   readonly action: string;
   readonly httpStatus?: number;
   readonly payload: unknown;

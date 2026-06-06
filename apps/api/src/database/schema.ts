@@ -5,7 +5,9 @@ export const appSettings = sqliteTable("app_settings", {
   key: text("key").notNull(),
   valueJson: text("value_json").notNull(),
   updatedAt: text("updated_at").notNull(),
-});
+}, (table) => ({
+  keyIndex: uniqueIndex("app_settings_key_unique").on(table.key),
+}));
 
 export const jobBatches = sqliteTable("job_batches", {
   id: text("id").primaryKey(),
@@ -48,7 +50,9 @@ export const runs = sqliteTable("runs", {
   resultJson: text("result_json"),
   errorText: text("error_text"),
   logsJson: text("logs_json").notNull(),
-});
+}, (table) => ({
+  jobIdIndex: uniqueIndex("runs_job_id_unique").on(table.jobId),
+}));
 
 export const runEvents = sqliteTable("run_events", {
   id: text("id").primaryKey(),
@@ -102,7 +106,9 @@ export const accounts = sqliteTable("accounts", {
   errorText: text("error_text"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
-});
+}, (table) => ({
+  runIdIndex: uniqueIndex("accounts_run_id_unique").on(table.runId),
+}));
 
 export const tokens = sqliteTable("tokens", {
   id: text("id").primaryKey(),
@@ -114,7 +120,9 @@ export const tokens = sqliteTable("tokens", {
   expiresIn: integer("expires_in").notNull(),
   accountId: text("account_id").notNull(),
   createdAt: text("created_at").notNull(),
-});
+}, (table) => ({
+  runIdIndex: uniqueIndex("tokens_run_id_unique").on(table.runId),
+}));
 
 export const smsActivationBindings = sqliteTable("sms_activation_bindings", {
   id: text("id").primaryKey(),

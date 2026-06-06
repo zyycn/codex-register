@@ -8,7 +8,6 @@ import { AppModule } from "../src/app.module";
 import { configureApp } from "../src/app.setup";
 import {
   HTML_CACHE_CONTROL,
-  STATIC_ASSET_CACHE_CONTROL,
   webIndexPath,
 } from "../src/ui/ui.module";
 
@@ -48,6 +47,6 @@ describe("UI routes (e2e)", () => {
       .get(String(assetMatch?.[0]))
       .expect(200);
 
-    expect(response.headers["cache-control"]).toBe(STATIC_ASSET_CACHE_CONTROL);
+    expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
   });
 });

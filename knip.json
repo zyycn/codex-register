@@ -1,0 +1,34 @@
+{
+  "$schema": "https://unpkg.com/knip@latest/schema.json",
+  "entry": [
+    "package.json",
+    "scripts/**/*.mjs",
+    "docker/**/*.mjs",
+    "docker/**/*.sh",
+    "docker/**/*.test.mjs",
+    "apps/api/src/main.ts",
+    "apps/api/scripts/**/*.mjs",
+    "apps/api/test/**/*.spec.ts",
+    "apps/api/test/**/*.e2e-spec.ts",
+    "apps/web/index.html",
+    "apps/web/src/main.ts"
+  ],
+  "project": [
+    "apps/api/src/**/*.ts",
+    "apps/api/test/**/*.ts",
+    "apps/api/scripts/**/*.mjs",
+    "apps/web/src/**/*.ts",
+    "apps/web/src/**/*.vue",
+    "scripts/**/*.mjs",
+    "docker/**/*.mjs",
+    "docker/**/*.sh",
+    "docker/**/*.test.mjs"
+  ],
+  "ignoreDependencies": [
+    "@iconify-json/mdi",
+    "@iconify-json/simple-icons",
+    "@nestjs/schematics",
+    "cloakbrowser",
+    "vue-tsc"
+  ]
+}

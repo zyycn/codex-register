@@ -45,8 +45,8 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsPoolPollIntervalMs",
 ] as const;
 
-export type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
-export type DbBackedSmsField = (typeof DB_BACKED_SMS_FIELDS)[number];
+type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
+type DbBackedSmsField = (typeof DB_BACKED_SMS_FIELDS)[number];
 export type RuntimeMailOverrides = Partial<Pick<MailConfig, DbBackedMailField>>;
 export type RuntimeSmsOverrides = Partial<Pick<SmsConfig, DbBackedSmsField>>;
 
@@ -115,14 +115,6 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
   };
 }
 
-export function defaultRuntimeOverridesFromConfig(config: AutomationConfig): RuntimeConfigOverrides {
-  const fallback = defaultRuntimeOverrides();
-  return {
-    ...fallback,
-    sms: pickRuntimeSmsOverrides(config.sms),
-  };
-}
-
 function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
   return {
     provider: config.provider,
@@ -148,7 +140,7 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
   };
 }
 
-export function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationConfig {
+function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationConfig {
   const source = parsed;
 
   const config = {

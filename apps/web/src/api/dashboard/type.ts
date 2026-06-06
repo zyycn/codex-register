@@ -20,7 +20,7 @@ export interface DashboardRunRecord {
   startUrl: string | null;
 }
 
-export interface WorkerSettings {
+interface WorkerSettings {
   intervalMs: number;
 }
 

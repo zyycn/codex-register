@@ -9,6 +9,8 @@ import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import { SettingsService } from "../settings/settings.service";
 import type { AccountListPage, Sub2ApiImportPayload } from "./accounts.service";
 import { AccountsService } from "./accounts.service";
+import { ExportSub2ApiDto } from "./dto/export-sub2api.dto";
+import { UploadSub2ApiDto } from "./dto/upload-sub2api.dto";
 
 @Controller("accounts")
 export class AccountsController {
@@ -33,7 +35,7 @@ export class AccountsController {
 
   @Post("export-sub2api")
   async exportSub2Api(
-    @Body() body: { accountIds?: unknown },
+    @Body() body: ExportSub2ApiDto,
   ): Promise<Sub2ApiImportPayload> {
     const accountIds = Array.isArray(body.accountIds) ? body.accountIds.map((id) => String(id)) : [];
     return this.accounts.exportSub2ApiAccounts(accountIds);
@@ -42,7 +44,7 @@ export class AccountsController {
   @Post(":id/upload-sub2api")
   async uploadSub2Api(
     @Param("id") id: string,
-    @Body() body: { apiUrl?: string; apiKey?: string; groupIds?: string; accountPriority?: number | string },
+    @Body() body: UploadSub2ApiDto,
   ): Promise<{ ok: boolean; message: string }> {
     const account = await this.accounts.findById(id);
     if (!account) {

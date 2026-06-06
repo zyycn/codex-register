@@ -100,44 +100,38 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider === "sub2api-error-mailpool") {
-      return false;
-    }
-    if (!isMailboxPoolProvider(config.mail.provider)) {
-      return false;
-    }
-
-    const errorInfo = classifyAutomationError(error);
-    if (errorInfo?.code !== "mailbox_code_timeout") {
-      return false;
-    }
-
-    const target = resolveMailboxPoolTarget(config, mailboxAccount);
-    if (!target) {
-      return false;
-    }
-
-    if (target.kind === "oauth-mailbox") {
-      await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
-        reason: errorInfo.code,
-      });
-    } else {
-      await this.resources.markMailboxPoolEntryDisabledByEmail(target.email, {
-        reason: errorInfo.code,
-      });
-    }
-    logger?.warn("邮箱验证码持续未到，已停用邮箱池条目", {
-      email: target.email,
-      poolEntryId: target.kind === "oauth-mailbox" ? target.id : undefined,
-      reason: errorInfo.code,
-    });
-    return true;
+    return this.markMailboxDisabledForErrorCode(
+      config,
+      mailboxAccount,
+      error,
+      "mailbox_code_timeout",
+      "邮箱验证码持续未到，已停用邮箱池条目",
+      logger,
+    );
   }
 
   async markMailboxDisabledOnPhoneRequired(
     config: AutomationConfig,
     mailboxAccount: MailboxAccount,
     error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    return this.markMailboxDisabledForErrorCode(
+      config,
+      mailboxAccount,
+      error,
+      "phone_required",
+      "邮箱命中 add-phone，已停用邮箱池条目",
+      logger,
+    );
+  }
+
+  private async markMailboxDisabledForErrorCode(
+    config: AutomationConfig,
+    mailboxAccount: MailboxAccount,
+    error: unknown,
+    expectedCode: string,
+    logMessage: string,
     logger?: RunLogger,
   ): Promise<boolean> {
     if (config.mail.provider === "sub2api-error-mailpool") {
@@ -148,7 +142,7 @@ export class MailProviderService {
     }
 
     const errorInfo = classifyAutomationError(error);
-    if (errorInfo?.code !== "phone_required") {
+    if (errorInfo?.code !== expectedCode) {
       return false;
     }
 
@@ -166,7 +160,7 @@ export class MailProviderService {
         reason: errorInfo.code,
       });
     }
-    logger?.warn("邮箱命中 add-phone，已停用邮箱池条目", {
+    logger?.warn(logMessage, {
       email: target.email,
       poolEntryId: target.kind === "oauth-mailbox" ? target.id : undefined,
       reason: errorInfo.code,

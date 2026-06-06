@@ -2,7 +2,6 @@ import {
   errorCategoryLabel,
   summarizeRuntimeError,
 } from "@/lib/runtime-errors";
-import { errorPillTone } from "@/lib/runtime-errors";
 import type { RuntimeRun } from "./types";
 
 const MAILBOX_POOL_EMPTY_WARNING = "邮箱池已空，请补充账号";
@@ -122,10 +121,6 @@ export function logMessageClass(level: string | undefined): string {
   if (level === "error")
     return "text-(--ui-danger)";
   return "text-(--ui-text)";
-}
-
-export function errorPillClass(category: unknown): string {
-  return `runtime-error-pill runtime-error-pill--${errorPillTone(category)}`;
 }
 
 function getRuntimeStatusMeta(status: unknown): RuntimeStatusMeta {

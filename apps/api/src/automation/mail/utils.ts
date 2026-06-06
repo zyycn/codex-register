@@ -49,7 +49,7 @@ export type InspectVerificationOptions = {
   subjectIgnorePatterns?: Array<string | RegExp>;
 };
 
-export function normalizeMailList(payload: unknown): MailMessage[] {
+function normalizeMailList(payload: unknown): MailMessage[] {
   const source = readObject(payload);
   if (!source) {
     return [];
@@ -239,7 +239,7 @@ export function extractCodeFromMessages(messages: MailMessage[], options: Inspec
   return inspectVerificationMessages(messages, options).code;
 }
 
-export function findVerificationCode(message: MailMessage, matcher: RegExp): string {
+function findVerificationCode(message: MailMessage, matcher: RegExp): string {
   const sources = [
     decodeMimeHeaderValue(extractRawHeader(message.raw, "Subject") || message.subject || ""),
     decodeMimeHeaderValue(extractRawHeader(message.raw, "Reply-To") || message.replyTo || ""),
@@ -267,7 +267,7 @@ export function findVerificationCode(message: MailMessage, matcher: RegExp): str
   return "";
 }
 
-export function extractRawHeader(raw: unknown, headerName: string): string {
+function extractRawHeader(raw: unknown, headerName: string): string {
   const source = String(raw || "");
   if (!source) {
     return "";
@@ -339,7 +339,7 @@ export function resolveMessageId(message: MailMessage, index: number): string {
   ).trim();
 }
 
-export function extractRawBody(raw: unknown): string {
+function extractRawBody(raw: unknown): string {
   const source = String(raw || "");
   if (!source) {
     return "";

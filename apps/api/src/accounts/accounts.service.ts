@@ -8,7 +8,7 @@ import { accounts, smsActivationBindings, tokens } from "../database/schema";
 type AccountRow = typeof accounts.$inferSelect;
 type TokenRow = typeof tokens.$inferSelect;
 
-export type AccountListItem = {
+type AccountListItem = {
   id: string;
   email: string;
   password: string;
@@ -29,7 +29,7 @@ export type AccountListPage = {
   totalPages: number;
 };
 
-export type Sub2ApiImportAccount = {
+type Sub2ApiImportAccount = {
   token: string;
   refreshToken: string;
   label: string;

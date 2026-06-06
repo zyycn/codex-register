@@ -11,7 +11,7 @@ export interface AccountRecord {
   sub2apiUpdatedAt?: string | null;
 }
 
-export interface AccountExportItem {
+interface AccountExportItem {
   token: string;
   refreshToken: string;
   label: string;

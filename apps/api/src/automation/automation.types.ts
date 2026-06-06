@@ -20,14 +20,14 @@ export type AutomationNodeProxySelection = {
   mode?: "new" | "reuse";
 };
 
-export type AutomationJobMode = "run" | "oauth-only";
+type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
-export type SignupScenario = "chatgpt";
+type SignupScenario = "chatgpt";
 export type HumanPreset = "default" | "careful";
 
 export type JsonObject = Record<string, unknown>;
 
-export interface CloakBrowserConfig {
+interface CloakBrowserConfig {
   humanize: boolean;
   humanPreset: HumanPreset;
   stealthArgs: boolean;
@@ -39,7 +39,7 @@ export interface FingerprintChromiumConfig {
   extraArgs: string[];
 }
 
-export interface BrowserConfig {
+interface BrowserConfig {
   profile: BrowserProfile;
   path: string;
   locale: string;
@@ -49,7 +49,7 @@ export interface BrowserConfig {
   fingerprintChromium: FingerprintChromiumConfig;
 }
 
-export interface PackageConfig {
+interface PackageConfig {
   slowMo: number;
   debugPort?: number;
   debugKeepBrowserOpen: boolean;
@@ -152,7 +152,7 @@ export interface LoggerObserverPayload {
   entry: LoggerEntry;
 }
 
-export interface RunEventPayload {
+interface RunEventPayload {
   eventType: string;
   timestamp?: string;
   level?: string;

@@ -13,7 +13,7 @@ import type { Sub2ApiAccountListItem, Sub2ApiAccountListPage } from "../integrat
 export type MailboxPoolEntry = typeof mailboxPoolEntries.$inferSelect;
 export type OAuthMailboxPoolEntry = typeof oauthMailboxPoolEntries.$inferSelect;
 export type Sub2ApiDisabledAccount = typeof sub2ApiDisabledAccounts.$inferSelect;
-export type Sub2ApiErrorMailboxEntry = Sub2ApiAccountListItem & {
+type Sub2ApiErrorMailboxEntry = Sub2ApiAccountListItem & {
   disabled: boolean;
   disabledReason: string | null;
   disabledAt: string | null;

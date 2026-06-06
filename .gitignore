@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+apps/**/.env
+apps/**/.env.*
+!apps/**/.env.example
 
 # Editor directories and files
 .idea
@@ -28,4 +34,11 @@ dist-ssr
 .omx
 .codex
 
+# Runtime artifacts
 /runtime/
+apps/api/artifacts/
+apps/api/.profiles/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3

@@ -92,7 +92,7 @@ const CHATGPT_AGREE_ALL_TEXTS = [
   "i agree to all",
   "agree to all",
 ];
-export const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
+const STARTUP_NAVIGATION_REPLAYABLE_CODE = "startup_navigation_replayable";
 const SWITCH_TO_OTP_LOGIN_TEXTS = [
   "使用一次性验证码登录",
   "一次性验证码登录",

@@ -1185,25 +1185,6 @@ export async function typeLikeHuman(
   await delay(options.postTypeDelayMs ?? resolveFlowDelayMs(page));
 }
 
-export async function waitForUrlIncludes(
-  page: AutomationPage,
-  fragment: string | string[],
-  timeoutMs: number,
-): Promise<void> {
-  const expectedFragments = Array.isArray(fragment) ? fragment.filter(Boolean) : [fragment].filter(Boolean);
-  await page.waitForFunction(
-    (expectedList: string[]) => expectedList.some((expected) => window.location.href.includes(expected)),
-    expectedFragments,
-    { timeout: timeoutMs },
-  );
-}
-
-export async function closeBrowser(target: { close?: () => Promise<void> } | null | undefined): Promise<void> {
-  if (target && typeof target.close === "function") {
-    await target.close();
-  }
-}
-
 export function createRunId(): string {
   const suffix = Math.random().toString(36).slice(2, 8);
   return `${createRuntimeTimestamp()}-${suffix}`;
@@ -1383,7 +1364,7 @@ export function releaseDebugPort(port?: number): void {
   reservedDebugPorts.delete(port);
 }
 
-export async function isDebugPortListening(port: number): Promise<boolean> {
+async function isDebugPortListening(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = net.createConnection({ host: "127.0.0.1", port });
     const finish = (value: boolean) => {

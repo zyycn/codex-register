@@ -13,7 +13,7 @@ import {
   webIndexPath,
 } from "./ui/ui.module";
 
-export const spaFallbackPattern = /^(?!\/(?:api|health|auth\/callback|takeover)(?:\/|$))(?!.*\.[a-zA-Z0-9]+$).*/;
+const spaFallbackPattern = /^(?!\/(?:api|health|auth\/callback|takeover)(?:\/|$))(?!.*\.[a-zA-Z0-9]+$).*/;
 
 export function configureApp(app: INestApplication): void {
   app.setGlobalPrefix("api", {
