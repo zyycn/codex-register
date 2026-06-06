@@ -370,6 +370,36 @@ describe("ActivationBroker", () => {
     expect(lease.round).toBe(1);
   });
 
+  it("keeps a provider-selected preferred activation even when local usage is exhausted", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-preferred",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+        reusedExisting: true,
+        requiresAnotherSms: true,
+        bypassLocalUsageLimit: true,
+      }),
+    });
+    const bindingStore = {
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 3 }),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "sms-pool");
+
+    const lease = await broker.getActivation();
+
+    expect(bindingStore.getUsage).toHaveBeenCalledWith({
+      provider: "sms-pool",
+      activationId: "act-preferred",
+    });
+    expect(provider.ignoreActivation).not.toHaveBeenCalled();
+    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(lease.activationId).toBe("act-preferred");
+    expect(lease.round).toBe(1);
+    expect(lease.requestedAnotherSms).toBe(true);
+  });
+
   it("stops reusing an activation after three page-accepted uses and completes it after token confirmation", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()

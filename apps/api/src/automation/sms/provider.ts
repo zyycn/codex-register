@@ -8,6 +8,7 @@ export interface SmsActivation {
   canRequestAnotherSms?: boolean;
   reusedExisting?: boolean;
   requiresAnotherSms?: boolean;
+  bypassLocalUsageLimit?: boolean;
 }
 
 export interface SmsVerificationCode {

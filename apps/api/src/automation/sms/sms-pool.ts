@@ -300,7 +300,7 @@ function isSmsPoolActiveOrderCountryCompatible(order: SmsPoolActiveOrderPayload,
   if (orderMeta) {
     return orderMeta.id === requestedMeta.id;
   }
-  const phoneNumber = normalizeActiveOrderPhoneNumber(order);
+  const phoneNumber = normalizeActiveOrderPhoneNumber(order, requestedMeta);
   return normalizeComparableDigits(phoneNumber).startsWith(requestedMeta.cc);
 }
 
@@ -354,12 +354,17 @@ function isSmsPoolActiveOrderPhoneCompatible(order: SmsPoolActiveOrderPayload, p
   return expected === actual;
 }
 
-function isSmsPoolActiveOrderPreferredPhoneCompatible(order: SmsPoolActiveOrderPayload, preferredPhoneNumber: unknown): boolean {
+function isSmsPoolActiveOrderPreferredPhoneCompatible(
+  order: SmsPoolActiveOrderPayload,
+  preferredPhoneNumber: unknown,
+  requestedCountry: string | number,
+): boolean {
   const expected = normalizePreferredPhoneNumber(preferredPhoneNumber);
   if (!expected) {
     return true;
   }
-  const actual = normalizeComparableDigits(normalizeActiveOrderPhoneNumber(order));
+  const countryMeta = getSmsPoolCountryMetaByRequestCountry(requestedCountry);
+  const actual = normalizeComparableDigits(normalizeActiveOrderPhoneNumber(order, countryMeta));
   return actual === expected;
 }
 
@@ -795,7 +800,8 @@ function normalizeActiveOrderPayload(
   countryMeta: SmsPoolLocalCountry | null = null,
 ): SmsPoolActivation | null {
   const activationId = String(payload.order_code ?? payload.order_id ?? payload.orderid ?? "").trim();
-  const phoneNumber = normalizeActiveOrderPhoneNumber(payload);
+  const resolvedCountryMeta = countryMeta ?? getSmsPoolCountryMetaByPayload(payload);
+  const phoneNumber = normalizeActiveOrderPhoneNumber(payload, resolvedCountryMeta);
   if (!activationId || !phoneNumber) {
     return null;
   }
@@ -817,11 +823,18 @@ function normalizeActiveOrderPayload(
     countryName: String(payload.country ?? payload.short_name ?? "").trim() || undefined,
     serviceName: String(payload.service ?? "").trim() || undefined,
     pool: payload.pool,
-  }, countryMeta ?? getSmsPoolCountryMetaByPayload(payload));
+  }, resolvedCountryMeta);
 }
 
 function normalizePhoneNumber(
   payload: SmsPoolPurchasePayload,
+  countryMeta: SmsPoolLocalCountry | null = null,
+): string {
+  return normalizeSmsPoolPhoneNumber(payload, countryMeta);
+}
+
+function normalizeSmsPoolPhoneNumber(
+  payload: { phonenumber?: unknown; number?: unknown; cc?: unknown },
   countryMeta: SmsPoolLocalCountry | null = null,
 ): string {
   const phoneNumber = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
@@ -872,14 +885,14 @@ function applySmsPoolCountryMeta<T extends SmsPoolActivation>(
   };
 }
 
-function normalizeActiveOrderPhoneNumber(payload: SmsPoolActiveOrderPayload): string {
-  const phoneNumber = String(payload.phonenumber ?? "").replace(/^\+/, "").trim();
-  if (phoneNumber) {
-    return phoneNumber;
-  }
-  const countryCode = String((payload as { cc?: string | number }).cc ?? "").replace(/^\+/, "").trim();
-  const localNumber = String(payload.number ?? "").replace(/^\+/, "").trim();
-  return `${countryCode}${localNumber}`.trim();
+function normalizeActiveOrderPhoneNumber(
+  payload: SmsPoolActiveOrderPayload,
+  countryMeta: SmsPoolLocalCountry | null = null,
+): string {
+  return normalizeSmsPoolPhoneNumber(
+    payload as { phonenumber?: unknown; number?: unknown; cc?: unknown },
+    countryMeta ?? getSmsPoolCountryMetaByPayload(payload),
+  );
 }
 
 function parseSmsPoolExpiry(value: unknown): Date | undefined {
@@ -1047,9 +1060,13 @@ async function findReusableActiveActivation(
   const activeOrders = await fetchActiveOrders(config);
   const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
   const requestedService = normalizeComparableText(ensureServiceConfigured(options));
+  const hasPreferredPhoneNumber = Boolean(normalizePreferredPhoneNumber(options.preferredPhoneNumber));
   const reusableOrder = activeOrders.find((order) => {
     const activationId = getSmsPoolActiveOrderId(order);
-    if (!activationId || ignoredActivationIds.has(activationId)) {
+    if (!activationId) {
+      return false;
+    }
+    if (ignoredActivationIds.has(activationId) && !hasPreferredPhoneNumber) {
       return false;
     }
     if (!isSmsPoolReusableActiveOrderStatus(getSmsPoolActiveOrderStatus(order), true)) {
@@ -1062,7 +1079,7 @@ async function findReusableActiveActivation(
     if (!isSmsPoolActiveOrderCountryCompatible(order, options.country)) {
       return false;
     }
-    if (!isSmsPoolActiveOrderPreferredPhoneCompatible(order, options.preferredPhoneNumber)) {
+    if (!isSmsPoolActiveOrderPreferredPhoneCompatible(order, options.preferredPhoneNumber, options.country)) {
       return false;
     }
     return !isSmsPoolRestorableActiveOrderExpired(order);
@@ -1081,9 +1098,27 @@ async function findReusableActiveActivation(
     preferredPhoneNumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber) ?? null,
   });
 
-  return reusableOrder
-    ? normalizeActiveOrderPayload(reusableOrder, getSmsPoolCountryMetaByRequestCountry(options.country))
-    : null;
+  if (!reusableOrder) {
+    return null;
+  }
+  const reusableActivationId = getSmsPoolActiveOrderId(reusableOrder);
+  return applyPreferredActiveOrderUsageBypass(
+    normalizeActiveOrderPayload(reusableOrder, getSmsPoolCountryMetaByRequestCountry(options.country)),
+    hasPreferredPhoneNumber && ignoredActivationIds.has(reusableActivationId),
+  );
+}
+
+function applyPreferredActiveOrderUsageBypass(
+  activation: SmsPoolActivation | null,
+  shouldBypassLocalUsageLimit: boolean,
+): SmsPoolActivation | null {
+  if (!activation || !shouldBypassLocalUsageLimit) {
+    return activation;
+  }
+  return {
+    ...activation,
+    bypassLocalUsageLimit: true,
+  };
 }
 
 async function findActiveActivationById(

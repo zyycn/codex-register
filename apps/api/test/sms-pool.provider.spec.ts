@@ -325,6 +325,77 @@ describe("createSmsPoolProvider", () => {
     expect(paths).toEqual(["/request/active"]);
   });
 
+  it("reuses a configured SMSPool preferred phone when active order stores a local US phonenumber", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([
+      {
+        order_code: "order-local-preferred-active",
+        phonenumber: "2293493231",
+        short_name: "US",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+    ]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+      preferredPhoneNumber: "+1 2293493231",
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-local-preferred-active",
+      phoneNumber: "12293493231",
+      reusedExisting: true,
+    }));
+    expect(activation.bypassLocalUsageLimit).toBeUndefined();
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
+  it("reuses a configured SMSPool preferred active order even when it was locally ignored", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([
+        {
+          order_code: "order-locally-ignored-preferred",
+          phonenumber: "5551234567",
+          short_name: "US",
+          service: "OpenAI / ChatGPT",
+          status: "completed",
+          expiry: Math.floor(Date.now() / 1000) + 1200,
+        },
+      ]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 0,
+        message: "The phone number you have selected is currently not available",
+      }));
+
+    const provider = createSmsPoolProvider({
+      apiKey: "key-1",
+      ignoredActivationIds: new Set(["order-locally-ignored-preferred"]),
+    });
+
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+      preferredPhoneNumber: "+1 555 123 4567",
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-locally-ignored-preferred",
+      phoneNumber: "15551234567",
+      reusedExisting: true,
+      requiresAnotherSms: true,
+      bypassLocalUsageLimit: true,
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
   it("fails strict SMSPool preferred phone requests instead of falling back to ordinary numbers", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse([]))

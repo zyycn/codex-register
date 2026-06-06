@@ -618,7 +618,7 @@ export class ActivationBroker<
   }
 
   private async activate(activation: Activation): Promise<void> {
-    const restoredSuccessCount = await this.getSuccessfulTokenBindings(activation);
+    const restoredSuccessCount = await this.getEffectiveSuccessfulTokenBindings(activation);
     this.currentActivation = activation;
     this.needsAnotherSms = false;
     this.attemptActive = false;
@@ -647,7 +647,7 @@ export class ActivationBroker<
 
     for (let attempt = 0; attempt < MAX_PROVIDER_ACTIVATION_ACQUIRE_ATTEMPTS; attempt += 1) {
       const activation = await this.provider.requestActivation();
-      const successfulTokenBindings = await this.getSuccessfulTokenBindings(activation);
+      const successfulTokenBindings = await this.getEffectiveSuccessfulTokenBindings(activation);
       if (successfulTokenBindings < MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
         return activation;
       }
@@ -695,6 +695,11 @@ export class ActivationBroker<
       activationId: activation.activationId,
     });
     return Math.max(0, Math.floor(Number(usage?.successfulTokenBindings || 0)));
+  }
+
+  private async getEffectiveSuccessfulTokenBindings(activation: Activation): Promise<number> {
+    const successfulTokenBindings = await this.getSuccessfulTokenBindings(activation);
+    return activation.bypassLocalUsageLimit ? 0 : successfulTokenBindings;
   }
 
   private rememberAttempt(runId: string, email: string, attempt: AttemptRecord): void {
