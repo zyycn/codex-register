@@ -19,6 +19,7 @@ export interface IntegrationSettings {
   smsPoolService: string;
   smsPoolCountry: number;
   smsPoolPool: string;
+  smsPoolPreferredPhoneNumber: string;
   smsPoolMaxPrice: number;
   smsPoolPricingOption: number;
   smsPoolPollAttempts: number;
@@ -101,6 +102,7 @@ export interface ScheduleSettings {
   unit: "minutes" | "hours";
   every: number;
   count: number;
+  sequentialTaskIntervalMinutes: number;
   mode: "random" | "sequential" | "continuous";
   windowStart: string;
   windowEnd: string;

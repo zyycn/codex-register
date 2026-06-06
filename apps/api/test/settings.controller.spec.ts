@@ -191,6 +191,7 @@ describe("SettingsController", () => {
       smsPoolService: "671",
       smsPoolCountry: "1",
       smsPoolPool: "3",
+      smsPoolPreferredPhoneNumber: "+1 555 123 4567",
       smsPoolMaxPrice: "0.1",
       smsPoolPricingOption: "0",
       smsPoolPollAttempts: "9",
@@ -205,6 +206,7 @@ describe("SettingsController", () => {
       smsPoolService: "671",
       smsPoolCountry: 1,
       smsPoolPool: "3",
+      smsPoolPreferredPhoneNumber: "15551234567",
       smsPoolMaxPrice: 0.1,
       smsPoolPricingOption: 0,
       smsPoolPollAttempts: 9,
@@ -450,6 +452,7 @@ describe("SettingsController", () => {
       unit: "minutes",
       every: 60,
       count: 1,
+      sequentialTaskIntervalMinutes: 5,
       mode: "random",
       windowStart: "",
       windowEnd: "",
@@ -469,6 +472,7 @@ describe("SettingsController", () => {
       unit: "hours",
       every: 2,
       count: 3,
+      sequentialTaskIntervalMinutes: 7,
       mode: "sequential",
       windowStart: "09:30",
       windowEnd: "18:00",
@@ -481,6 +485,7 @@ describe("SettingsController", () => {
       unit: "hours",
       every: 2,
       count: 3,
+      sequentialTaskIntervalMinutes: 7,
       mode: "sequential",
       windowStart: "09:30",
       windowEnd: "18:00",
@@ -492,6 +497,7 @@ describe("SettingsController", () => {
       unit: "hours",
       every: 2,
       count: 3,
+      sequentialTaskIntervalMinutes: 7,
       mode: "sequential",
       windowStart: "09:30",
       windowEnd: "18:00",
@@ -518,6 +524,33 @@ describe("SettingsController", () => {
       unit: "minutes",
       every: 15,
       count: 3,
+      sequentialTaskIntervalMinutes: 5,
+      mode: "sequential",
+    }));
+  });
+
+  it("enforces the configured per-task minimum interval for sequential schedules", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 10,
+      count: 3,
+      sequentialTaskIntervalMinutes: 4,
+      mode: "sequential",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 12,
+      count: 3,
+      sequentialTaskIntervalMinutes: 4,
       mode: "sequential",
     }));
   });

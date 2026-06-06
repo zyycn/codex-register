@@ -21,6 +21,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       smsPoolService: "671",
       smsPoolCountry: 1,
       smsPoolPool: "",
+      smsPoolPreferredPhoneNumber: "",
       smsPoolMaxPrice: 0.3,
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
@@ -124,6 +125,7 @@ describe("SmsProviderService", () => {
       smsPoolService: "671",
       smsPoolCountry: 1,
       smsPoolPool: "3",
+      smsPoolPreferredPhoneNumber: "15551234567",
       smsPoolMaxPrice: 0.1,
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 3,
@@ -139,11 +141,28 @@ describe("SmsProviderService", () => {
       service: "671",
       country: 1,
       pool: "3",
+      preferredPhoneNumber: "15551234567",
       maxPrice: 0.1,
       pollAttempts: 3,
       pollIntervalMs: 10,
       maxSuccessfulUsesPerActivation: 3,
     }));
+  });
+
+  it("does not reuse SMSPool brokers across different preferred phone numbers", () => {
+    const service = createService();
+    const firstBroker = service.create(buildConfig({
+      provider: "sms-pool",
+      smsPoolApiKey: "key-1",
+      smsPoolPreferredPhoneNumber: "15551234567",
+    }));
+    const secondBroker = service.create(buildConfig({
+      provider: "sms-pool",
+      smsPoolApiKey: "key-1",
+      smsPoolPreferredPhoneNumber: "15557654321",
+    }));
+
+    expect(secondBroker).not.toBe(firstBroker);
   });
 
   it("allows a later run to take over a stale pending binding for the same activation and email", async () => {

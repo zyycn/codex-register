@@ -25,6 +25,11 @@ export class UpdateScheduleDto {
   count!: number;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  sequentialTaskIntervalMinutes?: number;
+
+  @IsOptional()
   @IsIn(["random", "sequential", "continuous"])
   mode?: "random" | "sequential" | "continuous";
 

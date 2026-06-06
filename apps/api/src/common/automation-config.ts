@@ -38,6 +38,7 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsPoolService",
   "smsPoolCountry",
   "smsPoolPool",
+  "smsPoolPreferredPhoneNumber",
   "smsPoolMaxPrice",
   "smsPoolPricingOption",
   "smsPoolPollAttempts",
@@ -91,6 +92,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       smsPoolService: "671",
       smsPoolCountry: 1,
       smsPoolPool: "",
+      smsPoolPreferredPhoneNumber: "",
       smsPoolMaxPrice: 0.3,
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
@@ -138,6 +140,7 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     smsPoolService: config.smsPoolService,
     smsPoolCountry: config.smsPoolCountry,
     smsPoolPool: config.smsPoolPool,
+    smsPoolPreferredPhoneNumber: config.smsPoolPreferredPhoneNumber,
     smsPoolMaxPrice: config.smsPoolMaxPrice,
     smsPoolPricingOption: config.smsPoolPricingOption,
     smsPoolPollAttempts: config.smsPoolPollAttempts,
@@ -321,6 +324,7 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     smsPoolService: String(source.smsPoolService ?? "671").trim() || "671",
     smsPoolCountry: Math.round(resolvePositiveNumber(source.smsPoolCountry, 1)),
     smsPoolPool: String(source.smsPoolPool ?? "").trim(),
+    smsPoolPreferredPhoneNumber: normalizePhoneNumberDigits(source.smsPoolPreferredPhoneNumber),
     smsPoolMaxPrice: resolveNonNegativeNumber(source.smsPoolMaxPrice, 0.3),
     smsPoolPricingOption: normalizeSmsPoolPricingOption(source.smsPoolPricingOption),
     smsPoolPollAttempts: Math.round(resolvePositiveNumber(source.smsPoolPollAttempts, 48)),
@@ -337,6 +341,10 @@ export function normalizeSmsProvider(value: unknown): string {
     return provider;
   }
   throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool。`);
+}
+
+function normalizePhoneNumberDigits(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "");
 }
 
 function normalizeOAuthConfig(oauth: Record<string, unknown> | undefined): OAuthConfig {

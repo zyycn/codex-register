@@ -24,6 +24,7 @@ export type RuntimeScheduleConfig = {
   unit: "minutes" | "hours";
   every: number;
   count: number;
+  sequentialTaskIntervalMinutes: number;
   mode: "random" | "sequential" | "continuous";
   windowStart: string;
   windowEnd: string;
@@ -86,6 +87,7 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
     unit: "minutes",
     every: 60,
     count: 1,
+    sequentialTaskIntervalMinutes: 5,
     mode: "random",
     windowStart: "",
     windowEnd: "",
@@ -96,6 +98,13 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
   const fallback = defaultRuntimeScheduleConfig();
   const mode = normalizeScheduleMode(value?.mode);
   const count = Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count));
+  const sequentialTaskIntervalMinutes = Math.max(
+    1,
+    Math.round(
+      Number(value?.sequentialTaskIntervalMinutes ?? fallback.sequentialTaskIntervalMinutes)
+      || fallback.sequentialTaskIntervalMinutes,
+    ),
+  );
   const unit = value?.unit === "hours" ? "hours" : "minutes";
   const requestedEvery = Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every));
   return {
@@ -106,8 +115,9 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
       Math.round(Number(value?.sub2apiErrorMonitorEveryMinutes ?? fallback.sub2apiErrorMonitorEveryMinutes) || fallback.sub2apiErrorMonitorEveryMinutes),
     ),
     unit,
-    every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode),
+    every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode, sequentialTaskIntervalMinutes),
     count,
+    sequentialTaskIntervalMinutes,
     mode,
     windowStart: String(value?.windowStart ?? fallback.windowStart),
     windowEnd: String(value?.windowEnd ?? fallback.windowEnd),
@@ -119,12 +129,14 @@ export function normalizeScheduleIntervalForMode(
   unit: RuntimeScheduleConfig["unit"],
   count: number,
   mode: RuntimeScheduleConfig["mode"],
+  sequentialTaskIntervalMinutes = 5,
 ): number {
   if (mode !== "sequential") {
     return every;
   }
 
-  const minimumMinutes = Math.max(1, count) * 5;
+  const perTaskMinutes = Math.max(1, Math.round(Number(sequentialTaskIntervalMinutes || 5)));
+  const minimumMinutes = Math.max(1, count) * perTaskMinutes;
   if (unit === "hours") {
     return Math.max(every, Math.ceil(minimumMinutes / 60));
   }

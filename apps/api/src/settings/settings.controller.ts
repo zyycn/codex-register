@@ -72,6 +72,7 @@ export class SettingsController {
       smsPoolService: String(runtimeSms.smsPoolService ?? "671"),
       smsPoolCountry: Number(runtimeSms.smsPoolCountry ?? 1),
       smsPoolPool: String(runtimeSms.smsPoolPool ?? ""),
+      smsPoolPreferredPhoneNumber: normalizePhoneNumberDigits(runtimeSms.smsPoolPreferredPhoneNumber),
       smsPoolMaxPrice: Number(runtimeSms.smsPoolMaxPrice ?? 0.3),
       smsPoolPricingOption: normalizeSmsPoolPricingOption(runtimeSms.smsPoolPricingOption),
       smsPoolPollAttempts: Number(runtimeSms.smsPoolPollAttempts ?? 48),
@@ -256,6 +257,9 @@ export class SettingsController {
     if (body.smsPoolPool !== undefined) {
       runtimeSms.smsPoolPool = String(body.smsPoolPool ?? "").trim();
     }
+    if (body.smsPoolPreferredPhoneNumber !== undefined) {
+      runtimeSms.smsPoolPreferredPhoneNumber = normalizePhoneNumberDigits(body.smsPoolPreferredPhoneNumber);
+    }
     if (body.smsPoolMaxPrice !== undefined) {
       runtimeSms.smsPoolMaxPrice = normalizeNonNegativeNumber(body.smsPoolMaxPrice, Number(runtimeSms.smsPoolMaxPrice ?? 0.3));
     }
@@ -307,6 +311,10 @@ export class SettingsController {
   async updateSchedule(@Body() body: UpdateScheduleDto): Promise<RuntimeScheduleConfig> {
     const unit: RuntimeScheduleConfig["unit"] = body.unit === "hours" ? "hours" : "minutes";
     const count = Math.max(1, Math.round(Number(body.count || 1)));
+    const sequentialTaskIntervalMinutes = Math.max(
+      1,
+      Math.round(Number(body.sequentialTaskIntervalMinutes || 5)),
+    );
     const mode = normalizeScheduleMode(body.mode);
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
@@ -318,8 +326,10 @@ export class SettingsController {
         unit,
         count,
         mode,
+        sequentialTaskIntervalMinutes,
       ),
       count,
+      sequentialTaskIntervalMinutes,
       mode,
       windowStart: normalizeScheduleTime(body.windowStart),
       windowEnd: normalizeScheduleTime(body.windowEnd),
@@ -450,6 +460,10 @@ function normalizeNonNegativeNumber(value: unknown, fallback: number): number {
 
 function normalizeNonNegativeInteger(value: unknown, fallback: number): number {
   return Math.round(normalizeNonNegativeNumber(value, fallback));
+}
+
+function normalizePhoneNumberDigits(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "");
 }
 
 function normalizeSmsPoolPricingOption(value: unknown): number {

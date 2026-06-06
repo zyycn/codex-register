@@ -51,6 +51,7 @@ export interface SmsPoolNumberRequestOptions {
   service: string | number;
   country: string | number;
   pool?: string | number;
+  preferredPhoneNumber?: string;
   maxPrice?: number;
   pricingOption?: number;
 }
@@ -270,6 +271,11 @@ function normalizeComparableDigits(value: unknown): string {
   return String(value ?? "").replace(/\D/g, "");
 }
 
+function normalizePreferredPhoneNumber(value: unknown): string | undefined {
+  const normalized = normalizeComparableDigits(value);
+  return normalized || undefined;
+}
+
 function isSmsPoolActiveOrderServiceCompatible(service: string, requestedService: string): boolean {
   if (!service) {
     return true;
@@ -346,6 +352,15 @@ function isSmsPoolActiveOrderPhoneCompatible(order: SmsPoolActiveOrderPayload, p
     return true;
   }
   return expected === actual;
+}
+
+function isSmsPoolActiveOrderPreferredPhoneCompatible(order: SmsPoolActiveOrderPayload, preferredPhoneNumber: unknown): boolean {
+  const expected = normalizePreferredPhoneNumber(preferredPhoneNumber);
+  if (!expected) {
+    return true;
+  }
+  const actual = normalizeComparableDigits(normalizeActiveOrderPhoneNumber(order));
+  return actual === expected;
 }
 
 function resolveMaxPrice(options: SmsPoolNumberRequestOptions): number | undefined {
@@ -741,6 +756,7 @@ async function assertPriceWithinLimit(
     service: ensureServiceConfigured(options),
     country: ensureCountryConfigured(options),
     pool: normalizePool(options.pool) ?? null,
+    preferredPhoneNumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber) ?? null,
     price,
     maxPrice,
   });
@@ -1046,6 +1062,9 @@ async function findReusableActiveActivation(
     if (!isSmsPoolActiveOrderCountryCompatible(order, options.country)) {
       return false;
     }
+    if (!isSmsPoolActiveOrderPreferredPhoneCompatible(order, options.preferredPhoneNumber)) {
+      return false;
+    }
     return !isSmsPoolRestorableActiveOrderExpired(order);
   }) ?? null;
 
@@ -1059,6 +1078,7 @@ async function findReusableActiveActivation(
     service: options.service,
     country: options.country,
     pool: normalizePool(options.pool) ?? null,
+    preferredPhoneNumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber) ?? null,
   });
 
   return reusableOrder
@@ -1116,6 +1136,7 @@ async function requestSmsPoolNumberWithRetry(
         service: ensureServiceConfigured(options),
         country: ensureCountryConfigured(options),
         pool: normalizePool(options.pool) ?? null,
+        preferredPhoneNumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber) ?? null,
         maxPrice: resolveMaxPrice(options) ?? null,
         pricingOption: resolvePricingOption(options),
       });
@@ -1126,6 +1147,7 @@ async function requestSmsPoolNumberWithRetry(
         pool: normalizePool(options.pool),
         max_price: resolveMaxPrice(options),
         pricing_option: resolvePricingOption(options),
+        phonenumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber),
       });
       const activation = normalizePurchasePayload(payload, getSmsPoolCountryMetaByRequestCountry(options.country));
       const maxPrice = resolveMaxPrice(options);
@@ -1135,7 +1157,7 @@ async function requestSmsPoolNumberWithRetry(
       }
       return await findActiveActivationById(config, options, activation.activationId) ?? activation;
     } catch (error) {
-      if (!isNoNumbersError(error)) {
+      if (!isNoNumbersError(error) || normalizePreferredPhoneNumber(options.preferredPhoneNumber)) {
         throw error;
       }
       lastErrorPayload = error instanceof SmsPoolApiError ? error.payload : error;

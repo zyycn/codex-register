@@ -88,6 +88,7 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     smsPoolService: "671",
     smsPoolCountry: 1,
     smsPoolPool: "",
+    smsPoolPreferredPhoneNumber: "",
     smsPoolMaxPrice: 0.3,
     smsPoolPricingOption: 1,
     smsPoolPollAttempts: 48,

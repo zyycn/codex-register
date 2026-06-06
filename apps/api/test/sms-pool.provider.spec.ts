@@ -256,6 +256,96 @@ describe("createSmsPoolProvider", () => {
     }));
   });
 
+  it("purchases the configured SMSPool preferred phone number", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 1,
+        number: "5551234567",
+        phonenumber: "15551234567",
+        order_id: "order-preferred-phone",
+        country: "United States",
+        service: "OpenAI / ChatGPT",
+        expires_in: 1200,
+        cost: "0.07",
+      }))
+      .mockResolvedValueOnce(jsonResponse([]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+      preferredPhoneNumber: "+1 (555) 123-4567",
+    });
+
+    const purchaseInit = mockedFetch.mock.calls[2]?.[1] as any;
+    expect(String(purchaseInit.body)).toBe("key=key-1&service=671&country=1&max_price=0.1&pricing_option=1&phonenumber=15551234567");
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-preferred-phone",
+      phoneNumber: "15551234567",
+    }));
+  });
+
+  it("reuses only the configured SMSPool preferred phone number from active orders", async () => {
+    mockedFetch.mockResolvedValueOnce(jsonResponse([
+      {
+        order_code: "order-other-phone",
+        phonenumber: "15550000000",
+        short_name: "US",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+      {
+        order_code: "order-preferred-active",
+        phonenumber: "15551234567",
+        short_name: "US",
+        service: "OpenAI / ChatGPT",
+        status: "pending",
+        expiry: Math.floor(Date.now() / 1000) + 1200,
+      },
+    ]));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    const activation = await provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+      preferredPhoneNumber: "15551234567",
+    });
+
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "order-preferred-active",
+      phoneNumber: "15551234567",
+      reusedExisting: true,
+    }));
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active"]);
+  });
+
+  it("fails strict SMSPool preferred phone requests instead of falling back to ordinary numbers", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ price: "0.07", high_price: "0.07", success_rate: 69 }))
+      .mockResolvedValueOnce(jsonResponse({
+        success: 0,
+        message: "This phonenumber is not available",
+      }));
+
+    const provider = createSmsPoolProvider({ apiKey: "key-1" });
+    await expect(provider.requestPhoneNumber({
+      service: "671",
+      country: 1,
+      maxPrice: 0.1,
+      preferredPhoneNumber: "15551234567",
+    })).rejects.toThrow("This phonenumber is not available");
+
+    const paths = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).pathname);
+    expect(paths).toEqual(["/request/active", "/request/price", "/purchase/sms"]);
+  });
+
   it("does not purchase when SMSPool price exceeds the configured max price", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse([]))

@@ -148,6 +148,17 @@ const poolSelectOptions = computed(() => {
         </div>
       </div>
       <div class="min-w-0">
+        <label class="text-xs text-(--ui-text-muted)">指定号码</label>
+        <div class="mt-2">
+          <BaseInput
+            :model-value="props.modelValue.smsPoolPreferredPhoneNumber"
+            placeholder="留空自动取号"
+            size="sm"
+            @update:model-value="updateField('smsPoolPreferredPhoneNumber', String($event))"
+          />
+        </div>
+      </div>
+      <div class="min-w-0">
         <label class="text-xs text-(--ui-text-muted)">最高单价</label>
         <div class="mt-2">
           <BaseInput
@@ -195,7 +206,7 @@ const poolSelectOptions = computed(() => {
         </div>
       </div>
     <div class="text-xs leading-relaxed text-(--ui-text-muted) lg:col-span-4">
-      系统会先读取 SMSPool 当前服务价格，未超过最高单价才调用 /purchase/sms 购买；服务、国家和 pool 均来自 SMSPool 接口。
+      系统会先读取 SMSPool 当前服务价格，未超过最高单价才调用 /purchase/sms 购买；指定号码填写后会严格使用该号码，拿不到则失败。
     </div>
   </div>
 </template>

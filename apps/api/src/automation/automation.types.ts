@@ -93,6 +93,7 @@ export interface SmsConfig {
   smsPoolService: string;
   smsPoolCountry: number;
   smsPoolPool: string;
+  smsPoolPreferredPhoneNumber: string;
   smsPoolMaxPrice: number;
   smsPoolPricingOption: number;
   smsPoolPollAttempts: number;

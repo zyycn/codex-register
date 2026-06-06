@@ -958,6 +958,7 @@ function buildSmsPreflightLogMeta(config: AutomationConfig): Record<string, unkn
       service: config.sms.smsPoolService,
       country: config.sms.smsPoolCountry,
       pool: config.sms.smsPoolPool || null,
+      preferredPhoneNumber: config.sms.smsPoolPreferredPhoneNumber || null,
       maxPrice: config.sms.smsPoolMaxPrice,
     };
   }

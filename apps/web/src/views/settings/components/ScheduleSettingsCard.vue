@@ -33,8 +33,12 @@ function normalizeMode(value: unknown): ScheduleSettings["mode"] {
   return "random";
 }
 
+const sequentialTaskIntervalMinutes = computed(() => {
+  return Math.max(1, Math.round(Number(props.modelValue.sequentialTaskIntervalMinutes || 5)));
+});
+
 const sequentialMinimumMinutes = computed(() => {
-  return Math.max(1, Math.round(Number(props.modelValue.count || 1))) * 5;
+  return Math.max(1, Math.round(Number(props.modelValue.count || 1))) * sequentialTaskIntervalMinutes.value;
 });
 
 const effectiveIntervalMinutes = computed(() => {
@@ -107,7 +111,7 @@ const isContinuousMode = computed(() => {
 
       <div class="border-t border-(--ui-border) pt-3">
         <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">恢复任务策略</div>
-        <div class="grid gap-3 lg:grid-cols-4">
+        <div class="grid gap-3 lg:grid-cols-5">
           <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">每隔</label>
             <div class="mt-2">
@@ -142,6 +146,17 @@ const isContinuousMode = computed(() => {
             </div>
           </div>
           <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">顺序任务间隔（分钟）</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.sequentialTaskIntervalMinutes"
+                type="number"
+                size="sm"
+                @update:model-value="updateField('sequentialTaskIntervalMinutes', Number($event))"
+              />
+            </div>
+          </div>
+          <div class="min-w-0">
             <label class="text-xs text-(--ui-text-muted)">执行方式</label>
             <div class="mt-2">
               <BaseSelect
@@ -166,7 +181,7 @@ const isContinuousMode = computed(() => {
             ? 'border-(--ui-warning)/45 bg-(--ui-warning)/10 text-(--ui-text)'
             : 'border-(--ui-border) bg-(--ui-surface-muted) text-(--ui-text-muted)'"
         >
-          顺序执行会按每个任务预留 5 分钟，当前 {{ props.modelValue.count }} 个任务的最小周期是
+          顺序执行会按每个任务预留 {{ sequentialTaskIntervalMinutes }} 分钟，当前 {{ props.modelValue.count }} 个任务的最小周期是
           {{ sequentialMinimumMinutes }} 分钟；保存时低于该值会自动上调。
         </div>
       </div>
