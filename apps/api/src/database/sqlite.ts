@@ -146,6 +146,9 @@ function ensureSchema(sqlite: Database.Database): void {
       name TEXT NOT NULL,
       birthdate TEXT NOT NULL,
       final_url TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'openai-codex',
+      credential_type TEXT NOT NULL DEFAULT 'oauth_refresh_token',
+      credential_present INTEGER NOT NULL DEFAULT 1,
       refresh_token_present INTEGER NOT NULL,
       status TEXT NOT NULL,
       sub2api_status TEXT,
@@ -218,6 +221,9 @@ function ensureSchema(sqlite: Database.Database): void {
   ensureColumn(sqlite, "accounts", "sub2api_status TEXT");
   ensureColumn(sqlite, "accounts", "sub2api_message TEXT");
   ensureColumn(sqlite, "accounts", "sub2api_updated_at TEXT");
+  ensureColumn(sqlite, "accounts", "source TEXT NOT NULL DEFAULT 'openai-codex'");
+  ensureColumn(sqlite, "accounts", "credential_type TEXT NOT NULL DEFAULT 'oauth_refresh_token'");
+  ensureColumn(sqlite, "accounts", "credential_present INTEGER NOT NULL DEFAULT 1");
   ensureColumn(sqlite, "sms_activation_bindings", "cooldown_until TEXT");
   ensureColumn(sqlite, "sms_activation_bindings", "node_proxy TEXT");
 }

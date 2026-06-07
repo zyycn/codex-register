@@ -1,4 +1,7 @@
+export type AutomationSource = "openai-codex" | "grok";
+
 export interface IntegrationSettings {
+  automationSource: AutomationSource;
   mailProvider: string;
   mailApiBase: string;
   mailAdminEmail: string;
@@ -34,10 +37,13 @@ export interface IntegrationSettings {
   smsBowerMaxPrice: number;
   smsBowerPollAttempts: number;
   smsBowerPollIntervalMs: number;
+  sub2apiEnabled: boolean;
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
   sub2apiAccountPriority: number;
+  grokWebchat2ApiUrl: string;
+  grokWebchat2ApiAdminKey: string;
 }
 
 export interface Sub2ApiGroup {

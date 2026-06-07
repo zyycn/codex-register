@@ -3,6 +3,7 @@ import path from "path";
 
 import type {
   AutomationConfig,
+  AutomationSource,
   BrowserProfile,
   FingerprintChromiumConfig,
   HumanPreset,
@@ -10,6 +11,9 @@ import type {
   OAuthConfig,
   SmsConfig,
 } from "../automation/automation.types";
+
+const OPENAI_CODEX_START_URL = "https://chatgpt.com";
+const GROK_START_URL = "https://accounts.x.ai/sign-up?redirect=grok-com";
 
 export const DB_BACKED_MAIL_FIELDS = [
   "provider",
@@ -55,12 +59,21 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsBowerPollIntervalMs",
 ] as const;
 
+export const DB_BACKED_SOURCE_FIELDS = [
+  "automationSource",
+  "grokWebchat2ApiUrl",
+  "grokWebchat2ApiAdminKey",
+] as const;
+
 type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
 type DbBackedSmsField = (typeof DB_BACKED_SMS_FIELDS)[number];
+type DbBackedSourceField = (typeof DB_BACKED_SOURCE_FIELDS)[number];
 export type RuntimeMailOverrides = Partial<Pick<MailConfig, DbBackedMailField>>;
 export type RuntimeSmsOverrides = Partial<Pick<SmsConfig, DbBackedSmsField>>;
+export type RuntimeSourceOverrides = Partial<Pick<AutomationConfig, DbBackedSourceField>>;
 
 export type RuntimeConfigOverrides = {
+  automationSource?: AutomationSource;
   mail?: RuntimeMailOverrides;
   sms?: RuntimeSmsOverrides;
   sub2apiEnabled?: boolean;
@@ -68,6 +81,8 @@ export type RuntimeConfigOverrides = {
   sub2apiApiKey?: string;
   sub2apiGroupIds?: string;
   sub2apiAccountPriority?: number;
+  grokWebchat2ApiUrl?: string;
+  grokWebchat2ApiAdminKey?: string;
 };
 
 export function loadConfigFromEnv(source?: Record<string, string | undefined>): AutomationConfig {
@@ -76,6 +91,7 @@ export function loadConfigFromEnv(source?: Record<string, string | undefined>): 
 
 export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
   return {
+    automationSource: "openai-codex",
     mail: {
       provider: "mailpool",
       apiBase: "",
@@ -123,15 +139,28 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     sub2apiApiKey: "",
     sub2apiGroupIds: "",
     sub2apiAccountPriority: 1,
+    grokWebchat2ApiUrl: "",
+    grokWebchat2ApiAdminKey: "",
   };
 }
 
 export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | undefined>): RuntimeConfigOverrides {
+  const env = source ?? readMergedEnvSource();
   const fallback = defaultRuntimeOverrides();
-  const raw = buildRawConfigFromEnv(source ?? readMergedEnvSource());
+  const raw = buildRawConfigFromEnv(env);
+  const sub2apiApiUrl = String(env.SUB2API_API_URL ?? "").trim();
+  const sub2apiApiKey = String(env.SUB2API_API_KEY ?? "").trim();
   return {
     ...fallback,
+    automationSource: normalizeAutomationSource(raw.automationSource),
     sms: pickRuntimeSmsOverrides(normalizeSmsConfig(readObject(raw.sms))),
+    sub2apiEnabled: Boolean(sub2apiApiUrl && sub2apiApiKey),
+    sub2apiApiUrl,
+    sub2apiApiKey,
+    sub2apiGroupIds: String(env.SUB2API_GROUP_IDS ?? "").trim(),
+    sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(env.SUB2API_ACCOUNT_PRIORITY, 1)),
+    grokWebchat2ApiUrl: String(raw.grokWebchat2ApiUrl ?? "").trim(),
+    grokWebchat2ApiAdminKey: String(raw.grokWebchat2ApiAdminKey ?? "").trim(),
   };
 }
 
@@ -172,8 +201,11 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
 
 function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationConfig {
   const source = parsed;
+  const automationSource = normalizeAutomationSource(source.automationSource);
+  const defaultStartUrl = defaultStartUrlForSource(automationSource);
 
   const config = {
+    automationSource,
     browser: {
       profile: normalizeBrowserProfile(source.browserProfile),
       path: resolveFromAppRoot(source.browserPath),
@@ -196,7 +228,7 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
       cloakbrowser: normalizeCloakBrowserConfig(readObject(source.cloakbrowser)),
     },
     signupScenario: "chatgpt" as const,
-    startUrl: String(source.startUrl ?? "").trim(),
+    startUrl: String(source.startUrl ?? defaultStartUrl).trim() || defaultStartUrl,
     mail: normalizeMailConfig(readObject(source.mail)),
     sms: normalizeSmsConfig(readObject(source.sms)),
     oauth: normalizeOAuthConfig(readObject(source.oauth)),
@@ -205,6 +237,8 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
     sub2apiApiKey: String(source.sub2apiApiKey ?? "").trim(),
     sub2apiGroupIds: String(source.sub2apiGroupIds ?? "").trim(),
     sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(source.sub2apiAccountPriority, 1)),
+    grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
+    grokWebchat2ApiAdminKey: String(source.grokWebchat2ApiAdminKey ?? "").trim(),
   };
 
   if (config.browser.path && !fs.existsSync(config.browser.path)) {
@@ -244,6 +278,14 @@ export function applyRuntimeOverrides(
     }
   }
 
+  if (overrides.automationSource !== undefined) {
+    const previousStartUrl = String(config.startUrl || "").trim();
+    config.automationSource = normalizeAutomationSource(overrides.automationSource);
+    if (!previousStartUrl || isDefaultStartUrl(previousStartUrl)) {
+      config.startUrl = defaultStartUrlForSource(config.automationSource);
+    }
+  }
+
   if (overrides.sub2apiEnabled !== undefined) {
     config.sub2apiEnabled = Boolean(overrides.sub2apiEnabled);
   }
@@ -258,6 +300,12 @@ export function applyRuntimeOverrides(
   }
   if (overrides.sub2apiAccountPriority !== undefined) {
     config.sub2apiAccountPriority = Math.round(resolveNonNegativeNumber(overrides.sub2apiAccountPriority, 1));
+  }
+  if (overrides.grokWebchat2ApiUrl !== undefined) {
+    config.grokWebchat2ApiUrl = String(overrides.grokWebchat2ApiUrl ?? "").trim();
+  }
+  if (overrides.grokWebchat2ApiAdminKey !== undefined) {
+    config.grokWebchat2ApiAdminKey = String(overrides.grokWebchat2ApiAdminKey ?? "").trim();
   }
 
   if (!config.sub2apiApiUrl || !config.sub2apiApiKey) {
@@ -458,12 +506,15 @@ function readObject(value: unknown): Record<string, unknown> | undefined {
 }
 
 function buildRawConfigFromEnv(source: Record<string, string | undefined>): Record<string, unknown> {
+  const automationSource = source.AUTOMATION_SOURCE ?? source.FLOW_SOURCE ?? "openai-codex";
+  const defaultStartUrl = defaultStartUrlForSource(normalizeAutomationSource(automationSource));
   return {
+    automationSource,
     browserProfile: source.BROWSER_PROFILE ?? "default",
     browserPath: source.BROWSER_PATH ?? "",
     slowMo: resolveNumberEnv(source.SLOW_MO, 0),
     signupScenario: "chatgpt",
-    startUrl: source.START_URL ?? "https://chatgpt.com",
+    startUrl: source.START_URL ?? defaultStartUrl,
     locale: source.LOCALE ?? "zh-CN",
     acceptLanguage: source.ACCEPT_LANGUAGE ?? "zh-CN,zh;q=0.9,en;q=0.8",
     fingerprintRandom: resolveBooleanEnv(source.FINGERPRINT_RANDOM, true),
@@ -524,7 +575,29 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       scope: source.OAUTH_SCOPE ?? "openid profile email offline_access",
       consentPathFragment: source.OAUTH_CONSENT_PATH_FRAGMENT ?? "/sign-in-with-chatgpt/codex/consent",
     },
+    grokWebchat2ApiUrl: source.GROK_WEBCHAT2API_URL ?? source.WEBCHAT2API_URL ?? "",
+    grokWebchat2ApiAdminKey: source.GROK_WEBCHAT2API_ADMIN_KEY ?? source.WEBCHAT2API_ADMIN_KEY ?? "",
   };
+}
+
+export function normalizeAutomationSource(value: unknown): AutomationSource {
+  const source = String(value || "openai-codex").trim().toLowerCase();
+  if (source === "openai" || source === "codex" || source === "openai-codex") {
+    return "openai-codex";
+  }
+  if (source === "grok") {
+    return "grok";
+  }
+  throw new Error(`Unsupported automation source: ${value}. 当前仅支持 openai-codex / grok。`);
+}
+
+function defaultStartUrlForSource(source: AutomationSource): string {
+  return source === "grok" ? GROK_START_URL : OPENAI_CODEX_START_URL;
+}
+
+function isDefaultStartUrl(value: string): boolean {
+  const normalized = value.trim().replace(/\/+$/, "");
+  return normalized === OPENAI_CODEX_START_URL || normalized === GROK_START_URL;
 }
 
 function normalizeBrowserProfile(value: unknown): BrowserProfile {

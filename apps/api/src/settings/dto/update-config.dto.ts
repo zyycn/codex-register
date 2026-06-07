@@ -3,6 +3,10 @@ import { IsOptional, IsString } from "class-validator";
 export class UpdateConfigDto {
   @IsOptional()
   @IsString()
+  automationSource?: string;
+
+  @IsOptional()
+  @IsString()
   mailProvider?: string;
 
   @IsOptional()
@@ -139,4 +143,12 @@ export class UpdateConfigDto {
 
   @IsOptional()
   sub2apiAccountPriority?: number | string;
+
+  @IsOptional()
+  @IsString()
+  grokWebchat2ApiUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  grokWebchat2ApiAdminKey?: string;
 }

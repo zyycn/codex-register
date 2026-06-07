@@ -31,6 +31,9 @@ describe("sqlite schema", () => {
     const accountColumns = (sqlite.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>)
       .map((row) => row.name);
     expect(accountColumns).toEqual(expect.arrayContaining([
+      "source",
+      "credential_type",
+      "credential_present",
       "sub2api_status",
       "sub2api_message",
       "sub2api_updated_at",

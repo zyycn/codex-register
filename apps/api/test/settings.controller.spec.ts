@@ -48,12 +48,15 @@ describe("SettingsController", () => {
   it("returns runtime-backed integrations only", async () => {
     const controller = new SettingsController({
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        automationSource: "openai-codex",
         mail: { provider: "mailpool" },
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
       }),
     } as any);
 
@@ -64,6 +67,9 @@ describe("SettingsController", () => {
     expect(config).not.toHaveProperty("mailPoolEmail");
     expect(config).not.toHaveProperty("mailDuckEmail");
     expect(config).not.toHaveProperty("mailDuckToken");
+    expect(config).toHaveProperty("automationSource", "openai-codex");
+    expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
+    expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
   });
 
   it("persists runtime integrations in DB", async () => {
@@ -72,20 +78,26 @@ describe("SettingsController", () => {
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
         mail: { provider: "mailpool" },
         sms: { provider: "none" },
+        automationSource: "openai-codex",
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
       }),
       setJson,
     } as any);
 
     const result = await controller.updateIntegrations({
+      automationSource: "grok",
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: "7",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
     });
 
     expect(result).toEqual({ ok: true });
@@ -101,6 +113,11 @@ describe("SettingsController", () => {
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: 7,
       sub2apiEnabled: true,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_source_config", {
+      automationSource: "grok",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
     });
   });
 

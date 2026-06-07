@@ -3,7 +3,8 @@ import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
-import type { IntegrationSettings, Sub2ApiGroup } from "@/api/settings/type";
+import BaseSelect from "@/components/ui/BaseSelect.vue";
+import type { AutomationSource, IntegrationSettings, Sub2ApiGroup } from "@/api/settings/type";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
@@ -23,6 +24,35 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
     ...props.modelValue,
     [key]: value,
   });
+}
+
+const sourceOptions: Array<{ label: string; value: AutomationSource }> = [
+  { label: "OpenAI / Codex", value: "openai-codex" },
+  { label: "Grok", value: "grok" },
+];
+
+const sourceCopy: Record<AutomationSource, {
+  badge: string;
+  title: string;
+  detail: string;
+  saveLabel: string;
+}> = {
+  "openai-codex": {
+    badge: "OpenAI",
+    title: "OpenAI / Codex",
+    detail: "注册完成后保存 refresh token，并可同步到 Sub2API。",
+    saveLabel: "保存 OpenAI 来源",
+  },
+  "grok": {
+    badge: "Grok",
+    title: "Grok",
+    detail: "注册 x.ai 后提取 SSO Cookie；外部发布目标在下方配置。",
+    saveLabel: "保存 Grok 来源",
+  },
+};
+
+function currentSource(): AutomationSource {
+  return props.modelValue.automationSource === "grok" ? "grok" : "openai-codex";
 }
 
 function selectedGroupIds(): string[] {
@@ -63,18 +93,31 @@ function normalizeGroupIds(values: string[]): string {
         <div class="space-y-1">
           <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
             <span class="h-2 w-2 rounded-full bg-(--ui-success)"></span>
-            <span>Sub2API</span>
+            <span>{{ sourceCopy[currentSource()].badge }}</span>
           </div>
-          <div class="text-xs text-(--ui-text-muted)">
-            配置 refresh token 上传和分组同步。
-          </div>
+          <div class="text-sm font-semibold text-(--ui-text)">{{ sourceCopy[currentSource()].title }}</div>
+          <div class="text-xs text-(--ui-text-muted)">{{ sourceCopy[currentSource()].detail }}</div>
         </div>
         <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-          保存 Sub2API
+          {{ sourceCopy[currentSource()].saveLabel }}
         </BaseButton>
       </div>
 
       <div class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
+        <div class="min-w-0 lg:col-span-3">
+          <label class="text-xs text-(--ui-text-muted)">账号来源</label>
+          <div class="mt-2 max-w-md">
+            <BaseSelect
+              :model-value="currentSource()"
+              :options="sourceOptions"
+              size="sm"
+              @update:model-value="updateField('automationSource', $event as AutomationSource)"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div v-if="currentSource() === 'openai-codex'" class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
         <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">Sub2API URL</label>
           <div class="mt-2">
@@ -137,6 +180,35 @@ function normalizeGroupIds(values: string[]): string {
             <div v-else class="flex h-24 items-center justify-center text-xs text-(--ui-text-faint)">
               {{ props.loadingGroups ? "正在拉取分组..." : "保存 URL 和 Key 后拉取真实分组" }}
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-2">
+        <div class="min-w-0 lg:col-span-2">
+          <div class="text-xs font-semibold text-(--ui-text-muted)">发布目标：webchat2api</div>
+        </div>
+        <div class="min-w-0">
+          <label class="text-xs text-(--ui-text-muted)">webchat2api URL</label>
+          <div class="mt-2">
+            <BaseInput
+              :model-value="props.modelValue.grokWebchat2ApiUrl"
+              placeholder="https://webchat2api.example.com"
+              size="sm"
+              @update:model-value="updateField('grokWebchat2ApiUrl', String($event))"
+            />
+          </div>
+        </div>
+        <div class="min-w-0">
+          <label class="text-xs text-(--ui-text-muted)">webchat2api Admin Key</label>
+          <div class="mt-2">
+            <BaseInput
+              :model-value="props.modelValue.grokWebchat2ApiAdminKey"
+              type="password"
+              placeholder="admin-..."
+              size="sm"
+              @update:model-value="updateField('grokWebchat2ApiAdminKey', String($event))"
+            />
           </div>
         </div>
       </div>

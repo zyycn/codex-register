@@ -24,6 +24,8 @@ type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
 type SignupScenario = "chatgpt";
 export type HumanPreset = "default" | "careful";
+export type AutomationSource = "openai-codex" | "grok";
+export type AutomationCredentialType = "oauth_refresh_token" | "grok_sso_cookie";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -119,6 +121,7 @@ export interface OAuthConfig {
 }
 
 export interface AutomationConfig {
+  automationSource: AutomationSource;
   browser: BrowserConfig;
   package: PackageConfig;
   signupScenario: SignupScenario;
@@ -131,6 +134,8 @@ export interface AutomationConfig {
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
   sub2apiAccountPriority: number;
+  grokWebchat2ApiUrl: string;
+  grokWebchat2ApiAdminKey: string;
 }
 
 export interface LoggerEntry {
@@ -283,6 +288,8 @@ export interface TokenSnapshot {
 export interface AccountSnapshot {
   id: string;
   createdAt: string;
+  source: AutomationSource;
+  credentialType: AutomationCredentialType;
   input: {
     email: string;
     password: string;
@@ -292,6 +299,9 @@ export interface AccountSnapshot {
   result: {
     finalUrl: string;
     refreshTokenPresent: boolean;
+    credentialPresent: boolean;
+    externalSyncStatus?: string;
+    externalSyncMessage?: string;
   };
   error: string;
   artifacts: {

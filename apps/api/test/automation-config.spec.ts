@@ -119,6 +119,22 @@ describe("automation config env loading", () => {
     });
     expect(resolved.sub2apiApiUrl).toBe("");
     expect(resolved.sub2apiAccountPriority).toBe(1);
+    expect(resolved.automationSource).toBe("openai-codex");
+    expect(resolved.grokWebchat2ApiUrl).toBe("");
+    expect(resolved.grokWebchat2ApiAdminKey).toBe("");
+  });
+
+  it("loads Grok webchat2api target config from env", () => {
+    const resolved = loadConfigFromEnv({
+      AUTOMATION_SOURCE: "grok",
+      GROK_WEBCHAT2API_URL: "https://webchat.example.com/admin",
+      GROK_WEBCHAT2API_ADMIN_KEY: "webchat-key",
+    });
+
+    expect(resolved.automationSource).toBe("grok");
+    expect(resolved.startUrl).toBe("https://accounts.x.ai/sign-up?redirect=grok-com");
+    expect(resolved.grokWebchat2ApiUrl).toBe("https://webchat.example.com/admin");
+    expect(resolved.grokWebchat2ApiAdminKey).toBe("webchat-key");
   });
 
   it("uses SMS env values as runtime defaults for database-backed settings", () => {
@@ -188,6 +204,33 @@ describe("automation config env loading", () => {
     });
   });
 
+  it("uses source env values as runtime defaults for database-backed settings", () => {
+    const defaults = defaultRuntimeOverridesFromEnv({
+      FLOW_SOURCE: "grok",
+      WEBCHAT2API_URL: "https://webchat.example.com",
+      WEBCHAT2API_ADMIN_KEY: "webchat-secret",
+    });
+
+    expect(defaults.automationSource).toBe("grok");
+    expect(defaults.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
+    expect(defaults.grokWebchat2ApiAdminKey).toBe("webchat-secret");
+  });
+
+  it("uses Sub2API env values as runtime defaults for OpenAI publishing", () => {
+    const defaults = defaultRuntimeOverridesFromEnv({
+      SUB2API_API_URL: "https://relay.example.com",
+      SUB2API_API_KEY: "relay-key",
+      SUB2API_GROUP_IDS: "1,2",
+      SUB2API_ACCOUNT_PRIORITY: "7",
+    });
+
+    expect(defaults.sub2apiEnabled).toBe(true);
+    expect(defaults.sub2apiApiUrl).toBe("https://relay.example.com");
+    expect(defaults.sub2apiApiKey).toBe("relay-key");
+    expect(defaults.sub2apiGroupIds).toBe("1,2");
+    expect(defaults.sub2apiAccountPriority).toBe(7);
+  });
+
   it("normalizes SMSBower as a supported SMS provider", () => {
     const resolved = loadConfigFromEnv({
       SMS_PROVIDER: "smsbower",
@@ -229,6 +272,9 @@ describe("automation config env loading", () => {
       smsBowerPollIntervalMs: 5000,
     }));
     expect(defaults.sub2apiAccountPriority).toBe(1);
+    expect(defaults.automationSource).toBe("openai-codex");
+    expect(defaults.grokWebchat2ApiUrl).toBe("");
+    expect(defaults.grokWebchat2ApiAdminKey).toBe("");
   });
 
   it("applies runtime overrides from db over env boot config", () => {
@@ -254,9 +300,14 @@ describe("automation config env loading", () => {
     overrides.sub2apiApiKey = "secret-key";
     overrides.sub2apiGroupIds = "8,9";
     overrides.sub2apiAccountPriority = 6;
+    overrides.automationSource = "grok";
+    overrides.grokWebchat2ApiUrl = "https://webchat.example.com";
+    overrides.grokWebchat2ApiAdminKey = "webchat-secret";
 
     const resolved = applyRuntimeOverrides(bootConfig, overrides);
 
+    expect(resolved.automationSource).toBe("grok");
+    expect(resolved.startUrl).toBe("https://accounts.x.ai/sign-up?redirect=grok-com");
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.package.cloakbrowser.humanPreset).toBe("careful");
     expect(resolved.mail.apiBase).toBe("https://cloudmail.example.com");
@@ -268,6 +319,30 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiApiKey).toBe("secret-key");
     expect(resolved.sub2apiGroupIds).toBe("8,9");
     expect(resolved.sub2apiAccountPriority).toBe(6);
+    expect(resolved.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
+    expect(resolved.grokWebchat2ApiAdminKey).toBe("webchat-secret");
+  });
+
+  it("preserves an explicit start URL when switching sources at runtime", () => {
+    const bootConfig = loadConfigFromEnv({
+      START_URL: "https://custom.example/start",
+    });
+    const overrides = defaultRuntimeOverrides();
+    overrides.automationSource = "grok";
+
+    const resolved = applyRuntimeOverrides(bootConfig, overrides);
+
+    expect(resolved.automationSource).toBe("grok");
+    expect(resolved.startUrl).toBe("https://custom.example/start");
+  });
+
+  it("rejects unsupported automation sources", () => {
+    expect(() => loadConfigFromEnv({
+      AUTOMATION_SOURCE: "unknown",
+    })).toThrow("Unsupported automation source");
+    expect(() => loadConfigFromEnv({
+      AUTOMATION_SOURCE: "grok-webchat2api",
+    })).toThrow("Unsupported automation source");
   });
 
   it("requires an external browser path for the fingerprint-chromium profile", () => {

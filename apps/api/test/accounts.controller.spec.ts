@@ -1,4 +1,4 @@
-import { ValidationPipe } from "@nestjs/common";
+import { BadRequestException, ValidationPipe } from "@nestjs/common";
 
 import { AccountsController } from "../src/accounts/accounts.controller";
 
@@ -47,5 +47,31 @@ describe("AccountsController request DTOs", () => {
       accountPriority: "7",
     });
     expect(transformed).not.toHaveProperty("ignored");
+  });
+});
+
+describe("AccountsController.uploadSub2Api", () => {
+  it("rejects Grok SSO accounts before reading tokens or calling Sub2API", async () => {
+    const accounts = {
+      findById: jest.fn().mockResolvedValue({
+        id: "account-grok",
+        runId: "run-grok",
+        source: "grok",
+        credentialType: "grok_sso_cookie",
+      }),
+      findTokenByRunId: jest.fn(),
+    };
+    const sub2api = {
+      resolveConfig: jest.fn(),
+      uploadAccount: jest.fn(),
+    };
+    const settings = {
+      ensureRuntimeOverrides: jest.fn(),
+    };
+    const controller = new AccountsController(accounts as any, sub2api as any, settings as any);
+
+    await expect(controller.uploadSub2Api("account-grok", {})).rejects.toBeInstanceOf(BadRequestException);
+    expect(accounts.findTokenByRunId).not.toHaveBeenCalled();
+    expect(sub2api.uploadAccount).not.toHaveBeenCalled();
   });
 });

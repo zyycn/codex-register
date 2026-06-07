@@ -28,6 +28,7 @@ const asRunLogger = <T extends object>(logger: T) => {
 };
 
 const buildBrowserArgsConfig = (browserVisible: boolean): AutomationConfig => ({
+  automationSource: "openai-codex",
   browser: {
     profile: "default",
     path: "",
@@ -65,6 +66,8 @@ const buildBrowserArgsConfig = (browserVisible: boolean): AutomationConfig => ({
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
   sub2apiAccountPriority: 1,
+  grokWebchat2ApiUrl: "",
+  grokWebchat2ApiAdminKey: "",
 });
 
 describe("waitForCloudflareClear", () => {

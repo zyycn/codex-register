@@ -14,6 +14,9 @@ type AccountListItem = {
   password: string;
   status: string;
   updatedAt: string;
+  source: string;
+  credentialType: string;
+  credentialPresent: boolean;
   phoneNumber: string | null;
   refreshToken: string | null;
   sub2apiStatus: string | null;
@@ -75,14 +78,18 @@ export class AccountsService {
       .limit(pageSize)
       .offset(offset);
     const runIds = rows.map((item) => item.runId).filter(Boolean);
-    const tokenRows = runIds.length
+    const openAiOauthRunIds = rows
+      .filter(isOpenAiOAuthAccount)
+      .map((item) => item.runId)
+      .filter(Boolean);
+    const tokenRows = openAiOauthRunIds.length
       ? await this.drizzle.db
         .select({
           runId: tokens.runId,
           refreshToken: tokens.refreshToken,
         })
         .from(tokens)
-        .where(inArray(tokens.runId, runIds))
+        .where(inArray(tokens.runId, openAiOauthRunIds))
       : [];
     const refreshTokenByRunId = new Map<string, string>();
     for (const row of tokenRows) {
@@ -108,14 +115,18 @@ export class AccountsService {
 
     return {
       items: rows.map((account) => {
+        const isOpenAiOauth = isOpenAiOAuthAccount(account);
         return {
           id: account.id,
           email: account.email,
           password: account.password,
           status: account.status,
           updatedAt: account.updatedAt,
+          source: account.source,
+          credentialType: account.credentialType,
+          credentialPresent: Boolean(account.credentialPresent),
           phoneNumber: phoneNumberByRunId.get(account.runId) || null,
-          refreshToken: refreshTokenByRunId.get(account.runId) || null,
+          refreshToken: isOpenAiOauth ? refreshTokenByRunId.get(account.runId) || null : null,
           sub2apiStatus: account.sub2apiStatus,
           sub2apiMessage: account.sub2apiMessage,
           sub2apiUpdatedAt: account.sub2apiUpdatedAt,
@@ -151,6 +162,8 @@ export class AccountsService {
       .where(and(
         inArray(accounts.id, selectedIds),
         eq(accounts.status, "completed"),
+        eq(accounts.source, "openai-codex"),
+        eq(accounts.credentialType, "oauth_refresh_token"),
       ));
     const rowById = new Map(rows.map((row) => [row.id, row]));
 
@@ -206,4 +219,8 @@ function dedupeAccountIds(accountIds: string[]): string[] {
     result.push(value);
   }
   return result;
+}
+
+function isOpenAiOAuthAccount(account: Pick<AccountRow, "source" | "credentialType">): boolean {
+  return account.source === "openai-codex" && account.credentialType === "oauth_refresh_token";
 }

@@ -16,7 +16,9 @@ import {
 import type {
   AccountSnapshot,
   AutomationConfig,
+  AutomationCredentialType,
   AutomationRunResult,
+  AutomationSource,
   BrowserInfo,
   JobPayload,
   LoggerEntry,
@@ -26,6 +28,8 @@ import {
   applyRuntimeOverrides,
   loadConfigFromEnv,
 } from "../common/automation-config";
+import { resolveAutomationSourceDriver } from "../automation/sources/registry";
+import type { AutomationSourceMode } from "../automation/sources/types";
 import { classifyAutomationError, mergeErrorInfoIntoResult } from "../common/automation-error-info";
 import { nowIso } from "../common/datetime";
 import { buildFrontendLogEntries } from "../common/logger.service";
@@ -274,6 +278,14 @@ export class JobsService {
       return [];
     }
     const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    const automationConfig = applyRuntimeOverrides(loadConfigFromEnv(), runtimeOverrides);
+    const sourceDriver = resolveAutomationSourceDriver(automationConfig);
+    if (sourceDriver.supportsJobPayload?.({
+      oauthOnly: true,
+      mailboxSource: "sub2api-error",
+    }, "oauth-only") === false) {
+      return [];
+    }
     const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
     if (!config.apiUrl || !config.apiKey) {
       return [];
@@ -460,10 +472,17 @@ export class JobsService {
       config.mail.provider = "sub2api-error-mailpool";
       config.mail.mailPoolEmail = "";
     }
-    const oauthOnly = job.mode === "oauth-only"
-      || Boolean(payload.oauthOnly)
-      || config.mail.provider === "oauth-mailpool"
-      || config.mail.provider === "sub2api-error-mailpool";
+    const requestedMode: AutomationSourceMode = job.mode === "oauth-only" || payload.oauthOnly ? "oauth-only" : "run";
+    const sourceDriver = resolveAutomationSourceDriver(config);
+    const sourceMode = sourceDriver.resolveJobMode?.(payload, config, requestedMode) ?? requestedMode;
+    const oauthOnly = sourceMode === "oauth-only";
+    if (sourceDriver.supportsJobPayload?.(payload, sourceMode) === false) {
+      return this.buildFailedResult(
+        job,
+        new Error(`当前来源 ${sourceDriver.id} 不支持该任务类型: mode=${sourceMode}`),
+        config,
+      );
+    }
     const preflightRun = await this.createStartingRun(job.id, config, oauthOnly);
     activeRunId = preflightRun.runId;
     try {
@@ -1568,6 +1587,9 @@ export class JobsService {
     db: PersistDb = this.drizzle.db,
   ): void {
     const now = nowIso();
+    const source = normalizeAccountSource(record);
+    const credentialType = normalizeAccountCredentialType(record, source);
+    const refreshTokenPresent = Boolean(record.result.refreshTokenPresent);
     const baseValues = {
       runId: result.runId,
       email: record.input.email,
@@ -1575,7 +1597,10 @@ export class JobsService {
       name: record.input.name,
       birthdate: record.input.birthdate,
       finalUrl: record.result.finalUrl,
-      refreshTokenPresent: Boolean(record.result.refreshTokenPresent),
+      source,
+      credentialType,
+      credentialPresent: Boolean(record.result.credentialPresent ?? refreshTokenPresent),
+      refreshTokenPresent,
       status: result.status,
       logsJson: serializeLogSummary(result.logs),
       errorText: result.error ?? null,
@@ -1633,6 +1658,9 @@ export class JobsService {
     result: AutomationRunResult,
   ): Promise<{ status: string; message: string } | null> {
     if (!result.tokenSnapshot) {
+      return null;
+    }
+    if (result.accountSnapshot && normalizeAccountSource(result.accountSnapshot) !== "openai-codex") {
       return null;
     }
 
@@ -2269,6 +2297,27 @@ function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): Automa
 
 function isSub2ApiErrorRecoveryJob(job: Partial<Pick<JobRow, "payloadJson">>): boolean {
   return parsePayload(job.payloadJson || "{}").mailboxSource === "sub2api-error";
+}
+
+function normalizeAccountSource(record: Pick<AccountSnapshot, "source">): AutomationSource {
+  const source = String(record.source || "").trim();
+  if (!source || source === "openai-codex") {
+    return "openai-codex";
+  }
+  if (source === "grok") {
+    return "grok";
+  }
+  throw new Error(`Unsupported account source: ${source}`);
+}
+
+function normalizeAccountCredentialType(
+  _record: Pick<AccountSnapshot, "credentialType">,
+  source: AutomationSource,
+): AutomationCredentialType {
+  if (source === "grok") {
+    return "grok_sso_cookie";
+  }
+  return "oauth_refresh_token";
 }
 
 function parsePayload(raw: string): JobPayloadWithConfig {

@@ -10,6 +10,9 @@ const createAccount = (overrides: Record<string, any> = {}) => ({
   name: "Alpha",
   birthdate: "1990-01-01",
   finalUrl: "https://example.com",
+  source: "openai-codex",
+  credentialType: "oauth_refresh_token",
+  credentialPresent: true,
   refreshTokenPresent: true,
   status: "completed",
   logsJson: "[]",
@@ -103,11 +106,71 @@ describe("AccountsService.list", () => {
     expect(firstPage.items[0]?.sub2apiStatus).toBe("success");
     expect(firstPage.items[0]?.sub2apiMessage).toBe("uploaded");
     expect(firstPage.items[0]?.sub2apiUpdatedAt).toBe("2024-01-03T01:00:00Z");
+    expect(firstPage.items[0]?.source).toBe("openai-codex");
+    expect(firstPage.items[0]?.credentialType).toBe("oauth_refresh_token");
+    expect(firstPage.items[0]?.credentialPresent).toBe(true);
     expect(firstPage.items[0]?.password).toBe("secret");
     expect(firstPage.items[0]?.phoneNumber).toBe("818024696504");
     expect(firstPage.items[0]?.refreshToken).toBe("rt_secret_123");
     expect(firstPage.items[0]).not.toHaveProperty("logsJson");
     expect(firstPage.items[0]).not.toHaveProperty("birthdate");
+
+    sqlite.close();
+  });
+
+  it("does not expose refresh tokens for non-OpenAI OAuth accounts", async () => {
+    const { sqlite, db } = createInMemoryDb();
+    const service = new AccountsService({ db } as any);
+
+    await db.insert(schema.accounts).values([
+      createAccount({
+        id: "account-grok",
+        runId: "run-grok",
+        email: "grok@example.com",
+        source: "grok",
+        credentialType: "grok_sso_cookie",
+        credentialPresent: true,
+        refreshTokenPresent: false,
+      }),
+      createAccount({
+        id: "account-openai",
+        runId: "run-openai",
+        email: "openai@example.com",
+        source: "openai-codex",
+        credentialType: "oauth_refresh_token",
+      }),
+    ]);
+    await db.insert(schema.tokens).values([
+      {
+        id: "token-grok",
+        runId: "run-grok",
+        email: "grok@example.com",
+        accessToken: "grok-access",
+        refreshToken: "grok-should-not-leak",
+        idToken: "grok-id",
+        expiresIn: 3600,
+        accountId: "grok-account",
+        createdAt: "2024-01-03T00:10:00Z",
+      },
+      {
+        id: "token-openai",
+        runId: "run-openai",
+        email: "openai@example.com",
+        accessToken: "openai-access",
+        refreshToken: "openai-refresh",
+        idToken: "openai-id",
+        expiresIn: 3600,
+        accountId: "openai-account",
+        createdAt: "2024-01-03T00:10:00Z",
+      },
+    ]);
+
+    const page = await service.list({ page: 1, pageSize: 10 });
+    const grok = page.items.find((account) => account.id === "account-grok");
+    const openai = page.items.find((account) => account.id === "account-openai");
+
+    expect(grok?.refreshToken).toBeNull();
+    expect(openai?.refreshToken).toBe("openai-refresh");
 
     sqlite.close();
   });
@@ -142,6 +205,18 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
         name: "Missing",
         createdAt: "2024-01-03T00:00:00Z",
         updatedAt: "2024-01-03T00:00:00Z",
+      }),
+      createAccount({
+        id: "account-grok",
+        runId: "run-grok",
+        email: "grok@example.com",
+        name: "Grok",
+        source: "grok",
+        credentialType: "grok_sso_cookie",
+        credentialPresent: true,
+        refreshTokenPresent: false,
+        createdAt: "2024-01-03T00:30:00Z",
+        updatedAt: "2024-01-03T00:30:00Z",
       }),
       createAccount({
         id: "account-4",
@@ -195,6 +270,7 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
       "account-2",
       "missing-account",
       "account-3",
+      "account-grok",
       "account-4",
     ]);
 
