@@ -1,5 +1,10 @@
 import type { AutomationSourceDriverContext } from "../src/automation/sources/types";
-import { grokDriver, runGrokFlow } from "../src/automation/sources/grok.driver";
+import { grokDriver, resolveGrokHumanVerificationTimeoutMs, runGrokFlow } from "../src/automation/sources/grok.driver";
+import {
+  fillGrokOtp,
+  fillGrokProfile,
+  waitForGrokHumanVerification,
+} from "../src/automation/sources/grok/page";
 
 describe("Grok source driver", () => {
   it("declares the reusable run plan without SMS preacquisition", () => {
@@ -15,10 +20,16 @@ describe("Grok source driver", () => {
     });
   });
 
+  it("keeps a 120 second lower bound for Grok Turnstile verification", () => {
+    expect(resolveGrokHumanVerificationTimeoutMs(1000)).toBe(120000);
+    expect(resolveGrokHumanVerificationTimeoutMs(150000)).toBe(150000);
+  });
+
   it("fills profile fields by visible input order without reusing the first text field", async () => {
     let state: "email" | "verification" | "profile" | "signed_in" = "email";
     let emailValue = "";
     const profileValues = ["", "", ""];
+    let focusedProfileIndex: number | null = null;
     const page = {
       __flowDelayMs: 1,
       url: () => state === "signed_in" ? "https://grok.com/" : "https://accounts.x.ai/sign-up?redirect=grok-com",
@@ -39,13 +50,25 @@ describe("Grok source driver", () => {
       )),
       keyboard: {
         press: jest.fn(async () => undefined),
+        type: jest.fn(async (value: string) => {
+          if (focusedProfileIndex !== null) {
+            profileValues[focusedProfileIndex] = value;
+          }
+        }),
       },
-      focus: jest.fn(async () => undefined),
+      focus: jest.fn(async (selector: string) => {
+        const match = selector.match(/data-codex-grok-profile-index='(\d+)'/);
+        focusedProfileIndex = match ? Number(match[1]) : null;
+      }),
       $: jest.fn(async () => ({
         isVisible: async () => true,
         click: async () => {
           if (state === "email") {
             state = "verification";
+            return;
+          }
+          if (state === "verification") {
+            state = "profile";
             return;
           }
           if (state === "profile") {
@@ -73,14 +96,43 @@ describe("Grok source driver", () => {
             state = "verification";
             return true;
           }
+          if (state === "verification") {
+            state = "profile";
+            return true;
+          }
           if (state === "profile") {
             state = "signed_in";
             return true;
           }
           return true;
         }
-        if (text.includes("targetInputs")) {
-          state = "profile";
+        if (text.includes("data-codex-grok-otp-target")) {
+          return {
+            found: true,
+            selector: "input[data-codex-grok-otp-target='true']",
+            count: 6,
+          };
+        }
+        if (text.includes("readGrokOtpFillState")) {
+          return {
+            filled: false,
+            joined: "",
+          };
+        }
+        if (text.includes("nativeValueSetter")) {
+          return true;
+        }
+        if (text.includes("data-codex-grok-profile-index")) {
+          return {
+            found: true,
+            selectors: [
+              "input[data-codex-grok-profile-index='0']",
+              "input[data-codex-grok-profile-index='1']",
+              "input[data-codex-grok-profile-index='2']",
+            ],
+          };
+        }
+        if (text.includes("readGrokProfileValue")) {
           return true;
         }
         if (text.includes("targetSelector") && text.includes("nextValue")) {
@@ -91,18 +143,13 @@ describe("Grok source driver", () => {
           return state === "signed_in" ? "sso-cookie-value" : "";
         }
         if (text.includes("cf-turnstile-response")) {
-          return "no_challenge";
+          return {
+            status: "success",
+            reason: "turnstile_response",
+          };
         }
         if (text.includes("document.body?.innerText")) {
           return "";
-        }
-        if (text.includes("fillProfileInputAtIndex")) {
-          const payload = arg as { index: number; value: string };
-          profileValues[payload.index] = payload.value;
-          return true;
-        }
-        if (text.includes("collectVisibleProfileInputs")) {
-          return profileValues.length;
         }
         return "";
       }),
@@ -155,5 +202,252 @@ describe("Grok source driver", () => {
 
     expect(profileValues).toEqual(["Ada", "Lovelace", "Passw0rd!"]);
     fetchMock.mockRestore();
+  });
+
+  it("types one-time code through the focused Grok OTP input", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      evaluate: jest.fn(async () => ({
+        found: true,
+        selector: "input[data-index='0']",
+        count: 6,
+      })),
+      focus: jest.fn(async () => undefined),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async () => undefined),
+      },
+    };
+
+    await fillGrokOtp(page as any, "123-456", 1000);
+
+    expect(page.evaluate).toHaveBeenCalledWith(expect.any(Function));
+    expect(page.focus).toHaveBeenCalledWith("input[data-index='0']", { timeout: 1000 });
+    expect(page.keyboard.press).toHaveBeenCalledWith("Control+A");
+    expect(page.keyboard.type).toHaveBeenCalledWith("123456", { delay: expect.any(Number) });
+  });
+
+  it("types Grok profile values through focused visible inputs", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("data-codex-grok-profile-index")) {
+          return { found: true, selectors: [
+            "input[data-codex-grok-profile-index='0']",
+            "input[data-codex-grok-profile-index='1']",
+            "input[data-codex-grok-profile-index='2']",
+          ] };
+        }
+        if (text.includes("readGrokProfileValue")) {
+          return true;
+        }
+        return 3;
+      }),
+      focus: jest.fn(async () => undefined),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+        type: jest.fn(async () => undefined),
+      },
+    };
+
+    await fillGrokProfile(page as any, {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      password: "Passw0rd!",
+    } as any, 1000);
+
+    expect(page.focus).toHaveBeenNthCalledWith(1, "input[data-codex-grok-profile-index='0']", { timeout: 1000 });
+    expect(page.focus).toHaveBeenNthCalledWith(2, "input[data-codex-grok-profile-index='1']", { timeout: 1000 });
+    expect(page.focus).toHaveBeenNthCalledWith(3, "input[data-codex-grok-profile-index='2']", { timeout: 1000 });
+    expect(page.keyboard.type).toHaveBeenNthCalledWith(1, "Ada", { delay: expect.any(Number) });
+    expect(page.keyboard.type).toHaveBeenNthCalledWith(2, "Lovelace", { delay: expect.any(Number) });
+    expect(page.keyboard.type).toHaveBeenNthCalledWith(3, "Passw0rd!", { delay: expect.any(Number) });
+  });
+
+  it("continues when no visible Grok human verification challenge exists", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      __recordRunEvent: jest.fn(async () => undefined),
+      url: () => "https://accounts.x.ai/sign-up?redirect=grok-com",
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("cf-turnstile-response") || text.includes("challengeSelectors")) {
+          return {
+            status: "no_challenge",
+            reason: "no_visible_challenge",
+          };
+        }
+        return "";
+      }),
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1000)).resolves.toBeUndefined();
+    expect(page.__recordRunEvent).not.toHaveBeenCalled();
+    expect(page.evaluate).toHaveBeenCalled();
+  });
+
+  it("keeps waiting when a visible Grok human verification challenge exists", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("cf-turnstile-response") || text.includes("challengeSelectors")) {
+          return {
+            status: "pending",
+            reason: "challenge_visible",
+          };
+        }
+        return "";
+      }),
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1)).rejects.toThrow("x.ai 人机验证未显示成功");
+    expect(page.evaluate).toHaveBeenCalled();
+  });
+
+  it("keeps waiting when Cloudflare challenge only appears as a CDP OOPIF target", async () => {
+    const runEvents: Array<{ message: string; meta?: Record<string, unknown> }> = [];
+    const cdpSession = {
+      send: jest.fn(async (method: string) => {
+        if (method === "Target.getTargets") {
+          return {
+            targetInfos: [
+              {
+                type: "iframe",
+                url: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/test/new/flexible?lang=auto",
+              },
+            ],
+          };
+        }
+        return {};
+      }),
+      detach: jest.fn(async () => undefined),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      __recordRunEvent: jest.fn(async (event: { message: string; meta?: Record<string, unknown> }) => {
+        runEvents.push(event);
+      }),
+      url: () => "https://accounts.x.ai/sign-up?redirect=grok-com",
+      context: () => ({
+        browser: () => ({
+          newBrowserCDPSession: jest.fn(async () => cdpSession),
+        }),
+      }),
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("cf-turnstile-response") || text.includes("challengeSelectors")) {
+          return {
+            status: "no_challenge",
+            reason: "no_visible_challenge",
+          };
+        }
+        return "";
+      }),
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1)).rejects.toThrow("x.ai 人机验证未显示成功");
+    expect(cdpSession.send).toHaveBeenCalledWith("Target.getTargets");
+    expect(runEvents.some((event) => event.meta?.reason === "challenge_cdp_target")).toBe(true);
+  });
+
+  it("waits for the Grok Turnstile token without clicking Cloudflare controls", async () => {
+    let pollCount = 0;
+    const runEvents: Array<{ message: string; meta?: Record<string, unknown> }> = [];
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      __recordRunEvent: jest.fn(async (event: { message: string; meta?: Record<string, unknown> }) => {
+        runEvents.push(event);
+      }),
+      url: () => "https://accounts.x.ai/sign-up?redirect=grok-com",
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("cf-turnstile-response") || text.includes("challengeSelectors")) {
+          pollCount += 1;
+          return pollCount > 1
+            ? {
+              status: "success",
+              reason: "turnstile_response",
+            }
+            : {
+              status: "pending",
+              reason: "challenge_visible",
+            };
+        }
+        return "";
+      }),
+      frames: () => [],
+      mouse: {
+        click: jest.fn(async () => undefined),
+      },
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1000)).resolves.toBeUndefined();
+    expect(page.mouse.click).not.toHaveBeenCalled();
+    expect(runEvents.some((event) => event.message.includes("Cloudflare"))).toBe(true);
+  });
+
+  it("does not treat a Grok Turnstile host click as verification success", async () => {
+    const mouseClicks: Array<{ x: number; y: number }> = [];
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      __recordRunEvent: jest.fn(async () => undefined),
+      url: () => "https://accounts.x.ai/sign-up?redirect=grok-com",
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("cf-turnstile-response")) {
+          return {
+            status: "pending",
+            reason: "challenge_visible",
+          };
+        }
+        return "";
+      }),
+      frames: () => [],
+      $$: jest.fn(async () => []),
+      mouse: {
+        click: async (x: number, y: number) => {
+          mouseClicks.push({ x, y });
+        },
+      },
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1)).rejects.toThrow("x.ai 人机验证未显示成功");
+    expect(mouseClicks).toHaveLength(0);
+  });
+
+  it("fails fast when Grok Turnstile reports a Cloudflare feedback failure", async () => {
+    const runEvents: Array<{ message: string; meta?: Record<string, unknown> }> = [];
+    const page = {
+      __flowDelayMs: 1,
+      __assertNotStopped: jest.fn(async () => undefined),
+      __recordRunEvent: jest.fn(async (event: { message: string; meta?: Record<string, unknown> }) => {
+        runEvents.push(event);
+      }),
+      url: () => "https://accounts.x.ai/sign-up?redirect=grok-com",
+      title: jest.fn(async () => "创建您的 Grok 账户 | Grok"),
+      evaluate: jest.fn(async (fn: unknown) => {
+        const text = String(fn);
+        if (text.includes("feedback-reports") || text.includes("failurePattern")) {
+          return {
+            status: "failure",
+            reason: "turnstile_feedback_failure",
+          };
+        }
+        if (text.includes("document.body?.innerText")) {
+          return "完成注册";
+        }
+        return "";
+      }),
+    };
+
+    await expect(waitForGrokHumanVerification(page as any, 1000)).rejects.toThrow("x.ai 人机验证失败");
+    expect(runEvents.some((event) => event.message.includes("Cloudflare 人机验证失败"))).toBe(true);
   });
 });

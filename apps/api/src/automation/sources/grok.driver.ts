@@ -7,7 +7,11 @@ import { runGrokFlow } from "./grok/flow";
 import { buildGrokAccountSnapshot } from "./grok/snapshot";
 import { GROK_SIGNUP_URL } from "./grok/types";
 
-export { runGrokFlow } from "./grok/flow";
+export {
+  resolveGrokHumanVerificationTimeoutMs,
+  resolveGrokSsoCookieTimeoutMs,
+  runGrokFlow,
+} from "./grok/flow";
 export type { GrokFlowResult } from "./grok/types";
 
 export const grokDriver: AutomationSourceDriver = {

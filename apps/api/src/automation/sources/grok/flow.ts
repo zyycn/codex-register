@@ -22,8 +22,10 @@ import {
   fillGrokProfile,
   normalizeGrokCode,
   openGrokEmailSignupEntry,
+  readGrokInlineError,
   safePageUrl,
   waitForGrokHumanVerification,
+  getGrokPageState,
   waitForGrokPageState,
 } from "./page";
 import { GROK_SIGNUP_URL, type GrokFlowResult } from "./types";
@@ -44,6 +46,8 @@ const GROK_COOKIE_URLS = [
   "https://grok.com",
   "https://accounts.x.ai",
 ];
+const GROK_HUMAN_VERIFICATION_TIMEOUT_MS = 120_000;
+const GROK_SSO_COOKIE_TIMEOUT_MS = 30_000;
 
 export async function runGrokFlow(context: AutomationSourceDriverContext): Promise<GrokFlowResult> {
   const { config, identity, logger, page } = context;
@@ -105,6 +109,9 @@ export async function runGrokFlow(context: AutomationSourceDriverContext): Promi
       codeLength: normalizedCode.length,
     });
     await fillGrokOtp(page, normalizedCode, context.timeoutMs);
+    if (await waitForGrokPageState(page, ["verification_code_entry", "profile_entry", "signed_in"], context.timeoutMs, "Grok 验证码填写后页面状态异常") === "verification_code_entry") {
+      await clickGrokSubmitButton(page, context.timeoutMs);
+    }
     await waitForGrokPageState(page, ["profile_entry", "signed_in"], context.timeoutMs, "Grok 验证码提交后未进入资料页");
   });
 
@@ -113,16 +120,24 @@ export async function runGrokFlow(context: AutomationSourceDriverContext): Promi
       email: mailbox.email,
     });
     await fillGrokProfile(page, identity, context.timeoutMs);
-    await waitForGrokHumanVerification(page, context.timeoutMs);
+    await waitForGrokHumanVerification(page, resolveGrokHumanVerificationTimeoutMs(context.timeoutMs));
     await clickGrokSubmitButton(page, context.timeoutMs);
     await waitForPageSettled(page, context.timeoutMs, {
       postIdleDelayMs: resolveFlowDelayMs(page),
     }).catch(() => undefined);
+    const inlineError = await readGrokInlineError(page).catch(() => "");
+    if (inlineError) {
+      throw new Error(inlineError);
+    }
+    const pageState = await getGrokPageState(page).catch(() => "unknown");
+    if (pageState === "profile_entry") {
+      throw new Error("Grok 资料提交后仍停留在资料页，暂不提取 SSO Cookie");
+    }
   });
 
   const ssoCookie = await runAutomationStep(stepResults, "grok-extract-sso-cookie", async () => {
     logger.action("Grok 提取 SSO Cookie");
-    const value = await waitForGrokSsoCookie(context, context.timeoutMs);
+    const value = await waitForGrokSsoCookie(context, resolveGrokSsoCookieTimeoutMs(context.timeoutMs));
     logger.success("Grok SSO Cookie 已获取", {
       present: Boolean(value),
     });
@@ -170,6 +185,14 @@ export async function runGrokFlow(context: AutomationSourceDriverContext): Promi
     publish,
     stepResults,
   };
+}
+
+export function resolveGrokHumanVerificationTimeoutMs(timeoutMs: number): number {
+  return Math.max(GROK_HUMAN_VERIFICATION_TIMEOUT_MS, Math.round(Number(timeoutMs) || 0));
+}
+
+export function resolveGrokSsoCookieTimeoutMs(timeoutMs: number): number {
+  return Math.max(GROK_SSO_COOKIE_TIMEOUT_MS, Math.round(Number(timeoutMs) || 0));
 }
 
 function requireGrokMailProvider(identity: AutomationIdentity): MailProvider {
