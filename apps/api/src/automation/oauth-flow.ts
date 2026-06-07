@@ -955,7 +955,32 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
 
     let smsCodeReceived = false;
     try {
-      let verification = await startVerificationWait();
+      let verification: SmsVerificationCode;
+      try {
+        verification = await startVerificationWait();
+      } catch (initialWaitError) {
+        if (!(initialWaitError instanceof SmsResendCooldownError)) {
+          throw initialWaitError;
+        }
+        params.logger?.warn("SMSPool 当前号码 resend 冷却中，保留当前验证码页继续等待当前号码短信", {
+          activationId: lease.activationId,
+          phoneNumber: maskPhoneNumber(phoneNumber),
+          phoneAttempt,
+          maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+          retryAfterSeconds: initialWaitError.retryAfterSeconds,
+          message: errorMessage(initialWaitError),
+        });
+        verificationWait = Promise.resolve(lease.waitForVerificationCode({
+          resendImmediately: false,
+          keepAttemptOpenOnFailure: true,
+          waitTimeoutMs: OAUTH_SMS_CODE_WAIT_TIMEOUT_MS,
+          maxResendAttempts: 0,
+          assertNotStopped: params.context.assertNotStopped,
+          shouldAbort: () => verificationWaitAbandoned,
+        }));
+        verificationWait.catch(() => undefined);
+        verification = await verificationWait;
+      }
       smsCodeReceived = true;
       const maxPhoneCodeAttempts = 3;
       let phoneCodeAccepted = false;

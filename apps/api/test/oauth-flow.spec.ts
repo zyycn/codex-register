@@ -3498,33 +3498,25 @@ describe("handleOAuthAddPhoneState", () => {
     }));
   });
 
-  it("parks an SMSPool resend-cooldown number and retries on the add-phone page with a new number", async () => {
+  it("keeps the current phone page when SMSPool resend is cooling down after phone submit", async () => {
     const firstLease = {
       activationId: "act-cooldown",
       phoneNumber: "19382986580",
       isNewActivation: false,
       requestedAnotherSms: true,
       round: 2,
-      waitForVerificationCode: jest.fn().mockRejectedValue(new SmsResendCooldownError(
-        "This phonenumber is not available at the moment, please try again later in 1137 seconds!",
-        1137,
-      )),
-    };
-    const secondLease = {
-      activationId: "act-ok",
-      phoneNumber: "13344835678",
-      isNewActivation: true,
-      requestedAnotherSms: false,
-      round: 1,
-      waitForVerificationCode: jest.fn().mockResolvedValue({
-        code: "123456",
-        source: "sms",
-      }),
+      waitForVerificationCode: jest.fn()
+        .mockRejectedValueOnce(new SmsResendCooldownError(
+          "This phonenumber is not available at the moment, please try again later in 1137 seconds!",
+          1137,
+        ))
+        .mockResolvedValueOnce({
+          code: "123456",
+          source: "sms",
+        }),
     };
     const broker = {
-      getActivation: jest.fn()
-        .mockResolvedValueOnce(firstLease)
-        .mockResolvedValueOnce(secondLease),
+      getActivation: jest.fn().mockResolvedValue(firstLease),
       recordAttempt: jest.fn().mockResolvedValue(undefined),
       deferCurrentActivationUntil: jest.fn().mockResolvedValue(undefined),
       discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(false),
@@ -3543,16 +3535,22 @@ describe("handleOAuthAddPhoneState", () => {
       success: jest.fn(),
       error: jest.fn(),
     };
-    let clickCount = 0;
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
     const page = {
       __flowDelayMs: 1,
-      url: jest.fn(() => clickCount >= 3
+      url: jest.fn(() => stage === "consent"
         ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
-        : "https://auth.openai.com/add-phone"),
+        : `https://auth.openai.com/${stage}`),
       goto: jest.fn(async () => undefined),
       waitForLoadState: jest.fn(async () => undefined),
       click: jest.fn(async () => {
-        clickCount += 1;
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          stage = "consent";
+        }
       }),
       fill: jest.fn(async () => undefined),
       selectOption: jest.fn(async () => undefined),
@@ -3595,16 +3593,19 @@ describe("handleOAuthAddPhoneState", () => {
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
-    expect(broker.deferCurrentActivationUntil).toHaveBeenCalledWith(expect.any(Date), "sms_resend_cooldown");
-    const cooldownUntil = broker.deferCurrentActivationUntil.mock.calls[0]?.[0] as Date;
-    expect(cooldownUntil.getTime()).toBeGreaterThan(Date.now() + 1_100_000);
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledTimes(2);
+    expect(firstLease.waitForVerificationCode).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      resendImmediately: false,
+      maxResendAttempts: 0,
+      waitTimeoutMs: 120000,
+    }));
+    expect(broker.deferCurrentActivationUntil).not.toHaveBeenCalled();
     expect(broker.discardCurrentActivationIfUnused).not.toHaveBeenCalled();
     expect(broker.discardCurrentActivationForReplacement).not.toHaveBeenCalled();
-    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
-    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(page.goto).not.toHaveBeenCalled();
     expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
     expect(logger.warn).toHaveBeenCalledWith(
-      "SMSPool 当前号码 resend 冷却中，暂存号码并原地更换新号",
+      "SMSPool 当前号码 resend 冷却中，保留当前验证码页继续等待当前号码短信",
       expect.objectContaining({
         activationId: "act-cooldown",
         retryAfterSeconds: 1137,
