@@ -235,6 +235,8 @@ const OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS = 3;
 const OAUTH_CLOUDFLARE_WAIT_MS = 60000;
 const OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
 const OAUTH_OTP_SWITCH_TRANSITION_WAIT_MS = 90000;
+const OAUTH_CONSENT_SUBMISSION_WAIT_MS = 150000;
+const OAUTH_CONSENT_SUBMISSION_PROGRESS_LOG_MS = 15000;
 
 export async function completeAboutYou({
   page,
@@ -691,6 +693,7 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
       await ensureOAuthSmsDeliveryChannel(params.oauthPage, params.oauthTimeoutMs, params.logger, {
         stage: "after-phone-submit",
         requireSmsWhenNonSmsVisible: true,
+        clickSmsOption: false,
       });
       startVerificationWait();
     } catch (error) {
@@ -1307,6 +1310,7 @@ export const __test__ = {
   fillOAuthPhoneVerificationCode,
   waitForOAuthPhoneOtpSubmissionTransition,
   handleOAuthPhoneVerificationState,
+  handleOAuthConsentState,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -1459,8 +1463,24 @@ async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise
       await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
       const nextStepIndex = params.stepIndex + 1;
       await saveScreenshot(params.oauthPage, params.artifactsDir, `14-oauth-consent-${nextStepIndex}`);
-      await delayWithPageStopCheck(params.oauthPage, resolveFlowDelayMs(params.oauthPage));
-      return { action: "continue", stepIndex: nextStepIndex };
+      params.logger?.info("OAuth 授权确认已提交，等待 callback", {
+        stepIndex: nextStepIndex,
+        url: params.oauthPage.url(),
+      });
+      const submissionState = await waitForOAuthConsentSubmissionTransition(
+        params.oauthPage,
+        params.callbackState,
+        params.consentPathFragment,
+        params.oauthTimeoutMs,
+        params.logger,
+      );
+      if (submissionState === "callback") {
+        return { action: "break", stepIndex: nextStepIndex };
+      }
+      if (submissionState === "advanced") {
+        return { action: "continue", stepIndex: nextStepIndex };
+      }
+      throw new Error(`OAuth 授权确认后未捕获 callback，当前页面: ${params.oauthPage.url()}`);
     } catch (error) {
       lastError = error;
       if (await captureOAuthCallbackAfterActionError(params.oauthPage, params.callbackState, params.oauthTimeoutMs)) {
@@ -1487,6 +1507,57 @@ async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise
   }
 
   throw lastError ?? new Error("OAuth 操作失败: OAuth 授权确认");
+}
+
+async function waitForOAuthConsentSubmissionTransition(
+  page: AutomationPage,
+  callbackState: { callbackUrl: string },
+  consentPathFragment: string,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<"callback" | "advanced" | "stalled"> {
+  const waitMs = Math.min(timeoutMs, OAUTH_CONSENT_SUBMISSION_WAIT_MS);
+  const startedAt = Date.now();
+  const deadline = startedAt + waitMs;
+  let lastProgressLogAt = startedAt;
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = String(page.url?.() || "").trim();
+    captureCallbackCandidate(callbackState, currentUrl);
+    if (callbackState.callbackUrl) {
+      return "callback";
+    }
+
+    const href = await page.evaluate(() => String(window.location.href || "")).catch(() => "");
+    captureCallbackCandidate(callbackState, href);
+    if (callbackState.callbackUrl) {
+      return "callback";
+    }
+
+    if (currentUrl && !currentUrl.includes(consentPathFragment)) {
+      return "advanced";
+    }
+
+    const now = Date.now();
+    if (now - lastProgressLogAt >= OAUTH_CONSENT_SUBMISSION_PROGRESS_LOG_MS) {
+      logger?.wait?.("OAuth 授权确认后仍在等待 callback", {
+        elapsedMs: now - startedAt,
+        timeoutMs: waitMs,
+        url: currentUrl,
+      });
+      lastProgressLogAt = now;
+    }
+
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  captureCallbackCandidate(callbackState, String(page.url?.() || "").trim());
+  if (callbackState.callbackUrl) {
+    return "callback";
+  }
+
+  return "stalled";
 }
 
 async function handleOAuthPasswordState(params: {
@@ -3362,12 +3433,14 @@ async function ensureOAuthSmsDeliveryChannel(
   options: {
     stage?: string;
     requireSmsWhenNonSmsVisible?: boolean;
+    clickSmsOption?: boolean;
   } = {},
 ): Promise<boolean> {
   await assertPageNotStopped(page);
   const rawCheck = await page.evaluate((options: {
     smsTexts: string[];
     nonSmsTexts: string[];
+    clickSmsOption: boolean;
   }) => {
     const normalizeText = (value: unknown) => String(value ?? "")
       .replace(/\s+/g, " ")
@@ -3459,6 +3532,16 @@ async function ensureOAuthSmsDeliveryChannel(
           pageText: bodyText,
         };
       }
+      if (!options.clickSmsOption) {
+        return {
+          action: "",
+          hasSmsText: hasSmsText(bodyText) || visibleChannelTexts.some(hasSmsText),
+          hasNonSmsText: hasNonSmsText(bodyText) || visibleChannelTexts.some(hasNonSmsText),
+          hasActiveNonSmsChannel,
+          visibleChannelTexts,
+          pageText: bodyText,
+        };
+      }
       const target = asElementWithGeometry(element);
       if (typeof target.click !== "function") {
         return {
@@ -3492,6 +3575,7 @@ async function ensureOAuthSmsDeliveryChannel(
   }, {
     smsTexts: OAUTH_SMS_DELIVERY_CHANNEL_TEXTS,
     nonSmsTexts: OAUTH_NON_SMS_DELIVERY_CHANNEL_TEXTS,
+    clickSmsOption: options.clickSmsOption ?? true,
   }).catch(() => ({
     action: "",
     hasSmsText: false,

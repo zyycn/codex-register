@@ -2149,6 +2149,68 @@ describe("ensureOAuthSmsDeliveryChannel", () => {
       }),
     );
   });
+
+  it("does not click the SMS resend button while checking the sent channel after phone submit", async () => {
+    const resendClick = jest.fn();
+    const resendButton = {
+      textContent: "重新发送短信",
+      disabled: false,
+      getAttribute: jest.fn((name: string) => {
+        if (name === "aria-label") {
+          return "重新发送短信";
+        }
+        return "";
+      }),
+      getBoundingClientRect: jest.fn(() => ({ width: 140, height: 36 })),
+      click: resendClick,
+    };
+    const logger = {
+      info: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const previousDocument = testGlobals.document;
+        const previousWindow = testGlobals.window;
+        testGlobals.document = {
+          body: {
+            innerText: "查看你的手机 输入我们刚刚通过短信发送到 +57 300 1234567 的验证码。 重新发送短信",
+          },
+          querySelectorAll: jest.fn(() => [resendButton]),
+        };
+        testGlobals.window = {
+          getComputedStyle: jest.fn(() => ({
+            display: "block",
+            visibility: "visible",
+          })),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = previousDocument;
+          testGlobals.window = previousWindow;
+        }
+      }),
+    };
+
+    await expect(
+      (oauthFlowTestExports as any).ensureOAuthSmsDeliveryChannel(asOAuthPage(page), 1000, logger, {
+        stage: "after-phone-submit",
+        requireSmsWhenNonSmsVisible: true,
+        clickSmsOption: false,
+      }),
+    ).resolves.toBe(false);
+
+    expect(resendClick).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      "OAuth 手机验证码发送方式校验",
+      expect.objectContaining({
+        stage: "after-phone-submit",
+        action: "none",
+        hasSmsText: true,
+      }),
+    );
+  });
 });
 
 describe("handleOAuthPhoneVerificationState", () => {
@@ -4002,6 +4064,73 @@ describe("submitPrimaryAction", () => {
 
     expect(checks).toBeGreaterThanOrEqual(3);
     expect(page.click).toHaveBeenCalledWith("button[type='submit']");
+  });
+});
+
+describe("handleOAuthConsentState", () => {
+  it("waits for the callback after submitting consent without retrying the consent button", async () => {
+    const callbackUrl = "http://localhost:1455/auth/callback?code=test-code&state=test-state";
+    let currentUrl = "https://auth.openai.com/sign-in-with-chatgpt/codex/consent";
+    let hasSubmitButton = true;
+    let urlReadsAfterClick = 0;
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => {
+        if (!hasSubmitButton) {
+          urlReadsAfterClick += 1;
+          if (urlReadsAfterClick >= 3) {
+            currentUrl = callbackUrl;
+          }
+        }
+        return currentUrl;
+      }),
+      evaluate: jest.fn(async () => currentUrl),
+      $: jest.fn(async (selector: string) => {
+        if (!hasSubmitButton || selector !== "button[type='submit']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          isEnabled: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+      click: jest.fn(async () => {
+        hasSubmitButton = false;
+      }),
+    };
+    const callbackState = {
+      callbackUrl: "",
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthConsentState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {} as any,
+      logger: logger as any,
+      callbackState,
+      stepIndex: 4,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({
+      action: "break",
+      stepIndex: 5,
+    });
+
+    expect(callbackState.callbackUrl).toBe(callbackUrl);
+    expect(page.click).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(
+      "OAuth 授权确认已提交，等待 callback",
+      expect.objectContaining({
+        stepIndex: 5,
+      }),
+    );
   });
 });
 
