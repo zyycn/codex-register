@@ -140,7 +140,7 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`、`sms-pool`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
+| `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`、`sms-pool`、`smsbower`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
 | `HERO_SMS_API_KEY` | 空 | HeroSMS API key；`SMS_PROVIDER=herosms` 时必填。 |
 | `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
 | `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
@@ -159,6 +159,14 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `SMS_POOL_PRICING_OPTION` | `1` | SMSPool 定价选项。`1` 表示优先成功率，`0` 表示优先便宜。 |
 | `SMS_POOL_POLL_ATTEMPTS` | `120` | SMSPool 单次等待验证码的轮询次数。OAuth 手机验证码阶段会按 480 秒总等待扩展有效轮询次数，避免配置值过小提前退出。 |
 | `SMS_POOL_POLL_INTERVAL_MS` | `4000` | SMSPool 单次轮询验证码间隔，单位毫秒。 |
+| `SMSBOWER_API_KEY` | 空 | SMSBower API key；`SMS_PROVIDER=smsbower` 时必填。 |
+| `SMSBOWER_BASE_URL` | `https://smsbower.page/stubs/handler_api.php` | SMSBower API 地址。 |
+| `SMSBOWER_SERVICE` | `dr` | SMSBower 服务代码。 |
+| `SMSBOWER_COUNTRY` | `1` | SMSBower 国家代码；`1` 是 `United States`。 |
+| `SMSBOWER_MIN_PRICE` | `0` | SMSBower 单号最低价格。系统会先读取 `getPricesV3` 的供应商价格，低于该价格的 provider 不会用于 `getNumber`。 |
+| `SMSBOWER_MAX_PRICE` | `0.3` | SMSBower 单号最高价格。系统会先读取 `getPricesV3` 的供应商价格，超过该价格的 provider 不会用于 `getNumber`。 |
+| `SMSBOWER_POLL_ATTEMPTS` | `48` | SMSBower 单次等待验证码的轮询次数。 |
+| `SMSBOWER_POLL_INTERVAL_MS` | `5000` | SMSBower 单次轮询验证码间隔，单位毫秒。 |
 
 OAuth 手机验证码阶段的统一行为：
 
@@ -170,6 +178,8 @@ OAuth 手机验证码阶段的统一行为：
 HeroSMS broker 会按相同配置在服务进程内复用当前 activation；达到三次成功后调用 `setStatus=6` 完成并释放。
 
 SMSPool 使用独立 provider，走 SMSPool 原生 `/purchase/sms`、`/sms/check`、`/sms/resend`、`/sms/cancel` 和 `/request/active` 接口；国家、服务、pool 下拉分别来自 `/country/retrieve_all`、`/service/retrieve_all`、`/pool/retrieve_all`。
+
+SMSBower 使用兼容 `handler_api.php` 的文本协议：购买前用 `getPricesV3` 找到价格区间内最低可用 provider 并带入 `getNumber` 的 `providerIds`，验证码轮询用 `getStatus`，请求下一条短信、完成和取消分别用 `setStatus=3/6/8`。
 
 ## 运行时配置
 

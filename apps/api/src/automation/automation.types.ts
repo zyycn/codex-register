@@ -98,6 +98,14 @@ export interface SmsConfig {
   smsPoolPricingOption: number;
   smsPoolPollAttempts: number;
   smsPoolPollIntervalMs: number;
+  smsBowerApiKey: string;
+  smsBowerBaseUrl: string;
+  smsBowerService: string;
+  smsBowerCountry: number;
+  smsBowerMinPrice: number;
+  smsBowerMaxPrice: number;
+  smsBowerPollAttempts: number;
+  smsBowerPollIntervalMs: number;
 }
 
 export interface OAuthConfig {

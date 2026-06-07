@@ -186,6 +186,15 @@ const OAUTH_PHONE_RATE_LIMIT_ERROR_PATTERNS = [
   "too many requests for phone verification",
   "too many verification requests",
 ];
+const OAUTH_SMS_DELIVERY_CHANNEL_TEXTS = [
+  "短信",
+  "sms",
+  "text message",
+];
+const OAUTH_NON_SMS_DELIVERY_CHANNEL_TEXTS = [
+  "whatsapp",
+  "whats app",
+];
 const OAUTH_MAX_PHONE_NUMBER_ATTEMPTS = 10;
 const OAUTH_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 60000;
 const OAUTH_SMS_CODE_WAIT_TIMEOUT_MS = 120000;
@@ -663,7 +672,14 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
     };
 
     try {
+      await ensureOAuthSmsDeliveryChannel(params.oauthPage, params.oauthTimeoutMs, params.logger, {
+        stage: "before-phone-input",
+      });
       await fillOAuthPhoneNumber(params.oauthPage, phoneInput, params.oauthTimeoutMs, params.logger);
+      await ensureOAuthSmsDeliveryChannel(params.oauthPage, params.oauthTimeoutMs, params.logger, {
+        stage: "after-phone-input",
+        requireSmsWhenNonSmsVisible: true,
+      });
       if (shouldPrimeSmsProviderBeforeSubmit) {
         startVerificationWait({ suppressImmediateResendAction: true });
       }
@@ -672,6 +688,10 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         params.oauthPage,
         resolveOAuthPhoneCodeReadyTimeoutMs(params.oauthTimeoutMs),
       );
+      await ensureOAuthSmsDeliveryChannel(params.oauthPage, params.oauthTimeoutMs, params.logger, {
+        stage: "after-phone-submit",
+        requireSmsWhenNonSmsVisible: true,
+      });
       startVerificationWait();
     } catch (error) {
       verificationWaitAbandoned = true;
@@ -890,6 +910,28 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         } else {
           await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
         }
+        if (!canReplacePhone) {
+          throw error;
+        }
+        await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+        continue;
+      }
+      if (isOAuthNonSmsDeliveryChannelError(error)) {
+        const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+        params.logger?.warn(
+          canReplacePhone
+            ? "OAuth 手机验证码发送方式不是短信，取消当前号码并更换新号"
+            : "OAuth 手机验证码发送方式不是短信，已到最大换号次数",
+          {
+            activationId: lease.activationId,
+            phoneNumber: maskPhoneNumber(phoneNumber),
+            phoneAttempt,
+            maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+            message: errorMessage(error),
+            ...error.details,
+          },
+        );
+        await broker.discardAndCancelCurrentActivation("non_sms_delivery_channel").catch(() => undefined);
         if (!canReplacePhone) {
           throw error;
         }
@@ -1251,6 +1293,7 @@ function resolveOAuthPhoneCodeReadyTimeoutMs(oauthTimeoutMs: number): number {
 export const __test__ = {
   handleOAuthAddPhoneState,
   resolveOAuthPhoneCodeReadyTimeoutMs,
+  ensureOAuthSmsDeliveryChannel,
   handleOAuthPasswordState,
   switchToEmailOtpLogin,
   acceptAboutYouRequiredCheckboxes,
@@ -1854,6 +1897,26 @@ export class OAuthPhoneNumberInUseAfterBindingError extends Error {
   }
 }
 
+class OAuthNonSmsDeliveryChannelError extends Error {
+  readonly code = "non_sms_delivery_channel";
+  readonly details: Record<string, unknown>;
+
+  constructor(message: string, details: Record<string, unknown>) {
+    super(message);
+    this.name = "OAuthNonSmsDeliveryChannelError";
+    this.details = details;
+  }
+}
+
+type OAuthSmsDeliveryChannelCheck = {
+  action: "" | "already-selected" | "clicked";
+  hasSmsText: boolean;
+  hasNonSmsText: boolean;
+  hasActiveNonSmsChannel: boolean;
+  visibleChannelTexts: string[];
+  pageText: string;
+};
+
 export function isOAuthPhoneMaxUsageExceededError(error: unknown): boolean {
   if (error instanceof OAuthPhoneMaxUsageExceededError) {
     return true;
@@ -1884,6 +1947,39 @@ function isOAuthPhoneSendUnavailableError(error: unknown): boolean {
 function isOAuthPhoneRateLimitedError(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
   return OAUTH_PHONE_RATE_LIMIT_ERROR_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
+}
+
+function isOAuthNonSmsDeliveryChannelError(error: unknown): error is OAuthNonSmsDeliveryChannelError {
+  return error instanceof OAuthNonSmsDeliveryChannelError;
+}
+
+function normalizeOAuthSmsDeliveryChannelCheck(value: unknown): OAuthSmsDeliveryChannelCheck {
+  if (!value || typeof value !== "object") {
+    return {
+      action: "",
+      hasSmsText: false,
+      hasNonSmsText: false,
+      hasActiveNonSmsChannel: false,
+      visibleChannelTexts: [],
+      pageText: String(value || ""),
+    };
+  }
+
+  const record = value as Record<string, unknown>;
+  const rawAction = String(record.action || "");
+  const action: OAuthSmsDeliveryChannelCheck["action"] = rawAction === "already-selected" || rawAction === "clicked"
+    ? rawAction
+    : "";
+  return {
+    action,
+    hasSmsText: Boolean(record.hasSmsText),
+    hasNonSmsText: Boolean(record.hasNonSmsText),
+    hasActiveNonSmsChannel: Boolean(record.hasActiveNonSmsChannel),
+    visibleChannelTexts: Array.isArray(record.visibleChannelTexts)
+      ? record.visibleChannelTexts.map(item => String(item || "")).filter(Boolean)
+      : [],
+    pageText: String(record.pageText || ""),
+  };
 }
 
 function getOAuthPhoneReplacementReason(error: unknown): string {
@@ -3257,6 +3353,195 @@ async function fillOAuthPhoneNumber(
     expected: maskPhoneNumber(phoneInput.fullNumber),
     synced,
   });
+}
+
+async function ensureOAuthSmsDeliveryChannel(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger?: RunLogger,
+  options: {
+    stage?: string;
+    requireSmsWhenNonSmsVisible?: boolean;
+  } = {},
+): Promise<boolean> {
+  await assertPageNotStopped(page);
+  const rawCheck = await page.evaluate((options: {
+    smsTexts: string[];
+    nonSmsTexts: string[];
+  }) => {
+    const normalizeText = (value: unknown) => String(value ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    const asElementWithGeometry = (element: Element) => element as Element & {
+      disabled?: boolean;
+      click?: () => void;
+      getBoundingClientRect?: () => { width: number; height: number };
+    };
+    const isVisible = (element: Element) => {
+      const target = asElementWithGeometry(element);
+      if (typeof target.getBoundingClientRect !== "function") {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const isEnabled = (element: Element) => {
+      const target = asElementWithGeometry(element);
+      const ariaDisabled = normalizeText(element.getAttribute("aria-disabled"));
+      return !Boolean(target.disabled) && ariaDisabled !== "true";
+    };
+    const isSelected = (element: Element) => {
+      const ariaPressed = normalizeText(element.getAttribute("aria-pressed"));
+      const ariaSelected = normalizeText(element.getAttribute("aria-selected"));
+      const checked = normalizeText(element.getAttribute("aria-checked"));
+      const elementWithQueries = element as Element & {
+        matches?: (selector: string) => boolean;
+        querySelector?: (selector: string) => Element | null;
+      };
+      const input = (typeof elementWithQueries.matches === "function" && elementWithQueries.matches("input")
+        ? element
+        : (
+          typeof elementWithQueries.querySelector === "function"
+            ? elementWithQueries.querySelector("input[type='radio'], input[type='checkbox']")
+            : null
+        )) as HTMLInputElement | null;
+      return ariaPressed === "true"
+        || ariaSelected === "true"
+        || checked === "true"
+        || Boolean(input?.checked);
+    };
+    const hasSmsText = (text: string) => options.smsTexts.some(pattern => text.includes(pattern));
+    const hasNonSmsText = (text: string) => options.nonSmsTexts.some(pattern => text.includes(pattern));
+    const pageSaysNonSmsWasSent = (text: string) => {
+      if (!hasNonSmsText(text)) {
+        return false;
+      }
+      return text.includes("通过 whatsapp 发送")
+        || text.includes("发送到 whatsapp")
+        || text.includes("重新发送 whatsapp")
+        || text.includes("sent through whatsapp")
+        || text.includes("sent via whatsapp")
+        || text.includes("resend whatsapp");
+    };
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='tab'], [role='radio'], label"));
+    const bodyText = normalizeText(document.body?.innerText || "");
+    const visibleChannelTexts: string[] = [];
+    let hasActiveNonSmsChannel = pageSaysNonSmsWasSent(bodyText);
+
+    for (const element of candidates) {
+      const text = normalizeText([
+        element.textContent,
+        element.getAttribute("aria-label"),
+        element.getAttribute("title"),
+        element.getAttribute("value"),
+      ].filter(Boolean).join(" "));
+      if (text && isVisible(element) && (hasSmsText(text) || hasNonSmsText(text))) {
+        visibleChannelTexts.push(text);
+      }
+      if (text && hasNonSmsText(text) && isVisible(element) && isSelected(element)) {
+        hasActiveNonSmsChannel = true;
+      }
+      if (!text || !hasSmsText(text) || hasNonSmsText(text) || !isVisible(element) || !isEnabled(element)) {
+        continue;
+      }
+      if (isSelected(element)) {
+        return {
+          action: "already-selected",
+          hasSmsText: true,
+          hasNonSmsText: hasNonSmsText(bodyText) || visibleChannelTexts.some(hasNonSmsText),
+          hasActiveNonSmsChannel: false,
+          visibleChannelTexts,
+          pageText: bodyText,
+        };
+      }
+      const target = asElementWithGeometry(element);
+      if (typeof target.click !== "function") {
+        return {
+          action: "",
+          hasSmsText: hasSmsText(bodyText) || visibleChannelTexts.some(hasSmsText),
+          hasNonSmsText: hasNonSmsText(bodyText) || visibleChannelTexts.some(hasNonSmsText),
+          hasActiveNonSmsChannel,
+          visibleChannelTexts,
+          pageText: bodyText,
+        };
+      }
+      target.click();
+      return {
+        action: "clicked",
+        hasSmsText: true,
+        hasNonSmsText: hasNonSmsText(bodyText) || visibleChannelTexts.some(hasNonSmsText),
+        hasActiveNonSmsChannel: false,
+        visibleChannelTexts,
+        pageText: bodyText,
+      };
+    }
+
+    return {
+      action: "",
+      hasSmsText: hasSmsText(bodyText) || visibleChannelTexts.some(hasSmsText),
+      hasNonSmsText: hasNonSmsText(bodyText) || visibleChannelTexts.some(hasNonSmsText),
+      hasActiveNonSmsChannel,
+      visibleChannelTexts,
+      pageText: bodyText,
+    };
+  }, {
+    smsTexts: OAUTH_SMS_DELIVERY_CHANNEL_TEXTS,
+    nonSmsTexts: OAUTH_NON_SMS_DELIVERY_CHANNEL_TEXTS,
+  }).catch(() => ({
+    action: "",
+    hasSmsText: false,
+    hasNonSmsText: false,
+    hasActiveNonSmsChannel: false,
+    visibleChannelTexts: [],
+    pageText: "",
+  }));
+  const check = normalizeOAuthSmsDeliveryChannelCheck(rawCheck);
+
+  logger?.info("OAuth 手机验证码发送方式校验", {
+    stage: options.stage ?? "unknown",
+    action: check.action || "none",
+    hasSmsText: check.hasSmsText,
+    hasNonSmsText: check.hasNonSmsText,
+    hasActiveNonSmsChannel: check.hasActiveNonSmsChannel,
+    visibleChannelTexts: check.visibleChannelTexts.slice(0, 8),
+    pageText: summarizeDiagnosticText(check.pageText, 240),
+  });
+
+  if (check.action === "already-selected") {
+    logger?.info("OAuth 手机验证码发送方式已是短信", {
+      stage: options.stage ?? "unknown",
+    });
+    return false;
+  }
+  if (check.action === "clicked") {
+    logger?.info("OAuth 已选择短信验证码发送方式", {
+      stage: options.stage ?? "unknown",
+    });
+    await delayWithPageStopCheck(page, Math.min(resolveFlowDelayMs(page), timeoutMs));
+    return true;
+  }
+
+  if (options.requireSmsWhenNonSmsVisible && check.hasActiveNonSmsChannel) {
+    throw new OAuthNonSmsDeliveryChannelError(
+      "OAuth 手机验证码发送方式不是短信",
+      {
+        stage: options.stage ?? "unknown",
+        action: check.action || "none",
+        hasSmsText: check.hasSmsText,
+        hasNonSmsText: check.hasNonSmsText,
+        hasActiveNonSmsChannel: check.hasActiveNonSmsChannel,
+        visibleChannelTexts: check.visibleChannelTexts.slice(0, 8),
+        pageText: summarizeDiagnosticText(check.pageText, 240),
+      },
+    );
+  }
+
+  return false;
 }
 
 async function syncOAuthHiddenPhoneNumber(page: AutomationPage, phoneInput: OAuthPhoneInput): Promise<boolean> {

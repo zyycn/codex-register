@@ -93,6 +93,33 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  smsBowerApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  smsBowerBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  smsBowerService?: string;
+
+  @IsOptional()
+  smsBowerCountry?: number | string;
+
+  @IsOptional()
+  smsBowerMinPrice?: number | string;
+
+  @IsOptional()
+  smsBowerMaxPrice?: number | string;
+
+  @IsOptional()
+  smsBowerPollAttempts?: number | string;
+
+  @IsOptional()
+  smsBowerPollIntervalMs?: number | string;
+
+  @IsOptional()
+  @IsString()
   sub2apiApiUrl?: string;
 
   @IsOptional()

@@ -26,6 +26,14 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
+      smsBowerApiKey: "",
+      smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0,
+      smsBowerMaxPrice: 0.3,
+      smsBowerPollAttempts: 48,
+      smsBowerPollIntervalMs: 5000,
       ...overrides,
     },
   } as AutomationConfig;
@@ -54,6 +62,13 @@ describe("SmsProviderService", () => {
 
     expect(() => service.create(buildConfig({ provider: "sms-pool" })))
       .toThrow("SMS_PROVIDER=sms-pool 时必须配置 SMS_POOL_API_KEY");
+  });
+
+  it("requires SMSBower API key when SMSBower is enabled", () => {
+    const service = createService();
+
+    expect(() => service.create(buildConfig({ provider: "smsbower" })))
+      .toThrow("SMS_PROVIDER=smsbower 时必须配置 SMSBOWER_API_KEY");
   });
 
   it("creates an activation broker for HeroSMS config", async () => {
@@ -163,6 +178,39 @@ describe("SmsProviderService", () => {
     }));
 
     expect(secondBroker).not.toBe(firstBroker);
+  });
+
+  it("creates an activation broker for SMSBower config", async () => {
+    const service = createService();
+    const logger = {
+      info: jest.fn(),
+    } as any;
+
+    const broker = service.create(buildConfig({
+      provider: "smsbower",
+      smsBowerApiKey: "key-1",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0.02,
+      smsBowerMaxPrice: 0.1,
+      smsBowerPollAttempts: 3,
+      smsBowerPollIntervalMs: 10,
+    }), logger);
+
+    expect(broker).toEqual(expect.objectContaining({
+      getActivation: expect.any(Function),
+      markAsSucceed: expect.any(Function),
+      markAsFailed: expect.any(Function),
+    }));
+    expect(logger.info).toHaveBeenCalledWith("SMSBower 接码 provider 已启用", expect.objectContaining({
+      service: "dr",
+      country: 1,
+      minPrice: 0.02,
+      maxPrice: 0.1,
+      pollAttempts: 3,
+      pollIntervalMs: 10,
+      maxSuccessfulUsesPerActivation: 3,
+    }));
   });
 
   it("allows a later run to take over a stale pending binding for the same activation and email", async () => {

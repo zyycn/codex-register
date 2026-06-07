@@ -9,6 +9,7 @@ export const smsOptions = [
   { label: "不启用", value: "none" },
   { label: "HeroSMS", value: "herosms" },
   { label: "SMSPool", value: "sms-pool" },
+  { label: "SMSBower", value: "smsbower" },
 ];
 
 export const scheduleUnitOptions = [

@@ -54,6 +54,14 @@ describe("automation config env loading", () => {
       SMS_POOL_PRICING_OPTION: "0",
       SMS_POOL_POLL_ATTEMPTS: "11",
       SMS_POOL_POLL_INTERVAL_MS: "2000",
+      SMSBOWER_API_KEY: "smsbower-key",
+      SMSBOWER_BASE_URL: "https://smsbower.example/stubs/handler_api.php",
+      SMSBOWER_SERVICE: "dr",
+      SMSBOWER_COUNTRY: "1",
+      SMSBOWER_MIN_PRICE: "0.02",
+      SMSBOWER_MAX_PRICE: "0.09",
+      SMSBOWER_POLL_ATTEMPTS: "13",
+      SMSBOWER_POLL_INTERVAL_MS: "2500",
       SUB2API_API_URL: "https://relay.example.com",
     });
 
@@ -96,6 +104,14 @@ describe("automation config env loading", () => {
       smsPoolPricingOption: 0,
       smsPoolPollAttempts: 11,
       smsPoolPollIntervalMs: 2000,
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0.02,
+      smsBowerMaxPrice: 0.09,
+      smsBowerPollAttempts: 13,
+      smsBowerPollIntervalMs: 2500,
     });
     expect(resolved.sub2apiApiUrl).toBe("");
     expect(resolved.sub2apiAccountPriority).toBe(1);
@@ -122,6 +138,14 @@ describe("automation config env loading", () => {
       SMS_POOL_PRICING_OPTION: "0",
       SMS_POOL_POLL_ATTEMPTS: "11",
       SMS_POOL_POLL_INTERVAL_MS: "2000",
+      SMSBOWER_API_KEY: "smsbower-key",
+      SMSBOWER_BASE_URL: "https://smsbower.example/stubs/handler_api.php",
+      SMSBOWER_SERVICE: "dr",
+      SMSBOWER_COUNTRY: "1",
+      SMSBOWER_MIN_PRICE: "0.02",
+      SMSBOWER_MAX_PRICE: "0.09",
+      SMSBOWER_POLL_ATTEMPTS: "13",
+      SMSBOWER_POLL_INTERVAL_MS: "2500",
     });
 
     expect(defaults.sms).toEqual({
@@ -145,7 +169,24 @@ describe("automation config env loading", () => {
       smsPoolPricingOption: 0,
       smsPoolPollAttempts: 11,
       smsPoolPollIntervalMs: 2000,
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0.02,
+      smsBowerMaxPrice: 0.09,
+      smsBowerPollAttempts: 13,
+      smsBowerPollIntervalMs: 2500,
     });
+  });
+
+  it("normalizes SMSBower as a supported SMS provider", () => {
+    const resolved = loadConfigFromEnv({
+      SMS_PROVIDER: "smsbower",
+      SMSBOWER_API_KEY: "smsbower-key",
+    });
+
+    expect(resolved.sms.provider).toBe("smsbower");
   });
 
   it("defaults HeroSMS to Japan with a three-resend polling window", () => {
@@ -168,6 +209,14 @@ describe("automation config env loading", () => {
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
+      smsBowerApiKey: "",
+      smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0,
+      smsBowerMaxPrice: 0.3,
+      smsBowerPollAttempts: 48,
+      smsBowerPollIntervalMs: 5000,
     }));
     expect(defaults.sub2apiAccountPriority).toBe(1);
   });

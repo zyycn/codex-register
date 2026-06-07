@@ -1790,6 +1790,367 @@ describe("fillOAuthPhoneVerificationCode", () => {
   });
 });
 
+describe("ensureOAuthSmsDeliveryChannel", () => {
+  it("clicks the SMS delivery option when WhatsApp is currently selected", async () => {
+    const smsClick = jest.fn();
+    const whatsappClick = jest.fn();
+    const makeOption = (options: {
+      text: string;
+      ariaPressed: string;
+      click: jest.Mock;
+    }) => ({
+      textContent: options.text,
+      disabled: false,
+      getAttribute: jest.fn((name: string) => {
+        if (name === "aria-label") {
+          return options.text;
+        }
+        if (name === "aria-pressed") {
+          return options.ariaPressed;
+        }
+        return "";
+      }),
+      getBoundingClientRect: jest.fn(() => ({ width: 120, height: 32 })),
+      click: options.click,
+    });
+    const smsOption = makeOption({ text: "短信", ariaPressed: "false", click: smsClick });
+    const whatsappOption = makeOption({ text: "WhatsApp", ariaPressed: "true", click: whatsappClick });
+    const page = {
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const previousDocument = testGlobals.document;
+        const previousWindow = testGlobals.window;
+        testGlobals.document = {
+          querySelectorAll: jest.fn(() => [whatsappOption, smsOption]),
+        };
+        testGlobals.window = {
+          getComputedStyle: jest.fn(() => ({
+            display: "block",
+            visibility: "visible",
+          })),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = previousDocument;
+          testGlobals.window = previousWindow;
+        }
+      }),
+    };
+
+    await expect(
+      (oauthFlowTestExports as any).ensureOAuthSmsDeliveryChannel(asOAuthPage(page), 1000),
+    ).resolves.toBe(true);
+
+    expect(smsClick).toHaveBeenCalledTimes(1);
+    expect(whatsappClick).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the delivery option after filling the phone number before submitting", async () => {
+    const events: string[] = [];
+    let phoneFilled = false;
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
+    const makeOption = (options: {
+      text: string;
+      ariaPressed: string;
+      click: jest.Mock;
+    }) => ({
+      textContent: options.text,
+      disabled: false,
+      getAttribute: jest.fn((name: string) => {
+        if (name === "aria-label") {
+          return options.text;
+        }
+        if (name === "aria-pressed") {
+          return options.ariaPressed;
+        }
+        return "";
+      }),
+      getBoundingClientRect: jest.fn(() => ({ width: 120, height: 32 })),
+      click: options.click,
+    });
+    const smsClick = jest.fn(() => {
+      events.push("sms-click");
+    });
+    const whatsappClick = jest.fn(() => {
+      events.push("whatsapp-click");
+    });
+    const lease = {
+      activationId: "act-channel-after-fill",
+      phoneNumber: "573181231372",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn().mockResolvedValue(lease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => stage === "consent"
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : `https://auth.openai.com/${stage}`),
+      goto: jest.fn(async () => undefined),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        events.push("submit");
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          stage = "consent";
+        }
+      }),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        if (arg && typeof arg === "object" && "smsTexts" in arg) {
+          const previousDocument = testGlobals.document;
+          const previousWindow = testGlobals.window;
+          const smsOption = makeOption({ text: "短信", ariaPressed: "false", click: smsClick });
+          const whatsappOption = makeOption({ text: "WhatsApp", ariaPressed: "true", click: whatsappClick });
+          testGlobals.document = {
+            body: {
+              innerText: phoneFilled ? "选择发送方式 WhatsApp 短信" : "添加手机号",
+            },
+            querySelectorAll: jest.fn(() => phoneFilled && stage === "add-phone" ? [whatsappOption, smsOption] : []),
+          };
+          testGlobals.window = {
+            getComputedStyle: jest.fn(() => ({
+              display: "block",
+              visibility: "visible",
+            })),
+          };
+          try {
+            return callback(arg);
+          } finally {
+            testGlobals.document = previousDocument;
+            testGlobals.window = previousWindow;
+          }
+        }
+        if (arg && typeof arg === "object" && "fullNumber" in arg) {
+          phoneFilled = true;
+          events.push("fill-phone");
+          return true;
+        }
+        return stage === "phone-verification" ? "查看你的手机 重新发送短信" : "";
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "button[type='submit']"
+          || (stage === "add-phone" && selector === "input[name='phone_number']")
+          || (stage === "phone-verification" && selector === "input[name='code']")
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(events.indexOf("sms-click")).toBeGreaterThan(events.indexOf("fill-phone"));
+    expect(events.indexOf("sms-click")).toBeLessThan(events.indexOf("submit"));
+    expect(whatsappClick).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(
+      "OAuth 手机验证码发送方式校验",
+      expect.objectContaining({
+        stage: "after-phone-input",
+      }),
+    );
+  });
+
+  it("replaces the phone when the verification page says the code was sent through WhatsApp", async () => {
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
+    let currentPhoneNumber = "";
+    const firstLease = {
+      activationId: "act-whatsapp-channel",
+      phoneNumber: "573181231372",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockRejectedValue(new Error("should not wait for SMS")),
+    };
+    const secondLease = {
+      activationId: "act-sms-channel",
+      phoneNumber: "573001234567",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "123456",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const getPageText = () => {
+      if (stage !== "phone-verification") {
+        return "添加手机号";
+      }
+      if (currentPhoneNumber === firstLease.phoneNumber) {
+        return "查看你的手机 输入我们刚刚通过 WhatsApp 发送到 +57 318 1231372 的验证码。 重新发送 WhatsApp 消息";
+      }
+      return "查看你的手机 输入我们刚刚通过短信发送到 +57 300 1234567 的验证码。 重新发送短信";
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => stage === "consent"
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : `https://auth.openai.com/${stage}`),
+      goto: jest.fn(async () => {
+        stage = "add-phone";
+      }),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          stage = "consent";
+        }
+      }),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        if (arg && typeof arg === "object" && "fullNumber" in arg) {
+          currentPhoneNumber = String((arg as { fullNumber?: string }).fullNumber || "").replace(/^\+/, "");
+          return true;
+        }
+        if (arg && typeof arg === "object" && "smsTexts" in arg) {
+          const previousDocument = testGlobals.document;
+          const previousWindow = testGlobals.window;
+          testGlobals.document = {
+            body: {
+              innerText: getPageText(),
+            },
+            querySelectorAll: jest.fn(() => []),
+          };
+          testGlobals.window = {
+            getComputedStyle: jest.fn(() => ({
+              display: "block",
+              visibility: "visible",
+            })),
+          };
+          try {
+            return callback(arg);
+          } finally {
+            testGlobals.document = previousDocument;
+            testGlobals.window = previousWindow;
+          }
+        }
+        return getPageText();
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "button[type='submit']"
+          || (stage === "add-phone" && selector === "input[name='phone_number']")
+          || (stage === "phone-verification" && selector === "input[name='code']")
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(firstLease.waitForVerificationCode).not.toHaveBeenCalled();
+    expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("non_sms_delivery_channel");
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "OAuth 手机验证码发送方式不是短信，取消当前号码并更换新号",
+      expect.objectContaining({
+        activationId: "act-whatsapp-channel",
+        stage: "after-phone-submit",
+      }),
+    );
+  });
+});
+
 describe("handleOAuthPhoneVerificationState", () => {
   it("fails fast when a Sub2API recovery account reaches phone verification", async () => {
     const page = {

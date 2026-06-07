@@ -4,6 +4,7 @@ import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
 import HeroSmsSettingsFields from "./HeroSmsSettingsFields.vue";
+import SmsBowerSettingsFields from "./SmsBowerSettingsFields.vue";
 import SmsPoolSettingsFields from "./SmsPoolSettingsFields.vue";
 import { smsOptions } from "../constants";
 
@@ -14,11 +15,13 @@ const props = defineProps<{
   smsPoolCountries: SmsCountry[];
   smsPoolServices: SmsPoolService[];
   smsPoolPools: SmsPoolPool[];
+  smsBowerCountries: SmsCountry[];
   heroSmsCountriesLoading: boolean;
   heroSmsOperatorsLoading: boolean;
   smsPoolCountriesLoading: boolean;
   smsPoolServicesLoading: boolean;
   smsPoolPoolsLoading: boolean;
+  smsBowerCountriesLoading: boolean;
   saving: boolean;
 }>();
 
@@ -91,6 +94,14 @@ function updateSmsProvider(provider: string): void {
           :countries-loading="props.smsPoolCountriesLoading"
           :services-loading="props.smsPoolServicesLoading"
           :pools-loading="props.smsPoolPoolsLoading"
+          @update:model-value="updateSettings"
+        />
+
+        <SmsBowerSettingsFields
+          v-if="props.modelValue.smsProvider === 'smsbower'"
+          :model-value="props.modelValue"
+          :countries="props.smsBowerCountries"
+          :countries-loading="props.smsBowerCountriesLoading"
           @update:model-value="updateSettings"
         />
 

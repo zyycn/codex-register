@@ -14,6 +14,7 @@ import {
   getSmsPoolCountries,
   getSmsPoolPools,
   getSmsPoolServices,
+  getSmsBowerCountries,
   getSub2ApiGroups,
   updateIntegrationSettings,
   updateNodeProxySettings,
@@ -45,11 +46,13 @@ const heroSmsOperators = ref<SmsOperator[]>([]);
 const smsPoolCountries = ref<SmsCountry[]>([]);
 const smsPoolServices = ref<SmsPoolService[]>([]);
 const smsPoolPools = ref<SmsPoolPool[]>([]);
+const smsBowerCountries = ref<SmsCountry[]>([]);
 const heroSmsCountriesLoading = shallowRef(false);
 const heroSmsOperatorsLoading = shallowRef(false);
 const smsPoolCountriesLoading = shallowRef(false);
 const smsPoolServicesLoading = shallowRef(false);
 const smsPoolPoolsLoading = shallowRef(false);
+const smsBowerCountriesLoading = shallowRef(false);
 const sub2ApiGroups = ref<Sub2ApiGroup[]>([]);
 const sub2ApiGroupsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
@@ -78,6 +81,14 @@ const integrationSettings = ref<IntegrationSettings>({
   smsPoolPricingOption: 1,
   smsPoolPollAttempts: 48,
   smsPoolPollIntervalMs: 5000,
+  smsBowerApiKey: "",
+  smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
+  smsBowerService: "dr",
+  smsBowerCountry: 1,
+  smsBowerMinPrice: 0,
+  smsBowerMaxPrice: 0.3,
+  smsBowerPollAttempts: 48,
+  smsBowerPollIntervalMs: 5000,
   sub2apiApiUrl: "",
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
@@ -190,6 +201,7 @@ async function loadSmsMetadata(): Promise<void> {
     loadSmsPoolCountries(),
     loadSmsPoolServices(),
     loadSmsPoolPools(),
+    loadSmsBowerCountries(),
   ]);
 }
 
@@ -306,6 +318,24 @@ async function loadSmsPoolPools(): Promise<void> {
   }
 }
 
+async function loadSmsBowerCountries(): Promise<void> {
+  if (!canLoadSmsBowerMetadata()) {
+    smsBowerCountries.value = [];
+    return;
+  }
+  smsBowerCountriesLoading.value = true;
+  try {
+    const response = await getSmsBowerCountries();
+    smsBowerCountries.value = response.countries;
+  }
+  catch {
+    smsBowerCountries.value = [];
+  }
+  finally {
+    smsBowerCountriesLoading.value = false;
+  }
+}
+
 function canLoadHeroSmsMetadata(): boolean {
   return integrationSettings.value.smsProvider === "herosms"
     && Boolean(String(integrationSettings.value.heroSmsApiKey || "").trim());
@@ -313,6 +343,11 @@ function canLoadHeroSmsMetadata(): boolean {
 
 function canLoadSmsPoolMetadata(): boolean {
   return integrationSettings.value.smsProvider === "sms-pool";
+}
+
+function canLoadSmsBowerMetadata(): boolean {
+  return integrationSettings.value.smsProvider === "smsbower"
+    && Boolean(String(integrationSettings.value.smsBowerApiKey || "").trim());
 }
 
 function canLoadSub2ApiGroups(): boolean {
@@ -340,6 +375,12 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
   const smsPoolServicesSourceChanged = providerChanged
     || smsPoolSourceChanged
     || Number(currentSettings.smsPoolCountry) !== Number(nextSettings.smsPoolCountry);
+  const smsBowerCountriesSourceChanged = currentSettings.smsProvider === "smsbower"
+    && nextSettings.smsProvider === "smsbower"
+    && (
+      currentSettings.smsBowerApiKey !== nextSettings.smsBowerApiKey
+      || currentSettings.smsBowerBaseUrl !== nextSettings.smsBowerBaseUrl
+    );
   const sub2ApiSourceChanged = currentSettings.sub2apiApiUrl !== nextSettings.sub2apiApiUrl
     || currentSettings.sub2apiApiKey !== nextSettings.sub2apiApiKey;
 
@@ -367,6 +408,9 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
   }
   if (smsPoolServicesSourceChanged) {
     void Promise.all([loadSmsPoolCountries(), loadSmsPoolServices()]);
+  }
+  if (smsBowerCountriesSourceChanged) {
+    void loadSmsBowerCountries();
   }
 }
 
@@ -713,11 +757,13 @@ onBeforeUnmount(() => {
           :sms-pool-countries="smsPoolCountries"
           :sms-pool-services="smsPoolServices"
           :sms-pool-pools="smsPoolPools"
+          :sms-bower-countries="smsBowerCountries"
           :hero-sms-countries-loading="heroSmsCountriesLoading"
           :hero-sms-operators-loading="heroSmsOperatorsLoading"
           :sms-pool-countries-loading="smsPoolCountriesLoading"
           :sms-pool-services-loading="smsPoolServicesLoading"
           :sms-pool-pools-loading="smsPoolPoolsLoading"
+          :sms-bower-countries-loading="smsBowerCountriesLoading"
           :saving="savingSms"
           @update:model-value="handleIntegrationSettingsUpdate"
           @save="saveIntegrationSettings('sms')"

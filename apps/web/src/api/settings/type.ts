@@ -24,6 +24,14 @@ export interface IntegrationSettings {
   smsPoolPricingOption: number;
   smsPoolPollAttempts: number;
   smsPoolPollIntervalMs: number;
+  smsBowerApiKey: string;
+  smsBowerBaseUrl: string;
+  smsBowerService: string;
+  smsBowerCountry: number;
+  smsBowerMinPrice: number;
+  smsBowerMaxPrice: number;
+  smsBowerPollAttempts: number;
+  smsBowerPollIntervalMs: number;
   sub2apiApiUrl: string;
   sub2apiApiKey: string;
   sub2apiGroupIds: string;

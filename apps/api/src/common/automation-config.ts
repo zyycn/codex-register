@@ -43,6 +43,14 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsPoolPricingOption",
   "smsPoolPollAttempts",
   "smsPoolPollIntervalMs",
+  "smsBowerApiKey",
+  "smsBowerBaseUrl",
+  "smsBowerService",
+  "smsBowerCountry",
+  "smsBowerMinPrice",
+  "smsBowerMaxPrice",
+  "smsBowerPollAttempts",
+  "smsBowerPollIntervalMs",
 ] as const;
 
 type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
@@ -97,6 +105,14 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       smsPoolPricingOption: 1,
       smsPoolPollAttempts: 48,
       smsPoolPollIntervalMs: 5000,
+      smsBowerApiKey: "",
+      smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0,
+      smsBowerMaxPrice: 0.3,
+      smsBowerPollAttempts: 48,
+      smsBowerPollIntervalMs: 5000,
     },
     sub2apiEnabled: false,
     sub2apiApiUrl: "",
@@ -137,6 +153,14 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     smsPoolPricingOption: config.smsPoolPricingOption,
     smsPoolPollAttempts: config.smsPoolPollAttempts,
     smsPoolPollIntervalMs: config.smsPoolPollIntervalMs,
+    smsBowerApiKey: config.smsBowerApiKey,
+    smsBowerBaseUrl: config.smsBowerBaseUrl,
+    smsBowerService: config.smsBowerService,
+    smsBowerCountry: config.smsBowerCountry,
+    smsBowerMinPrice: config.smsBowerMinPrice,
+    smsBowerMaxPrice: config.smsBowerMaxPrice,
+    smsBowerPollAttempts: config.smsBowerPollAttempts,
+    smsBowerPollIntervalMs: config.smsBowerPollIntervalMs,
   };
 }
 
@@ -321,6 +345,14 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     smsPoolPricingOption: normalizeSmsPoolPricingOption(source.smsPoolPricingOption),
     smsPoolPollAttempts: Math.round(resolvePositiveNumber(source.smsPoolPollAttempts, 48)),
     smsPoolPollIntervalMs: Math.round(resolvePositiveNumber(source.smsPoolPollIntervalMs, 5000)),
+    smsBowerApiKey: String(source.smsBowerApiKey ?? "").trim(),
+    smsBowerBaseUrl: String(source.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php").trim(),
+    smsBowerService: String(source.smsBowerService ?? "dr").trim() || "dr",
+    smsBowerCountry: Math.round(resolvePositiveNumber(source.smsBowerCountry, 1)),
+    smsBowerMinPrice: resolveNonNegativeNumber(source.smsBowerMinPrice, 0),
+    smsBowerMaxPrice: resolveNonNegativeNumber(source.smsBowerMaxPrice, 0.3),
+    smsBowerPollAttempts: Math.round(resolvePositiveNumber(source.smsBowerPollAttempts, 48)),
+    smsBowerPollIntervalMs: Math.round(resolvePositiveNumber(source.smsBowerPollIntervalMs, 5000)),
   };
 }
 
@@ -329,10 +361,13 @@ export function normalizeSmsProvider(value: unknown): string {
   if (provider === "smspool") {
     return "sms-pool";
   }
-  if (provider === "none" || provider === "herosms" || provider === "sms-pool") {
+  if (provider === "sms-bower") {
+    return "smsbower";
+  }
+  if (provider === "none" || provider === "herosms" || provider === "sms-pool" || provider === "smsbower") {
     return provider;
   }
-  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool。`);
+  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool / smsbower。`);
 }
 
 function normalizePhoneNumberDigits(value: unknown): string {
@@ -458,6 +493,14 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       smsPoolPricingOption: resolveNumberEnv(source.SMS_POOL_PRICING_OPTION ?? source.SMSPOOL_PRICING_OPTION, 1),
       smsPoolPollAttempts: resolveNumberEnv(source.SMS_POOL_POLL_ATTEMPTS ?? source.SMSPOOL_POLL_ATTEMPTS, 48),
       smsPoolPollIntervalMs: resolveNumberEnv(source.SMS_POOL_POLL_INTERVAL_MS ?? source.SMSPOOL_POLL_INTERVAL_MS, 5000),
+      smsBowerApiKey: source.SMSBOWER_API_KEY ?? source.SMS_BOWER_API_KEY ?? "",
+      smsBowerBaseUrl: source.SMSBOWER_BASE_URL ?? source.SMS_BOWER_BASE_URL ?? "https://smsbower.page/stubs/handler_api.php",
+      smsBowerService: source.SMSBOWER_SERVICE ?? source.SMS_BOWER_SERVICE ?? "dr",
+      smsBowerCountry: resolveNumberEnv(source.SMSBOWER_COUNTRY ?? source.SMS_BOWER_COUNTRY, 1),
+      smsBowerMinPrice: resolveNumberEnv(source.SMSBOWER_MIN_PRICE ?? source.SMS_BOWER_MIN_PRICE, 0),
+      smsBowerMaxPrice: resolveNumberEnv(source.SMSBOWER_MAX_PRICE ?? source.SMS_BOWER_MAX_PRICE, 0.3),
+      smsBowerPollAttempts: resolveNumberEnv(source.SMSBOWER_POLL_ATTEMPTS ?? source.SMS_BOWER_POLL_ATTEMPTS, 48),
+      smsBowerPollIntervalMs: resolveNumberEnv(source.SMSBOWER_POLL_INTERVAL_MS ?? source.SMS_BOWER_POLL_INTERVAL_MS, 5000),
     },
     oauth: {
       issuer: source.OAUTH_ISSUER ?? "https://auth.openai.com",

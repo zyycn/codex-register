@@ -1,6 +1,7 @@
 import { SettingsController } from "../src/settings/settings.controller";
 import { getHeroSmsCountries, getHeroSmsOperators } from "../src/automation/sms/hero-sms";
 import { getLocalSmsPoolCountries, getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../src/automation/sms/sms-pool";
+import { getSmsBowerCountries } from "../src/automation/sms/smsbower";
 
 jest.mock("../src/automation/sms/hero-sms", () => ({
   getHeroSmsCountries: jest.fn(),
@@ -26,6 +27,9 @@ jest.mock("../src/automation/sms/sms-pool", () => ({
   getSmsPoolPools: jest.fn(),
   getSmsPoolServices: jest.fn(),
 }));
+jest.mock("../src/automation/sms/smsbower", () => ({
+  getSmsBowerCountries: jest.fn(),
+}));
 
 const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
 const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
@@ -33,6 +37,7 @@ const mockedGetSmsPoolCountries = jest.mocked(getSmsPoolCountries);
 const mockedGetLocalSmsPoolCountries = jest.mocked(getLocalSmsPoolCountries);
 const mockedGetSmsPoolPools = jest.mocked(getSmsPoolPools);
 const mockedGetSmsPoolServices = jest.mocked(getSmsPoolServices);
+const mockedGetSmsBowerCountries = jest.mocked(getSmsBowerCountries);
 
 describe("SettingsController", () => {
   afterEach(() => {
@@ -214,6 +219,46 @@ describe("SettingsController", () => {
     });
   });
 
+  it("persists SMSBower runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "smsbower",
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: "1",
+      smsBowerMinPrice: "0.02",
+      smsBowerMaxPrice: "0.08",
+      smsBowerPollAttempts: "9",
+      smsBowerPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "smsbower",
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerMinPrice: 0.02,
+      smsBowerMaxPrice: 0.08,
+      smsBowerPollAttempts: 9,
+      smsBowerPollIntervalMs: 1500,
+    });
+  });
+
   it("returns HeroSMS countries from the SMS provider", async () => {
     mockedGetHeroSmsCountries.mockResolvedValueOnce([{
       id: 52,
@@ -346,6 +391,39 @@ describe("SettingsController", () => {
     });
   });
 
+  it("returns empty SMSPool services when the public endpoint fails", async () => {
+    mockedGetSmsPoolServices.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+          smsPoolCountry: 1,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolServices("1")).resolves.toEqual({
+      services: [],
+    });
+  });
+
+  it("returns empty SMSPool pools when the public endpoint fails", async () => {
+    mockedGetSmsPoolPools.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolPools()).resolves.toEqual({
+      pools: [],
+    });
+  });
+
   it("falls back to local SMSPool countries when the public endpoint fails", async () => {
     mockedGetSmsPoolCountries.mockRejectedValueOnce(new Error("network down"));
     const controller = new SettingsController({
@@ -366,6 +444,60 @@ describe("SettingsController", () => {
       })],
     });
     expect(mockedGetLocalSmsPoolCountries).toHaveBeenCalled();
+  });
+
+  it("returns SMSBower countries from the configured provider", async () => {
+    mockedGetSmsBowerCountries.mockResolvedValueOnce([{
+      id: 69,
+      rus: "",
+      eng: "United States",
+      chn: "",
+      name: "United States",
+      shortName: "US",
+      cc: "1",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "smsbower",
+          smsBowerApiKey: "smsbower-key",
+          smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsBowerCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 69,
+        eng: "United States",
+        shortName: "US",
+        cc: "1",
+        disabled: false,
+      })],
+    });
+    expect(mockedGetSmsBowerCountries).toHaveBeenCalledWith({
+      apiKey: "smsbower-key",
+      baseUrl: "https://smsbower.example/stubs/handler_api.php",
+    });
+  });
+
+  it("returns no SMSBower countries until SMSBower is configured", async () => {
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "none",
+          smsBowerApiKey: "smsbower-key",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsBowerCountries()).resolves.toEqual({
+      countries: [],
+    });
+    expect(mockedGetSmsBowerCountries).not.toHaveBeenCalled();
   });
 
   it("persists cfworker integration mail settings only", async () => {

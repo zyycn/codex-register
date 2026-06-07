@@ -78,6 +78,13 @@ export async function getSmsPoolPools(): Promise<SmsPoolPoolsResponse> {
   });
 }
 
+export async function getSmsBowerCountries(): Promise<SmsCountriesResponse> {
+  return request<SmsCountriesResponse>({
+    method: "get",
+    url: "/settings/smsbower/countries",
+  });
+}
+
 export async function getScheduleSettings(): Promise<ScheduleSettings> {
   return request<ScheduleSettings>({
     method: "get",

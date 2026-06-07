@@ -11,6 +11,7 @@ import {
   type SmsBindingSuccess,
 } from "./sms/activation-broker";
 import { createHeroSmsProvider } from "./sms/hero-sms";
+import { createSmsBowerProvider } from "./sms/smsbower";
 import { createSmsPoolProvider } from "./sms/sms-pool";
 import type { SmsActivationBroker } from "./sms/provider";
 import { nowIso } from "../common/datetime";
@@ -37,6 +38,9 @@ export class SmsProviderService {
     }
     if (config.sms.provider === "sms-pool") {
       return this.createSmsPoolBroker(config, logger);
+    }
+    if (config.sms.provider === "smsbower") {
+      return this.createSmsBowerBroker(config, logger);
     }
     return null;
   }
@@ -176,6 +180,71 @@ export class SmsProviderService {
       provider,
       bindingStore,
       "sms-pool",
+    );
+    this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
+    return broker;
+  }
+
+  private createSmsBowerBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
+    const apiKey = String(config.sms.smsBowerApiKey || "").trim();
+    if (!apiKey) {
+      throw new Error("SMS_PROVIDER=smsbower 时必须配置 SMSBOWER_API_KEY");
+    }
+
+    const cacheKey = buildSmsBowerBrokerCacheKey(config);
+    const cached = this.brokerCache.get(cacheKey);
+    if (cached) {
+      cached.setLogger(logger);
+      logger?.info("SMSBower 接码 broker 已复用", {
+        service: config.sms.smsBowerService,
+        country: config.sms.smsBowerCountry,
+        minPrice: config.sms.smsBowerMinPrice,
+        maxPrice: config.sms.smsBowerMaxPrice,
+        maxSuccessfulUsesPerActivation: 3,
+      });
+      return cached.broker;
+    }
+
+    logger?.info("SMSBower 接码 provider 已启用", {
+      service: config.sms.smsBowerService,
+      country: config.sms.smsBowerCountry,
+      minPrice: config.sms.smsBowerMinPrice,
+      maxPrice: config.sms.smsBowerMaxPrice,
+      pollAttempts: config.sms.smsBowerPollAttempts,
+      pollIntervalMs: config.sms.smsBowerPollIntervalMs,
+      maxSuccessfulUsesPerActivation: 3,
+    });
+
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("smsbower"));
+    if (ignoredActivationIds.size > 0) {
+      logger?.info("SMSBower 已加载本地耗尽号码忽略集", {
+        ignoredActivationCount: ignoredActivationIds.size,
+      });
+    }
+    const provider = createSmsBowerProvider({
+      apiKey,
+      baseUrl: config.sms.smsBowerBaseUrl,
+      pollAttempts: config.sms.smsBowerPollAttempts,
+      pollIntervalMs: config.sms.smsBowerPollIntervalMs,
+      defaultRequestOptions: {
+        service: config.sms.smsBowerService,
+        country: config.sms.smsBowerCountry,
+        minPrice: config.sms.smsBowerMinPrice,
+        maxPrice: config.sms.smsBowerMaxPrice,
+      },
+      defaultWaitForCodeOptions: {
+        completeOnCode: false,
+        pollAttempts: config.sms.smsBowerPollAttempts,
+        pollIntervalMs: config.sms.smsBowerPollIntervalMs,
+      },
+      ignoredActivationIds,
+      logger,
+    });
+    const broker = new ActivationBroker(
+      provider,
+      bindingStore,
+      "smsbower",
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
@@ -569,5 +638,19 @@ function buildSmsPoolBrokerCacheKey(config: AutomationConfig): string {
     pricingOption: config.sms.smsPoolPricingOption,
     pollAttempts: config.sms.smsPoolPollAttempts,
     pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+  });
+}
+
+function buildSmsBowerBrokerCacheKey(config: AutomationConfig): string {
+  return JSON.stringify({
+    provider: config.sms.provider,
+    apiKey: config.sms.smsBowerApiKey,
+    baseUrl: config.sms.smsBowerBaseUrl,
+    service: config.sms.smsBowerService,
+    country: config.sms.smsBowerCountry,
+    minPrice: config.sms.smsBowerMinPrice,
+    maxPrice: config.sms.smsBowerMaxPrice,
+    pollAttempts: config.sms.smsBowerPollAttempts,
+    pollIntervalMs: config.sms.smsBowerPollIntervalMs,
   });
 }

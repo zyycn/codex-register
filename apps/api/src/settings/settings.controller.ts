@@ -10,6 +10,7 @@ import {
   getSmsPoolPools as fetchSmsPoolPools,
   getSmsPoolServices as fetchSmsPoolServices,
 } from "../automation/sms/sms-pool";
+import { getSmsBowerCountries as fetchSmsBowerCountries } from "../automation/sms/smsbower";
 import { NodeProxyService } from "../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import {
@@ -77,6 +78,14 @@ export class SettingsController {
       smsPoolPricingOption: normalizeSmsPoolPricingOption(runtimeSms.smsPoolPricingOption),
       smsPoolPollAttempts: Number(runtimeSms.smsPoolPollAttempts ?? 48),
       smsPoolPollIntervalMs: Number(runtimeSms.smsPoolPollIntervalMs ?? 5000),
+      smsBowerApiKey: String(runtimeSms.smsBowerApiKey ?? ""),
+      smsBowerBaseUrl: String(runtimeSms.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php"),
+      smsBowerService: String(runtimeSms.smsBowerService ?? "dr"),
+      smsBowerCountry: Number(runtimeSms.smsBowerCountry ?? 1),
+      smsBowerMinPrice: Number(runtimeSms.smsBowerMinPrice ?? 0),
+      smsBowerMaxPrice: Number(runtimeSms.smsBowerMaxPrice ?? 0.3),
+      smsBowerPollAttempts: Number(runtimeSms.smsBowerPollAttempts ?? 48),
+      smsBowerPollIntervalMs: Number(runtimeSms.smsBowerPollIntervalMs ?? 5000),
       sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
       sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
@@ -177,7 +186,7 @@ export class SettingsController {
       baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
     }, {
       country,
-    });
+    }).catch(() => []);
     return { services };
   }
 
@@ -187,8 +196,26 @@ export class SettingsController {
     const runtimeSms = runtimeOverrides.sms ?? {};
     const pools = await fetchSmsPoolPools({
       baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
-    });
+    }).catch(() => []);
     return { pools };
+  }
+
+  @Get("smsbower/countries")
+  async getSmsBowerCountries(): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    if (normalizeSmsProvider(runtimeSms.provider) !== "smsbower") {
+      return { countries: [] };
+    }
+    const apiKey = String(runtimeSms.smsBowerApiKey ?? "").trim();
+    if (!apiKey) {
+      return { countries: [] };
+    }
+    const countries = await fetchSmsBowerCountries({
+      apiKey,
+      baseUrl: String(runtimeSms.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php"),
+    });
+    return { countries };
   }
 
   @Put("integrations")
@@ -271,6 +298,30 @@ export class SettingsController {
     }
     if (body.smsPoolPollIntervalMs !== undefined) {
       runtimeSms.smsPoolPollIntervalMs = Math.round(normalizePositiveNumber(body.smsPoolPollIntervalMs, Number(runtimeSms.smsPoolPollIntervalMs ?? 5000)));
+    }
+    if (body.smsBowerApiKey !== undefined) {
+      runtimeSms.smsBowerApiKey = body.smsBowerApiKey;
+    }
+    if (body.smsBowerBaseUrl !== undefined) {
+      runtimeSms.smsBowerBaseUrl = String(body.smsBowerBaseUrl || "https://smsbower.page/stubs/handler_api.php").trim() || "https://smsbower.page/stubs/handler_api.php";
+    }
+    if (body.smsBowerService !== undefined) {
+      runtimeSms.smsBowerService = String(body.smsBowerService || "dr").trim() || "dr";
+    }
+    if (body.smsBowerCountry !== undefined) {
+      runtimeSms.smsBowerCountry = Math.round(normalizePositiveNumber(body.smsBowerCountry, Number(runtimeSms.smsBowerCountry ?? 1)));
+    }
+    if (body.smsBowerMinPrice !== undefined) {
+      runtimeSms.smsBowerMinPrice = normalizeNonNegativeNumber(body.smsBowerMinPrice, Number(runtimeSms.smsBowerMinPrice ?? 0));
+    }
+    if (body.smsBowerMaxPrice !== undefined) {
+      runtimeSms.smsBowerMaxPrice = normalizeNonNegativeNumber(body.smsBowerMaxPrice, Number(runtimeSms.smsBowerMaxPrice ?? 0.3));
+    }
+    if (body.smsBowerPollAttempts !== undefined) {
+      runtimeSms.smsBowerPollAttempts = Math.round(normalizePositiveNumber(body.smsBowerPollAttempts, Number(runtimeSms.smsBowerPollAttempts ?? 48)));
+    }
+    if (body.smsBowerPollIntervalMs !== undefined) {
+      runtimeSms.smsBowerPollIntervalMs = Math.round(normalizePositiveNumber(body.smsBowerPollIntervalMs, Number(runtimeSms.smsBowerPollIntervalMs ?? 5000)));
     }
     const nextSub2ApiUrl = body.sub2apiApiUrl !== undefined
       ? body.sub2apiApiUrl
