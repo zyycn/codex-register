@@ -1915,6 +1915,12 @@ export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs
       throw new Error(`OAuth 手机号不可继续使用: ${phoneNumberUnavailable}`);
     }
 
+    await ensureOAuthSmsDeliveryChannel(page, probeTimeoutMs, undefined, {
+      stage: "after-phone-submit",
+      requireSmsWhenNonSmsVisible: true,
+      clickSmsOption: false,
+    });
+
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
@@ -1922,6 +1928,12 @@ export async function waitForOAuthPhoneCodeReady(page: AutomationPage, timeoutMs
   if (phoneNumberUnavailable) {
     throw new Error(`OAuth 手机号不可继续使用: ${phoneNumberUnavailable}`);
   }
+
+  await ensureOAuthSmsDeliveryChannel(page, probeTimeoutMs, undefined, {
+    stage: "after-phone-submit",
+    requireSmsWhenNonSmsVisible: true,
+    clickSmsOption: false,
+  });
 
   throw new Error(`手机号验证码输入框未出现: ${page.url()}`);
 }
@@ -3587,8 +3599,15 @@ async function ensureOAuthSmsDeliveryChannel(
         return false;
       }
       return text.includes("通过 whatsapp 发送")
+        || text.includes("继续通过 whatsapp 发送验证码")
+        || text.includes("切换到 whatsapp")
+        || text.includes("改用 whatsapp")
         || text.includes("发送到 whatsapp")
         || text.includes("重新发送 whatsapp")
+        || text.includes("switched to whatsapp")
+        || text.includes("switch to whatsapp")
+        || text.includes("verification code on whatsapp")
+        || text.includes("continue to send a verification code on whatsapp")
         || text.includes("sent through whatsapp")
         || text.includes("sent via whatsapp")
         || text.includes("resend whatsapp");
