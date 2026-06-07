@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseCard from "@/components/ui/BaseCard.vue";
+import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
 import HeroSmsSettingsFields from "./HeroSmsSettingsFields.vue";
@@ -40,6 +41,13 @@ function updateSmsProvider(provider: string): void {
     smsProvider: provider,
   });
 }
+
+function updateField<K extends keyof IntegrationSettings>(key: K, value: IntegrationSettings[K]): void {
+  emit("update:modelValue", {
+    ...props.modelValue,
+    [key]: value,
+  });
+}
 </script>
 
 <template>
@@ -70,6 +78,18 @@ function updateSmsProvider(provider: string): void {
                 :options="smsOptions"
                 size="sm"
                 @update:modelValue="updateSmsProvider(String($event))"
+              />
+            </div>
+          </div>
+          <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">号码最大绑定次数</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.smsMaxSuccessfulTokenBindings"
+                type="number"
+                placeholder="3"
+                size="sm"
+                @update:model-value="updateField('smsMaxSuccessfulTokenBindings', Number($event))"
               />
             </div>
           </div>

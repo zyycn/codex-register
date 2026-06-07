@@ -154,6 +154,38 @@ describe("createSmsBowerProvider", () => {
     expect(statuses).toEqual(["1", "3", "6", "8"]);
   });
 
+  it("restores an active SMSBower activation by checking getStatus", async () => {
+    mockedFetch.mockResolvedValueOnce(textResponse("STATUS_WAIT_CODE"));
+
+    const provider = createSmsBowerProvider({ apiKey: "key-1" });
+
+    await expect(provider.restoreActivation?.({
+      activationId: "act-bound",
+      phoneNumber: "+573181231372",
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "act-bound",
+      phoneNumber: "573181231372",
+      reusedExisting: true,
+      requiresAnotherSms: true,
+      canRequestAnotherSms: true,
+    }));
+
+    const statusUrl = new URL(String(mockedFetch.mock.calls[0]?.[0]));
+    expect(statusUrl.searchParams.get("action")).toBe("getStatus");
+    expect(statusUrl.searchParams.get("id")).toBe("act-bound");
+  });
+
+  it("does not restore inactive SMSBower activations", async () => {
+    mockedFetch.mockResolvedValueOnce(textResponse("NO_ACTIVATION"));
+
+    const provider = createSmsBowerProvider({ apiKey: "key-1" });
+
+    await expect(provider.restoreActivation?.({
+      activationId: "act-missing",
+      phoneNumber: "573181231372",
+    })).resolves.toBeNull();
+  });
+
   it("reads SMSBower countries from getCountries and normalizes documented country fields", async () => {
     mockedFetch.mockResolvedValueOnce(jsonResponse([
       {

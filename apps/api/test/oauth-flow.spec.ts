@@ -2303,6 +2303,51 @@ describe("handleOAuthPhoneVerificationState", () => {
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     })).rejects.toThrow("OAuth 手机验证码提交未通过: invalid");
   });
+
+  it("fails fast when a standalone phone-verification page says the phone was used recently", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/phone-verification"),
+      evaluate: jest.fn(async (callback: (...args: unknown[]) => unknown, arg?: unknown) => {
+        const previousDocument = testGlobals.document;
+        testGlobals.document = {
+          body: {
+            innerText: "此电话号码近期已被使用。请稍后再试。 继续 重新发送短信",
+          },
+          querySelector: jest.fn(() => ({ value: "123456" })),
+        };
+        try {
+          return callback(arg);
+        } finally {
+          testGlobals.document = previousDocument;
+        }
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='code']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthPhoneVerificationState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        smsActivationBroker: {},
+      } as any,
+      logger: {} as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).rejects.toThrow("此电话号码近期已被使用");
+  });
 });
 
 describe("handleOAuthAddPhoneState", () => {
@@ -3777,6 +3822,140 @@ describe("handleOAuthAddPhoneState", () => {
       expect.objectContaining({
         activationId: "act-invalid-code",
         attempt: 2,
+      }),
+    );
+  });
+
+  it("blocks the current number and retries when OpenAI says the phone was used recently after code submission", async () => {
+    const firstLease = {
+      activationId: "act-recently-used",
+      phoneNumber: "573181013920",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "162655",
+        source: "sms",
+      }),
+    };
+    const secondLease = {
+      activationId: "act-ok",
+      phoneNumber: "573206158910",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn().mockResolvedValue({
+        code: "333333",
+        source: "sms",
+      }),
+    };
+    const broker = {
+      getActivation: jest.fn()
+        .mockResolvedValueOnce(firstLease)
+        .mockResolvedValueOnce(secondLease),
+      recordAttempt: jest.fn().mockResolvedValue(undefined),
+      getCurrentUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 0 }),
+      blockCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      completeCurrentActivation: jest.fn().mockResolvedValue("archived"),
+      markAsFailed: jest.fn().mockResolvedValue(undefined),
+      markAsSucceed: jest.fn().mockResolvedValue(undefined),
+    };
+    const logger = {
+      entries: [],
+      action: jest.fn(),
+      warn: jest.fn(),
+      mail: jest.fn(),
+      info: jest.fn(),
+      step: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      error: jest.fn(),
+    };
+    let stage: "add-phone" | "phone-verification" | "consent" = "add-phone";
+    let codeSubmissions = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => stage === "consent"
+        ? "https://auth.openai.com/sign-in-with-chatgpt/codex/consent"
+        : `https://auth.openai.com/${stage}`),
+      goto: jest.fn(async () => {
+        stage = "add-phone";
+      }),
+      waitForLoadState: jest.fn(async () => undefined),
+      click: jest.fn(async () => {
+        if (stage === "add-phone") {
+          stage = "phone-verification";
+          return;
+        }
+        if (stage === "phone-verification") {
+          codeSubmissions += 1;
+          if (codeSubmissions >= 2) {
+            stage = "consent";
+          }
+        }
+      }),
+      fill: jest.fn(async () => undefined),
+      selectOption: jest.fn(async () => undefined),
+      evaluate: jest.fn(async () => {
+        if (stage === "phone-verification" && codeSubmissions === 1) {
+          return "此电话号码近期已被使用。请稍后再试。";
+        }
+        return "";
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (
+          selector === "button[type='submit']"
+          || (stage === "add-phone" && selector === "input[name='phone_number']")
+          || (stage === "phone-verification" && selector === "input[name='code']")
+        ) {
+          return {
+            boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      }),
+    };
+
+    await expect(oauthFlowTestExports.handleOAuthAddPhoneState({
+      oauthPage: asOAuthPage(page),
+      oauthTimeoutMs: 1000,
+      artifactsDir: "/tmp",
+      context: {
+        email: "user@example.com",
+        password: "pass",
+        firstName: "A",
+        lastName: "B",
+        name: "A B",
+        birthdate: "1990-01-01",
+        age: "32",
+        runId: "run-1",
+        smsActivationBroker: broker as any,
+      } as any,
+      logger: logger as any,
+      callbackState: { callbackUrl: "" },
+      stepIndex: 0,
+      runtimeBudget: { passwordOtpSwitchAttempts: 0 },
+      consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
+    })).resolves.toEqual({ action: "continue", stepIndex: 1 });
+
+    expect(firstLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_number_unavailable");
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
+    expect(broker.completeCurrentActivation).not.toHaveBeenCalled();
+    expect(page.goto).toHaveBeenCalledWith("https://auth.openai.com/add-phone", expect.any(Object));
+    expect(secondLease.waitForVerificationCode).toHaveBeenCalledTimes(1);
+    expect(broker.markAsSucceed).toHaveBeenCalledTimes(1);
+    expect(broker.markAsFailed).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      "OAuth 判定手机号已被使用，取消当前号码并更换新号",
+      expect.objectContaining({
+        activationId: "act-recently-used",
+        successfulTokenBindings: 0,
+        phoneAttempt: 1,
+        message: expect.stringContaining("此电话号码近期已被使用"),
       }),
     );
   });

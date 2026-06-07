@@ -8,7 +8,7 @@ import type {
 } from "./provider";
 
 const DEFAULT_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 0;
-const MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
+const DEFAULT_MAX_SUCCESSFUL_USES_PER_ACTIVATION = 3;
 const MAX_PROVIDER_ACTIVATION_ACQUIRE_ATTEMPTS = 12;
 export const SMS_ACTIVATION_BLOCKED_STATUS = "blocked";
 
@@ -40,6 +40,12 @@ export type SmsActivationBindingStore = {
   getCooldownReadyActivation?(
     provider: string,
     ignoredActivationIds?: readonly string[],
+  ): Promise<{ activationId: string; phoneNumber: string; round: number; nodeProxy?: string | null } | null>;
+  getPreferredReusableActivation?(
+    provider: string,
+    preferredPhoneNumber: string,
+    ignoredActivationIds?: readonly string[],
+    maxSuccessfulTokenBindings?: number,
   ): Promise<{ activationId: string; phoneNumber: string; round: number; nodeProxy?: string | null } | null>;
   getActivationNodeProxy?(binding: {
     provider: string;
@@ -93,6 +99,20 @@ type AttemptRecord = {
   round: number;
 };
 
+export type ActivationBrokerOptions = {
+  maxSuccessfulUsesPerActivation?: number;
+  preferredPhoneNumber?: string | null;
+};
+
+function normalizeMaxSuccessfulUsesPerActivation(value: unknown): number {
+  const parsed = Math.round(Number(value));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_SUCCESSFUL_USES_PER_ACTIVATION;
+}
+
+function normalizePhoneNumberDigits(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
 function getExpiryTime(expiresAt?: Date): number | null {
   if (!expiresAt) {
     return null;
@@ -129,12 +149,20 @@ export class ActivationBroker<
   private attemptCompletionWaiters: Array<() => void> = [];
   private activationDisposal: Promise<void> | null = null;
   private activationDisposalError: unknown = null;
+  private readonly maxSuccessfulUsesPerActivation: number;
+  private readonly preferredPhoneNumber: string;
 
   constructor(
     private readonly provider: SmsProvider<Activation, Verification>,
     private readonly bindingStore: SmsActivationBindingStore | null = null,
     private readonly providerName = "sms",
-  ) {}
+    options: ActivationBrokerOptions = {},
+  ) {
+    this.maxSuccessfulUsesPerActivation = normalizeMaxSuccessfulUsesPerActivation(
+      options.maxSuccessfulUsesPerActivation,
+    );
+    this.preferredPhoneNumber = normalizePhoneNumberDigits(options.preferredPhoneNumber);
+  }
 
   async getActivation(): Promise<ActivationLease> {
     return this.withAcquisitionLock(async () => {
@@ -170,7 +198,7 @@ export class ActivationBroker<
 
         this.needsAnotherSms = false;
         this.round += 1;
-        if (this.round > MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
+        if (this.round > this.maxSuccessfulUsesPerActivation) {
           this.provider.ignoreActivation?.(this.currentActivation.activationId);
           const activation = await this.replaceCurrentActivation();
           this.startAttempt();
@@ -398,7 +426,7 @@ export class ActivationBroker<
     if (
       context.tokenPresent
       && Boolean(confirmation?.confirmed)
-      && (confirmation?.successfulTokenBindings ?? 0) >= MAX_SUCCESSFUL_USES_PER_ACTIVATION
+      && (confirmation?.successfulTokenBindings ?? 0) >= this.maxSuccessfulUsesPerActivation
     ) {
       await this.completeActivation(activationId);
     }
@@ -497,7 +525,7 @@ export class ActivationBroker<
       if (
         rotate
         || this.isExpired(activation)
-        || usage.successCount >= MAX_SUCCESSFUL_USES_PER_ACTIVATION
+        || usage.successCount >= this.maxSuccessfulUsesPerActivation
       ) {
         await this.rotateActivation(outcome, usage);
         return;
@@ -510,7 +538,7 @@ export class ActivationBroker<
   }
 
   private async rotateActivation(outcome: ActivationAttemptOutcome, usage: ActivationUsage): Promise<void> {
-    if (outcome === "success" && usage.successCount < MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
+    if (outcome === "success" && usage.successCount < this.maxSuccessfulUsesPerActivation) {
       this.needsAnotherSms = true;
       return;
     }
@@ -622,7 +650,7 @@ export class ActivationBroker<
     this.currentActivation = activation;
     this.needsAnotherSms = false;
     this.attemptActive = false;
-    this.round = Math.min(restoredSuccessCount + 1, MAX_SUCCESSFUL_USES_PER_ACTIVATION);
+    this.round = Math.min(restoredSuccessCount + 1, this.maxSuccessfulUsesPerActivation);
     this.usage = {
       activationId: activation.activationId,
       phoneNumber: activation.phoneNumber,
@@ -640,6 +668,11 @@ export class ActivationBroker<
   }
 
   private async requestUsableActivation(): Promise<Activation> {
+    const restoredPreferredActivation = await this.restorePreferredReusableActivationFromStore();
+    if (restoredPreferredActivation) {
+      return restoredPreferredActivation;
+    }
+
     const restoredCooldownActivation = await this.restoreCooldownReadyActivationFromStore();
     if (restoredCooldownActivation) {
       return restoredCooldownActivation;
@@ -648,13 +681,47 @@ export class ActivationBroker<
     for (let attempt = 0; attempt < MAX_PROVIDER_ACTIVATION_ACQUIRE_ATTEMPTS; attempt += 1) {
       const activation = await this.provider.requestActivation();
       const successfulTokenBindings = await this.getEffectiveSuccessfulTokenBindings(activation);
-      if (successfulTokenBindings < MAX_SUCCESSFUL_USES_PER_ACTIVATION) {
+      if (successfulTokenBindings < this.maxSuccessfulUsesPerActivation) {
         return activation;
       }
       this.provider.ignoreActivation?.(activation.activationId);
       this.ignoredRestoredActivationIds.add(activation.activationId);
     }
-    throw new Error("SMS provider 连续返回已绑定满 3 个账号的号码");
+    throw new Error(`SMS provider 连续返回已绑定满 ${this.maxSuccessfulUsesPerActivation} 个账号的号码`);
+  }
+
+  private async restorePreferredReusableActivationFromStore(): Promise<Activation | null> {
+    if (!this.provider.restoreActivation || !this.preferredPhoneNumber) {
+      return null;
+    }
+
+    while (true) {
+      const candidate = await this.bindingStore?.getPreferredReusableActivation?.(
+        this.providerName,
+        this.preferredPhoneNumber,
+        Array.from(this.ignoredRestoredActivationIds),
+        this.maxSuccessfulUsesPerActivation,
+      );
+      if (!candidate) {
+        return null;
+      }
+
+      const restoredActivation = await this.provider.restoreActivation({
+        activationId: candidate.activationId,
+        phoneNumber: candidate.phoneNumber,
+      });
+      if (restoredActivation) {
+        return {
+          ...restoredActivation,
+          canRequestAnotherSms: restoredActivation.canRequestAnotherSms ?? true,
+          reusedExisting: true,
+          requiresAnotherSms: true,
+        };
+      }
+
+      await this.markActivationClosed(candidate.activationId, "cancelled");
+      this.ignoredRestoredActivationIds.add(candidate.activationId);
+    }
   }
 
   private async restoreCooldownReadyActivationFromStore(): Promise<Activation | null> {

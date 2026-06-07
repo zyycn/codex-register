@@ -141,6 +141,7 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `SMS_PROVIDER` | `none` | SMS provider。当前支持 `none`、`herosms`、`sms-pool`、`smsbower`；`none` 表示遇到 OAuth `add-phone` 时直接失败。 |
+| `SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS` | `3` | 同一个手机号最多成功绑定账号次数。 |
 | `HERO_SMS_API_KEY` | 空 | HeroSMS API key；`SMS_PROVIDER=herosms` 时必填。 |
 | `HERO_SMS_BASE_URL` | `https://hero-sms.com/stubs/handler_api.php` | HeroSMS API 地址。 |
 | `HERO_SMS_SERVICE` | `dr` | HeroSMS 服务代码。 |
@@ -163,6 +164,7 @@ Dockerfile 构建阶段会执行 `cloakbrowser install`，ARM64 构建会安装 
 | `SMSBOWER_BASE_URL` | `https://smsbower.page/stubs/handler_api.php` | SMSBower API 地址。 |
 | `SMSBOWER_SERVICE` | `dr` | SMSBower 服务代码。 |
 | `SMSBOWER_COUNTRY` | `1` | SMSBower 国家代码；`1` 是 `United States`。 |
+| `SMSBOWER_PREFERRED_PHONE_NUMBER` | 空 | SMSBower 指定号码。留空表示自动取号；配置后会优先复用本地未耗尽激活，SMSBower `getNumber` 本身不支持按指定号码购买，找不到可复用激活时仍自动取新号。 |
 | `SMSBOWER_MIN_PRICE` | `0` | SMSBower 单号最低价格。系统会先读取 `getPricesV3` 的供应商价格，低于该价格的 provider 不会用于 `getNumber`。 |
 | `SMSBOWER_MAX_PRICE` | `0.3` | SMSBower 单号最高价格。系统会先读取 `getPricesV3` 的供应商价格，超过该价格的 provider 不会用于 `getNumber`。 |
 | `SMSBOWER_POLL_ATTEMPTS` | `48` | SMSBower 单次等待验证码的轮询次数。 |
@@ -172,7 +174,7 @@ OAuth 手机验证码阶段的统一行为：
 
 - 最长等待验证码 `480` 秒。
 - 页面重发短信间隔 `240` 秒。
-- 同一个手机号最多成功绑定 `3` 次。
+- 同一个手机号最多成功绑定次数由 `SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS` 或设置页“号码最大绑定次数”控制，默认 `3` 次。
 - 复用第 2、3 次时会先请求下一条短信，避免吃到上一次验证码。
 
 HeroSMS broker 会按相同配置在服务进程内复用当前 activation；达到三次成功后调用 `setStatus=6` 完成并释放。

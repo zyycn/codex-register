@@ -289,6 +289,15 @@ function formatSmsBowerError(error: unknown): string {
   return String(error);
 }
 
+function isInactiveSmsBowerActivationStatus(value: unknown): boolean {
+  const normalized = String(value ?? "").trim();
+  return normalized === "STATUS_CANCEL" || normalized.startsWith("NO_ACTIVATION");
+}
+
+function isInactiveSmsBowerActivationError(error: unknown): boolean {
+  return error instanceof SmsBowerApiError && isInactiveSmsBowerActivationStatus(error.payload);
+}
+
 async function requestSmsBowerApi(
   config: SmsBowerProviderConfig,
   action: string,
@@ -728,6 +737,32 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
       });
       const payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(requestOptions));
       return normalizeActivation(payload);
+    },
+
+    async restoreActivation(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<SmsBowerActivation | null> {
+      const activationId = normalizeActivationId(activation.activationId);
+      if (ignoredActivationIds.has(activationId)) {
+        return null;
+      }
+      try {
+        const status = await provider.getActivationStatus(activationId);
+        if (isInactiveSmsBowerActivationStatus(status)) {
+          return null;
+        }
+      } catch (error) {
+        if (isInactiveSmsBowerActivationError(error)) {
+          return null;
+        }
+        throw error;
+      }
+      return {
+        activationId,
+        phoneNumber: String(activation.phoneNumber || "").replace(/^\+/, "").trim(),
+        activationTime: new Date(),
+        canRequestAnotherSms: true,
+        reusedExisting: true,
+        requiresAnotherSms: true,
+      };
     },
 
     async markActivationReady(activationId: string | number): Promise<string> {

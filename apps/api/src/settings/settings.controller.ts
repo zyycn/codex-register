@@ -16,6 +16,7 @@ import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
+  normalizeSmsMaxSuccessfulTokenBindings,
   normalizeMailProvider,
   normalizeSmsProvider,
 } from "../common/automation-config";
@@ -59,6 +60,7 @@ export class SettingsController {
       mailAdminPassword: String(runtimeMail.adminPassword ?? ""),
       mailDomain: String(runtimeMail.domain ?? ""),
       smsProvider: normalizeSmsProvider(runtimeSms.provider),
+      smsMaxSuccessfulTokenBindings: normalizeSmsMaxSuccessfulTokenBindings(runtimeSms.smsMaxSuccessfulTokenBindings),
       heroSmsApiKey: String(runtimeSms.heroSmsApiKey ?? ""),
       heroSmsBaseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
       heroSmsService: String(runtimeSms.heroSmsService ?? "dr"),
@@ -82,6 +84,7 @@ export class SettingsController {
       smsBowerBaseUrl: String(runtimeSms.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php"),
       smsBowerService: String(runtimeSms.smsBowerService ?? "dr"),
       smsBowerCountry: Number(runtimeSms.smsBowerCountry ?? 1),
+      smsBowerPreferredPhoneNumber: normalizePhoneNumberDigits(runtimeSms.smsBowerPreferredPhoneNumber),
       smsBowerMinPrice: Number(runtimeSms.smsBowerMinPrice ?? 0),
       smsBowerMaxPrice: Number(runtimeSms.smsBowerMaxPrice ?? 0.3),
       smsBowerPollAttempts: Number(runtimeSms.smsBowerPollAttempts ?? 48),
@@ -242,6 +245,9 @@ export class SettingsController {
     if (body.smsProvider !== undefined) {
       runtimeSms.provider = normalizeSmsProvider(body.smsProvider);
     }
+    if (body.smsMaxSuccessfulTokenBindings !== undefined) {
+      runtimeSms.smsMaxSuccessfulTokenBindings = normalizeSmsMaxSuccessfulTokenBindings(body.smsMaxSuccessfulTokenBindings);
+    }
     if (body.heroSmsApiKey !== undefined) {
       runtimeSms.heroSmsApiKey = body.heroSmsApiKey;
     }
@@ -310,6 +316,9 @@ export class SettingsController {
     }
     if (body.smsBowerCountry !== undefined) {
       runtimeSms.smsBowerCountry = Math.round(normalizePositiveNumber(body.smsBowerCountry, Number(runtimeSms.smsBowerCountry ?? 1)));
+    }
+    if (body.smsBowerPreferredPhoneNumber !== undefined) {
+      runtimeSms.smsBowerPreferredPhoneNumber = normalizePhoneNumberDigits(body.smsBowerPreferredPhoneNumber);
     }
     if (body.smsBowerMinPrice !== undefined) {
       runtimeSms.smsBowerMinPrice = normalizeNonNegativeNumber(body.smsBowerMinPrice, Number(runtimeSms.smsBowerMinPrice ?? 0));

@@ -138,8 +138,16 @@ const OAUTH_PHONE_CODE_INVALID_PATTERNS = [
   "wrong code",
 ];
 const OPENAI_USER_ALREADY_EXISTS_CODE = "user_already_exists";
-const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
+const OAUTH_PHONE_NUMBER_IN_USE_PATTERNS = [
   "phone_number_in_use",
+  "此电话号码近期已被使用",
+  "电话号码近期已被使用",
+  "phone number was recently used",
+  "phone number has been used recently",
+  "phone number recently used",
+];
+const OAUTH_PHONE_UNAVAILABLE_ERROR_CODES = [
+  ...OAUTH_PHONE_NUMBER_IN_USE_PATTERNS,
   "phone_max_usage_exceeded",
   "此电话号码已关联到可关联的最多账户",
   "已关联到可关联的最多账户",
@@ -998,6 +1006,40 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
           phoneCodeAccepted = true;
           break;
         }
+        if (transition === "phone_unavailable") {
+          const pageErrorText = await readOAuthPhoneNumberUnavailableError(params.oauthPage).catch(() => "");
+          const usage = await broker.getCurrentUsage().catch(() => ({ successfulTokenBindings: 0 }));
+          const reason = getOAuthPhoneReplacementReason(new Error(pageErrorText || "phone_number_unavailable"));
+          const canReplacePhone = hasRemainingOAuthPhoneAttempts(phoneAttempt);
+          params.logger?.warn(
+            formatRejectedPhoneReplacementMessage(reason, canReplacePhone),
+            {
+              activationId: lease.activationId,
+              phoneNumber: maskPhoneNumber(phoneNumber),
+              successfulTokenBindings: usage.successfulTokenBindings,
+              phoneAttempt,
+              maxPhoneAttempts: OAUTH_MAX_PHONE_NUMBER_ATTEMPTS,
+              attempt,
+              maxPhoneCodeAttempts,
+              message: pageErrorText ? summarizeDiagnosticText(pageErrorText) : "phone_number_unavailable",
+            },
+          );
+          if (broker.blockCurrentActivation) {
+            await broker.blockCurrentActivation(reason).catch(() => undefined);
+          } else {
+            await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+          }
+          if (!canReplacePhone) {
+            throw new OAuthPhoneNumberInUseAfterBindingError(pageErrorText || "phone_number_unavailable", {
+              activationId: lease.activationId,
+              phoneNumber: lease.phoneNumber,
+              successfulTokenBindings: usage.successfulTokenBindings,
+            });
+          }
+          await reloadOAuthAddPhonePage(params.oauthPage, params.oauthTimeoutMs, params.logger);
+          lastError = new Error(pageErrorText || "OAuth 手机号不可继续使用，已更换新号");
+          continue phoneAttemptLoop;
+        }
         if (transition !== "invalid" || attempt >= maxPhoneCodeAttempts) {
           await recordOAuthPhoneCodeSubmissionFailure(params, lease, phoneNumber, {
             attempt,
@@ -1197,7 +1239,9 @@ async function handleOAuthAddPhoneState(params: OAuthStateHandlerParams): Promis
         continue;
       }
       if (smsCodeReceived) {
-        const result = await broker.completeCurrentActivation().catch(error => `failed: ${errorMessage(error)}`);
+        const result = typeof broker.completeCurrentActivation === "function"
+          ? await broker.completeCurrentActivation().catch(error => `failed: ${errorMessage(error)}`)
+          : "skipped: broker_complete_current_activation_unavailable";
         params.logger?.warn("短信验证码已收到但后续流程失败，当前 SMS 订单已单独归档", {
           activationId: lease.activationId,
           phoneNumber: maskPhoneNumber(phoneNumber),
@@ -1228,7 +1272,7 @@ async function recordOAuthPhoneCodeSubmissionFailure(
     attempt: number;
     maxPhoneCodeAttempts: number;
     phoneAttempt: number;
-    transition: "invalid" | "stalled";
+    transition: "invalid" | "stalled" | "phone_unavailable";
   },
 ): Promise<void> {
   const title = typeof params.oauthPage.title === "function"
@@ -1343,6 +1387,14 @@ async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams
   );
   if (transition === "invalid") {
     throw new Error("OAuth 手机验证码提交未通过: invalid");
+  }
+  if (transition === "phone_unavailable") {
+    const pageErrorText = await readOAuthPhoneNumberUnavailableError(params.oauthPage).catch(() => "");
+    throw new OAuthPhoneNumberInUseAfterBindingError(pageErrorText || "phone_number_unavailable", {
+      activationId: "",
+      phoneNumber: "",
+      successfulTokenBindings: 0,
+    });
   }
   if (transition === "stalled") {
     throw new Error("OAuth 手机验证码提交未通过: stalled");
@@ -1853,7 +1905,7 @@ async function waitForOAuthPhoneOtpSubmissionTransition(
   page: AutomationPage,
   consentPathFragment: string,
   timeoutMs: number,
-): Promise<"advanced" | "invalid" | "stalled"> {
+): Promise<"advanced" | "invalid" | "phone_unavailable" | "stalled"> {
   const deadline = Date.now() + Math.min(timeoutMs, OAUTH_PHONE_CODE_SUBMISSION_TRANSITION_TIMEOUT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
 
@@ -1870,15 +1922,22 @@ async function waitForOAuthPhoneOtpSubmissionTransition(
       return "advanced";
     }
 
-    if (await hasOAuthPhoneCodeInvalidError(page)) {
-      return "invalid";
+    if (await readOAuthPhoneNumberUnavailableError(page)) {
+      return "phone_unavailable";
     }
 
     if (!(await hasVisibleSelector(page, OAUTH_PHONE_CODE_SELECTORS, probeTimeoutMs))) {
       return "advanced";
     }
 
+    if (await hasOAuthPhoneCodeInvalidError(page)) {
+      return "invalid";
+    }
+
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  if (await readOAuthPhoneNumberUnavailableError(page)) {
+    return "phone_unavailable";
   }
   return await hasOAuthPhoneCodeInvalidError(page) ? "invalid" : "stalled";
 }
@@ -1893,12 +1952,20 @@ async function hasOAuthPhoneCodeInvalidError(page: AutomationPage): Promise<bool
 }
 
 async function readOAuthPhoneNumberUnavailableError(page: AutomationPage): Promise<string> {
-  return page.evaluate((patterns: string[]) => {
+  const text = await page.evaluate((patterns: string[]) => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const bodyText = normalize(document.body?.innerText || "");
     const matched = patterns.some(pattern => bodyText.includes(normalize(pattern)));
     return matched ? String(document.body?.innerText || "").replace(/\s+/g, " ").trim() : "";
   }, OAUTH_PHONE_UNAVAILABLE_ERROR_CODES).catch(() => "");
+  const normalizedText = String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
+  if (!normalizedText) {
+    return "";
+  }
+  const matched = OAUTH_PHONE_UNAVAILABLE_ERROR_CODES.some(pattern => normalizedText.includes(
+    String(pattern || "").toLowerCase().replace(/\s+/g, " ").trim(),
+  ));
+  return matched ? String(text || "").replace(/\s+/g, " ").trim() : "";
 }
 
 async function collectOAuthPhoneInputEvidence(page: AutomationPage): Promise<Record<string, unknown>> {
@@ -2002,7 +2069,7 @@ export function isOAuthPhoneNumberInUseAfterBindingError(error: unknown): boolea
 
 function isOAuthPhoneNumberInUseError(error: unknown): boolean {
   const message = errorMessage(error).toLowerCase();
-  return message.includes("phone_number_in_use");
+  return OAUTH_PHONE_NUMBER_IN_USE_PATTERNS.some(pattern => message.includes(pattern.toLowerCase()));
 }
 
 function isOAuthPhoneInvalidError(error: unknown): boolean {

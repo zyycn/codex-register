@@ -149,6 +149,7 @@ describe("SettingsController", () => {
 
     const result = await controller.updateIntegrations({
       smsProvider: "herosms",
+      smsMaxSuccessfulTokenBindings: "4",
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -163,6 +164,7 @@ describe("SettingsController", () => {
     expect(result).toEqual({ ok: true });
     expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "herosms",
+      smsMaxSuccessfulTokenBindings: 4,
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -191,6 +193,7 @@ describe("SettingsController", () => {
 
     const result = await controller.updateIntegrations({
       smsProvider: "sms-pool",
+      smsMaxSuccessfulTokenBindings: "5",
       smsPoolApiKey: "sms-pool-key",
       smsPoolBaseUrl: "https://sms-pool.example",
       smsPoolService: "671",
@@ -206,6 +209,7 @@ describe("SettingsController", () => {
     expect(result).toEqual({ ok: true });
     expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "sms-pool",
+      smsMaxSuccessfulTokenBindings: 5,
       smsPoolApiKey: "sms-pool-key",
       smsPoolBaseUrl: "https://sms-pool.example",
       smsPoolService: "671",
@@ -235,10 +239,12 @@ describe("SettingsController", () => {
 
     const result = await controller.updateIntegrations({
       smsProvider: "smsbower",
+      smsMaxSuccessfulTokenBindings: "4",
       smsBowerApiKey: "smsbower-key",
       smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: "1",
+      smsBowerPreferredPhoneNumber: "+57 318 1231372",
       smsBowerMinPrice: "0.02",
       smsBowerMaxPrice: "0.08",
       smsBowerPollAttempts: "9",
@@ -248,10 +254,12 @@ describe("SettingsController", () => {
     expect(result).toEqual({ ok: true });
     expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "smsbower",
+      smsMaxSuccessfulTokenBindings: 4,
       smsBowerApiKey: "smsbower-key",
       smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "573181231372",
       smsBowerMinPrice: 0.02,
       smsBowerMaxPrice: 0.08,
       smsBowerPollAttempts: 9,

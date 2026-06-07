@@ -36,6 +36,7 @@ describe("automation config env loading", () => {
       OAUTH_CONSENT_PATH_FRAGMENT: "/sign-in-with-chatgpt/codex/consent",
       MAIL_PROVIDER: "mailpool",
       SMS_PROVIDER: "herosms",
+      SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS: "4",
       HERO_SMS_API_KEY: "hero-key",
       HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
       HERO_SMS_SERVICE: "dr",
@@ -58,6 +59,7 @@ describe("automation config env loading", () => {
       SMSBOWER_BASE_URL: "https://smsbower.example/stubs/handler_api.php",
       SMSBOWER_SERVICE: "dr",
       SMSBOWER_COUNTRY: "1",
+      SMSBOWER_PREFERRED_PHONE_NUMBER: "+57 318 1231372",
       SMSBOWER_MIN_PRICE: "0.02",
       SMSBOWER_MAX_PRICE: "0.09",
       SMSBOWER_POLL_ATTEMPTS: "13",
@@ -85,6 +87,7 @@ describe("automation config env loading", () => {
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.sms).toEqual({
       provider: "herosms",
+      smsMaxSuccessfulTokenBindings: 4,
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -108,6 +111,7 @@ describe("automation config env loading", () => {
       smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "573181231372",
       smsBowerMinPrice: 0.02,
       smsBowerMaxPrice: 0.09,
       smsBowerPollAttempts: 13,
@@ -120,6 +124,7 @@ describe("automation config env loading", () => {
   it("uses SMS env values as runtime defaults for database-backed settings", () => {
     const defaults = defaultRuntimeOverridesFromEnv({
       SMS_PROVIDER: "herosms",
+      SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS: "4",
       HERO_SMS_API_KEY: "hero-key",
       HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
       HERO_SMS_SERVICE: "ot",
@@ -142,6 +147,7 @@ describe("automation config env loading", () => {
       SMSBOWER_BASE_URL: "https://smsbower.example/stubs/handler_api.php",
       SMSBOWER_SERVICE: "dr",
       SMSBOWER_COUNTRY: "1",
+      SMSBOWER_PREFERRED_PHONE_NUMBER: "+57 318 1231372",
       SMSBOWER_MIN_PRICE: "0.02",
       SMSBOWER_MAX_PRICE: "0.09",
       SMSBOWER_POLL_ATTEMPTS: "13",
@@ -150,6 +156,7 @@ describe("automation config env loading", () => {
 
     expect(defaults.sms).toEqual({
       provider: "herosms",
+      smsMaxSuccessfulTokenBindings: 4,
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "ot",
@@ -173,6 +180,7 @@ describe("automation config env loading", () => {
       smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "573181231372",
       smsBowerMinPrice: 0.02,
       smsBowerMaxPrice: 0.09,
       smsBowerPollAttempts: 13,
@@ -199,6 +207,7 @@ describe("automation config env loading", () => {
       heroSmsMaxPrice: 0.3,
       heroSmsPollAttempts: 48,
       heroSmsPollIntervalMs: 5000,
+      smsMaxSuccessfulTokenBindings: 3,
       smsPoolApiKey: "",
       smsPoolBaseUrl: "https://api.smspool.net",
       smsPoolService: "671",
@@ -213,6 +222,7 @@ describe("automation config env loading", () => {
       smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "",
       smsBowerMinPrice: 0,
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,

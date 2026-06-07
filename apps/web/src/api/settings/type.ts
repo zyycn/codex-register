@@ -5,6 +5,7 @@ export interface IntegrationSettings {
   mailAdminPassword: string;
   mailDomain: string;
   smsProvider: string;
+  smsMaxSuccessfulTokenBindings: number;
   heroSmsApiKey: string;
   heroSmsBaseUrl: string;
   heroSmsService: string;
@@ -28,6 +29,7 @@ export interface IntegrationSettings {
   smsBowerBaseUrl: string;
   smsBowerService: string;
   smsBowerCountry: number;
+  smsBowerPreferredPhoneNumber: string;
   smsBowerMinPrice: number;
   smsBowerMaxPrice: number;
   smsBowerPollAttempts: number;

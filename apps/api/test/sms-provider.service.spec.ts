@@ -7,6 +7,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
   return {
     sms: {
       provider: "none",
+      smsMaxSuccessfulTokenBindings: 3,
       heroSmsApiKey: "",
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -30,6 +31,7 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "",
       smsBowerMinPrice: 0,
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,

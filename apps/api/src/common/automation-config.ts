@@ -24,6 +24,7 @@ export const DB_BACKED_MAIL_FIELDS = [
 
 export const DB_BACKED_SMS_FIELDS = [
   "provider",
+  "smsMaxSuccessfulTokenBindings",
   "heroSmsApiKey",
   "heroSmsBaseUrl",
   "heroSmsService",
@@ -47,6 +48,7 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsBowerBaseUrl",
   "smsBowerService",
   "smsBowerCountry",
+  "smsBowerPreferredPhoneNumber",
   "smsBowerMinPrice",
   "smsBowerMaxPrice",
   "smsBowerPollAttempts",
@@ -86,6 +88,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     },
     sms: {
       provider: "none",
+      smsMaxSuccessfulTokenBindings: 3,
       heroSmsApiKey: "",
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -109,6 +112,7 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
       smsBowerService: "dr",
       smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "",
       smsBowerMinPrice: 0,
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,
@@ -134,6 +138,7 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
 function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
   return {
     provider: config.provider,
+    smsMaxSuccessfulTokenBindings: config.smsMaxSuccessfulTokenBindings,
     heroSmsApiKey: config.heroSmsApiKey,
     heroSmsBaseUrl: config.heroSmsBaseUrl,
     heroSmsService: config.heroSmsService,
@@ -157,6 +162,7 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     smsBowerBaseUrl: config.smsBowerBaseUrl,
     smsBowerService: config.smsBowerService,
     smsBowerCountry: config.smsBowerCountry,
+    smsBowerPreferredPhoneNumber: config.smsBowerPreferredPhoneNumber,
     smsBowerMinPrice: config.smsBowerMinPrice,
     smsBowerMaxPrice: config.smsBowerMaxPrice,
     smsBowerPollAttempts: config.smsBowerPollAttempts,
@@ -326,6 +332,7 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
   const source = sms ?? {};
   return {
     provider: normalizeSmsProvider(source.provider),
+    smsMaxSuccessfulTokenBindings: normalizeSmsMaxSuccessfulTokenBindings(source.smsMaxSuccessfulTokenBindings),
     heroSmsApiKey: String(source.heroSmsApiKey ?? "").trim(),
     heroSmsBaseUrl: String(source.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php").trim(),
     heroSmsService: String(source.heroSmsService ?? "dr").trim() || "dr",
@@ -349,6 +356,7 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     smsBowerBaseUrl: String(source.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php").trim(),
     smsBowerService: String(source.smsBowerService ?? "dr").trim() || "dr",
     smsBowerCountry: Math.round(resolvePositiveNumber(source.smsBowerCountry, 1)),
+    smsBowerPreferredPhoneNumber: normalizePhoneNumberDigits(source.smsBowerPreferredPhoneNumber),
     smsBowerMinPrice: resolveNonNegativeNumber(source.smsBowerMinPrice, 0),
     smsBowerMaxPrice: resolveNonNegativeNumber(source.smsBowerMaxPrice, 0.3),
     smsBowerPollAttempts: Math.round(resolvePositiveNumber(source.smsBowerPollAttempts, 48)),
@@ -427,6 +435,11 @@ function normalizeSmsPoolPricingOption(value: unknown): number {
   return parsed === 0 ? 0 : 1;
 }
 
+export function normalizeSmsMaxSuccessfulTokenBindings(value: unknown): number {
+  const parsed = Math.round(Number(value));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 3;
+}
+
 function resolveOptionalPositiveInteger(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
@@ -475,6 +488,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     databasePath: source.DATABASE_PATH ?? "./runtime/data/data.db",
     sms: {
       provider: source.SMS_PROVIDER ?? "none",
+      smsMaxSuccessfulTokenBindings: resolveNumberEnv(source.SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS, 3),
       heroSmsApiKey: source.HERO_SMS_API_KEY ?? "",
       heroSmsBaseUrl: source.HERO_SMS_BASE_URL ?? "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: source.HERO_SMS_SERVICE ?? "dr",
@@ -497,6 +511,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       smsBowerBaseUrl: source.SMSBOWER_BASE_URL ?? source.SMS_BOWER_BASE_URL ?? "https://smsbower.page/stubs/handler_api.php",
       smsBowerService: source.SMSBOWER_SERVICE ?? source.SMS_BOWER_SERVICE ?? "dr",
       smsBowerCountry: resolveNumberEnv(source.SMSBOWER_COUNTRY ?? source.SMS_BOWER_COUNTRY, 1),
+      smsBowerPreferredPhoneNumber: source.SMSBOWER_PREFERRED_PHONE_NUMBER ?? source.SMS_BOWER_PREFERRED_PHONE_NUMBER ?? "",
       smsBowerMinPrice: resolveNumberEnv(source.SMSBOWER_MIN_PRICE ?? source.SMS_BOWER_MIN_PRICE, 0),
       smsBowerMaxPrice: resolveNumberEnv(source.SMSBOWER_MAX_PRICE ?? source.SMS_BOWER_MAX_PRICE, 0.3),
       smsBowerPollAttempts: resolveNumberEnv(source.SMSBOWER_POLL_ATTEMPTS ?? source.SMS_BOWER_POLL_ATTEMPTS, 48),

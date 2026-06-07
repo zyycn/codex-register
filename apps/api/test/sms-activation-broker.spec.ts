@@ -667,6 +667,92 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(1);
   });
 
+  it("uses the configured successful binding limit before rotating", async () => {
+    const provider = buildProvider({
+      requestActivation: jest.fn()
+        .mockResolvedValueOnce({
+          activationId: "act-1",
+          phoneNumber: "15551234567",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        })
+        .mockResolvedValueOnce({
+          activationId: "act-2",
+          phoneNumber: "15557654321",
+          expiresAt: new Date(Date.now() + 60_000),
+          canRequestAnotherSms: true,
+        }),
+    });
+    const broker = new ActivationBroker(provider, null, "sms-pool", {
+      maxSuccessfulUsesPerActivation: 4,
+    });
+
+    for (let expectedRound = 1; expectedRound <= 4; expectedRound += 1) {
+      const lease = await broker.getActivation();
+      expect(lease.activationId).toBe("act-1");
+      expect(lease.round).toBe(expectedRound);
+      if (expectedRound < 4) {
+        await broker.markAsSucceed();
+      } else {
+        await broker.releaseAttempt();
+      }
+    }
+
+    const nextLease = await broker.getActivation();
+
+    expect(provider.ignoreActivation).toHaveBeenCalledWith("act-1");
+    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+    expect(nextLease.activationId).toBe("act-2");
+    expect(nextLease.round).toBe(1);
+  });
+
+  it("restores a configured preferred phone activation from the binding store", async () => {
+    const provider = buildProvider({
+      restoreActivation: jest.fn().mockResolvedValue({
+        activationId: "act-preferred",
+        phoneNumber: "15551234567",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+      requestActivation: jest.fn().mockResolvedValue({
+        activationId: "act-new",
+        phoneNumber: "15557654321",
+        expiresAt: new Date(Date.now() + 60_000),
+        canRequestAnotherSms: true,
+      }),
+    });
+    const bindingStore = {
+      getPreferredReusableActivation: jest.fn().mockResolvedValue({
+        activationId: "act-preferred",
+        phoneNumber: "15551234567",
+        round: 2,
+      }),
+      getUsage: jest.fn().mockResolvedValue({ successfulTokenBindings: 1 }),
+      getCooldownReadyActivation: jest.fn().mockResolvedValue(null),
+    };
+    const broker = new ActivationBroker(provider, bindingStore, "smsbower", {
+      preferredPhoneNumber: "+1 (555) 123-4567",
+    });
+
+    const lease = await broker.getActivation();
+
+    expect(bindingStore.getPreferredReusableActivation).toHaveBeenCalledWith(
+      "smsbower",
+      "15551234567",
+      [],
+      3,
+    );
+    expect(provider.restoreActivation).toHaveBeenCalledWith({
+      activationId: "act-preferred",
+      phoneNumber: "15551234567",
+    });
+    expect(provider.requestActivation).not.toHaveBeenCalled();
+    expect(lease.activationId).toBe("act-preferred");
+    expect(lease.phoneNumber).toBe("15551234567");
+    expect(lease.requestedAnotherSms).toBe(true);
+    expect(lease.round).toBe(2);
+  });
+
   it("cancels an unused activation when replacement is explicitly requested", async () => {
     const provider = buildProvider({
       requestActivation: jest.fn()

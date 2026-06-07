@@ -26,6 +26,9 @@ export class UpdateConfigDto {
   smsProvider?: string;
 
   @IsOptional()
+  smsMaxSuccessfulTokenBindings?: number | string;
+
+  @IsOptional()
   @IsString()
   heroSmsApiKey?: string;
 
@@ -105,6 +108,10 @@ export class UpdateConfigDto {
 
   @IsOptional()
   smsBowerCountry?: number | string;
+
+  @IsOptional()
+  @IsString()
+  smsBowerPreferredPhoneNumber?: string;
 
   @IsOptional()
   smsBowerMinPrice?: number | string;

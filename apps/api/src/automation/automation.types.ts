@@ -79,6 +79,7 @@ export interface MailConfig {
 
 export interface SmsConfig {
   provider: string;
+  smsMaxSuccessfulTokenBindings: number;
   heroSmsApiKey: string;
   heroSmsBaseUrl: string;
   heroSmsService: string;
@@ -102,6 +103,7 @@ export interface SmsConfig {
   smsBowerBaseUrl: string;
   smsBowerService: string;
   smsBowerCountry: number;
+  smsBowerPreferredPhoneNumber: string;
   smsBowerMinPrice: number;
   smsBowerMaxPrice: number;
   smsBowerPollAttempts: number;

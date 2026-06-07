@@ -74,6 +74,7 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
   },
   sms: {
     provider: "none",
+    smsMaxSuccessfulTokenBindings: 3,
     heroSmsApiKey: "",
     heroSmsBaseUrl: "",
     heroSmsService: "dr",
@@ -97,6 +98,7 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     smsBowerBaseUrl: "https://smsbower.page/stubs/handler_api.php",
     smsBowerService: "dr",
     smsBowerCountry: 1,
+    smsBowerPreferredPhoneNumber: "",
     smsBowerMinPrice: 0,
     smsBowerMaxPrice: 0.3,
     smsBowerPollAttempts: 48,

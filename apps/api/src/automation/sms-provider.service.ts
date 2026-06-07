@@ -14,6 +14,7 @@ import { createHeroSmsProvider } from "./sms/hero-sms";
 import { createSmsBowerProvider } from "./sms/smsbower";
 import { createSmsPoolProvider } from "./sms/sms-pool";
 import type { SmsActivationBroker } from "./sms/provider";
+import { normalizeSmsMaxSuccessfulTokenBindings } from "../common/automation-config";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
 import { smsActivationBindings } from "../database/schema";
@@ -50,6 +51,7 @@ export class SmsProviderService {
     if (!apiKey) {
       throw new Error("SMS_PROVIDER=herosms 时必须配置 HERO_SMS_API_KEY");
     }
+    const maxSuccessfulUses = normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings);
 
     const cacheKey = buildHeroSmsBrokerCacheKey(config);
     const cached = this.brokerCache.get(cacheKey);
@@ -61,7 +63,7 @@ export class SmsProviderService {
         operator: config.sms.heroSmsOperator || null,
         minPrice: config.sms.heroSmsMinPrice,
         maxPrice: config.sms.heroSmsMaxPrice,
-        maxSuccessfulUsesPerActivation: 3,
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
       });
       return cached.broker;
     }
@@ -74,10 +76,10 @@ export class SmsProviderService {
       maxPrice: config.sms.heroSmsMaxPrice,
       pollAttempts: config.sms.heroSmsPollAttempts,
       pollIntervalMs: config.sms.heroSmsPollIntervalMs,
-      maxSuccessfulUsesPerActivation: 3,
+      maxSuccessfulUsesPerActivation: maxSuccessfulUses,
     });
 
-    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle, maxSuccessfulUses);
     const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("herosms"));
     if (ignoredActivationIds.size > 0) {
       logger?.info("HeroSMS 已加载本地耗尽号码忽略集", {
@@ -109,6 +111,7 @@ export class SmsProviderService {
       provider,
       bindingStore,
       "herosms",
+      { maxSuccessfulUsesPerActivation: maxSuccessfulUses },
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
@@ -119,6 +122,7 @@ export class SmsProviderService {
     if (!apiKey) {
       throw new Error("SMS_PROVIDER=sms-pool 时必须配置 SMS_POOL_API_KEY");
     }
+    const maxSuccessfulUses = normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings);
 
     const cacheKey = buildSmsPoolBrokerCacheKey(config);
     const cached = this.brokerCache.get(cacheKey);
@@ -131,7 +135,7 @@ export class SmsProviderService {
         preferredPhoneNumber: config.sms.smsPoolPreferredPhoneNumber || null,
         maxPrice: config.sms.smsPoolMaxPrice,
         pricingOption: config.sms.smsPoolPricingOption,
-        maxSuccessfulUsesPerActivation: 3,
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
       });
       return cached.broker;
     }
@@ -145,10 +149,10 @@ export class SmsProviderService {
       pricingOption: config.sms.smsPoolPricingOption,
       pollAttempts: config.sms.smsPoolPollAttempts,
       pollIntervalMs: config.sms.smsPoolPollIntervalMs,
-      maxSuccessfulUsesPerActivation: 3,
+      maxSuccessfulUsesPerActivation: maxSuccessfulUses,
     });
 
-    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle, maxSuccessfulUses);
     const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("sms-pool"));
     if (ignoredActivationIds.size > 0) {
       logger?.info("SMSPool 已加载本地耗尽号码忽略集", {
@@ -180,6 +184,7 @@ export class SmsProviderService {
       provider,
       bindingStore,
       "sms-pool",
+      { maxSuccessfulUsesPerActivation: maxSuccessfulUses },
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
@@ -190,6 +195,7 @@ export class SmsProviderService {
     if (!apiKey) {
       throw new Error("SMS_PROVIDER=smsbower 时必须配置 SMSBOWER_API_KEY");
     }
+    const maxSuccessfulUses = normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings);
 
     const cacheKey = buildSmsBowerBrokerCacheKey(config);
     const cached = this.brokerCache.get(cacheKey);
@@ -198,9 +204,10 @@ export class SmsProviderService {
       logger?.info("SMSBower 接码 broker 已复用", {
         service: config.sms.smsBowerService,
         country: config.sms.smsBowerCountry,
+        preferredPhoneNumber: config.sms.smsBowerPreferredPhoneNumber || null,
         minPrice: config.sms.smsBowerMinPrice,
         maxPrice: config.sms.smsBowerMaxPrice,
-        maxSuccessfulUsesPerActivation: 3,
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
       });
       return cached.broker;
     }
@@ -208,14 +215,15 @@ export class SmsProviderService {
     logger?.info("SMSBower 接码 provider 已启用", {
       service: config.sms.smsBowerService,
       country: config.sms.smsBowerCountry,
+      preferredPhoneNumber: config.sms.smsBowerPreferredPhoneNumber || null,
       minPrice: config.sms.smsBowerMinPrice,
       maxPrice: config.sms.smsBowerMaxPrice,
       pollAttempts: config.sms.smsBowerPollAttempts,
       pollIntervalMs: config.sms.smsBowerPollIntervalMs,
-      maxSuccessfulUsesPerActivation: 3,
+      maxSuccessfulUsesPerActivation: maxSuccessfulUses,
     });
 
-    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle);
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle, maxSuccessfulUses);
     const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("smsbower"));
     if (ignoredActivationIds.size > 0) {
       logger?.info("SMSBower 已加载本地耗尽号码忽略集", {
@@ -245,6 +253,10 @@ export class SmsProviderService {
       provider,
       bindingStore,
       "smsbower",
+      {
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+        preferredPhoneNumber: config.sms.smsBowerPreferredPhoneNumber,
+      },
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
     return broker;
@@ -252,7 +264,10 @@ export class SmsProviderService {
 }
 
 export class SqliteSmsActivationBindingStore implements SmsActivationBindingStore {
-  constructor(private readonly drizzle: DrizzleService) {}
+  constructor(
+    private readonly drizzle: DrizzleService,
+    private readonly maxSuccessfulTokenBindings = 3,
+  ) {}
 
   async getUsage(binding: {
     provider: string;
@@ -265,7 +280,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
         and ${smsActivationBindings.activationId} = ${binding.activationId}
         and ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived')`);
     if (Number(closedCount || 0) > 0) {
-      return { successfulTokenBindings: 3 };
+      return { successfulTokenBindings: this.maxSuccessfulTokenBindings };
     }
 
     const [{ count }] = await this.drizzle.db
@@ -298,7 +313,7 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
       .groupBy(smsActivationBindings.activationId)
       .having(sql`
         sum(case when ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived') then 1 else 0 end) > 0
-        or sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end) >= 3
+        or sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end) >= ${this.maxSuccessfulTokenBindings}
       `)
       .all() as Array<{
       activationId: string;
@@ -306,6 +321,62 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
       successfulTokenBindings: number;
     }>;
     return rows.map(row => String(row.activationId || "").trim()).filter(Boolean);
+  }
+
+  async getPreferredReusableActivation(
+    provider: string,
+    preferredPhoneNumber: string,
+    ignoredActivationIds: readonly string[] = [],
+    maxSuccessfulTokenBindings = this.maxSuccessfulTokenBindings,
+  ): Promise<{ activationId: string; phoneNumber: string; round: number; nodeProxy?: string | null } | null> {
+    const normalizedPhoneNumber = normalizePhoneNumberDigits(preferredPhoneNumber);
+    if (!normalizedPhoneNumber) {
+      return null;
+    }
+    const ignored = ignoredActivationIds
+      .map((item) => String(item || "").trim())
+      .filter(Boolean);
+    const rows = await this.drizzle.db
+      .select({
+        activationId: smsActivationBindings.activationId,
+        phoneNumber: smsActivationBindings.phoneNumber,
+        round: sql<number>`max(${smsActivationBindings.round})`,
+        nodeProxy: smsActivationBindings.nodeProxy,
+        closedCount: sql<number>`
+          sum(case when ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived') then 1 else 0 end)
+        `,
+        successfulTokenBindings: sql<number>`
+          sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end)
+        `,
+        lastUpdatedAt: sql<string>`max(${smsActivationBindings.updatedAt})`,
+      })
+      .from(smsActivationBindings)
+      .where(sql`${smsActivationBindings.provider} = ${provider}
+        and replace(replace(replace(replace(replace(${smsActivationBindings.phoneNumber}, '+', ''), ' ', ''), '-', ''), '(', ''), ')', '') = ${normalizedPhoneNumber}`)
+      .groupBy(
+        smsActivationBindings.activationId,
+        smsActivationBindings.phoneNumber,
+        smsActivationBindings.nodeProxy,
+      )
+      .having(sql`
+        sum(case when ${smsActivationBindings.status} in (${SMS_ACTIVATION_BLOCKED_STATUS}, 'cancelled', 'archived') then 1 else 0 end) = 0
+        and sum(case when ${smsActivationBindings.status} = 'completed' and ${smsActivationBindings.tokenPresent} = 1 then 1 else 0 end) < ${maxSuccessfulTokenBindings}
+      `)
+      .orderBy(sql`max(${smsActivationBindings.updatedAt}) desc`)
+      .limit(Math.max(10, ignored.length + 1));
+
+    const ignoredSet = new Set(ignored);
+    const candidate = rows.find((row) => !ignoredSet.has(row.activationId));
+    if (!candidate?.activationId || !candidate.phoneNumber) {
+      return null;
+    }
+    const successfulTokenBindings = Math.max(0, Math.floor(Number(candidate.successfulTokenBindings || 0)));
+    return {
+      activationId: candidate.activationId,
+      phoneNumber: candidate.phoneNumber,
+      round: Math.max(1, Math.floor(Number(candidate.round || successfulTokenBindings + 1))),
+      nodeProxy: candidate.nodeProxy || null,
+    };
   }
 
   async getCooldownReadyActivation(
@@ -622,6 +693,7 @@ function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {
     maxPrice: config.sms.heroSmsMaxPrice,
     pollAttempts: config.sms.heroSmsPollAttempts,
     pollIntervalMs: config.sms.heroSmsPollIntervalMs,
+    maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
   });
 }
 
@@ -638,6 +710,7 @@ function buildSmsPoolBrokerCacheKey(config: AutomationConfig): string {
     pricingOption: config.sms.smsPoolPricingOption,
     pollAttempts: config.sms.smsPoolPollAttempts,
     pollIntervalMs: config.sms.smsPoolPollIntervalMs,
+    maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
   });
 }
 
@@ -648,9 +721,15 @@ function buildSmsBowerBrokerCacheKey(config: AutomationConfig): string {
     baseUrl: config.sms.smsBowerBaseUrl,
     service: config.sms.smsBowerService,
     country: config.sms.smsBowerCountry,
+    preferredPhoneNumber: config.sms.smsBowerPreferredPhoneNumber,
     minPrice: config.sms.smsBowerMinPrice,
     maxPrice: config.sms.smsBowerMaxPrice,
     pollAttempts: config.sms.smsBowerPollAttempts,
     pollIntervalMs: config.sms.smsBowerPollIntervalMs,
+    maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
   });
+}
+
+function normalizePhoneNumberDigits(value: unknown): string {
+  return String(value ?? "").replace(/\D/g, "");
 }

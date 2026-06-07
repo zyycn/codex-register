@@ -98,6 +98,17 @@ const countrySelectOptions = computed(() => {
       </div>
     </div>
     <div class="min-w-0">
+      <label class="text-xs text-(--ui-text-muted)">指定号码</label>
+      <div class="mt-2">
+        <BaseInput
+          :model-value="props.modelValue.smsBowerPreferredPhoneNumber"
+          placeholder="留空自动取号"
+          size="sm"
+          @update:model-value="updateField('smsBowerPreferredPhoneNumber', String($event))"
+        />
+      </div>
+    </div>
+    <div class="min-w-0">
       <label class="text-xs text-(--ui-text-muted)">最低单价</label>
       <div class="mt-2">
         <BaseInput
@@ -146,7 +157,7 @@ const countrySelectOptions = computed(() => {
       </div>
     </div>
     <div class="text-xs leading-relaxed text-(--ui-text-muted) lg:col-span-4">
-      系统会先读取 SMSBower getPricesV3 供应商价格，在单价区间内选择最低可用 provider 后调用 getNumber；状态轮询使用 getStatus，完成和取消使用 setStatus。
+      系统会先读取 SMSBower getPricesV3 供应商价格，在单价区间内选择最低可用 provider 后调用 getNumber；指定号码会优先复用本地未耗尽激活，找不到则自动取新号。
     </div>
   </div>
 </template>
