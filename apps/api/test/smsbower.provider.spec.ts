@@ -116,6 +116,51 @@ describe("createSmsBowerProvider", () => {
     }));
   });
 
+  it("falls back to price-only purchase when the selected SMSBower provider has no numbers", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        33: {
+          dr: {
+            3243: {
+              count: 142,
+              price: 0.016,
+              provider_id: 3243,
+            },
+          },
+        },
+      }))
+      .mockResolvedValueOnce(textResponse("NO_NUMBERS"))
+      .mockResolvedValueOnce(textResponse("ACCESS_NUMBER:act-2:573001234568"));
+
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    const provider = createSmsBowerProvider({ apiKey: "key-1", logger: logger as any });
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 33,
+      maxPrice: 0.016,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getPricesV3", "getNumber", "getNumber"]);
+    const firstNumberUrl = new URL(String(mockedFetch.mock.calls[1]?.[0]));
+    expect(firstNumberUrl.searchParams.get("providerIds")).toBe("3243");
+    const fallbackNumberUrl = new URL(String(mockedFetch.mock.calls[2]?.[0]));
+    expect(fallbackNumberUrl.searchParams.get("providerIds")).toBeNull();
+    expect(fallbackNumberUrl.searchParams.get("maxPrice")).toBe("0.016");
+    expect(logger.warn).toHaveBeenCalledWith("SMSBower 指定 provider 暂无号码，改用价格区间自动取号", expect.objectContaining({
+      providerIds: "3243",
+      maxPrice: 0.016,
+      message: "SMSBower getNumber 请求失败: NO_NUMBERS",
+    }));
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-2",
+      phoneNumber: "573001234568",
+    }));
+  });
+
   it("waits for a STATUS_OK code from getStatus", async () => {
     mockedFetch.mockResolvedValueOnce(textResponse("STATUS_OK:654321"));
 

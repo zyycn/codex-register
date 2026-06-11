@@ -277,6 +277,12 @@ function isRetryableSmsBowerApiError(error: unknown): error is SmsBowerApiError 
   return status === 429 || status >= 500;
 }
 
+function isNoNumbersSmsBowerApiError(error: unknown): error is SmsBowerApiError {
+  return error instanceof SmsBowerApiError
+    && error.action === "getNumber"
+    && String(error.payload ?? "").trim() === "NO_NUMBERS";
+}
+
 function resolveSmsBowerRequestRetryDelayMs(attempt: number): number {
   const delayMs = SMSBOWER_REQUEST_RETRY_BASE_DELAY_MS * Math.max(1, attempt);
   return Math.min(delayMs, SMSBOWER_REQUEST_RETRY_MAX_DELAY_MS);
@@ -735,7 +741,31 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
         maxPrice: resolveMaxPrice(requestOptions) ?? null,
         providerIds: requestOptions.providerIds ?? "",
       });
-      const payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(requestOptions));
+      let payload: unknown;
+      try {
+        payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(requestOptions));
+      } catch (error) {
+        const shouldRetryWithoutProviderIds = !options.providerIds
+          && requestOptions.providerIds
+          && isNoNumbersSmsBowerApiError(error);
+        if (!shouldRetryWithoutProviderIds) {
+          throw error;
+        }
+
+        const fallbackOptions = {
+          ...requestOptions,
+          providerIds: undefined,
+        };
+        config.logger?.warn("SMSBower 指定 provider 暂无号码，改用价格区间自动取号", {
+          service: ensureServiceConfigured(fallbackOptions),
+          country: ensureCountryConfigured(fallbackOptions),
+          minPrice: resolveMinPrice(fallbackOptions) ?? null,
+          maxPrice: resolveMaxPrice(fallbackOptions) ?? null,
+          providerIds: requestOptions.providerIds,
+          message: formatSmsBowerError(error),
+        });
+        payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(fallbackOptions));
+      }
       return normalizeActivation(payload);
     },
 
