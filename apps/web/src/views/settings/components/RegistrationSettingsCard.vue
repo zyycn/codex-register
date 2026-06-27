@@ -49,7 +49,7 @@ function updateSignupScenario(value: string): void {
               :model-value="props.modelValue.signupScenario"
               :options="signupScenarioOptions"
               size="sm"
-              @update:modelValue="updateSignupScenario(String($event))"
+              @update:model-value="updateSignupScenario(String($event))"
             />
           </div>
         </div>

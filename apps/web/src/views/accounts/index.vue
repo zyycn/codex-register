@@ -55,7 +55,8 @@
           <BaseCheckbox v-model="currentPageSelected" bare :disabled="loading || accounts.length === 0" />
         </th>
         <th class="py-3">邮箱</th>
-        <th class="py-3">状态</th>
+        <th class="py-3">来源</th>
+        <th class="py-3">凭据</th>
         <th class="py-3">Sub2API</th>
         <th class="py-3">更新时间</th>
         <th class="py-3">操作</th>
@@ -74,15 +75,20 @@
         </td>
         <td class="py-3">{{ account.email }}</td>
         <td class="py-3">
-          <span :class="accountStatusPillClass()">
-            {{ accountStatusText() }}
+          <span :class="sourcePillClass(account.source)">
+            {{ sourceText(account.source) }}
           </span>
         </td>
         <td class="py-3">
-          <span :class="sub2apiStatusPillClass(account.sub2apiStatus || 'pending')">
-            {{ sub2apiStatusText(account.sub2apiStatus || "pending") }}
+          <span :class="credentialPillClass(account)">
+            {{ credentialText(account) }}
           </span>
-          <div v-if="!isSuccessfulSub2ApiStatus(account.sub2apiStatus) && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
+        </td>
+        <td class="py-3">
+          <span :class="sub2apiStatusPillClass(account)">
+            {{ sub2apiStatusText(account) }}
+          </span>
+          <div v-if="isOpenAiCodexAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus) && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
             {{ account.sub2apiMessage }}
           </div>
         </td>
@@ -119,7 +125,7 @@
     <BaseDialog
       :open="accountDialogOpen"
       :title="selectedAccount?.email || '账号信息'"
-      :description="selectedAccount ? `${accountStatusText()} · ${formatAccountTime(selectedAccount.updatedAt)}` : ''"
+      :description="selectedAccount ? `${sourceText(selectedAccount.source)} · ${credentialText(selectedAccount)} · ${formatAccountTime(selectedAccount.updatedAt)}` : ''"
       max-width-class="max-w-4xl"
       @close="closeAccountDialog"
     >
@@ -146,12 +152,12 @@
         </div>
         <div class="rounded-(--ui-radius-md) bg-(--ui-control) p-3">
           <div class="flex items-center justify-between gap-3">
-            <div class="text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">RT</div>
+            <div class="text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">{{ credentialDialogLabel(selectedAccount) }}</div>
             <BaseButton
               variant="outline"
               size="sm"
               class="shrink-0 whitespace-nowrap"
-              :disabled="!selectedAccount.refreshToken"
+              :disabled="!canRevealCredential(selectedAccount)"
               @click="toggleRefreshToken(selectedAccount.id)"
             >
               {{ isRefreshTokenVisible(selectedAccount.id) ? "隐藏" : "显示" }}
@@ -304,22 +310,52 @@ const closeAccountDialog = () => {
   selectedAccount.value = null;
 };
 
-const accountStatusPillClass = () =>
-  "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+const sourcePillClass = (source?: string) => {
+  if (source === "grok") {
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-info)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-info) shadow-(--ui-shadow-soft)";
+  }
+  return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+};
 
-const accountStatusText = () => "已完成";
+const sourceText = (source?: string) => {
+  if (source === "grok") {
+    return "Grok";
+  }
+  return "OpenAI";
+};
 
-const sub2apiStatusPillClass = (status?: string) => {
-  if (isSuccessfulSub2ApiStatus(status)) {
+const credentialPillClass = (account: AccountRecord) => {
+  if (!account.credentialPresent) {
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
+  }
+  return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+};
+
+const credentialText = (account: AccountRecord) => {
+  if (account.credentialType === "grok_sso_cookie") {
+    return account.credentialPresent ? "SSO Cookie" : "无 SSO";
+  }
+  return account.credentialPresent ? "Refresh Token" : "无 RT";
+};
+
+const sub2apiStatusPillClass = (account: AccountRecord) => {
+  if (!isOpenAiCodexAccount(account)) {
+    return "inline-flex items-center rounded-full bg-(--ui-control) px-2.5 py-1 text-xs text-(--ui-text-muted) shadow-(--ui-shadow-soft)";
+  }
+  if (isSuccessfulSub2ApiStatus(account.sub2apiStatus)) {
     return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
   }
-  if (status === "failed") {
+  if (account.sub2apiStatus === "failed") {
     return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
   }
   return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
 };
 
-const sub2apiStatusText = (status?: string) => {
+const sub2apiStatusText = (account: AccountRecord) => {
+  if (!isOpenAiCodexAccount(account)) {
+    return "不适用";
+  }
+  const status = account.sub2apiStatus || "pending";
   if (status === "success" || status === "uploaded") {
     return "已上传";
   }
@@ -386,7 +422,16 @@ const formatPhoneRegion = (value?: string | null) => {
 };
 
 const canUpload = (account: AccountRecord) =>
-  !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
+  isOpenAiCodexAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
+
+const isOpenAiCodexAccount = (account: AccountRecord) =>
+  account.source === "openai-codex" && account.credentialType === "oauth_refresh_token";
+
+const canRevealCredential = (account: AccountRecord) =>
+  isOpenAiCodexAccount(account) && Boolean(account.refreshToken);
+
+const credentialDialogLabel = (account: AccountRecord) =>
+  account.credentialType === "grok_sso_cookie" ? "SSO COOKIE" : "RT";
 
 const isSuccessfulSub2ApiStatus = (status?: string | null) =>
   status === "success" || status === "uploaded" || status === "updated";

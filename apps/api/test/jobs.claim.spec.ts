@@ -165,6 +165,124 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("does not list Sub2API recovery accounts when the active source is Grok", async () => {
+    const resources = {
+      listSub2ApiErrorRecoveryAccounts: jest.fn(),
+    };
+    const sub2api = {
+      resolveConfig: jest.fn().mockReturnValue({
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+      }),
+    };
+    const settings = {
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        automationSource: "grok",
+      }),
+    };
+    const service = createJobsService({
+      sub2api,
+      settings,
+      resources,
+    });
+
+    await expect(service.listSub2ApiErrorRecoveryAccounts(3)).resolves.toEqual([]);
+    expect(resources.listSub2ApiErrorRecoveryAccounts).not.toHaveBeenCalled();
+  });
+
+  it("fails fast before launching automation when Grok receives an OpenAI recovery payload", async () => {
+    const { sqlite, db } = createDb();
+    const automation = {
+      runOnce: jest.fn(),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      automation,
+      sub2api: {
+        resolveConfig: jest.fn().mockReturnValue({
+          apiUrl: "https://sub2api.example.com",
+          apiKey: "secret",
+        }),
+      },
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          automationSource: "grok",
+        }),
+      },
+    });
+
+    const result = await service.executeJob({
+      id: "job-grok-recovery",
+      mode: "oauth-only",
+      payloadJson: JSON.stringify({
+        oauthOnly: true,
+        mailboxSource: "sub2api-error",
+        sub2apiAccountId: 42,
+      }),
+    });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("当前来源 grok 不支持该任务类型");
+    expect(automation.runOnce).not.toHaveBeenCalled();
+
+    sqlite.close();
+  });
+
+  it("does not force Grok jobs into oauth-only mode because of OpenAI mailbox providers", async () => {
+    const { sqlite, db } = createDb();
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        await options.onStart({
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
+          email: "grok@example.com",
+          browser: {},
+          startedAt: new Date().toISOString(),
+          finalUrl: "https://grok.com/",
+          mode: options.oauthOnly ? "oauth-only" : "run",
+          logs: [],
+        });
+        return {
+          runId: options.runId,
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          artifactsDir: options.artifactsDir,
+          finalUrl: "https://grok.com/",
+          email: "grok@example.com",
+          browser: {},
+          logs: [],
+          tokenSnapshot: null,
+          accountSnapshot: null,
+        };
+      }),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      automation,
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          automationSource: "grok",
+          mail: {
+            provider: "oauth-mailpool",
+          },
+        }),
+      },
+    });
+
+    const result = await service.executeJob({
+      id: "job-grok-oauth-mailpool",
+      mode: "run",
+      payloadJson: "{}",
+    });
+
+    expect(result.status).toBe("completed");
+    expect(automation.runOnce).toHaveBeenCalledTimes(1);
+    expect(automation.runOnce.mock.calls[0][0].oauthOnly).toBe(false);
+
+    sqlite.close();
+  });
+
   it("claims exactly one job at a time from a three-job sequential batch", async () => {
     const { sqlite, db } = createDb();
     const service = createJobsService({ drizzle: { db } });
@@ -2629,6 +2747,97 @@ describe("JobsService.claimNextJob", () => {
     expect(syncRecords).toEqual([]);
     expect(logs.some((entry: any) => entry.message === "Sub2API 上传失败")).toBe(true);
     expect(events.some((event) => event.eventType === "integration" && event.message === "Sub2API 同步失败")).toBe(true);
+
+    sqlite.close();
+  });
+
+  it("persists Grok SSO accounts without Sub2API token upload", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-grok",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: "r-grok",
+      artifactsDir: "/tmp/run-grok",
+      finalUrl: null,
+      errorText: null,
+    });
+
+    const sub2api = {
+      resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
+      uploadAccount: jest.fn(),
+    };
+    const service = new JobsService(
+      { db } as any,
+      {} as any,
+      sub2api as any,
+      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+    );
+
+    await service.completeJob(
+      { id: "j-grok", batchId: null },
+      {
+        runId: "r-grok",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-grok",
+        finalUrl: "https://grok.com/",
+        email: "grok@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        accountSnapshot: {
+          id: "r-grok",
+          createdAt: now,
+          source: "grok",
+          credentialType: "grok_sso_cookie",
+          input: {
+            email: "grok@example.com",
+            password: "pw",
+            name: "Grok User",
+            birthdate: "1990-01-01",
+          },
+          result: {
+            finalUrl: "https://grok.com/",
+            refreshTokenPresent: false,
+            credentialPresent: true,
+            externalSyncStatus: "uploaded",
+            externalSyncMessage: "ok",
+          },
+          error: "",
+          artifacts: {
+            runJson: "/tmp/run-grok/run.json",
+            directory: "/tmp/run-grok",
+          },
+        },
+        tokenSnapshot: null,
+      } as any,
+    );
+
+    const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, "r-grok"));
+    const tokenRows = await db.select().from(schema.tokens).where(eq(schema.tokens.runId, "r-grok"));
+
+    expect(account?.source).toBe("grok");
+    expect(account?.credentialType).toBe("grok_sso_cookie");
+    expect(account?.credentialPresent).toBe(true);
+    expect(account?.refreshTokenPresent).toBe(false);
+    expect(tokenRows).toEqual([]);
+    expect(sub2api.uploadAccount).not.toHaveBeenCalled();
 
     sqlite.close();
   });

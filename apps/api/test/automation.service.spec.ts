@@ -8,6 +8,9 @@ import { MailboxTerminalError } from "../src/automation/mail/utils";
 import * as oauthFlow from "../src/automation/oauth-flow";
 import * as signupFlow from "../src/automation/signup-flow";
 import * as browserUtils from "../src/automation/browser.utils";
+import { openAiCodexDriver } from "../src/automation/sources/openai-codex.driver";
+import { AutomationRunPipeline } from "../src/automation/run/run-pipeline";
+import { buildSmsPreflightLogMeta } from "../src/automation/run/run-helpers";
 import type { AutomationConfig, AutomationIdentity, RunLogger } from "../src/automation/automation.types";
 
 const buildLogger = (): RunLogger => {
@@ -29,6 +32,7 @@ const buildLogger = (): RunLogger => {
 };
 
 const buildConfig = (baseDir: string): AutomationConfig => ({
+  automationSource: "openai-codex",
   browser: {
     profile: "default",
     path: "",
@@ -116,6 +120,8 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
   sub2apiAccountPriority: 1,
+  grokWebchat2ApiUrl: "",
+  grokWebchat2ApiAdminKey: "",
 });
 
 const buildIdentity = (): AutomationIdentity => ({
@@ -170,17 +176,68 @@ function createService(params: {
     ...(params.smsProviderService ?? {}),
   };
 
-  return new AutomationService(
-    mailProviderService as unknown as ConstructorParameters<typeof AutomationService>[0],
-    smsProviderService as unknown as ConstructorParameters<typeof AutomationService>[1],
-    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationService>[2],
-    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationService>[3],
+  const pipeline = new AutomationRunPipeline(
+    mailProviderService as unknown as ConstructorParameters<typeof AutomationRunPipeline>[0],
+    smsProviderService as unknown as ConstructorParameters<typeof AutomationRunPipeline>[1],
+    (params.identityService ?? { generate: jest.fn().mockReturnValue(buildIdentity()) }) as unknown as ConstructorParameters<typeof AutomationRunPipeline>[2],
+    (params.loggerService ?? { createLogger: jest.fn().mockReturnValue(buildLogger()) }) as unknown as ConstructorParameters<typeof AutomationRunPipeline>[3],
   );
+
+  return new AutomationService(pipeline);
 }
 
 describe("AutomationService.runOnce", () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it("lets the OpenAI source compose mailbox creation with optional SMS preacquisition", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+
+    config.sms.provider = "none";
+    expect(openAiCodexDriver.buildRunPlan(config, "run")).toEqual({
+      stages: [
+        "identity",
+        "mailbox",
+        "browser-session",
+        "source-flow",
+        "mailbox-success",
+        "resource-release",
+      ],
+    });
+
+    config.sms.provider = "sms-pool";
+    expect(openAiCodexDriver.buildRunPlan(config, "run")).toEqual({
+      stages: [
+        "identity",
+        "sms-preflight",
+        "mailbox",
+        "browser-session",
+        "source-flow",
+        "mailbox-success",
+        "resource-release",
+      ],
+    });
+  });
+
+  it("logs SMSBower preflight settings without falling back to HeroSMS fields", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.sms.provider = "smsbower";
+    config.sms.smsBowerService = "dr";
+    config.sms.smsBowerCountry = 33;
+    config.sms.smsBowerPreferredPhoneNumber = "573181231372";
+    config.sms.smsBowerMinPrice = 0.016;
+    config.sms.smsBowerMaxPrice = 0.054;
+
+    expect(buildSmsPreflightLogMeta(config)).toEqual({
+      service: "dr",
+      country: 33,
+      preferredPhoneNumber: "573181231372",
+      minPrice: 0.016,
+      maxPrice: 0.054,
+    });
   });
 
   it("runs oauth-only flow and writes run.json", async () => {
@@ -218,6 +275,230 @@ describe("AutomationService.runOnce", () => {
     expect(result.status).toBe("completed");
     expect(result.tokenSnapshot?.refreshToken).toBe("refresh");
     expect(fs.existsSync(path.join(result.artifactsDir, "run.json"))).toBe(true);
+  });
+
+  it("runs the Grok source through its driver without OpenAI OAuth tokens", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      automationSource: "grok" as const,
+      startUrl: "https://accounts.x.ai/sign-up?redirect=grok-com",
+      grokWebchat2ApiUrl: "https://webchat.example.com",
+      grokWebchat2ApiAdminKey: "admin-key",
+    };
+
+    let grokState: "email" | "verification" | "profile" | "signed_in" = "email";
+    const page = {
+      __flowDelayMs: 1,
+      url: () => grokState === "signed_in" ? "https://grok.com/" : "https://accounts.x.ai/sign-up?redirect=grok-com",
+      goto: jest.fn(async () => {
+        grokState = "email";
+      }),
+      waitForLoadState: jest.fn(async () => undefined),
+      waitForSelector: jest.fn(async () => undefined),
+      type: jest.fn(async (selector: string, value: string) => {
+        if (selector.includes("email")) {
+          expect(value).toBe("grok@example.com");
+        }
+      }),
+      $eval: jest.fn(async (_selector: string, fn: (element: { value: string; isContentEditable?: boolean; getAttribute: (name: string) => string | null }) => string) => (
+        fn({
+          value: "grok@example.com",
+          isContentEditable: false,
+          getAttribute: () => null,
+        })
+      )),
+      click: jest.fn(async () => {
+        if (grokState === "email") {
+          grokState = "verification";
+          return;
+        }
+        if (grokState === "profile") {
+          grokState = "signed_in";
+        }
+      }),
+      focus: jest.fn(async () => undefined),
+      keyboard: {
+        press: jest.fn(async () => undefined),
+      },
+      $: jest.fn(async () => ({
+        isVisible: async () => true,
+        click: async () => {
+          if (grokState === "email") {
+            grokState = "verification";
+            return;
+          }
+          if (grokState === "profile") {
+            grokState = "signed_in";
+          }
+        },
+        dispose: async () => undefined,
+      })),
+      evaluate: jest.fn(async (fn: unknown, arg?: unknown) => {
+        const text = String(fn);
+        if (text.includes("queryVisible") || text.includes("getGrokPageState")) {
+          if (grokState === "email") {
+            return "email_entry";
+          }
+          if (grokState === "verification") {
+            return "verification_code_entry";
+          }
+          if (grokState === "profile") {
+            return "profile_entry";
+          }
+          return "signed_in";
+        }
+        if (text.includes("document.cookie")) {
+          return grokState === "signed_in" ? "sso-cookie-value" : "";
+        }
+        if (text.includes("target.click")) {
+          if (grokState === "email") {
+            grokState = "verification";
+            return true;
+          }
+          if (grokState === "profile") {
+            grokState = "signed_in";
+            return true;
+          }
+          return true;
+        }
+        if (text.includes("targetInputs")) {
+          grokState = "profile";
+          return true;
+        }
+        if (text.includes("selector") && text.includes("nextValue")) {
+          return true;
+        }
+        if (text.includes("targetSelector") && text.includes("nextValue")) {
+          return true;
+        }
+        if (text.includes("cf-turnstile-response")) {
+          return "no_challenge";
+        }
+        if (text.includes("document.body?.innerText")) {
+          return "";
+        }
+        if (text.includes("querySelectorAll(selector)")) {
+          return 1;
+        }
+        return "";
+      }),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+      cookies: jest.fn(async () => grokState === "signed_in"
+        ? [{ name: "sso", value: "sso-cookie-value" }]
+        : []),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-grok"),
+        runId: "run-grok",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const mailProvider = {
+      createInbox: jest.fn().mockResolvedValue({ email: "grok@example.com" }),
+      releaseInbox: jest.fn().mockResolvedValue(undefined),
+      getVerificationCode: jest.fn().mockResolvedValue("123456"),
+    };
+    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      text: jest.fn().mockResolvedValue(JSON.stringify({ code: 0, message: "ok" })),
+    } as any);
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow");
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow");
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue(mailProvider),
+        markMailboxUsed: jest.fn().mockResolvedValue(undefined),
+      },
+    });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("completed");
+    expect(result.tokenSnapshot).toBeNull();
+    expect(result.accountSnapshot).toEqual(expect.objectContaining({
+      source: "grok",
+      credentialType: "grok_sso_cookie",
+    }));
+    expect(result.accountSnapshot?.result).toEqual(expect.objectContaining({
+      credentialPresent: true,
+      refreshTokenPresent: false,
+      externalSyncStatus: "uploaded",
+    }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://webchat.example.com/api/remote-account/inject",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(runSignupFlowSpy).not.toHaveBeenCalled();
+    expect(runOAuthFlowSpy).not.toHaveBeenCalled();
+    expect(mailProvider.releaseInbox).toHaveBeenCalledWith({ email: "grok@example.com" });
+  });
+
+  it("fails Grok oauth-only before browser launch instead of running another source flow", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      automationSource: "grok" as const,
+      startUrl: "https://accounts.x.ai/sign-up?redirect=grok-com",
+    };
+    const browserService = {
+      launch: jest.fn(),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow");
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow");
+    const service = createService({ browserService });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("当前来源 grok 不支持该任务类型: mode=oauth-only");
+    expect(browserService.launch).not.toHaveBeenCalled();
+    expect(runSignupFlowSpy).not.toHaveBeenCalled();
+    expect(runOAuthFlowSpy).not.toHaveBeenCalled();
+  });
+
+  it("does not create unused SMS providers for source plans without SMS preflight", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      automationSource: "grok" as const,
+      startUrl: "https://accounts.x.ai/sign-up?redirect=grok-com",
+      sms: {
+        ...buildConfig(baseDir).sms,
+        provider: "sms-pool",
+        smsPoolApiKey: "",
+      },
+    };
+    const browserService = {
+      launch: jest.fn(),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const smsProviderService = {
+      create: jest.fn(() => {
+        throw new Error("SMS provider should not be created");
+      }),
+    };
+    const service = createService({ browserService, smsProviderService });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("当前来源 grok 不支持该任务类型: mode=oauth-only");
+    expect(smsProviderService.create).not.toHaveBeenCalled();
+    expect(browserService.launch).not.toHaveBeenCalled();
   });
 
   it("does not fail fast on phone verification for Sub2API recovery when SMS is enabled", async () => {

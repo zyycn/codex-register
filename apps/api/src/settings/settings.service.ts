@@ -2,16 +2,17 @@ import { Injectable } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 
-import { defaultRuntimeOverridesFromEnv } from "../common/automation-config";
+import { defaultRuntimeOverridesFromEnv, normalizeAutomationSource, normalizeSignupScenario } from "../common/automation-config";
 import type { RuntimeAutomationOverrides, RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
 import { appSettings } from "../database/schema";
 
-export const RUNTIME_AUTOMATION_SETTINGS_KEY = "runtime_automation_config";
 export const RUNTIME_MAIL_SETTINGS_KEY = "runtime_mail_config";
 export const RUNTIME_SMS_SETTINGS_KEY = "runtime_sms_config";
 export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
+export const RUNTIME_SOURCE_SETTINGS_KEY = "runtime_source_config";
+export const RUNTIME_AUTOMATION_SETTINGS_KEY = "runtime_automation_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
 export const RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_sub2api_error_schedule_cursor";
@@ -241,10 +242,6 @@ export class SettingsService {
   }
 
   async ensureRuntimeOverrides(fallback: RuntimeConfigOverrides = defaultRuntimeOverridesFromEnv()): Promise<RuntimeConfigOverrides> {
-    const automation = await this.ensureJson<RuntimeAutomationOverrides>(
-      RUNTIME_AUTOMATION_SETTINGS_KEY,
-      { signupScenario: fallback.signupScenario ?? "chatgpt" },
-    );
     const mail = await this.ensureJson<RuntimeMailOverrides>(RUNTIME_MAIL_SETTINGS_KEY, fallback.mail ?? {});
     const sms = await this.ensureJson<RuntimeSmsOverrides>(RUNTIME_SMS_SETTINGS_KEY, fallback.sms ?? {});
     const sub2api = await this.ensureJson<Pick<RuntimeConfigOverrides, "sub2apiEnabled" | "sub2apiApiUrl" | "sub2apiApiKey" | "sub2apiGroupIds" | "sub2apiAccountPriority">>(
@@ -257,16 +254,33 @@ export class SettingsService {
         sub2apiAccountPriority: fallback.sub2apiAccountPriority ?? 1,
       },
     );
+    const source = await this.ensureJson<Pick<RuntimeConfigOverrides, "automationSource" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
+      RUNTIME_SOURCE_SETTINGS_KEY,
+      {
+        automationSource: fallback.automationSource ?? "openai-codex",
+        grokWebchat2ApiUrl: fallback.grokWebchat2ApiUrl ?? "",
+        grokWebchat2ApiAdminKey: fallback.grokWebchat2ApiAdminKey ?? "",
+      },
+    );
+    const automation = await this.ensureJson<RuntimeAutomationOverrides>(
+      RUNTIME_AUTOMATION_SETTINGS_KEY,
+      {
+        signupScenario: fallback.signupScenario ?? "chatgpt",
+      },
+    );
 
     return {
-      signupScenario: automation.signupScenario ?? fallback.signupScenario ?? "chatgpt",
       mail,
       sms,
+      automationSource: normalizeAutomationSource(source.automationSource),
+      signupScenario: normalizeSignupScenario(automation.signupScenario),
       sub2apiEnabled: sub2api.sub2apiEnabled,
       sub2apiApiUrl: sub2api.sub2apiApiUrl,
       sub2apiApiKey: sub2api.sub2apiApiKey,
       sub2apiGroupIds: sub2api.sub2apiGroupIds,
       sub2apiAccountPriority: sub2api.sub2apiAccountPriority,
+      grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
+      grokWebchat2ApiAdminKey: String(source.grokWebchat2ApiAdminKey ?? "").trim(),
     };
   }
 }

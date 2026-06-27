@@ -3,6 +3,9 @@ export interface AccountRecord {
   email: string;
   password: string;
   status: string;
+  source: "openai-codex" | "grok" | string;
+  credentialType: "oauth_refresh_token" | "grok_sso_cookie" | string;
+  credentialPresent: boolean;
   phoneNumber?: string | null;
   refreshToken?: string | null;
   updatedAt?: string;

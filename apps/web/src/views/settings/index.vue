@@ -58,6 +58,7 @@ const smsBowerCountriesLoading = shallowRef(false);
 const sub2ApiGroups = ref<Sub2ApiGroup[]>([]);
 const sub2ApiGroupsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
+  automationSource: "openai-codex",
   signupScenario: "chatgpt",
   mailProvider: "mailpool",
   mailApiBase: "",
@@ -94,10 +95,13 @@ const integrationSettings = ref<IntegrationSettings>({
   smsBowerMaxPrice: 0.3,
   smsBowerPollAttempts: 48,
   smsBowerPollIntervalMs: 5000,
+  sub2apiEnabled: false,
   sub2apiApiUrl: "",
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
   sub2apiAccountPriority: 1,
+  grokWebchat2ApiUrl: "",
+  grokWebchat2ApiAdminKey: "",
 });
 const scheduleSettings = ref<ScheduleSettings>({
   enabled: false,
@@ -120,7 +124,7 @@ const nodeProxySettings = ref<NodeProxySettings>({
   nodes: [],
 });
 
-type SettingsCardKey = "registration" | "mail" | "sms" | "sub2api" | "schedule" | "nodeProxy";
+type SettingsCardKey = "registration" | "mail" | "sms" | "source" | "schedule" | "nodeProxy";
 const NODE_PROXY_DELAY_CONCURRENCY = 6;
 
 const activeSection = shallowRef<SettingsCardKey>("registration");
@@ -128,7 +132,7 @@ const sectionOptions: Array<{ key: SettingsCardKey; label: string }> = [
   { key: "registration", label: "注册" },
   { key: "mail", label: "邮件" },
   { key: "sms", label: "短信" },
-  { key: "sub2api", label: "Sub2API" },
+  { key: "source", label: "来源" },
   { key: "schedule", label: "定时" },
   { key: "nodeProxy", label: "节点代理" },
 ];
@@ -420,9 +424,7 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
   }
 }
 
-type IntegrationSettingsSection = "registration" | "mail" | "sms" | "sub2api";
-
-async function saveIntegrationSettings(section: IntegrationSettingsSection): Promise<void> {
+async function saveIntegrationSettings(section: "registration" | "mail" | "sms" | "source"): Promise<void> {
   const savingRef = resolveIntegrationSavingRef(section);
   if (savingRef.value) {
     return;
@@ -431,7 +433,7 @@ async function saveIntegrationSettings(section: IntegrationSettingsSection): Pro
   try {
     await updateIntegrationSettings(integrationSettings.value);
     showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
-    if (section === "sub2api") {
+    if (section === "source" && integrationSettings.value.automationSource === "openai-codex") {
       await loadSub2ApiGroups({ silent: true });
     }
   }
@@ -443,7 +445,7 @@ async function saveIntegrationSettings(section: IntegrationSettingsSection): Pro
   }
 }
 
-function resolveIntegrationSavingRef(section: IntegrationSettingsSection) {
+function resolveIntegrationSavingRef(section: "registration" | "mail" | "sms" | "source") {
   if (section === "registration") {
     return savingRegistration;
   }
@@ -456,7 +458,7 @@ function resolveIntegrationSavingRef(section: IntegrationSettingsSection) {
   return savingSub2Api;
 }
 
-function integrationSaveTitle(section: IntegrationSettingsSection): string {
+function integrationSaveTitle(section: "registration" | "mail" | "sms" | "source"): string {
   if (section === "registration") {
     return "注册模式";
   }
@@ -466,10 +468,10 @@ function integrationSaveTitle(section: IntegrationSettingsSection): string {
   if (section === "sms") {
     return "短信配置";
   }
-  return "Sub2API";
+  return "来源配置";
 }
 
-function integrationSaveSuccessTitle(section: IntegrationSettingsSection): string {
+function integrationSaveSuccessTitle(section: "registration" | "mail" | "sms" | "source"): string {
   return `${integrationSaveTitle(section)}已保存`;
 }
 
@@ -791,7 +793,7 @@ onBeforeUnmount(() => {
           @save="saveIntegrationSettings('sms')"
         />
       </div>
-      <div v-else-if="activeSection === 'sub2api'" class="w-full min-w-0">
+      <div v-else-if="activeSection === 'source'" class="w-full min-w-0">
         <Sub2ApiSettingsCard
           :model-value="integrationSettings"
           :saving="savingSub2Api"
@@ -799,7 +801,7 @@ onBeforeUnmount(() => {
           :loading-groups="sub2ApiGroupsLoading"
           @update:model-value="handleIntegrationSettingsUpdate"
           @load-groups="loadSub2ApiGroups"
-          @save="saveIntegrationSettings('sub2api')"
+          @save="saveIntegrationSettings('source')"
         />
       </div>
       <div v-else-if="activeSection === 'schedule'" class="w-full min-w-0">

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, NotFoundException, Param, Post, Query } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, Post, Query } from "@nestjs/common";
 
 import {
   applyRuntimeOverrides,
@@ -49,6 +49,9 @@ export class AccountsController {
     const account = await this.accounts.findById(id);
     if (!account) {
       throw new NotFoundException("Account not found");
+    }
+    if (account.source !== "openai-codex" || account.credentialType !== "oauth_refresh_token") {
+      throw new BadRequestException("只有 OpenAI OAuth refresh token 账号可以上传到 Sub2API");
     }
 
     const token = await this.accounts.findTokenByRunId(account.runId);

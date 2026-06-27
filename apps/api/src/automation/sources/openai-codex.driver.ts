@@ -1,0 +1,94 @@
+import {
+  isOAuthPhoneMaxUsageExceededError,
+  isOAuthPhoneNumberInUseAfterBindingError,
+} from "../oauth-flow";
+import type { AutomationConfig } from "../automation.types";
+import type {
+  AutomationRunStage,
+  AutomationSourceDriver,
+  AutomationSourceDriverContext,
+  AutomationSourceRunOutcome,
+} from "./types";
+import { runOpenAiCodexFlow } from "./openai-codex/flow";
+
+export const openAiCodexDriver: AutomationSourceDriver = {
+  id: "openai-codex",
+  defaultStartUrl: "https://chatgpt.com",
+
+  buildRunPlan(config: AutomationConfig) {
+    const stages: AutomationRunStage[] = [
+      "identity",
+      ...(config.sms.provider !== "none" ? ["sms-preflight" as AutomationRunStage] : []),
+      "mailbox",
+      "browser-session",
+      "source-flow",
+      "mailbox-success",
+      "resource-release",
+    ];
+
+    return {
+      stages,
+    };
+  },
+
+  supportsJobPayload(): boolean {
+    return true;
+  },
+
+  resolveJobMode(payload, config, jobMode) {
+    if (
+      jobMode === "oauth-only"
+      || payload.oauthOnly
+      || config.mail.provider === "oauth-mailpool"
+      || config.mail.provider === "sub2api-error-mailpool"
+    ) {
+      return "oauth-only";
+    }
+    return "run";
+  },
+
+  configureIdentity({ config, identity, mode }): void {
+    identity.failFastOnPhoneVerification = mode === "oauth-only"
+      && config.mail.provider === "sub2api-error-mailpool"
+      && config.sms.provider === "none";
+  },
+
+  classifyError(error: Error) {
+    if (isOAuthPhoneMaxUsageExceededError(error) || isOAuthPhoneNumberInUseAfterBindingError(error)) {
+      return {
+        status: "warning",
+        message: error.message,
+        accountSnapshot: null,
+      };
+    }
+    return null;
+  },
+
+  async run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome> {
+    const flow = await runOpenAiCodexFlow(context);
+    if (!flow.tokenSnapshot || !flow.accountSnapshot) {
+      throw new Error(`OAuth 未完成，未拿到回调或令牌: ${flow.finalUrl}`);
+    }
+
+    return {
+      finalUrl: flow.finalUrl,
+      steps: flow.stepResults,
+      result: {
+        finalUrl: flow.finalUrl,
+        steps: flow.stepResults,
+        accountCompletion: flow.accountCompletion
+          ? {
+            aboutYou: flow.accountCompletion.aboutYou,
+            oauth: flow.accountCompletion.oauth,
+          }
+          : null,
+        tokenFilePath: "",
+        accountFilePath: "",
+      },
+      tokenSnapshot: flow.tokenSnapshot,
+      accountSnapshot: flow.accountSnapshot,
+      smsBindingAttempted: Boolean(context.identity.smsActivationBroker && !context.identity.reservedSmsActivation),
+      mailAccountUsed: true,
+    };
+  },
+};

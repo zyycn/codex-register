@@ -48,22 +48,29 @@ describe("SettingsController", () => {
   it("returns runtime-backed integrations only", async () => {
     const controller = new SettingsController({
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        automationSource: "openai-codex",
+        signupScenario: "chatgpt",
         mail: { provider: "mailpool" },
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
       }),
     } as any);
 
     const config = await controller.getIntegrations();
 
     expect(config).not.toHaveProperty("flowDelayMs");
-    expect(config).toHaveProperty("signupScenario", "chatgpt");
     expect(config).not.toHaveProperty("mailPoolEmail");
     expect(config).not.toHaveProperty("mailDuckEmail");
     expect(config).not.toHaveProperty("mailDuckToken");
+    expect(config).toHaveProperty("automationSource", "openai-codex");
+    expect(config).toHaveProperty("signupScenario", "chatgpt");
+    expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
+    expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
   });
 
   it("persists runtime integrations in DB", async () => {
@@ -72,39 +79,51 @@ describe("SettingsController", () => {
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
         mail: { provider: "mailpool" },
         sms: { provider: "none" },
+        automationSource: "openai-codex",
+        signupScenario: "chatgpt",
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
       }),
       setJson,
     } as any);
 
     const result = await controller.updateIntegrations({
+      automationSource: "grok",
       signupScenario: "chatgpt-phone-first",
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: "7",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_automation_config", {
-      signupScenario: "chatgpt-phone-first",
-    });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
       provider: "mailpool",
     });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "none",
     });
-    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_sub2api_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: 7,
       sub2apiEnabled: true,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_source_config", {
+      automationSource: "grok",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_automation_config", {
+      signupScenario: "chatgpt-phone-first",
     });
   });
 
@@ -166,7 +185,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "herosms",
       smsMaxSuccessfulTokenBindings: 4,
       heroSmsApiKey: "hero-key",
@@ -211,7 +230,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "sms-pool",
       smsMaxSuccessfulTokenBindings: 5,
       smsPoolApiKey: "sms-pool-key",
@@ -256,7 +275,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
       provider: "smsbower",
       smsMaxSuccessfulTokenBindings: 4,
       smsBowerApiKey: "smsbower-key",
@@ -534,7 +553,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
       provider: "cfworker",
       apiBase: "https://mail.example.com",
       adminEmail: "admin@example.com",
@@ -567,7 +586,7 @@ describe("SettingsController", () => {
       mailProvider: "cfworker",
     });
 
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
       provider: "cfworker",
       apiBase: "https://mail.example.com",
       adminEmail: "admin@example.com",

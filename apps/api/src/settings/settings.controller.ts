@@ -16,12 +16,15 @@ import { Sub2ApiService } from "../integrations/sub2api/sub2api.service";
 import {
   DB_BACKED_MAIL_FIELDS,
   DB_BACKED_SMS_FIELDS,
+  DB_BACKED_SOURCE_FIELDS,
+  DB_BACKED_AUTOMATION_FIELDS,
   normalizeSmsMaxSuccessfulTokenBindings,
+  normalizeAutomationSource,
   normalizeMailProvider,
   normalizeSignupScenario,
   normalizeSmsProvider,
 } from "../common/automation-config";
-import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
+import type { RuntimeAutomationOverrides, RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides, RuntimeSourceOverrides } from "../common/automation-config";
 import {
   defaultRuntimeNodeProxyConfig,
   defaultRuntimeScheduleConfig,
@@ -33,6 +36,7 @@ import {
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RUNTIME_SOURCE_SETTINGS_KEY,
   RUNTIME_SMS_SETTINGS_KEY,
   RUNTIME_SUB2API_SETTINGS_KEY,
   RuntimeNodeProxyConfig,
@@ -56,6 +60,7 @@ export class SettingsController {
     const runtimeMail = runtimeOverrides.mail ?? {};
     const runtimeSms = runtimeOverrides.sms ?? {};
     return {
+      automationSource: normalizeAutomationSource(runtimeOverrides.automationSource),
       signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
       mailProvider: normalizeMailProvider(runtimeMail.provider),
       mailApiBase: String(runtimeMail.apiBase ?? ""),
@@ -97,6 +102,8 @@ export class SettingsController {
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
       sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
       sub2apiAccountPriority: normalizeNonNegativeInteger(runtimeOverrides.sub2apiAccountPriority, 1),
+      grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
+      grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
     };
   }
 
@@ -227,15 +234,30 @@ export class SettingsController {
   @Put("integrations")
   async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
-    const nextAutomation = {
-      signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
-    };
     const runtimeMail = { ...(runtimeOverrides.mail ?? {}) };
     const runtimeSms = { ...(runtimeOverrides.sms ?? {}) };
+    const runtimeSource: RuntimeSourceOverrides = {
+      automationSource: normalizeAutomationSource(runtimeOverrides.automationSource),
+      grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
+      grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
+    };
+    const runtimeAutomation: RuntimeAutomationOverrides = {
+      signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
+    };
 
-    if (body.signupScenario !== undefined) {
-      nextAutomation.signupScenario = normalizeSignupScenario(body.signupScenario);
+    if (body.automationSource !== undefined) {
+      runtimeSource.automationSource = normalizeAutomationSource(body.automationSource);
     }
+    if (body.signupScenario !== undefined) {
+      runtimeAutomation.signupScenario = normalizeSignupScenario(body.signupScenario);
+    }
+    if (body.grokWebchat2ApiUrl !== undefined) {
+      runtimeSource.grokWebchat2ApiUrl = String(body.grokWebchat2ApiUrl ?? "").trim();
+    }
+    if (body.grokWebchat2ApiAdminKey !== undefined) {
+      runtimeSource.grokWebchat2ApiAdminKey = String(body.grokWebchat2ApiAdminKey ?? "").trim();
+    }
+
     if (body.mailProvider !== undefined) {
       runtimeMail.provider = normalizeMailProvider(body.mailProvider);
     }
@@ -354,7 +376,6 @@ export class SettingsController {
       ? body.sub2apiAccountPriority
       : runtimeOverrides.sub2apiAccountPriority;
 
-    await this.settings.setJson(RUNTIME_AUTOMATION_SETTINGS_KEY, nextAutomation);
     await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
     await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
     await this.settings.setJson(RUNTIME_SUB2API_SETTINGS_KEY, {
@@ -363,6 +384,14 @@ export class SettingsController {
       sub2apiGroupIds: String(nextSub2ApiGroupIds ?? "").trim(),
       sub2apiAccountPriority: normalizeNonNegativeInteger(nextSub2ApiAccountPriority, 1),
       sub2apiEnabled: Boolean(String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
+    });
+    await this.settings.setJson(RUNTIME_SOURCE_SETTINGS_KEY, {
+      automationSource: normalizeAutomationSource(runtimeSource.automationSource),
+      grokWebchat2ApiUrl: String(runtimeSource.grokWebchat2ApiUrl ?? "").trim(),
+      grokWebchat2ApiAdminKey: String(runtimeSource.grokWebchat2ApiAdminKey ?? "").trim(),
+    });
+    await this.settings.setJson(RUNTIME_AUTOMATION_SETTINGS_KEY, {
+      signupScenario: normalizeSignupScenario(runtimeAutomation.signupScenario),
     });
 
     return { ok: true };
@@ -479,9 +508,12 @@ export class SettingsController {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return {
       ...overrides,
+      automationSource: normalizeAutomationSource(overrides.automationSource),
       signupScenario: normalizeSignupScenario(overrides.signupScenario),
       mail: pickKnownMailOverrides(overrides.mail),
       sms: pickKnownSmsOverrides(overrides.sms),
+      ...pickKnownSourceOverrides(overrides),
+      ...pickKnownAutomationOverrides(overrides),
     };
   }
 }
@@ -506,6 +538,28 @@ function pickKnownSmsOverrides(value: RuntimeSmsOverrides | undefined): RuntimeS
   const result: RuntimeSmsOverrides = {};
   for (const key of DB_BACKED_SMS_FIELDS) {
     const nextValue = value?.[key];
+    if (nextValue !== undefined) {
+      (result as Record<string, unknown>)[key] = nextValue;
+    }
+  }
+  return result;
+}
+
+function pickKnownSourceOverrides(value: RuntimeConfigOverrides): RuntimeSourceOverrides {
+  const result: RuntimeSourceOverrides = {};
+  for (const key of DB_BACKED_SOURCE_FIELDS) {
+    const nextValue = value[key];
+    if (nextValue !== undefined) {
+      (result as Record<string, unknown>)[key] = nextValue;
+    }
+  }
+  return result;
+}
+
+function pickKnownAutomationOverrides(value: RuntimeConfigOverrides): RuntimeAutomationOverrides {
+  const result: RuntimeAutomationOverrides = {};
+  for (const key of DB_BACKED_AUTOMATION_FIELDS) {
+    const nextValue = value[key];
     if (nextValue !== undefined) {
       (result as Record<string, unknown>)[key] = nextValue;
     }
