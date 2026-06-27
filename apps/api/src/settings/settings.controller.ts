@@ -18,6 +18,7 @@ import {
   DB_BACKED_SMS_FIELDS,
   normalizeSmsMaxSuccessfulTokenBindings,
   normalizeMailProvider,
+  normalizeSignupScenario,
   normalizeSmsProvider,
 } from "../common/automation-config";
 import type { RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
@@ -28,6 +29,7 @@ import {
   normalizeScheduleMode,
   normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
+  RUNTIME_AUTOMATION_SETTINGS_KEY,
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
@@ -54,6 +56,7 @@ export class SettingsController {
     const runtimeMail = runtimeOverrides.mail ?? {};
     const runtimeSms = runtimeOverrides.sms ?? {};
     return {
+      signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
       mailProvider: normalizeMailProvider(runtimeMail.provider),
       mailApiBase: String(runtimeMail.apiBase ?? ""),
       mailAdminEmail: String(runtimeMail.adminEmail ?? ""),
@@ -224,9 +227,15 @@ export class SettingsController {
   @Put("integrations")
   async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
     const runtimeOverrides = await this.loadRuntimeOverrides();
+    const nextAutomation = {
+      signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
+    };
     const runtimeMail = { ...(runtimeOverrides.mail ?? {}) };
     const runtimeSms = { ...(runtimeOverrides.sms ?? {}) };
 
+    if (body.signupScenario !== undefined) {
+      nextAutomation.signupScenario = normalizeSignupScenario(body.signupScenario);
+    }
     if (body.mailProvider !== undefined) {
       runtimeMail.provider = normalizeMailProvider(body.mailProvider);
     }
@@ -345,6 +354,7 @@ export class SettingsController {
       ? body.sub2apiAccountPriority
       : runtimeOverrides.sub2apiAccountPriority;
 
+    await this.settings.setJson(RUNTIME_AUTOMATION_SETTINGS_KEY, nextAutomation);
     await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
     await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
     await this.settings.setJson(RUNTIME_SUB2API_SETTINGS_KEY, {
@@ -469,6 +479,7 @@ export class SettingsController {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return {
       ...overrides,
+      signupScenario: normalizeSignupScenario(overrides.signupScenario),
       mail: pickKnownMailOverrides(overrides.mail),
       sms: pickKnownSmsOverrides(overrides.sms),
     };

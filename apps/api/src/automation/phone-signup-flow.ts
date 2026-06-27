@@ -1,0 +1,1252 @@
+import {
+  recordPageSnapshot,
+  resolveFlowDelayMs,
+  runGuardedPageAction,
+  saveScreenshot,
+  typeLikeHuman,
+  waitForCloudflareClear,
+  waitForPageSettled,
+} from "./browser.utils";
+import { completeAboutYou, resolveOAuthPhoneInput, submitPrimaryAction, waitForOAuthPhoneCodeReady } from "./oauth-flow";
+import { clickVerificationResendButton } from "./verification-code";
+import type { ActivationLease, SmsVerificationCode } from "./sms/provider";
+import { SmsCodeSendNotStartedError, SmsResendCooldownError } from "./sms/provider";
+import type { AutomationIdentity, AutomationPage, RunLogger } from "./automation.types";
+import { maskSecret } from "./mail/utils";
+
+const PHONE_SIGNUP_MAX_PHONE_ATTEMPTS = 5;
+const PHONE_SIGNUP_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 60000;
+const PHONE_SIGNUP_SMS_CODE_WAIT_TIMEOUT_MS = 120000;
+const PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS = 60000;
+const PHONE_SIGNUP_SMS_CODE_MAX_RESEND_ATTEMPTS = 2;
+const PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS = 90000;
+const PHONE_SIGNUP_CODE_TRANSITION_WAIT_MS = 90000;
+const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
+const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
+const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 15000;
+
+const PHONE_ENTRY_TEXTS = [
+  "使用电话号码继续",
+  "使用手机号继续",
+  "用电话号码继续",
+  "用手机号继续",
+  "continue with phone",
+  "continue with phone number",
+  "use phone number",
+  "phone number",
+  "电话号码继续",
+  "手机号继续",
+  "phone",
+  "继续使用手机",
+  "继续使用手机号",
+  "继续使用电话号码",
+  "手机",
+  "手机号",
+  "电话号码",
+  "電話",
+  "手機",
+];
+const MORE_OPTIONS_TEXTS = [
+  "more options",
+  "更多选项",
+  "更多方式",
+  "其他方式",
+];
+const SIGNUP_TEXTS = [
+  "sign up",
+  "create account",
+  "log in or sign up",
+  "免费注册",
+  "注册",
+  "登录或注册",
+];
+const COOKIE_BANNER_TEXTS = [
+  "拒绝非必需",
+  "全部接受",
+  "Reject non-essential",
+  "Accept all",
+];
+const PHONE_INPUT_SELECTORS = [
+  "input#phoneNumberInput",
+  "input[name='phoneNumberInput']",
+  "input[name='phone_number']",
+  "input[name='phoneNumber']",
+  "input[name='phone']",
+  "input[type='tel']",
+  "input[autocomplete='tel']",
+  "input#phone",
+];
+const PHONE_COUNTRY_SELECTORS = [
+  "select[autocomplete='tel-country-code']",
+  "select[aria-label*='国家']",
+  "select[aria-label*='country' i]",
+  "select",
+];
+const PASSWORD_INPUT_SELECTORS = [
+  "input[name='new-password']",
+  "input[name='password']",
+  "input[type='password']",
+];
+const PHONE_CODE_INPUT_SELECTORS = [
+  "input[name='code']",
+  "input[autocomplete='one-time-code']",
+  "input[inputmode='numeric']",
+  "input[aria-label*='验证码']",
+  "input[aria-label*='code' i]",
+  "input[placeholder*='验证码']",
+  "input[placeholder*='code' i]",
+];
+const PHONE_UNAVAILABLE_PATTERNS = [
+  "phone_max_usage_exceeded",
+  "phone_number_in_use",
+  "already linked to the maximum number of accounts",
+  "phone number is already in use",
+  "phone number is already linked",
+  "phone number is already registered",
+  "phone number has already been used",
+  "already associated with another account",
+  "not eligible to be used",
+  "cannot be used for verification",
+  "此电话号码近期已被使用",
+  "电话号码近期已被使用",
+  "手机号近期已被使用",
+  "该手机号已被使用",
+  "号码已被使用",
+  "手机号已注册",
+  "已关联到可关联的最多账户",
+  "最多账户",
+];
+const PHONE_INVALID_PATTERNS = [
+  "phone number is not valid",
+  "invalid phone number",
+  "invalid phone",
+  "not a valid phone",
+  "phone_number_invalid",
+  "电话号码无效",
+  "手机号无效",
+  "号码无效",
+];
+const PHONE_SEND_UNAVAILABLE_PATTERNS = [
+  "无法向此电话号码发送验证码",
+  "请稍后重试或使用其他号码",
+  "cannot send a code to this phone number",
+  "try again later or use a different phone number",
+  "sms delivery failed",
+  "sms delivery refused",
+];
+const PHONE_RATE_LIMIT_PATTERNS = [
+  "你请求手机验证的次数过多",
+  "请求手机验证的次数过多",
+  "too many phone verification requests",
+  "too many requests for phone verification",
+  "too many verification requests",
+  "rate limited",
+];
+const PHONE_CODE_INVALID_PATTERNS = [
+  "验证码错误",
+  "验证码无效",
+  "代码错误",
+  "invalid code",
+  "incorrect code",
+  "wrong code",
+];
+
+type SignupStepResult = {
+  name: string;
+  action: string;
+  url: string;
+  skipped: boolean;
+};
+
+type PhoneSignupPageErrorReason =
+  | "phone_max_usage_exceeded"
+  | "phone_number_used"
+  | "phone_number_invalid"
+  | "phone_code_send_unavailable"
+  | "phone_verification_rate_limited"
+  | "phone_code_invalid"
+  | "";
+
+type PhoneSignupPageError = {
+  reason: PhoneSignupPageErrorReason;
+  text: string;
+};
+
+export async function runChatgptPhoneSignupFlow({
+  page,
+  context,
+  artifactsDir,
+  timeoutMs,
+  logger,
+  stepResults,
+}: {
+  page: AutomationPage;
+  context: AutomationIdentity;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: RunLogger;
+  stepResults: SignupStepResult[];
+}): Promise<void> {
+  const broker = context.smsActivationBroker;
+  if (!broker) {
+    throw new Error("ChatGPT 手机号优先注册需要启用 SMS provider");
+  }
+  if (!String(context.password || "").trim()) {
+    throw new Error("ChatGPT 手机号优先注册需要可用密码");
+  }
+
+  await ensurePhoneSignupEntry(page, timeoutMs, logger);
+  stepResults.push(createStepResult(page, "open-phone-signup-entry", "navigate", false));
+  await saveScreenshot(page, artifactsDir, "02-phone-signup-entry");
+
+  let lastError: unknown = null;
+  for (let phoneAttempt = 1; phoneAttempt <= PHONE_SIGNUP_MAX_PHONE_ATTEMPTS; phoneAttempt += 1) {
+    const lease = await acquirePhoneSignupLease(context);
+    if (context.runId && context.email) {
+      await broker.recordAttempt?.({
+        runId: context.runId,
+        email: context.email,
+        activationId: lease.activationId,
+        phoneNumber: lease.phoneNumber,
+        round: lease.round,
+      });
+    }
+
+    let smsCodeReceived = false;
+    let phoneCodeAccepted = false;
+    let attemptReleasedForOAuth = false;
+    const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+
+    try {
+      logger?.action("手机号优先注册：开始提交手机号", {
+        activationId: lease.activationId,
+        phoneNumber: maskPhoneNumber(phoneNumber),
+        isNewActivation: lease.isNewActivation,
+        requestedAnotherSms: lease.requestedAnotherSms,
+        round: lease.round,
+        phoneAttempt,
+        maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
+      });
+
+      await fillSignupPhoneNumber(page, lease, timeoutMs, logger);
+      stepResults.push(createStepResult(page, "fill-phone", "type", false));
+      await clickSubmitExact(page, ["phone_number"], timeoutMs, logger, "Signup 手机号提交");
+      stepResults.push(createStepResult(page, "submit-phone", "click", false));
+      await waitForPhonePasswordStep(page, timeoutMs, logger);
+      await saveScreenshot(page, artifactsDir, `03-phone-submitted-${phoneAttempt}`);
+
+      await fillPasswordAndSubmit(page, context.password, timeoutMs, logger);
+      stepResults.push(createStepResult(page, "fill-password", "type", false));
+      stepResults.push(createStepResult(page, "submit-password-step", "click", false));
+      await waitForPhoneCodeReadyAfterPassword(page, timeoutMs, logger);
+      await saveScreenshot(page, artifactsDir, `04-phone-password-${phoneAttempt}`);
+
+      const verification = await waitForPhoneSignupSmsCode({
+        page,
+        context,
+        lease,
+        timeoutMs,
+        logger,
+      });
+      smsCodeReceived = true;
+      context.verificationCode = verification.code;
+      logger?.mail("手机号优先注册：短信验证码已获取", {
+        activationId: lease.activationId,
+        phoneNumber: maskPhoneNumber(phoneNumber),
+        source: verification.source,
+        code: maskSecret(verification.code),
+      });
+
+      await fillPhoneVerificationCode(page, verification.code, timeoutMs, logger);
+      stepResults.push(createStepResult(page, "fill-phone-code", "type", false));
+      await clickSubmitExact(page, ["validate"], timeoutMs, logger, "Signup 手机验证码提交");
+      stepResults.push(createStepResult(page, "submit-phone-code", "click", false));
+      const transition = await waitForPhoneCodeSubmissionTransition(page, timeoutMs);
+      if (transition === "invalid") {
+        throw new Error("手机号优先注册手机验证码提交未通过: invalid");
+      }
+      if (transition === "phone_unavailable") {
+        const pageError = await readPhoneSignupPageError(page);
+        throw new Error(`手机号优先注册手机号不可继续使用: ${pageError.text || page.url()}`);
+      }
+
+      phoneCodeAccepted = true;
+      await broker.releaseAttempt().catch(() => undefined);
+      attemptReleasedForOAuth = true;
+      await saveScreenshot(page, artifactsDir, `05-phone-code-${phoneAttempt}`);
+
+      await completeAboutYou({
+        page,
+        context,
+        artifactsDir,
+        timeoutMs,
+        logger,
+      }).catch((error) => {
+        logger?.warn("手机号优先注册 AboutYou 处理失败，继续交给后续 OAuth 阶段判定", {
+          message: errorMessage(error),
+          url: page.url(),
+        });
+        return null;
+      });
+      await waitForPhoneSignupCompletion(page, timeoutMs, logger);
+      await saveScreenshot(page, artifactsDir, `06-phone-signup-complete-${phoneAttempt}`);
+      logger?.success("手机号优先注册阶段已完成", {
+        url: page.url(),
+        activationId: lease.activationId,
+        phoneNumber: maskPhoneNumber(phoneNumber),
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      if (attemptReleasedForOAuth || phoneCodeAccepted) {
+        throw error;
+      }
+
+      const canRetry = phoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS;
+      await recordPhoneSignupFailureEvidence(page, artifactsDir, phoneAttempt, error).catch(() => undefined);
+
+      if (await handleRetryablePhoneSignupError({
+        page,
+        context,
+        lease,
+        error,
+        smsCodeReceived,
+        canRetry,
+        timeoutMs,
+        logger,
+      })) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  throw lastError ?? new Error("手机号优先注册失败");
+}
+
+async function acquirePhoneSignupLease(context: AutomationIdentity): Promise<ActivationLease> {
+  const broker = context.smsActivationBroker;
+  if (!broker) {
+    throw new Error("ChatGPT 手机号优先注册需要启用 SMS provider");
+  }
+  const reservedLease = context.reservedSmsActivation ?? null;
+  if (reservedLease) {
+    context.reservedSmsActivation = null;
+    return reservedLease;
+  }
+  return broker.getActivation();
+}
+
+async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let lastEntryOpenAttemptAt = 0;
+
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+      return;
+    }
+
+    await dismissCookieBanner(page).catch(() => undefined);
+
+    if (await clickPhoneEntryOption(page, deadline, logger)) {
+      return;
+    }
+
+    const clickedMoreOptions = await clickByTextPatterns(page, MORE_OPTIONS_TEXTS, logger).catch(() => false);
+    if (clickedMoreOptions) {
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      if (await clickPhoneEntryOption(page, deadline, logger)) {
+        return;
+      }
+    }
+
+    const canRetryEntryClick = lastEntryOpenAttemptAt <= 0
+      || Date.now() - lastEntryOpenAttemptAt >= Math.min(timeoutMs, PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS);
+    if (canRetryEntryClick) {
+      const clickedSignupEntry = await clickByTextPatterns(page, SIGNUP_TEXTS, logger).catch(() => false);
+      if (clickedSignupEntry) {
+        lastEntryOpenAttemptAt = Date.now();
+        if (await waitForPhoneEntryOption(page, deadline, logger)) {
+          return;
+        }
+      }
+    }
+
+    await delayWithPageStopCheck(
+      page,
+      Math.min(
+        PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS,
+        Math.max(40, deadline - Date.now()),
+      ),
+    );
+  }
+
+  const body = await readPageText(page, 500).catch(() => "");
+  await recordPageSnapshot(page, {
+    label: "phone-signup-entry-missing",
+    level: "error",
+    emoji: "📵",
+    message: "手机号优先注册入口不可达",
+    meta: {
+      url: page.url(),
+      body,
+    },
+  }).catch(() => undefined);
+  throw new Error(`手机号优先注册入口不可达: ${page.url()}`);
+}
+
+async function waitForPhoneEntryOption(page: AutomationPage, deadline: number, logger: RunLogger): Promise<boolean> {
+  const transitionDeadline = Math.min(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS);
+  while (Date.now() < transitionDeadline) {
+    await assertPageNotStopped(page);
+    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+      return true;
+    }
+    if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
+      return true;
+    }
+    await delayWithPageStopCheck(
+      page,
+      Math.min(
+        PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS,
+        Math.max(40, transitionDeadline - Date.now()),
+      ),
+    );
+  }
+  return hasVisibleSelector(page, PHONE_INPUT_SELECTORS);
+}
+
+async function clickPhoneEntryOption(page: AutomationPage, deadline: number, logger: RunLogger): Promise<boolean> {
+  if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+    return true;
+  }
+  const clicked = await clickByTextPatterns(page, PHONE_ENTRY_TEXTS, logger).catch(() => false);
+  if (!clicked) {
+    return false;
+  }
+  return waitForPhoneInput(
+    page,
+    Math.min(PHONE_SIGNUP_PHONE_OPTION_WAIT_MS, Math.max(40, deadline - Date.now())),
+  );
+}
+
+async function fillSignupPhoneNumber(
+  page: AutomationPage,
+  lease: ActivationLease,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<void> {
+  const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+  const phoneInput = resolveOAuthPhoneInput(phoneNumber, {
+    countryIso: lease.countryIso,
+    countryDialCode: lease.countryDialCode,
+  });
+  const selectedCountry = phoneInput.countryCode
+    ? await selectPhoneSignupCountry(page, phoneInput.countryCode)
+    : false;
+  const value = selectedCountry ? phoneInput.localNumber : phoneInput.fullNumber;
+  logger?.info("手机号优先注册手机号填写参数已解析", {
+    countryCode: phoneInput.countryCode || null,
+    selectedCountry,
+    valueLength: value.length,
+  });
+  await fillPhoneSignupInput(page, value, timeoutMs, logger);
+  const synced = await syncPhoneSignupPhoneNumber(page, phoneInput);
+  logger?.info("手机号优先注册隐藏手机号同步完成", {
+    expected: maskPhoneNumber(phoneInput.fullNumber),
+    synced,
+  });
+}
+
+async function fillPhoneSignupInput(
+  page: AutomationPage,
+  value: string,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<string> {
+  const selector = await findFirstVisibleSelector(page, PHONE_INPUT_SELECTORS, timeoutMs);
+  if (!selector) {
+    throw new Error(`手机号优先注册未找到手机号输入框: ${PHONE_INPUT_SELECTORS.join(" | ")}`);
+  }
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await typeLikeHuman(page, selector, value, timeoutMs, {
+        charDelayMs: Math.max(20, Math.round(resolveFlowDelayMs(page) / 4)),
+        postTypeDelayMs: resolveFlowDelayMs(page),
+      });
+    },
+    {
+      logger,
+      label: "PhoneSignup 手机号输入",
+      preSettleMs: 300,
+      postSettleMs: 500,
+    },
+  );
+  return selector;
+}
+
+async function selectPhoneSignupCountry(page: AutomationPage, countryCode: string): Promise<boolean> {
+  const normalizedCountryCode = String(countryCode || "").trim().toUpperCase();
+  if (!normalizedCountryCode) {
+    return false;
+  }
+
+  return page.evaluate(({ selectors, countryCode: nextCountryCode }: { selectors: string[]; countryCode: string }) => {
+    const select = selectors
+      .flatMap(selector => Array.from(document.querySelectorAll(selector)))
+      .find((element): element is HTMLSelectElement => {
+        if (!(element instanceof HTMLSelectElement)) {
+          return false;
+        }
+        return Array.from(element.options).some(option => option.value.toUpperCase() === nextCountryCode);
+      });
+    if (!select) {
+      return false;
+    }
+
+    const option = Array.from(select.options).find(item => item.value.toUpperCase() === nextCountryCode);
+    if (!option) {
+      return false;
+    }
+
+    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(select), "value");
+    if (descriptor?.set) {
+      descriptor.set.call(select, option.value);
+    } else {
+      select.value = option.value;
+    }
+    option.selected = true;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return select.value.toUpperCase() === nextCountryCode;
+  }, {
+    selectors: PHONE_COUNTRY_SELECTORS,
+    countryCode: normalizedCountryCode,
+  }).catch(() => false);
+}
+
+async function syncPhoneSignupPhoneNumber(
+  page: AutomationPage,
+  phoneInput: ReturnType<typeof resolveOAuthPhoneInput>,
+): Promise<boolean> {
+  return page.evaluate((input: ReturnType<typeof resolveOAuthPhoneInput>) => {
+    const setNativeValue = (element: HTMLInputElement, value: string) => {
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      if (descriptor?.set) {
+        descriptor.set.call(element, value);
+      } else {
+        element.value = value;
+      }
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+
+    const { countryCode, fullNumber, localNumber } = input;
+    const hidden = document.querySelector<HTMLInputElement>("input[name='phoneNumber'][type='hidden']");
+    if (hidden) {
+      setNativeValue(hidden, fullNumber);
+    }
+
+    const visibleValue = countryCode ? localNumber : fullNumber;
+    const candidates = Array.from(document.querySelectorAll<HTMLInputElement>([
+      "input#phoneNumberInput",
+      "input[name='phoneNumberInput']",
+      "input[type='tel']",
+      "input[autocomplete='tel']",
+      "input[name='phone_number']",
+      "input[name='phoneNumber']",
+      "input[name='phone']",
+      "input#phone",
+    ].join(",")));
+    for (const candidate of candidates) {
+      setNativeValue(candidate, visibleValue);
+    }
+
+    return !hidden || String(hidden.value || "") === fullNumber;
+  }, phoneInput).catch(() => false);
+}
+
+async function waitForPhonePasswordStep(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const pageError = await readPhoneSignupPageError(page);
+    if (pageError.reason) {
+      throw new Error(`手机号优先注册手机号提交失败: ${pageError.reason}: ${pageError.text}`);
+    }
+    const currentUrl = page.url();
+    if (currentUrl.includes("/log-in/password")) {
+      throw new Error(`手机号优先注册手机号已存在或进入登录密码页: ${currentUrl}`);
+    }
+    if (currentUrl.includes("/create-account/password") || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)) {
+      return;
+    }
+    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error(`手机号提交后未进入创建密码页: ${page.url()}`);
+}
+
+async function fillPasswordAndSubmit(
+  page: AutomationPage,
+  password: string,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<void> {
+  const selector = await findFirstVisibleSelector(page, PASSWORD_INPUT_SELECTORS, timeoutMs);
+  if (!selector) {
+    throw new Error("手机号优先注册未找到密码输入框");
+  }
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await typeLikeHuman(page, selector, password, timeoutMs, {
+        charDelayMs: Math.max(20, Math.round(resolveFlowDelayMs(page) / 4)),
+        postTypeDelayMs: resolveFlowDelayMs(page),
+      });
+    },
+    {
+      logger,
+      label: "PhoneSignup 密码输入",
+      preSettleMs: 300,
+      postSettleMs: 500,
+    },
+  );
+  await clickSubmitExact(page, ["validate"], timeoutMs, logger, "PhoneSignup 密码提交");
+}
+
+async function waitForPhoneCodeReadyAfterPassword(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const pageError = await readPhoneSignupPageError(page);
+    if (pageError.reason) {
+      throw new Error(`手机号优先注册密码提交失败: ${pageError.reason}: ${pageError.text}`);
+    }
+    if (await hasVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS)) {
+      return;
+    }
+    if (!page.url().includes("/create-account/password") && !page.url().includes("/password")) {
+      await waitForOAuthPhoneCodeReady(page, Math.min(15000, timeoutMs)).catch(() => undefined);
+      if (await hasVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS)) {
+        return;
+      }
+    }
+    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  throw new Error(`密码提交后未进入手机验证码页: ${page.url()}`);
+}
+
+async function waitForPhoneSignupSmsCode({
+  page,
+  context,
+  lease,
+  timeoutMs,
+  logger,
+}: {
+  page: AutomationPage;
+  context: AutomationIdentity;
+  lease: ActivationLease;
+  timeoutMs: number;
+  logger: RunLogger;
+}): Promise<SmsVerificationCode> {
+  const smsWaitOptions = lease.round <= 1 && !lease.requestedAnotherSms
+    ? {
+      waitTimeoutMs: PHONE_SIGNUP_FIRST_SMS_CODE_WAIT_TIMEOUT_MS,
+      maxResendAttempts: 0,
+    }
+    : {
+      waitTimeoutMs: PHONE_SIGNUP_SMS_CODE_WAIT_TIMEOUT_MS,
+      resendIntervalMs: PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS,
+      maxResendAttempts: PHONE_SIGNUP_SMS_CODE_MAX_RESEND_ATTEMPTS,
+    };
+
+  logger?.wait("手机号优先注册：等待短信验证码", {
+    activationId: lease.activationId,
+    phoneNumber: maskPhoneNumber(lease.phoneNumber),
+    round: lease.round,
+    waitTimeoutMs: smsWaitOptions.waitTimeoutMs,
+  });
+
+  return lease.waitForVerificationCode({
+    keepAttemptOpenOnFailure: true,
+    ...smsWaitOptions,
+    assertNotStopped: context.assertNotStopped,
+    resendAction: async () => clickVerificationResendButton(page, Math.min(timeoutMs, 15000)),
+  });
+}
+
+async function fillPhoneVerificationCode(
+  page: AutomationPage,
+  code: string,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<void> {
+  const selector = await findFirstVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS, timeoutMs);
+  if (!selector) {
+    throw new Error("手机号优先注册未找到手机验证码输入框");
+  }
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      await typeLikeHuman(page, selector, code, timeoutMs, {
+        charDelayMs: Math.max(20, Math.round(resolveFlowDelayMs(page) / 4)),
+        postTypeDelayMs: resolveFlowDelayMs(page),
+      });
+    },
+    {
+      logger,
+      label: "PhoneSignup 验证码输入",
+      preSettleMs: 300,
+      postSettleMs: 500,
+    },
+  );
+}
+
+async function waitForPhoneCodeSubmissionTransition(
+  page: AutomationPage,
+  timeoutMs: number,
+): Promise<"advanced" | "invalid" | "phone_unavailable" | "stalled"> {
+  const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_CODE_TRANSITION_WAIT_MS);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const pageError = await readPhoneSignupPageError(page);
+    if (pageError.reason === "phone_code_invalid") {
+      return "invalid";
+    }
+    if (pageError.reason) {
+      return "phone_unavailable";
+    }
+
+    const currentUrl = page.url();
+    if (
+      isPhoneSignupCompletionUrl(currentUrl)
+      || isPhoneSignupOAuthContinuationUrl(currentUrl)
+      || currentUrl.includes("/about-you")
+      || currentUrl.includes("/signup/profile")
+      || currentUrl.includes("/create-account/profile")
+    ) {
+      return "advanced";
+    }
+    if (!(await hasVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS))) {
+      return "advanced";
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  return "stalled";
+}
+
+async function waitForPhoneSignupCompletion(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = page.url();
+    if (
+      isPhoneSignupCompletionUrl(currentUrl)
+      || isPhoneSignupOAuthContinuationUrl(currentUrl)
+      || currentUrl.includes("/about-you")
+      || currentUrl.includes("/signup/profile")
+      || currentUrl.includes("/create-account/profile")
+    ) {
+      return;
+    }
+    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+}
+
+async function handleRetryablePhoneSignupError({
+  page,
+  context,
+  lease,
+  error,
+  smsCodeReceived,
+  canRetry,
+  timeoutMs,
+  logger,
+}: {
+  page: AutomationPage;
+  context: AutomationIdentity;
+  lease: ActivationLease;
+  error: unknown;
+  smsCodeReceived: boolean;
+  canRetry: boolean;
+  timeoutMs: number;
+  logger: RunLogger;
+}): Promise<boolean> {
+  const broker = context.smsActivationBroker;
+  if (!broker || !canRetry) {
+    if (broker && smsCodeReceived) {
+      await broker.completeCurrentActivation().catch(() => undefined);
+    } else {
+      await broker?.markAsFailed(true).catch(() => undefined);
+    }
+    return false;
+  }
+
+  const pageError = await readPhoneSignupPageError(page).catch(() => ({ reason: "", text: "" }) as PhoneSignupPageError);
+  const reason = pageError.reason || classifyPhoneSignupError(error);
+  const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+
+  if (error instanceof SmsResendCooldownError) {
+    const cooldownUntil = new Date(Date.now() + error.retryAfterSeconds * 1000);
+    logger?.warn("手机号优先注册短信 resend 冷却中，暂存号码并换号", {
+      activationId: lease.activationId,
+      phoneNumber: maskPhoneNumber(phoneNumber),
+      retryAfterSeconds: error.retryAfterSeconds,
+      cooldownUntil: cooldownUntil.toISOString(),
+    });
+    await broker.deferCurrentActivationUntil?.(cooldownUntil, "sms_resend_cooldown");
+    await ensurePhoneSignupEntryAfterReplacement(page, timeoutMs, logger);
+    return true;
+  }
+
+  if (error instanceof SmsCodeSendNotStartedError) {
+    logger?.warn("手机号优先注册判定短信发送未成立，取消当前号码并换号", {
+      activationId: lease.activationId,
+      phoneNumber: maskPhoneNumber(phoneNumber),
+      message: errorMessage(error),
+    });
+    await broker.discardAndCancelCurrentActivation("sms_code_send_not_started").catch(() => undefined);
+    await ensurePhoneSignupEntryAfterReplacement(page, timeoutMs, logger);
+    return true;
+  }
+
+  if (!smsCodeReceived && isSmsWaitTimeoutError(error)) {
+    logger?.warn("手机号优先注册等待短信超时，取消当前号码并换号", {
+      activationId: lease.activationId,
+      phoneNumber: maskPhoneNumber(phoneNumber),
+      message: errorMessage(error),
+    });
+    const discardedUnused = await broker.discardCurrentActivationIfUnused("phone_signup_sms_timeout_unused").catch(() => false);
+    if (!discardedUnused) {
+      await broker.discardCurrentActivationForReplacement?.("phone_signup_sms_timeout_bound").catch(() => undefined);
+    }
+    await ensurePhoneSignupEntryAfterReplacement(page, timeoutMs, logger);
+    return true;
+  }
+
+  if (isReplacementReason(reason)) {
+    logger?.warn("手机号优先注册当前号码不可用，准备换号重试", {
+      activationId: lease.activationId,
+      phoneNumber: maskPhoneNumber(phoneNumber),
+      reason,
+      pageText: summarizeText(pageError.text),
+      message: errorMessage(error),
+    });
+    await discardPhoneSignupActivationForReason(broker, reason);
+    await ensurePhoneSignupEntryAfterReplacement(page, timeoutMs, logger);
+    return true;
+  }
+
+  if (smsCodeReceived) {
+    await broker.completeCurrentActivation().catch(() => undefined);
+  } else {
+    await broker.markAsFailed(true).catch(() => undefined);
+  }
+  return false;
+}
+
+async function ensurePhoneSignupEntryAfterReplacement(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<void> {
+  if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+    return;
+  }
+  await ensurePhoneSignupEntry(page, timeoutMs, logger);
+}
+
+async function discardPhoneSignupActivationForReason(
+  broker: NonNullable<AutomationIdentity["smsActivationBroker"]>,
+  reason: PhoneSignupPageErrorReason,
+): Promise<void> {
+  if (reason === "phone_max_usage_exceeded" || reason === "phone_number_used") {
+    if (broker.blockCurrentActivation) {
+      await broker.blockCurrentActivation(reason).catch(() => undefined);
+      return;
+    }
+  }
+  await broker.discardAndCancelCurrentActivation(reason || "phone_signup_rejected").catch(() => undefined);
+}
+
+function classifyPhoneSignupError(error: unknown): PhoneSignupPageErrorReason {
+  const message = normalizeText(errorMessage(error));
+  if (!message) {
+    return "";
+  }
+  return classifyPhoneSignupText(message);
+}
+
+async function readPhoneSignupPageError(page: AutomationPage): Promise<PhoneSignupPageError> {
+  const text = await readPageText(page, 1600).catch(() => "");
+  return {
+    reason: classifyPhoneSignupText(text),
+    text: String(text || "").replace(/\s+/g, " ").trim(),
+  };
+}
+
+function classifyPhoneSignupText(value: string): PhoneSignupPageErrorReason {
+  const text = normalizeText(value);
+  if (!text) {
+    return "";
+  }
+  if (PHONE_CODE_INVALID_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_code_invalid";
+  }
+  if (PHONE_RATE_LIMIT_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_verification_rate_limited";
+  }
+  if (PHONE_SEND_UNAVAILABLE_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_code_send_unavailable";
+  }
+  if (PHONE_INVALID_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_number_invalid";
+  }
+  if (text.includes("phone_max_usage_exceeded") || text.includes("最多账户")) {
+    return "phone_max_usage_exceeded";
+  }
+  if (PHONE_UNAVAILABLE_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_number_used";
+  }
+  return "";
+}
+
+function isReplacementReason(reason: PhoneSignupPageErrorReason): boolean {
+  return reason === "phone_max_usage_exceeded"
+    || reason === "phone_number_used"
+    || reason === "phone_number_invalid"
+    || reason === "phone_code_send_unavailable"
+    || reason === "phone_code_invalid";
+}
+
+function isSmsWaitTimeoutError(error: unknown): boolean {
+  const message = normalizeText(errorMessage(error));
+  return message.includes("超时")
+    || message.includes("timeout")
+    || message.includes("timed out")
+    || message.includes("长时间未收到验证码")
+    || message.includes("waiting for sms")
+    || message.includes("wait for sms");
+}
+
+async function clickSubmitExact(
+  page: AutomationPage,
+  values: string[],
+  timeoutMs: number,
+  logger: RunLogger,
+  label: string,
+): Promise<void> {
+  let clicked = false;
+  await runGuardedPageAction(
+    page,
+    timeoutMs,
+    async () => {
+      clicked = await page.evaluate((values: string[]) => {
+        const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+        const isVisible = (element: Element) => {
+          const target = element as HTMLElement;
+          const style = window.getComputedStyle(target);
+          const rect = target.getBoundingClientRect();
+          return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+        };
+        const isEnabled = (element: Element) => {
+          const button = element as HTMLButtonElement | HTMLInputElement;
+          return !button.disabled && normalize(element.getAttribute("aria-disabled")) !== "true";
+        };
+        const readButtonText = (element: Element) => normalize([
+          element.textContent,
+          element.getAttribute("aria-label"),
+          (element as HTMLInputElement).value,
+        ].filter(Boolean).join(" "));
+        const isSubmitControl = (element: Element) => {
+          const tag = element.tagName.toLowerCase();
+          const type = normalize(element.getAttribute("type") || (element as HTMLButtonElement).type || "");
+          return type === "submit" || tag === "input" && type === "submit";
+        };
+        const isProviderOrModeOption = (text: string) => [
+          "google",
+          "apple",
+          "microsoft",
+          "电子邮箱",
+          "邮箱",
+          "email",
+          "账户继续",
+          "account continue",
+        ].some(pattern => text.includes(pattern));
+        const isPrimaryActionText = (text: string) => [
+          "continue",
+          "next",
+          "submit",
+          "sign up",
+          "verify",
+          "继续",
+          "下一步",
+          "提交",
+          "注册",
+          "验证",
+        ].some(pattern => text === pattern || text.startsWith(`${pattern} `));
+        const candidates = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']"))
+          .filter(element => isVisible(element) && isEnabled(element));
+        const target = candidates.find((element) => {
+          const input = element as HTMLInputElement;
+          return values.includes(String(input.value || ""));
+        }) ?? candidates.find((element) => {
+          const text = readButtonText(element);
+          return isSubmitControl(element) && !isProviderOrModeOption(text) && isPrimaryActionText(text);
+        }) ?? candidates.find((element) => {
+          const text = readButtonText(element);
+          return !isProviderOrModeOption(text) && isPrimaryActionText(text);
+        });
+        if (!target) {
+          return false;
+        }
+
+        const button = target as HTMLButtonElement;
+        const form = button.form || button.closest("form");
+        if (form && typeof form.requestSubmit === "function") {
+          try {
+            form.requestSubmit(button);
+            return true;
+          } catch {
+            // Fall through to native click.
+          }
+        }
+        (target as HTMLElement).click();
+        return true;
+      }, values);
+    },
+    {
+      logger,
+      label,
+      preSettleMs: 400,
+      postSettleMs: 5000,
+    },
+  );
+  if (!clicked) {
+    await submitPrimaryAction(page, timeoutMs);
+  }
+}
+
+async function dismissCookieBanner(page: AutomationPage): Promise<boolean> {
+  return clickByTextPatterns(page, COOKIE_BANNER_TEXTS);
+}
+
+async function clickByTextPatterns(
+  page: AutomationPage,
+  patterns: string[],
+  logger?: RunLogger,
+): Promise<boolean> {
+  await assertPageNotStopped(page);
+  const clicked = await page.evaluate((patterns: string[]) => {
+    const normalizedPatterns = patterns
+      .map(pattern => String(pattern || "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean);
+    const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+    };
+    const isEnabled = (element: Element) => {
+      const target = element as HTMLButtonElement | HTMLInputElement;
+      const ariaDisabled = normalize(element.getAttribute("aria-disabled"));
+      return !target.disabled && ariaDisabled !== "true";
+    };
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label, div, span"));
+    for (const element of candidates) {
+      if (!isVisible(element) || !isEnabled(element)) {
+        continue;
+      }
+      const text = normalize([
+        element.textContent,
+        element.getAttribute("aria-label"),
+        element.getAttribute("title"),
+      ].filter(Boolean).join(" "));
+      if (!text || !normalizedPatterns.some(pattern => text.includes(pattern))) {
+        continue;
+      }
+      const clickable = element.closest("button, a, [role='button'], [role='link'], label");
+      if (!clickable || !isVisible(clickable) || !isEnabled(clickable)) {
+        continue;
+      }
+      (clickable as HTMLElement).click();
+      return true;
+    }
+    return false;
+  }, patterns).catch(() => false);
+  if (clicked) {
+    logger?.info("手机号优先注册：点击页面入口", {
+      patterns,
+      url: page.url(),
+    });
+    await waitForPageSettled(page, 5000, {
+      timeoutMs: 5000,
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+  }
+  return clicked;
+}
+
+async function waitForPhoneInput(page: AutomationPage, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+      return true;
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return false;
+}
+
+async function findFirstVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string | null> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    for (const selector of selectors) {
+      if (await isSelectorVisible(page, selector)) {
+        return selector;
+      }
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+  return null;
+}
+
+async function hasVisibleSelector(page: AutomationPage, selectors: string[]): Promise<boolean> {
+  for (const selector of selectors) {
+    if (await isSelectorVisible(page, selector)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function isSelectorVisible(page: AutomationPage, selector: string): Promise<boolean> {
+  return page.evaluate((targetSelector: string) => {
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    return Array.from(document.querySelectorAll(targetSelector)).some(isVisible);
+  }, selector).catch(() => false);
+}
+
+async function readPageText(page: AutomationPage, maxLength: number): Promise<string> {
+  return page.evaluate((maxLength: number) => String(document.body?.innerText || "").slice(0, maxLength), maxLength);
+}
+
+async function recordPhoneSignupFailureEvidence(
+  page: AutomationPage,
+  artifactsDir: string,
+  phoneAttempt: number,
+  error: unknown,
+): Promise<void> {
+  const body = await readPageText(page, 1200).catch(() => "");
+  await recordPageSnapshot(page, {
+    label: "phone-signup-failed",
+    level: "warn",
+    emoji: "📵",
+    message: "手机号优先注册阶段失败",
+    meta: {
+      phoneAttempt,
+      message: errorMessage(error),
+      url: page.url(),
+      body: summarizeText(body, 600),
+    },
+  }).catch(() => undefined);
+  await saveScreenshot(page, artifactsDir, `phone-signup-failed-${phoneAttempt}`).catch(() => undefined);
+}
+
+function isPhoneSignupCompletionUrl(value: string): boolean {
+  const url = String(value || "").toLowerCase();
+  return url.includes("chatgpt.com") && !url.includes("/auth/");
+}
+
+function isPhoneSignupOAuthContinuationUrl(value: string): boolean {
+  const url = String(value || "").toLowerCase();
+  if (url.includes("__cf_chl_")) {
+    return false;
+  }
+  return url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize");
+}
+
+async function assertPageNotStopped(page: AutomationPage): Promise<void> {
+  const assertNotStopped = page?.__assertNotStopped;
+  if (typeof assertNotStopped === "function") {
+    await assertNotStopped();
+  }
+}
+
+async function delayWithPageStopCheck(page: AutomationPage, timeoutMs: number): Promise<void> {
+  const totalMs = Math.max(0, Number(timeoutMs) || 0);
+  const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
+  let remainingMs = totalMs;
+
+  await assertPageNotStopped(page);
+  while (remainingMs > 0) {
+    const sleepMs = Math.min(chunkMs, remainingMs);
+    await new Promise(resolve => setTimeout(resolve, sleepMs));
+    remainingMs -= sleepMs;
+    await assertPageNotStopped(page);
+  }
+}
+
+function createStepResult(page: AutomationPage, name: string, action: string, skipped: boolean): SignupStepResult {
+  return {
+    name,
+    action,
+    url: page.url(),
+    skipped,
+  };
+}
+
+function normalizeText(value: unknown): string {
+  return String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function summarizeText(value: string, maxLength = 240): string {
+  const text = String(value || "").replace(/\s+/g, " ").trim();
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
+}
+
+function maskPhoneNumber(value: string): string {
+  const raw = String(value || "");
+  const digits = raw.replace(/\D/g, "");
+  if (digits.length <= 4) {
+    return raw ? "***" : "";
+  }
+  return `${raw.startsWith("+") ? "+" : ""}${"*".repeat(Math.max(4, digits.length - 4))}${digits.slice(-4)}`;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error
+    ? String(error.message || "")
+    : String(error || "");
+}
+
+export const __test__ = {
+  classifyPhoneSignupText,
+  isPhoneSignupCompletionUrl,
+  isPhoneSignupOAuthContinuationUrl,
+  maskPhoneNumber,
+  runChatgptPhoneSignupFlow,
+};

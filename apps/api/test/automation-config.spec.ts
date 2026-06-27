@@ -11,6 +11,7 @@ describe("automation config env loading", () => {
       BROWSER_PROFILE: "fingerprint-chromium",
       BROWSER_PATH: "./runtime/browser/ungoogled-chromium-144.0.7559.132-1-x86_64.AppImage",
       SLOW_MO: "25",
+      SIGNUP_SCENARIO: "chatgpt-phone-first",
       START_URL: "https://chatgpt.com",
       LOCALE: "zh-CN",
       ACCEPT_LANGUAGE: "zh-CN,zh;q=0.9",
@@ -69,6 +70,7 @@ describe("automation config env loading", () => {
 
     expect(resolved.browser.profile).toBe("fingerprint-chromium");
     expect(resolved.package.slowMo).toBe(25);
+    expect(resolved.signupScenario).toBe("chatgpt-phone-first");
     expect(resolved.browser.locale).toBe("zh-CN");
     expect(resolved.package.cloakbrowser.humanize).toBe(false);
     expect(resolved.package.cloakbrowser.humanPreset).toBe("default");
@@ -123,6 +125,7 @@ describe("automation config env loading", () => {
 
   it("uses SMS env values as runtime defaults for database-backed settings", () => {
     const defaults = defaultRuntimeOverridesFromEnv({
+      SIGNUP_SCENARIO: "chatgpt-phone-first",
       SMS_PROVIDER: "herosms",
       SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS: "4",
       HERO_SMS_API_KEY: "hero-key",
@@ -154,6 +157,7 @@ describe("automation config env loading", () => {
       SMSBOWER_POLL_INTERVAL_MS: "2500",
     });
 
+    expect(defaults.signupScenario).toBe("chatgpt-phone-first");
     expect(defaults.sms).toEqual({
       provider: "herosms",
       smsMaxSuccessfulTokenBindings: 4,
@@ -200,6 +204,7 @@ describe("automation config env loading", () => {
   it("defaults HeroSMS to Japan with a three-resend polling window", () => {
     const defaults = defaultRuntimeOverrides();
 
+    expect(defaults.signupScenario).toBe("chatgpt");
     expect(defaults.sms).toEqual(expect.objectContaining({
       heroSmsCountry: 182,
       heroSmsOperator: "",
@@ -240,6 +245,7 @@ describe("automation config env loading", () => {
     });
 
     const overrides = defaultRuntimeOverrides();
+    overrides.signupScenario = "chatgpt-phone-first";
     overrides.mail = {
       ...overrides.mail,
       provider: "mailpool",
@@ -257,6 +263,7 @@ describe("automation config env loading", () => {
 
     const resolved = applyRuntimeOverrides(bootConfig, overrides);
 
+    expect(resolved.signupScenario).toBe("chatgpt-phone-first");
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.package.cloakbrowser.humanPreset).toBe("careful");
     expect(resolved.mail.apiBase).toBe("https://cloudmail.example.com");
@@ -275,5 +282,11 @@ describe("automation config env loading", () => {
       BROWSER_PROFILE: "fingerprint-chromium",
       BROWSER_PATH: "",
     })).toThrow("fingerprint-chromium profile requires BROWSER_PATH");
+  });
+
+  it("rejects unsupported signup scenarios", () => {
+    expect(() => loadConfigFromEnv({
+      SIGNUP_SCENARIO: "phone-only",
+    })).toThrow("Unsupported signup scenario");
   });
 });

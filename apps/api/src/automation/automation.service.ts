@@ -167,7 +167,15 @@ export class AutomationService {
     });
     identity.runId = runId;
     const startedAt = nowIso();
-    if (smsActivationBroker) {
+    const shouldPreacquireSms = Boolean(smsActivationBroker)
+      && shouldPreacquireSmsBeforeBrowser(config, oauthOnly);
+    if (smsActivationBroker && !shouldPreacquireSms) {
+      logger.info("SMS 已启用，手机号优先注册调试模式延迟到表单提交前申请手机号", {
+        provider: config.sms.provider,
+        ...buildSmsPreflightLogMeta(config),
+      });
+    }
+    if (smsActivationBroker && shouldPreacquireSms) {
       try {
         logger.info("SMS 已启用，启动浏览器前预先申请手机号", {
           provider: config.sms.provider,
@@ -587,6 +595,13 @@ export class AutomationService {
             tokenStored: Boolean(tokenSnapshot),
           });
           smsBindingAttempted = Boolean(identity.smsActivationBroker && !identity.reservedSmsActivation);
+          if (smsBindingAttempted) {
+            await confirmSmsActivationSuccess({
+              identity,
+              tokenSnapshot,
+              logger,
+            });
+          }
           runCompletedSuccessfully = true;
           if (identity.mailboxAccount) {
             try {
@@ -984,10 +999,41 @@ function shouldFinalizeWithOAuth(flowResult: { finalUrl: string; stepResults?: A
         .filter((step) => !step.skipped)
         .map((step) => step.name),
     );
-    return completed.has("submit-verification-code") || completed.has("submit-password-step");
+    return completed.has("submit-verification-code")
+      || completed.has("submit-phone-code")
+      || completed.has("submit-password-step");
   }
 
   return false;
+}
+
+async function confirmSmsActivationSuccess(params: {
+  identity: AutomationIdentity;
+  tokenSnapshot: TokenSnapshot;
+  logger: RunLogger;
+}): Promise<void> {
+  const { identity, tokenSnapshot, logger } = params;
+  const broker = identity.smsActivationBroker;
+  if (!broker || !identity.runId || !identity.email || !tokenSnapshot.accountId) {
+    return;
+  }
+  try {
+    const confirmed = await broker.confirmAccountSuccess({
+      runId: identity.runId,
+      email: identity.email,
+      accountId: tokenSnapshot.accountId,
+      tokenPresent: Boolean(tokenSnapshot.accessToken || tokenSnapshot.refreshToken),
+    });
+    logger.info("SMS activation 账号成功状态已确认", {
+      confirmed,
+      accountId: tokenSnapshot.accountId,
+    });
+  } catch (error) {
+    logger.warn("SMS activation 账号成功状态确认失败", {
+      accountId: tokenSnapshot.accountId,
+      message: errorMessage(error),
+    });
+  }
 }
 
 function buildTokenSnapshot(runId: string, identity: AutomationIdentity, tokens: OAuthTokenPayload): TokenSnapshot {
@@ -1231,6 +1277,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error
     ? String(error.message || "")
     : String(error || "");
+}
+
+function shouldPreacquireSmsBeforeBrowser(config: AutomationConfig, oauthOnly: boolean): boolean {
+  return oauthOnly
+    || config.signupScenario !== "chatgpt-phone-first"
+    || !config.package.debugKeepBrowserOpen;
 }
 
 function maskPhoneNumber(value: string): string {

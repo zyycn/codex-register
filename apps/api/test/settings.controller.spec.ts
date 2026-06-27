@@ -60,7 +60,7 @@ describe("SettingsController", () => {
     const config = await controller.getIntegrations();
 
     expect(config).not.toHaveProperty("flowDelayMs");
-    expect(config).not.toHaveProperty("signupScenario");
+    expect(config).toHaveProperty("signupScenario", "chatgpt");
     expect(config).not.toHaveProperty("mailPoolEmail");
     expect(config).not.toHaveProperty("mailDuckEmail");
     expect(config).not.toHaveProperty("mailDuckToken");
@@ -82,6 +82,7 @@ describe("SettingsController", () => {
     } as any);
 
     const result = await controller.updateIntegrations({
+      signupScenario: "chatgpt-phone-first",
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
@@ -89,13 +90,16 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_automation_config", {
+      signupScenario: "chatgpt-phone-first",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
       provider: "mailpool",
     });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
       provider: "none",
     });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_sub2api_config", {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
@@ -162,7 +166,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
       provider: "herosms",
       smsMaxSuccessfulTokenBindings: 4,
       heroSmsApiKey: "hero-key",
@@ -207,7 +211,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
       provider: "sms-pool",
       smsMaxSuccessfulTokenBindings: 5,
       smsPoolApiKey: "sms-pool-key",
@@ -252,7 +256,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sms_config", {
       provider: "smsbower",
       smsMaxSuccessfulTokenBindings: 4,
       smsBowerApiKey: "smsbower-key",
@@ -530,7 +534,7 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
       provider: "cfworker",
       apiBase: "https://mail.example.com",
       adminEmail: "admin@example.com",
@@ -563,7 +567,7 @@ describe("SettingsController", () => {
       mailProvider: "cfworker",
     });
 
-    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_mail_config", {
       provider: "cfworker",
       apiBase: "https://mail.example.com",
       adminEmail: "admin@example.com",

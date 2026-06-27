@@ -8,8 +8,13 @@ import type {
   HumanPreset,
   MailConfig,
   OAuthConfig,
+  SignupScenario,
   SmsConfig,
 } from "../automation/automation.types";
+
+export const DB_BACKED_AUTOMATION_FIELDS = [
+  "signupScenario",
+] as const;
 
 export const DB_BACKED_MAIL_FIELDS = [
   "provider",
@@ -57,10 +62,13 @@ export const DB_BACKED_SMS_FIELDS = [
 
 type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
 type DbBackedSmsField = (typeof DB_BACKED_SMS_FIELDS)[number];
+type DbBackedAutomationField = (typeof DB_BACKED_AUTOMATION_FIELDS)[number];
 export type RuntimeMailOverrides = Partial<Pick<MailConfig, DbBackedMailField>>;
 export type RuntimeSmsOverrides = Partial<Pick<SmsConfig, DbBackedSmsField>>;
+export type RuntimeAutomationOverrides = Partial<Pick<AutomationConfig, DbBackedAutomationField>>;
 
 export type RuntimeConfigOverrides = {
+  signupScenario?: SignupScenario;
   mail?: RuntimeMailOverrides;
   sms?: RuntimeSmsOverrides;
   sub2apiEnabled?: boolean;
@@ -76,6 +84,7 @@ export function loadConfigFromEnv(source?: Record<string, string | undefined>): 
 
 export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
   return {
+    signupScenario: "chatgpt",
     mail: {
       provider: "mailpool",
       apiBase: "",
@@ -131,6 +140,7 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
   const raw = buildRawConfigFromEnv(source ?? readMergedEnvSource());
   return {
     ...fallback,
+    signupScenario: normalizeSignupScenario(raw.signupScenario),
     sms: pickRuntimeSmsOverrides(normalizeSmsConfig(readObject(raw.sms))),
   };
 }
@@ -195,7 +205,7 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
       databasePath: resolveFromAppRoot(source.databasePath ?? ""),
       cloakbrowser: normalizeCloakBrowserConfig(readObject(source.cloakbrowser)),
     },
-    signupScenario: "chatgpt" as const,
+    signupScenario: normalizeSignupScenario(source.signupScenario),
     startUrl: String(source.startUrl ?? "").trim(),
     mail: normalizeMailConfig(readObject(source.mail)),
     sms: normalizeSmsConfig(readObject(source.sms)),
@@ -242,6 +252,10 @@ export function applyRuntimeOverrides(
         applySmsOverride(config.sms, key, next);
       }
     }
+  }
+
+  if (overrides.signupScenario !== undefined) {
+    config.signupScenario = normalizeSignupScenario(overrides.signupScenario);
   }
 
   if (overrides.sub2apiEnabled !== undefined) {
@@ -378,6 +392,14 @@ export function normalizeSmsProvider(value: unknown): string {
   throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool / smsbower。`);
 }
 
+export function normalizeSignupScenario(value: unknown): SignupScenario {
+  const scenario = String(value || "chatgpt").trim().toLowerCase();
+  if (scenario === "chatgpt" || scenario === "chatgpt-phone-first") {
+    return scenario;
+  }
+  throw new Error(`Unsupported signup scenario: ${value}. 当前仅支持 chatgpt / chatgpt-phone-first。`);
+}
+
 function normalizePhoneNumberDigits(value: unknown): string {
   return String(value ?? "").replace(/\D/g, "");
 }
@@ -462,7 +484,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     browserProfile: source.BROWSER_PROFILE ?? "default",
     browserPath: source.BROWSER_PATH ?? "",
     slowMo: resolveNumberEnv(source.SLOW_MO, 0),
-    signupScenario: "chatgpt",
+    signupScenario: source.SIGNUP_SCENARIO ?? "chatgpt",
     startUrl: source.START_URL ?? "https://chatgpt.com",
     locale: source.LOCALE ?? "zh-CN",
     acceptLanguage: source.ACCEPT_LANGUAGE ?? "zh-CN,zh;q=0.9,en;q=0.8",

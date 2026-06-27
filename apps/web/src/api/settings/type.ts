@@ -1,4 +1,7 @@
+export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
+
 export interface IntegrationSettings {
+  signupScenario: SignupScenario;
   mailProvider: string;
   mailApiBase: string;
   mailAdminEmail: string;

@@ -3507,7 +3507,7 @@ function normalizeOAuthDialCode(countryDialCode: string | null | undefined): str
   return String(countryDialCode ?? "").replace(/\D/g, "");
 }
 
-async function fillOAuthPhoneNumber(
+export async function fillOAuthPhoneNumber(
   page: AutomationPage,
   phoneInput: OAuthPhoneInput,
   timeoutMs: number,

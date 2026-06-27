@@ -12,6 +12,7 @@ import {
 } from "./browser.utils";
 import type { AutomationConfig, AutomationIdentity, AutomationPage, AutomationResponse, RunLogger } from "./automation.types";
 import { MAIL_VERIFICATION_TIMEOUT_MS, waitForVerificationCodeWithResend } from "./verification-code";
+import { runChatgptPhoneSignupFlow } from "./phone-signup-flow";
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
 const CHATGPT_EMAIL_LOGIN_BUTTON = [
@@ -178,6 +179,15 @@ export async function runSignupFlow({
 
   if (scenario === "chatgpt") {
     await runChatgptSignup({
+      page,
+      context,
+      artifactsDir,
+      timeoutMs,
+      logger,
+      stepResults,
+    });
+  } else if (scenario === "chatgpt-phone-first") {
+    await runChatgptPhoneSignupFlow({
       page,
       context,
       artifactsDir,

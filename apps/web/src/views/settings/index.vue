@@ -24,12 +24,14 @@ import {
 import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService, Sub2ApiGroup } from "@/api/settings/type";
 import MailSettingsCard from "./components/MailSettingsCard.vue";
 import NodeProxySettingsCard from "./components/NodeProxySettingsCard.vue";
+import RegistrationSettingsCard from "./components/RegistrationSettingsCard.vue";
 import ScheduleSettingsCard from "./components/ScheduleSettingsCard.vue";
 import SmsSettingsCard from "./components/SmsSettingsCard.vue";
 import Sub2ApiSettingsCard from "./components/Sub2ApiSettingsCard.vue";
 import type { SettingsNotice } from "./types";
 
 const savingMail = ref(false);
+const savingRegistration = ref(false);
 const savingSms = ref(false);
 const savingSub2Api = ref(false);
 const savingSchedule = ref(false);
@@ -56,6 +58,7 @@ const smsBowerCountriesLoading = shallowRef(false);
 const sub2ApiGroups = ref<Sub2ApiGroup[]>([]);
 const sub2ApiGroupsLoading = shallowRef(false);
 const integrationSettings = ref<IntegrationSettings>({
+  signupScenario: "chatgpt",
   mailProvider: "mailpool",
   mailApiBase: "",
   mailAdminEmail: "",
@@ -117,11 +120,12 @@ const nodeProxySettings = ref<NodeProxySettings>({
   nodes: [],
 });
 
-type SettingsCardKey = "mail" | "sms" | "sub2api" | "schedule" | "nodeProxy";
+type SettingsCardKey = "registration" | "mail" | "sms" | "sub2api" | "schedule" | "nodeProxy";
 const NODE_PROXY_DELAY_CONCURRENCY = 6;
 
-const activeSection = shallowRef<SettingsCardKey>("mail");
+const activeSection = shallowRef<SettingsCardKey>("registration");
 const sectionOptions: Array<{ key: SettingsCardKey; label: string }> = [
+  { key: "registration", label: "注册" },
   { key: "mail", label: "邮件" },
   { key: "sms", label: "短信" },
   { key: "sub2api", label: "Sub2API" },
@@ -416,7 +420,9 @@ function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): voi
   }
 }
 
-async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Promise<void> {
+type IntegrationSettingsSection = "registration" | "mail" | "sms" | "sub2api";
+
+async function saveIntegrationSettings(section: IntegrationSettingsSection): Promise<void> {
   const savingRef = resolveIntegrationSavingRef(section);
   if (savingRef.value) {
     return;
@@ -437,7 +443,10 @@ async function saveIntegrationSettings(section: "mail" | "sms" | "sub2api"): Pro
   }
 }
 
-function resolveIntegrationSavingRef(section: "mail" | "sms" | "sub2api") {
+function resolveIntegrationSavingRef(section: IntegrationSettingsSection) {
+  if (section === "registration") {
+    return savingRegistration;
+  }
   if (section === "mail") {
     return savingMail;
   }
@@ -447,7 +456,10 @@ function resolveIntegrationSavingRef(section: "mail" | "sms" | "sub2api") {
   return savingSub2Api;
 }
 
-function integrationSaveTitle(section: "mail" | "sms" | "sub2api"): string {
+function integrationSaveTitle(section: IntegrationSettingsSection): string {
+  if (section === "registration") {
+    return "注册模式";
+  }
   if (section === "mail") {
     return "邮件配置";
   }
@@ -457,7 +469,7 @@ function integrationSaveTitle(section: "mail" | "sms" | "sub2api"): string {
   return "Sub2API";
 }
 
-function integrationSaveSuccessTitle(section: "mail" | "sms" | "sub2api"): string {
+function integrationSaveSuccessTitle(section: IntegrationSettingsSection): string {
   return `${integrationSaveTitle(section)}已保存`;
 }
 
@@ -743,7 +755,15 @@ onBeforeUnmount(() => {
         </BaseButton>
       </div>
 
-      <div v-if="activeSection === 'mail'" class="w-full min-w-0">
+      <div v-if="activeSection === 'registration'" class="w-full min-w-0">
+        <RegistrationSettingsCard
+          :model-value="integrationSettings"
+          :saving="savingRegistration"
+          @update:model-value="handleIntegrationSettingsUpdate"
+          @save="saveIntegrationSettings('registration')"
+        />
+      </div>
+      <div v-else-if="activeSection === 'mail'" class="w-full min-w-0">
         <MailSettingsCard
           :model-value="integrationSettings"
           :saving="savingMail"

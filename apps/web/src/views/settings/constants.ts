@@ -1,3 +1,8 @@
+export const signupScenarioOptions = [
+  { label: "邮箱优先", value: "chatgpt" },
+  { label: "手机号优先", value: "chatgpt-phone-first" },
+];
+
 export const mailOptions = [
   { label: "CF 自建邮箱", value: "cfworker" },
   { label: "邮箱池+自建", value: "mailpool" },

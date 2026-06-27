@@ -991,6 +991,67 @@ describe("AutomationService.runOnce", () => {
     expect(runJson.email).toBe("");
   });
 
+  it("delays SMS acquisition for phone-first debug runs until the phone form is reached", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      signupScenario: "chatgpt-phone-first" as const,
+      package: {
+        ...buildConfig(baseDir).package,
+        debugKeepBrowserOpen: true,
+      },
+      sms: {
+        ...buildConfig(baseDir).sms,
+        provider: "herosms",
+        heroSmsApiKey: "key-1",
+      },
+    };
+
+    const page = {
+      url: () => "https://chatgpt.com/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserContext = {
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-phone-debug"),
+        runId: "run-phone-debug",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const broker = {
+      getActivation: jest.fn().mockResolvedValue({
+        activationId: "act-delayed",
+        phoneNumber: "818012345678",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      }),
+    };
+    jest.spyOn(signupFlow, "runSignupFlow").mockRejectedValue(new Error("phone entry debug stop"));
+
+    const service = createService({
+      browserService,
+      smsProviderService: {
+        create: jest.fn().mockReturnValue(broker),
+      },
+    });
+    const result = await service.runOnce({ config });
+
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("phone entry debug stop");
+    expect(browserService.launch).toHaveBeenCalledTimes(1);
+    expect(broker.getActivation).not.toHaveBeenCalled();
+  });
+
   it("cancels a pre-acquired SMS attempt when the run fails before phone usage", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = {

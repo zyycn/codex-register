@@ -22,7 +22,7 @@ export type AutomationNodeProxySelection = {
 
 type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
-type SignupScenario = "chatgpt";
+export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
 export type HumanPreset = "default" | "careful";
 
 export type JsonObject = Record<string, unknown>;

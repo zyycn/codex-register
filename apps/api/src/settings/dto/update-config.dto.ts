@@ -3,6 +3,10 @@ import { IsOptional, IsString } from "class-validator";
 export class UpdateConfigDto {
   @IsOptional()
   @IsString()
+  signupScenario?: string;
+
+  @IsOptional()
+  @IsString()
   mailProvider?: string;
 
   @IsOptional()
