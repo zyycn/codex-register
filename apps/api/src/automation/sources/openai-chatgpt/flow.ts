@@ -20,10 +20,10 @@ import {
 const SESSION_FETCH_TIMEOUT_MS = 60_000;
 const SESSION_FETCH_RETRY_DELAY_MS = 2000;
 const SESSION_FETCH_RETURN_URL = "https://chatgpt.com/";
-const WORKSPACE_SWITCH_URL = "https://auth.openai.com/workspace";
-const WORKSPACE_SWITCH_RETURN_URL = "https://chatgpt.com/";
 const WORKSPACE_SWITCH_TIMEOUT_MS = 20_000;
 const WORKSPACE_SWITCH_POST_CLICK_DELAY_MS = 2000;
+const WORKSPACE_ACCOUNT_SWITCH_URL = "https://chatgpt.com/";
+const WORKSPACE_ACCOUNT_SWITCH_DELAY_MS = 2000;
 const WORKSPACE_JOIN_INTERVAL_MS = 1500;
 const WORKSPACE_JOIN_MAX_RETRIES = 3;
 const WORKSPACE_JOIN_RETRY_DELAY_MS = 5000;
@@ -36,6 +36,7 @@ const OPENAI_CHATGPT_SESSION_COOKIE_NAMES = [
 
 type OpenAiChatgptSession = {
   accessToken: string;
+  sessionToken: string;
   email: string;
   accountId: string;
   expiresIn: number;
@@ -106,18 +107,23 @@ export async function runOpenAiChatgptFlow(context: AutomationSourceDriverContex
   const shouldSwitchWorkspaceContext = hasSuccessfulWorkspaceResult
     && (!preferredWorkspaceId || bootstrapSession?.accountId !== preferredWorkspaceId);
 
+  let session: OpenAiChatgptSession | null = null;
   if (shouldSwitchWorkspaceContext) {
-    await runAutomationStep(stepResults, "workspace-switch-context", async () => switchWorkspaceContext({
+    session = await runAutomationStep(stepResults, "workspace-switch-context", async () => switchWorkspaceContext({
       page,
       timeoutMs: context.timeoutMs,
       logger,
+      workspaceId: preferredWorkspaceId,
+      sessionToken: bootstrapSession?.sessionToken || "",
     }));
   }
 
-  const session = await runAutomationStep(stepResults, "fetch-session-token", async () => fetchOpenAiChatgptSession({
-    page,
-    timeoutMs: context.timeoutMs,
-  }));
+  if (!session) {
+    session = await runAutomationStep(stepResults, "fetch-session-token", async () => fetchOpenAiChatgptSession({
+      page,
+      timeoutMs: context.timeoutMs,
+    }));
+  }
 
   const resolvedEmail = session.email || bootstrapSession?.email || identity.email;
   if (resolvedEmail) {
@@ -258,6 +264,7 @@ function parseOpenAiChatgptSessionPayload(payload: unknown): OpenAiChatgptSessio
   if (!accessToken) {
     throw new Error("ChatGPT session 未返回 accessToken，请确认当前页面已登录");
   }
+  const sessionToken = String(source.sessionToken ?? "").trim();
 
   const claims = decodeJwtPayload(accessToken);
   const auth = readObject(claims["https://api.openai.com/auth"]);
@@ -269,6 +276,7 @@ function parseOpenAiChatgptSessionPayload(payload: unknown): OpenAiChatgptSessio
 
   return {
     accessToken,
+    sessionToken,
     email,
     accountId,
     expiresIn: Number.isFinite(exp) ? Math.max(0, exp - Math.floor(Date.now() / 1000)) : 0,
@@ -309,38 +317,19 @@ async function switchWorkspaceContext(params: {
   page: AutomationPage;
   timeoutMs: number;
   logger: RunLogger;
-}): Promise<void> {
+  workspaceId: string;
+  sessionToken: string;
+}): Promise<OpenAiChatgptSession> {
   params.logger.info("准备切换到 Workspace 上下文", {
-    url: WORKSPACE_SWITCH_URL,
+    workspaceId: params.workspaceId,
   });
 
-  await params.page.goto(WORKSPACE_SWITCH_URL, {
-    waitUntil: "domcontentloaded",
-    timeout: Math.min(Math.max(params.timeoutMs, 0), WORKSPACE_SWITCH_TIMEOUT_MS),
-  });
-  await waitForPageSettled(params.page, params.timeoutMs, {
-    timeoutMs: 5000,
-    postIdleDelayMs: 300,
-  });
-
-  const result = await clickFirstWorkspaceCandidate(params.page);
-
-  if (!result?.ok) {
-    throw new Error(`Workspace 切换页未找到可点击项: ${String(result?.reason || "unknown")} ${String(result?.detail || "").trim()}`.trim());
+  const sessionToken = String(params.sessionToken || "").trim();
+  if (!sessionToken) {
+    throw new Error("Workspace session 切换缺少 ChatGPT sessionToken");
   }
 
-  params.logger.success("Workspace 切换项已点击", {
-    text: result.text,
-    href: result.href,
-  });
-
-  await sleep(WORKSPACE_SWITCH_POST_CLICK_DELAY_MS);
-  await waitForPageSettled(params.page, params.timeoutMs, {
-    timeoutMs: 5000,
-    postIdleDelayMs: 500,
-  });
-
-  await params.page.goto(WORKSPACE_SWITCH_RETURN_URL, {
+  await params.page.goto(WORKSPACE_ACCOUNT_SWITCH_URL, {
     waitUntil: "domcontentloaded",
     timeout: Math.min(Math.max(params.timeoutMs, 0), WORKSPACE_SWITCH_TIMEOUT_MS),
   });
@@ -348,6 +337,56 @@ async function switchWorkspaceContext(params: {
     timeoutMs: 5000,
     postIdleDelayMs: 500,
   });
+
+  const result = await params.page.evaluate(async (input) => {
+    const response = await fetch("/account-switch/switch", {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "content-type": "application/json",
+        "OAI-Account-Switch-Session-Token": input.sessionToken,
+      },
+      body: JSON.stringify({
+        workspaceAccountId: input.workspaceId,
+      }),
+    });
+    const text = await response.text();
+    let json: unknown = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    return {
+      ok: response.ok,
+      status: response.status,
+      text: text.slice(0, 400),
+      json,
+    };
+  }, {
+    workspaceId: params.workspaceId,
+    sessionToken,
+  });
+
+  if (!result.ok) {
+    throw new Error(`Workspace session 切换失败: HTTP ${result.status} ${String(result.text || "").trim()}`.trim());
+  }
+
+  await sleep(WORKSPACE_ACCOUNT_SWITCH_DELAY_MS);
+  const session = await fetchOpenAiChatgptSession({
+    page: params.page,
+    timeoutMs: params.timeoutMs,
+  });
+
+  if (session.accountId !== params.workspaceId) {
+    throw new Error(`Workspace session 切换后仍未命中目标 workspace: expected ${params.workspaceId}, got ${session.accountId || "empty"}`);
+  }
+
+  params.logger.success("Workspace session 已切换到目标上下文", {
+    workspaceId: params.workspaceId,
+  });
+
+  return session;
 }
 
 async function ensureOpenAiChatgptSessionContext(
@@ -494,6 +533,23 @@ async function readOpenAiChatgptSessionCookie(browserContext: AutomationSourceDr
     if (value) {
       return value;
     }
+    const chunks = cookies
+      .map((item) => ({
+        name: String(item.name || "").trim(),
+        value: String(item.value || ""),
+      }))
+      .map((item) => {
+        const match = item.name.match(new RegExp(`^${escapeRegExp(name)}\\.(\\d+)$`));
+        return match
+          ? { index: Number(match[1]), value: item.value }
+          : null;
+      })
+      .filter((item): item is { index: number; value: string } => item !== null)
+      .sort((left, right) => left.index - right.index);
+    const chunkedValue = chunks.map((item) => item.value).join("").trim();
+    if (chunkedValue) {
+      return chunkedValue;
+    }
   }
   return "";
 }
@@ -622,6 +678,10 @@ function readObject(value: unknown): JsonObject | null {
     : null;
 }
 
+function escapeRegExp(value: string): string {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -629,5 +689,6 @@ function sleep(ms: number): Promise<void> {
 export const __test__ = {
   parseOpenAiChatgptSessionPayload,
   parseWorkspaceIds,
+  readOpenAiChatgptSessionCookie,
   shouldFinalizeOpenAiChatgpt,
 };

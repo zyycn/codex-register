@@ -55,10 +55,12 @@ describe("OpenAI ChatGPT source driver", () => {
       user: {
         email: "user@example.com",
       },
+      sessionToken: "session-token",
     });
 
     expect(payload.email).toBe("user@example.com");
     expect(payload.accountId).toBe("chatgpt-account-1");
+    expect(payload.sessionToken).toBe("session-token");
     expect(payload.expiresIn).toBeGreaterThan(0);
   });
 
@@ -68,6 +70,17 @@ describe("OpenAI ChatGPT source driver", () => {
       "ws-2",
       "ws-3",
     ]);
+  });
+
+  it("reads chunked ChatGPT session cookies", async () => {
+    const value = await __test__.readOpenAiChatgptSessionCookie({
+      cookies: jest.fn(async () => [
+        { name: "__Secure-next-auth.session-token.1", value: "part-2" },
+        { name: "__Secure-next-auth.session-token.0", value: "part-1" },
+      ]),
+    } as any);
+
+    expect(value).toBe("part-1part-2");
   });
 });
 
