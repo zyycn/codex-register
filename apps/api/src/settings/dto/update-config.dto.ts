@@ -150,6 +150,14 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  openaiChatgptWorkspaceIds?: string;
+
+  @IsOptional()
+  @IsString()
+  openaiChatgptWorkspaceAction?: string;
+
+  @IsOptional()
+  @IsString()
   grokWebchat2ApiUrl?: string;
 
   @IsOptional()

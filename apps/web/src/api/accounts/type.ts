@@ -3,10 +3,11 @@ export interface AccountRecord {
   email: string;
   password: string;
   status: string;
-  source: "openai-codex" | "grok" | string;
-  credentialType: "oauth_refresh_token" | "grok_sso_cookie" | string;
+  source: "openai-codex" | "openai-chatgpt" | "grok" | string;
+  credentialType: "oauth_refresh_token" | "session_access_token" | "grok_sso_cookie" | string;
   credentialPresent: boolean;
   phoneNumber?: string | null;
+  accessToken?: string | null;
   refreshToken?: string | null;
   updatedAt?: string;
   sub2apiStatus?: string;

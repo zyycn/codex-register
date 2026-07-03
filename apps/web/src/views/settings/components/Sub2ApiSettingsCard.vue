@@ -4,7 +4,8 @@ import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
-import type { AutomationSource, IntegrationSettings, Sub2ApiGroup } from "@/api/settings/type";
+import BaseTextarea from "@/components/ui/BaseTextarea.vue";
+import type { AutomationSource, IntegrationSettings, OpenAiWorkspaceAction, Sub2ApiGroup } from "@/api/settings/type";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
@@ -28,7 +29,13 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
 
 const sourceOptions: Array<{ label: string; value: AutomationSource }> = [
   { label: "OpenAI / Codex", value: "openai-codex" },
+  { label: "OpenAI / ChatGPT Session", value: "openai-chatgpt" },
   { label: "Grok", value: "grok" },
+];
+
+const workspaceActionOptions: Array<{ label: string; value: OpenAiWorkspaceAction }> = [
+  { label: "Request", value: "request" },
+  { label: "Accept", value: "accept" },
 ];
 
 const sourceCopy: Record<AutomationSource, {
@@ -43,6 +50,12 @@ const sourceCopy: Record<AutomationSource, {
     detail: "注册完成后保存 refresh token，并可同步到 Sub2API。",
     saveLabel: "保存 OpenAI 来源",
   },
+  "openai-chatgpt": {
+    badge: "OpenAI",
+    title: "OpenAI / ChatGPT Session",
+    detail: "注册完成后直接读取已登录 session access token，可按配置触发 workspace request/accept。",
+    saveLabel: "保存 ChatGPT 来源",
+  },
   "grok": {
     badge: "Grok",
     title: "Grok",
@@ -52,7 +65,13 @@ const sourceCopy: Record<AutomationSource, {
 };
 
 function currentSource(): AutomationSource {
-  return props.modelValue.automationSource === "grok" ? "grok" : "openai-codex";
+  if (props.modelValue.automationSource === "grok") {
+    return "grok";
+  }
+  if (props.modelValue.automationSource === "openai-chatgpt") {
+    return "openai-chatgpt";
+  }
+  return "openai-codex";
 }
 
 function selectedGroupIds(): string[] {
@@ -117,7 +136,7 @@ function normalizeGroupIds(values: string[]): string {
         </div>
       </div>
 
-      <div v-if="currentSource() === 'openai-codex'" class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
+      <div v-if="currentSource() !== 'grok'" class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
         <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">Sub2API URL</label>
           <div class="mt-2">
@@ -182,6 +201,33 @@ function normalizeGroupIds(values: string[]): string {
             </div>
           </div>
         </div>
+        <template v-if="currentSource() === 'openai-chatgpt'">
+          <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">Workspace 动作</label>
+            <div class="mt-2">
+              <BaseSelect
+                :model-value="props.modelValue.openaiChatgptWorkspaceAction"
+                :options="workspaceActionOptions"
+                size="sm"
+                @update:model-value="updateField('openaiChatgptWorkspaceAction', $event as OpenAiWorkspaceAction)"
+              />
+            </div>
+          </div>
+          <div class="min-w-0 lg:col-span-2">
+            <label class="text-xs text-(--ui-text-muted)">Workspace ID</label>
+            <div class="mt-2">
+              <BaseTextarea
+                :model-value="props.modelValue.openaiChatgptWorkspaceIds"
+                placeholder="多个 ID 用英文逗号或换行分隔"
+                :rows="4"
+                @update:model-value="updateField('openaiChatgptWorkspaceIds', String($event))"
+              />
+            </div>
+            <div class="mt-2 text-xs text-(--ui-text-faint)">
+              当前来源会在拿到 ChatGPT 登录态后，按这里的 ID 顺序执行 {{ props.modelValue.openaiChatgptWorkspaceAction }}。
+            </div>
+          </div>
+        </template>
       </div>
 
       <div v-else class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-2">

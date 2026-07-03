@@ -56,6 +56,8 @@ describe("SettingsController", () => {
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        openaiChatgptWorkspaceIds: "",
+        openaiChatgptWorkspaceAction: "request",
         grokWebchat2ApiUrl: "",
         grokWebchat2ApiAdminKey: "",
       }),
@@ -69,6 +71,8 @@ describe("SettingsController", () => {
     expect(config).not.toHaveProperty("mailDuckToken");
     expect(config).toHaveProperty("automationSource", "openai-codex");
     expect(config).toHaveProperty("signupScenario", "chatgpt");
+    expect(config).toHaveProperty("openaiChatgptWorkspaceIds", "");
+    expect(config).toHaveProperty("openaiChatgptWorkspaceAction", "request");
     expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
     expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
   });
@@ -86,6 +90,8 @@ describe("SettingsController", () => {
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
+        openaiChatgptWorkspaceIds: "",
+        openaiChatgptWorkspaceAction: "request",
         grokWebchat2ApiUrl: "",
         grokWebchat2ApiAdminKey: "",
       }),
@@ -99,6 +105,8 @@ describe("SettingsController", () => {
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: "7",
+      openaiChatgptWorkspaceIds: "ws-1\nws-2",
+      openaiChatgptWorkspaceAction: "accept",
       grokWebchat2ApiUrl: "https://webchat.example.com/admin",
       grokWebchat2ApiAdminKey: "webchat-secret",
     });
@@ -119,6 +127,8 @@ describe("SettingsController", () => {
     });
     expect(setJson).toHaveBeenNthCalledWith(4, "runtime_source_config", {
       automationSource: "grok",
+      openaiChatgptWorkspaceIds: "ws-1\nws-2",
+      openaiChatgptWorkspaceAction: "accept",
       grokWebchat2ApiUrl: "https://webchat.example.com/admin",
       grokWebchat2ApiAdminKey: "webchat-secret",
     });

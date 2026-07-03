@@ -2,7 +2,12 @@ import { Injectable } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { eq } from "drizzle-orm";
 
-import { defaultRuntimeOverridesFromEnv, normalizeAutomationSource, normalizeSignupScenario } from "../common/automation-config";
+import {
+  defaultRuntimeOverridesFromEnv,
+  normalizeAutomationSource,
+  normalizeOpenAiWorkspaceAction,
+  normalizeSignupScenario,
+} from "../common/automation-config";
 import type { RuntimeAutomationOverrides, RuntimeConfigOverrides, RuntimeMailOverrides, RuntimeSmsOverrides } from "../common/automation-config";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
@@ -254,10 +259,12 @@ export class SettingsService {
         sub2apiAccountPriority: fallback.sub2apiAccountPriority ?? 1,
       },
     );
-    const source = await this.ensureJson<Pick<RuntimeConfigOverrides, "automationSource" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
+    const source = await this.ensureJson<Pick<RuntimeConfigOverrides, "automationSource" | "openaiChatgptWorkspaceIds" | "openaiChatgptWorkspaceAction" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
       RUNTIME_SOURCE_SETTINGS_KEY,
       {
         automationSource: fallback.automationSource ?? "openai-codex",
+        openaiChatgptWorkspaceIds: fallback.openaiChatgptWorkspaceIds ?? "",
+        openaiChatgptWorkspaceAction: fallback.openaiChatgptWorkspaceAction ?? "request",
         grokWebchat2ApiUrl: fallback.grokWebchat2ApiUrl ?? "",
         grokWebchat2ApiAdminKey: fallback.grokWebchat2ApiAdminKey ?? "",
       },
@@ -279,6 +286,8 @@ export class SettingsService {
       sub2apiApiKey: sub2api.sub2apiApiKey,
       sub2apiGroupIds: sub2api.sub2apiGroupIds,
       sub2apiAccountPriority: sub2api.sub2apiAccountPriority,
+      openaiChatgptWorkspaceIds: String(source.openaiChatgptWorkspaceIds ?? "").trim(),
+      openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(source.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
       grokWebchat2ApiAdminKey: String(source.grokWebchat2ApiAdminKey ?? "").trim(),
     };

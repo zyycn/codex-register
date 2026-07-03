@@ -8,12 +8,14 @@ import type {
   FingerprintChromiumConfig,
   HumanPreset,
   MailConfig,
+  OpenAiWorkspaceAction,
   OAuthConfig,
   SignupScenario,
   SmsConfig,
 } from "../automation/automation.types";
 
 const OPENAI_CODEX_START_URL = "https://chatgpt.com";
+const OPENAI_CHATGPT_START_URL = "https://chatgpt.com";
 const GROK_START_URL = "https://accounts.x.ai/sign-up?redirect=grok-com";
 
 export const DB_BACKED_MAIL_FIELDS = [
@@ -62,6 +64,8 @@ export const DB_BACKED_SMS_FIELDS = [
 
 export const DB_BACKED_SOURCE_FIELDS = [
   "automationSource",
+  "openaiChatgptWorkspaceIds",
+  "openaiChatgptWorkspaceAction",
   "grokWebchat2ApiUrl",
   "grokWebchat2ApiAdminKey",
 ] as const;
@@ -88,6 +92,8 @@ export type RuntimeConfigOverrides = {
   sub2apiApiKey?: string;
   sub2apiGroupIds?: string;
   sub2apiAccountPriority?: number;
+  openaiChatgptWorkspaceIds?: string;
+  openaiChatgptWorkspaceAction?: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl?: string;
   grokWebchat2ApiAdminKey?: string;
 };
@@ -147,6 +153,8 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     sub2apiApiKey: "",
     sub2apiGroupIds: "",
     sub2apiAccountPriority: 1,
+    openaiChatgptWorkspaceIds: "",
+    openaiChatgptWorkspaceAction: "request",
     grokWebchat2ApiUrl: "",
     grokWebchat2ApiAdminKey: "",
   };
@@ -168,6 +176,8 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
     sub2apiApiKey,
     sub2apiGroupIds: String(env.SUB2API_GROUP_IDS ?? "").trim(),
     sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(env.SUB2API_ACCOUNT_PRIORITY, 1)),
+    openaiChatgptWorkspaceIds: String(raw.openaiChatgptWorkspaceIds ?? "").trim(),
+    openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(raw.openaiChatgptWorkspaceAction),
     grokWebchat2ApiUrl: String(raw.grokWebchat2ApiUrl ?? "").trim(),
     grokWebchat2ApiAdminKey: String(raw.grokWebchat2ApiAdminKey ?? "").trim(),
   };
@@ -246,6 +256,8 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
     sub2apiApiKey: String(source.sub2apiApiKey ?? "").trim(),
     sub2apiGroupIds: String(source.sub2apiGroupIds ?? "").trim(),
     sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(source.sub2apiAccountPriority, 1)),
+    openaiChatgptWorkspaceIds: String(source.openaiChatgptWorkspaceIds ?? "").trim(),
+    openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(source.openaiChatgptWorkspaceAction),
     grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
     grokWebchat2ApiAdminKey: String(source.grokWebchat2ApiAdminKey ?? "").trim(),
   };
@@ -312,6 +324,12 @@ export function applyRuntimeOverrides(
   }
   if (overrides.sub2apiAccountPriority !== undefined) {
     config.sub2apiAccountPriority = Math.round(resolveNonNegativeNumber(overrides.sub2apiAccountPriority, 1));
+  }
+  if (overrides.openaiChatgptWorkspaceIds !== undefined) {
+    config.openaiChatgptWorkspaceIds = String(overrides.openaiChatgptWorkspaceIds ?? "").trim();
+  }
+  if (overrides.openaiChatgptWorkspaceAction !== undefined) {
+    config.openaiChatgptWorkspaceAction = normalizeOpenAiWorkspaceAction(overrides.openaiChatgptWorkspaceAction);
   }
   if (overrides.grokWebchat2ApiUrl !== undefined) {
     config.grokWebchat2ApiUrl = String(overrides.grokWebchat2ApiUrl ?? "").trim();
@@ -587,6 +605,8 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       scope: source.OAUTH_SCOPE ?? "openid profile email offline_access",
       consentPathFragment: source.OAUTH_CONSENT_PATH_FRAGMENT ?? "/sign-in-with-chatgpt/codex/consent",
     },
+    openaiChatgptWorkspaceIds: source.OPENAI_CHATGPT_WORKSPACE_IDS ?? source.CHATGPT_WORKSPACE_IDS ?? "",
+    openaiChatgptWorkspaceAction: source.OPENAI_CHATGPT_WORKSPACE_ACTION ?? source.CHATGPT_WORKSPACE_ACTION ?? "request",
     grokWebchat2ApiUrl: source.GROK_WEBCHAT2API_URL ?? source.WEBCHAT2API_URL ?? "",
     grokWebchat2ApiAdminKey: source.GROK_WEBCHAT2API_ADMIN_KEY ?? source.WEBCHAT2API_ADMIN_KEY ?? "",
   };
@@ -597,10 +617,13 @@ export function normalizeAutomationSource(value: unknown): AutomationSource {
   if (source === "openai" || source === "codex" || source === "openai-codex") {
     return "openai-codex";
   }
+  if (source === "openai-chatgpt" || source === "chatgpt" || source === "openai-session") {
+    return "openai-chatgpt";
+  }
   if (source === "grok") {
     return "grok";
   }
-  throw new Error(`Unsupported automation source: ${value}. 当前仅支持 openai-codex / grok。`);
+  throw new Error(`Unsupported automation source: ${value}. 当前仅支持 openai-codex / openai-chatgpt / grok。`);
 }
 
 export function normalizeSignupScenario(value: unknown): SignupScenario {
@@ -612,12 +635,24 @@ export function normalizeSignupScenario(value: unknown): SignupScenario {
 }
 
 function defaultStartUrlForSource(source: AutomationSource): string {
-  return source === "grok" ? GROK_START_URL : OPENAI_CODEX_START_URL;
+  if (source === "grok") {
+    return GROK_START_URL;
+  }
+  if (source === "openai-chatgpt") {
+    return OPENAI_CHATGPT_START_URL;
+  }
+  return OPENAI_CODEX_START_URL;
 }
 
 function isDefaultStartUrl(value: string): boolean {
   const normalized = value.trim().replace(/\/+$/, "");
-  return normalized === OPENAI_CODEX_START_URL || normalized === GROK_START_URL;
+  return normalized === OPENAI_CODEX_START_URL
+    || normalized === OPENAI_CHATGPT_START_URL
+    || normalized === GROK_START_URL;
+}
+
+export function normalizeOpenAiWorkspaceAction(value: unknown): OpenAiWorkspaceAction {
+  return String(value || "").trim().toLowerCase() === "accept" ? "accept" : "request";
 }
 
 function normalizeBrowserProfile(value: unknown): BrowserProfile {

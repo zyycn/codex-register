@@ -50,6 +50,7 @@ const CHATGPT_EMAIL_VERIFICATION_URL_MARKERS = [
   "/email-verification",
   "/email-otp",
 ];
+const CHATGPT_WORKSPACE_SELECTION_URL = "https://auth.openai.com/workspace";
 const CHATGPT_AUTHORIZE_TRANSITION_URL_MARKERS = [
   "/oauth/authorize",
   "/api/accounts/authorize",
@@ -398,7 +399,7 @@ function buildChatgptSignupSteps(params: {
         await waitForAnySuccess({
           page,
           timeoutMs,
-          urls: ["/about-you", "chatgpt.com"],
+          urls: ["/about-you", "chatgpt.com", CHATGPT_WORKSPACE_SELECTION_URL],
           logger,
         });
       },
@@ -1862,6 +1863,9 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (await hasAnySelector(page, [CHATGPT_OTP_INPUT])) {
     return "otp";
   }
+  if (isWorkspaceSelectionUrl(url)) {
+    return "about_you";
+  }
   if (url.includes("/about-you")) {
     return "about_you";
   }
@@ -1939,6 +1943,10 @@ function isSuccessUrlMatch(currentUrl: string, expectedUrl: string): boolean {
 function isSignupAuthorizeTransitionUrl(rawUrl: string): boolean {
   const url = String(rawUrl || "");
   return CHATGPT_AUTHORIZE_TRANSITION_URL_MARKERS.some((marker) => url.includes(marker));
+}
+
+function isWorkspaceSelectionUrl(rawUrl: string): boolean {
+  return /^https:\/\/auth\.openai\.com\/workspace(?:[/?#]|$)/i.test(String(rawUrl || ""));
 }
 
 function markStableSignupAuthorizeHandoff(page: AutomationPage, rawUrl: string): void {

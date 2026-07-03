@@ -1,4 +1,5 @@
-export type AutomationSource = "openai-codex" | "grok";
+export type AutomationSource = "openai-codex" | "openai-chatgpt" | "grok";
+export type OpenAiWorkspaceAction = "request" | "accept";
 export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
 
 export interface IntegrationSettings {
@@ -44,6 +45,8 @@ export interface IntegrationSettings {
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
   sub2apiAccountPriority: number;
+  openaiChatgptWorkspaceIds: string;
+  openaiChatgptWorkspaceAction: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl: string;
   grokWebchat2ApiAdminKey: string;
 }

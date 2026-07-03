@@ -100,6 +100,8 @@ const integrationSettings = ref<IntegrationSettings>({
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
   sub2apiAccountPriority: 1,
+  openaiChatgptWorkspaceIds: "",
+  openaiChatgptWorkspaceAction: "request",
   grokWebchat2ApiUrl: "",
   grokWebchat2ApiAdminKey: "",
 });
@@ -433,7 +435,7 @@ async function saveIntegrationSettings(section: "registration" | "mail" | "sms" 
   try {
     await updateIntegrationSettings(integrationSettings.value);
     showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
-    if (section === "source" && integrationSettings.value.automationSource === "openai-codex") {
+    if (section === "source" && integrationSettings.value.automationSource !== "grok") {
       await loadSub2ApiGroups({ silent: true });
     }
   }

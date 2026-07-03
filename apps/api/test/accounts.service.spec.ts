@@ -111,6 +111,7 @@ describe("AccountsService.list", () => {
     expect(firstPage.items[0]?.credentialPresent).toBe(true);
     expect(firstPage.items[0]?.password).toBe("secret");
     expect(firstPage.items[0]?.phoneNumber).toBe("818024696504");
+    expect(firstPage.items[0]?.accessToken).toBeNull();
     expect(firstPage.items[0]?.refreshToken).toBe("rt_secret_123");
     expect(firstPage.items[0]).not.toHaveProperty("logsJson");
     expect(firstPage.items[0]).not.toHaveProperty("birthdate");
@@ -174,10 +175,47 @@ describe("AccountsService.list", () => {
 
     sqlite.close();
   });
+
+  it("exposes session access tokens for ChatGPT session accounts without leaking refresh tokens", async () => {
+    const { sqlite, db } = createInMemoryDb();
+    const service = new AccountsService({ db } as any);
+
+    await db.insert(schema.accounts).values([
+      createAccount({
+        id: "account-session",
+        runId: "run-session",
+        email: "session@example.com",
+        source: "openai-chatgpt",
+        credentialType: "session_access_token",
+        refreshTokenPresent: false,
+      }),
+    ]);
+    await db.insert(schema.tokens).values([
+      {
+        id: "token-session",
+        runId: "run-session",
+        email: "session@example.com",
+        accessToken: "session-access",
+        refreshToken: "",
+        idToken: "",
+        expiresIn: 3600,
+        accountId: "session-account",
+        createdAt: "2024-01-03T00:10:00Z",
+      },
+    ]);
+
+    const page = await service.list({ page: 1, pageSize: 10 });
+    const sessionAccount = page.items.find((account) => account.id === "account-session");
+
+    expect(sessionAccount?.accessToken).toBe("session-access");
+    expect(sessionAccount?.refreshToken).toBeNull();
+
+    sqlite.close();
+  });
 });
 
 describe("AccountsService.exportSub2ApiAccounts", () => {
-  it("exports selected account tokens in import JSON format", async () => {
+  it("exports selected account tokens in Sub2-compatible JSON format", async () => {
     const { sqlite, db } = createInMemoryDb();
     const service = new AccountsService({ db } as any);
 
@@ -219,6 +257,17 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
         updatedAt: "2024-01-03T00:30:00Z",
       }),
       createAccount({
+        id: "account-session",
+        runId: "run-session",
+        email: "session@example.com",
+        name: "Session",
+        source: "openai-chatgpt",
+        credentialType: "session_access_token",
+        refreshTokenPresent: false,
+        createdAt: "2024-01-03T00:20:00Z",
+        updatedAt: "2024-01-03T00:20:00Z",
+      }),
+      createAccount({
         id: "account-4",
         runId: "run-4",
         email: "disabled@example.com",
@@ -252,6 +301,17 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
         createdAt: "2024-01-02T00:10:00Z",
       },
       {
+        id: "token-session",
+        runId: "run-session",
+        email: "session@example.com",
+        accessToken: "access-session",
+        refreshToken: "",
+        idToken: "",
+        expiresIn: 3600,
+        accountId: "remote-session",
+        createdAt: "2024-01-03T00:20:10Z",
+      },
+      {
         id: "token-4",
         runId: "run-4",
         email: "disabled@example.com",
@@ -267,6 +327,7 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
     const exported = await service.exportSub2ApiAccounts([
       "account-2",
       "account-1",
+      "account-session",
       "account-2",
       "missing-account",
       "account-3",
@@ -274,20 +335,47 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
       "account-4",
     ]);
 
-    expect(exported).toEqual({
-      accounts: [
-        {
-          token: "access-beta",
-          refreshToken: "refresh-beta",
-          label: "beta@example.com",
-        },
-        {
-          token: "access-alpha",
-          refreshToken: "refresh-alpha",
-          label: "alpha@example.com",
-        },
-      ],
-    });
+    expect(exported.proxies).toEqual([]);
+    expect(exported.exported_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(exported.accounts).toHaveLength(3);
+    expect(exported.accounts[0]).toEqual(expect.objectContaining({
+      name: "beta@example.com",
+      platform: "openai",
+      type: "oauth",
+      credentials: expect.objectContaining({
+        access_token: "access-beta",
+        refresh_token: "refresh-beta",
+        session_token: "",
+        client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
+      }),
+      extra: expect.objectContaining({
+        auth_provider: "openai",
+        source: "openai_oauth",
+      }),
+      concurrency: 10,
+      priority: 1,
+      rate_multiplier: 1,
+      auto_pause_on_expired: true,
+    }));
+    expect(exported.accounts[1]).toEqual(expect.objectContaining({
+      name: "alpha@example.com",
+      credentials: expect.objectContaining({
+        access_token: "access-alpha",
+        refresh_token: "refresh-alpha",
+        session_token: "",
+      }),
+    }));
+    expect(exported.accounts[2]).toEqual(expect.objectContaining({
+      name: "session@example.com",
+      credentials: expect.objectContaining({
+        access_token: "access-session",
+        refresh_token: "",
+        session_token: "",
+      }),
+      extra: expect.objectContaining({
+        source: "chatgpt_web_session",
+      }),
+    }));
 
     sqlite.close();
   });
@@ -296,7 +384,10 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
     const { sqlite, db } = createInMemoryDb();
     const service = new AccountsService({ db } as any);
 
-    await expect(service.exportSub2ApiAccounts([])).resolves.toEqual({ accounts: [] });
+    await expect(service.exportSub2ApiAccounts([])).resolves.toEqual(expect.objectContaining({
+      proxies: [],
+      accounts: [],
+    }));
 
     sqlite.close();
   });

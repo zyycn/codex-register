@@ -88,7 +88,7 @@
           <span :class="sub2apiStatusPillClass(account)">
             {{ sub2apiStatusText(account) }}
           </span>
-          <div v-if="isOpenAiCodexAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus) && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
+          <div v-if="isSub2ApiCapableAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus) && account.sub2apiMessage" class="mt-1 text-xs text-(--ui-text-muted)">
             {{ account.sub2apiMessage }}
           </div>
         </td>
@@ -163,7 +163,7 @@
               {{ isRefreshTokenVisible(selectedAccount.id) ? "隐藏" : "显示" }}
             </BaseButton>
           </div>
-          <div class="mt-2 break-all font-mono text-sm text-(--ui-text)">{{ formatRefreshToken(selectedAccount) }}</div>
+          <div class="mt-2 break-all font-mono text-sm text-(--ui-text)">{{ formatCredentialValue(selectedAccount) }}</div>
         </div>
       </div>
     </BaseDialog>
@@ -292,8 +292,8 @@ const toggleRefreshToken = (accountId: string) => {
 
 const isRefreshTokenVisible = (accountId: string) => revealedAccountIds.value.includes(accountId);
 
-const formatRefreshToken = (account: AccountRecord) => {
-  const token = String(account.refreshToken || "").trim();
+const formatCredentialValue = (account: AccountRecord) => {
+  const token = String(resolveCredentialValue(account) || "").trim();
   if (!token) {
     return "-";
   }
@@ -314,12 +314,18 @@ const sourcePillClass = (source?: string) => {
   if (source === "grok") {
     return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-info)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-info) shadow-(--ui-shadow-soft)";
   }
+  if (source === "openai-chatgpt") {
+    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-accent)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-accent) shadow-(--ui-shadow-soft)";
+  }
   return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
 };
 
 const sourceText = (source?: string) => {
   if (source === "grok") {
     return "Grok";
+  }
+  if (source === "openai-chatgpt") {
+    return "OpenAI Session";
   }
   return "OpenAI";
 };
@@ -335,11 +341,14 @@ const credentialText = (account: AccountRecord) => {
   if (account.credentialType === "grok_sso_cookie") {
     return account.credentialPresent ? "SSO Cookie" : "无 SSO";
   }
+  if (account.credentialType === "session_access_token") {
+    return account.credentialPresent ? "Session AT" : "无 AT";
+  }
   return account.credentialPresent ? "Refresh Token" : "无 RT";
 };
 
 const sub2apiStatusPillClass = (account: AccountRecord) => {
-  if (!isOpenAiCodexAccount(account)) {
+  if (!isSub2ApiCapableAccount(account)) {
     return "inline-flex items-center rounded-full bg-(--ui-control) px-2.5 py-1 text-xs text-(--ui-text-muted) shadow-(--ui-shadow-soft)";
   }
   if (isSuccessfulSub2ApiStatus(account.sub2apiStatus)) {
@@ -352,7 +361,7 @@ const sub2apiStatusPillClass = (account: AccountRecord) => {
 };
 
 const sub2apiStatusText = (account: AccountRecord) => {
-  if (!isOpenAiCodexAccount(account)) {
+  if (!isSub2ApiCapableAccount(account)) {
     return "不适用";
   }
   const status = account.sub2apiStatus || "pending";
@@ -422,16 +431,31 @@ const formatPhoneRegion = (value?: string | null) => {
 };
 
 const canUpload = (account: AccountRecord) =>
-  isOpenAiCodexAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
+  isSub2ApiCapableAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
 
 const isOpenAiCodexAccount = (account: AccountRecord) =>
   account.source === "openai-codex" && account.credentialType === "oauth_refresh_token";
 
+const isOpenAiSessionAccount = (account: AccountRecord) =>
+  account.source === "openai-chatgpt" && account.credentialType === "session_access_token";
+
+const isSub2ApiCapableAccount = (account: AccountRecord) =>
+  isOpenAiCodexAccount(account) || isOpenAiSessionAccount(account);
+
 const canRevealCredential = (account: AccountRecord) =>
-  isOpenAiCodexAccount(account) && Boolean(account.refreshToken);
+  isSub2ApiCapableAccount(account) && Boolean(resolveCredentialValue(account));
 
 const credentialDialogLabel = (account: AccountRecord) =>
-  account.credentialType === "grok_sso_cookie" ? "SSO COOKIE" : "RT";
+  account.credentialType === "grok_sso_cookie"
+    ? "SSO COOKIE"
+    : account.credentialType === "session_access_token"
+      ? "AT"
+      : "RT";
+
+const resolveCredentialValue = (account: AccountRecord) =>
+  isOpenAiSessionAccount(account)
+    ? account.accessToken
+    : account.refreshToken;
 
 const isSuccessfulSub2ApiStatus = (status?: string | null) =>
   status === "success" || status === "uploaded" || status === "updated";

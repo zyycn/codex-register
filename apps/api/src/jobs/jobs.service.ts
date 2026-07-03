@@ -1660,7 +1660,7 @@ export class JobsService {
     if (!result.tokenSnapshot) {
       return null;
     }
-    if (result.accountSnapshot && normalizeAccountSource(result.accountSnapshot) !== "openai-codex") {
+    if (result.accountSnapshot && !isOpenAiAccountSource(normalizeAccountSource(result.accountSnapshot))) {
       return null;
     }
 
@@ -2304,6 +2304,9 @@ function normalizeAccountSource(record: Pick<AccountSnapshot, "source">): Automa
   if (!source || source === "openai-codex") {
     return "openai-codex";
   }
+  if (source === "openai-chatgpt") {
+    return "openai-chatgpt";
+  }
   if (source === "grok") {
     return "grok";
   }
@@ -2311,13 +2314,22 @@ function normalizeAccountSource(record: Pick<AccountSnapshot, "source">): Automa
 }
 
 function normalizeAccountCredentialType(
-  _record: Pick<AccountSnapshot, "credentialType">,
+  record: Pick<AccountSnapshot, "credentialType">,
   source: AutomationSource,
 ): AutomationCredentialType {
+  if (source === "openai-chatgpt") {
+    return "session_access_token";
+  }
   if (source === "grok") {
     return "grok_sso_cookie";
   }
-  return "oauth_refresh_token";
+  return String(record.credentialType || "").trim() === "session_access_token"
+    ? "session_access_token"
+    : "oauth_refresh_token";
+}
+
+function isOpenAiAccountSource(source: AutomationSource): boolean {
+  return source === "openai-codex" || source === "openai-chatgpt";
 }
 
 function parsePayload(raw: string): JobPayloadWithConfig {

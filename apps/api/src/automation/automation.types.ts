@@ -24,8 +24,9 @@ type AutomationJobMode = "run" | "oauth-only";
 export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
 export type HumanPreset = "default" | "careful";
-export type AutomationSource = "openai-codex" | "grok";
-export type AutomationCredentialType = "oauth_refresh_token" | "grok_sso_cookie";
+export type AutomationSource = "openai-codex" | "openai-chatgpt" | "grok";
+export type AutomationCredentialType = "oauth_refresh_token" | "session_access_token" | "grok_sso_cookie";
+export type OpenAiWorkspaceAction = "request" | "accept";
 
 export type JsonObject = Record<string, unknown>;
 
@@ -134,6 +135,8 @@ export interface AutomationConfig {
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
   sub2apiAccountPriority: number;
+  openaiChatgptWorkspaceIds: string;
+  openaiChatgptWorkspaceAction: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl: string;
   grokWebchat2ApiAdminKey: string;
 }

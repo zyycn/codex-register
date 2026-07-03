@@ -216,6 +216,69 @@ describe("Sub2ApiService", () => {
     }));
   });
 
+  it("keeps the existing refresh token when ChatGPT session uploads only provide an access token", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({
+          items: [
+            {
+              id: 7,
+              name: "session@example.com",
+              platform: "openai",
+              type: "oauth",
+              status: "active",
+              credentials: {
+                access_token: "old-access",
+                refresh_token: "keep-existing-refresh",
+              },
+            },
+          ],
+        }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    const service = new Sub2ApiService();
+
+    await service.uploadAccount({
+      token: {
+        accessToken: buildJwt({ exp: 2_000_000_000 }),
+        refreshToken: "",
+        idToken: "",
+        accountId: "session-account",
+        email: "session@example.com",
+      },
+      config: {
+        enabled: true,
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+        groupIds: "2",
+        accountPriority: 1,
+        clientId: "client-id",
+      },
+    });
+
+    const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
+    expect(payload).toEqual(expect.objectContaining({
+      credentials: expect.objectContaining({
+        access_token: expect.any(String),
+        refresh_token: "keep-existing-refresh",
+      }),
+    }));
+  });
+
   it("marks an account active and unschedulable for phone verification recovery failures", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(

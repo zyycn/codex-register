@@ -120,6 +120,8 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
   sub2apiApiKey: "",
   sub2apiGroupIds: "",
   sub2apiAccountPriority: 1,
+  openaiChatgptWorkspaceIds: "",
+  openaiChatgptWorkspaceAction: "request",
   grokWebchat2ApiUrl: "",
   grokWebchat2ApiAdminKey: "",
 });

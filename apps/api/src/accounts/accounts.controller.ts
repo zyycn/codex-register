@@ -50,8 +50,8 @@ export class AccountsController {
     if (!account) {
       throw new NotFoundException("Account not found");
     }
-    if (account.source !== "openai-codex" || account.credentialType !== "oauth_refresh_token") {
-      throw new BadRequestException("只有 OpenAI OAuth refresh token 账号可以上传到 Sub2API");
+    if (!isSub2ApiUploadSupportedAccount(account)) {
+      throw new BadRequestException("只有 OpenAI 账号可以上传到 Sub2API");
     }
 
     const token = await this.accounts.findTokenByRunId(account.runId);
@@ -74,7 +74,7 @@ export class AccountsController {
     const result = await this.sub2api.uploadAccount({
       token: {
         accessToken: token.accessToken,
-        refreshToken: token.refreshToken,
+        refreshToken: account.credentialType === "session_access_token" ? "" : token.refreshToken,
         idToken: token.idToken,
         accountId: token.accountId,
         email: token.email,
@@ -98,6 +98,13 @@ export class AccountsController {
     const overrides = await this.settings.ensureRuntimeOverrides();
     return applyRuntimeOverrides(config, overrides);
   }
+}
+
+function isSub2ApiUploadSupportedAccount(account: { source: string; credentialType: string }): boolean {
+  return (
+    (account.source === "openai-codex" && account.credentialType === "oauth_refresh_token")
+    || (account.source === "openai-chatgpt" && account.credentialType === "session_access_token")
+  );
 }
 
 function normalizeAccountPriority(value: unknown, fallback: number): number {

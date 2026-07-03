@@ -21,6 +21,7 @@ import {
   normalizeSmsMaxSuccessfulTokenBindings,
   normalizeAutomationSource,
   normalizeMailProvider,
+  normalizeOpenAiWorkspaceAction,
   normalizeSignupScenario,
   normalizeSmsProvider,
 } from "../common/automation-config";
@@ -102,6 +103,8 @@ export class SettingsController {
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
       sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
       sub2apiAccountPriority: normalizeNonNegativeInteger(runtimeOverrides.sub2apiAccountPriority, 1),
+      openaiChatgptWorkspaceIds: String(runtimeOverrides.openaiChatgptWorkspaceIds ?? ""),
+      openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(runtimeOverrides.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
       grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
     };
@@ -238,6 +241,8 @@ export class SettingsController {
     const runtimeSms = { ...(runtimeOverrides.sms ?? {}) };
     const runtimeSource: RuntimeSourceOverrides = {
       automationSource: normalizeAutomationSource(runtimeOverrides.automationSource),
+      openaiChatgptWorkspaceIds: String(runtimeOverrides.openaiChatgptWorkspaceIds ?? ""),
+      openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(runtimeOverrides.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
       grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
     };
@@ -256,6 +261,12 @@ export class SettingsController {
     }
     if (body.grokWebchat2ApiAdminKey !== undefined) {
       runtimeSource.grokWebchat2ApiAdminKey = String(body.grokWebchat2ApiAdminKey ?? "").trim();
+    }
+    if (body.openaiChatgptWorkspaceIds !== undefined) {
+      runtimeSource.openaiChatgptWorkspaceIds = String(body.openaiChatgptWorkspaceIds ?? "").trim();
+    }
+    if (body.openaiChatgptWorkspaceAction !== undefined) {
+      runtimeSource.openaiChatgptWorkspaceAction = normalizeOpenAiWorkspaceAction(body.openaiChatgptWorkspaceAction);
     }
 
     if (body.mailProvider !== undefined) {
@@ -387,6 +398,8 @@ export class SettingsController {
     });
     await this.settings.setJson(RUNTIME_SOURCE_SETTINGS_KEY, {
       automationSource: normalizeAutomationSource(runtimeSource.automationSource),
+      openaiChatgptWorkspaceIds: String(runtimeSource.openaiChatgptWorkspaceIds ?? "").trim(),
+      openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(runtimeSource.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(runtimeSource.grokWebchat2ApiUrl ?? "").trim(),
       grokWebchat2ApiAdminKey: String(runtimeSource.grokWebchat2ApiAdminKey ?? "").trim(),
     });

@@ -440,7 +440,7 @@ function buildSub2ApiTokenRefreshPayload(
     credentials: {
       ...sourceCredentials,
       access_token: token.accessToken,
-      refresh_token: token.refreshToken,
+      refresh_token: token.refreshToken || String(sourceCredentials.refresh_token ?? "").trim(),
     },
   });
   if (existingAccount.status === "error") {

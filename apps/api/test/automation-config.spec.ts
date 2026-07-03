@@ -122,6 +122,8 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiApiUrl).toBe("");
     expect(resolved.sub2apiAccountPriority).toBe(1);
     expect(resolved.automationSource).toBe("openai-codex");
+    expect(resolved.openaiChatgptWorkspaceIds).toBe("");
+    expect(resolved.openaiChatgptWorkspaceAction).toBe("request");
     expect(resolved.grokWebchat2ApiUrl).toBe("");
     expect(resolved.grokWebchat2ApiAdminKey).toBe("");
   });
@@ -218,6 +220,19 @@ describe("automation config env loading", () => {
     expect(defaults.signupScenario).toBe("chatgpt-phone-first");
     expect(defaults.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
     expect(defaults.grokWebchat2ApiAdminKey).toBe("webchat-secret");
+  });
+
+  it("loads ChatGPT workspace source config from env", () => {
+    const resolved = loadConfigFromEnv({
+      AUTOMATION_SOURCE: "openai-chatgpt",
+      OPENAI_CHATGPT_WORKSPACE_IDS: "ws-1,ws-2",
+      OPENAI_CHATGPT_WORKSPACE_ACTION: "accept",
+    });
+
+    expect(resolved.automationSource).toBe("openai-chatgpt");
+    expect(resolved.startUrl).toBe("https://chatgpt.com");
+    expect(resolved.openaiChatgptWorkspaceIds).toBe("ws-1,ws-2");
+    expect(resolved.openaiChatgptWorkspaceAction).toBe("accept");
   });
 
   it("uses Sub2API env values as runtime defaults for OpenAI publishing", () => {
