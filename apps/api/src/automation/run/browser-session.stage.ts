@@ -33,6 +33,7 @@ import type {
   AutomationSourceDriver,
   AutomationSourceDriverContext,
   AutomationSourceMode,
+  AutomationSourceReplayMode,
   AutomationSourceRunPlan,
 } from "../sources/types";
 import { hasRunStage } from "../sources/types";
@@ -114,9 +115,13 @@ export async function runBrowserSessionStage(params: {
   let browserLaunchAttempt = 0;
   let browserLaunchRetryCount = 0;
   let browserRestartReplayCount = 0;
+  let oauthRestartReplayCount = 0;
+  let sourceReplayMode: AutomationSourceReplayMode | undefined;
+  let lastBrowserReplayReason = "";
   let onStartNotified = false;
   const maxBrowserLaunchRetries = 1;
   const maxBrowserRestartReplays = sourceMode === "oauth-only" ? 0 : 1;
+  const maxOAuthRestartReplays = 1;
 
   while (true) {
     browserLaunchAttempt += 1;
@@ -204,6 +209,7 @@ export async function runBrowserSessionStage(params: {
     let livePreviewTimer: NodeJS.Timeout | null = null;
     let liveRecordTimer: NodeJS.Timeout | null = null;
     let replayStartupFlow = false;
+    let replayOAuthFlow = false;
     let resultData: Record<string, unknown> | undefined;
     let sourceContext: AutomationSourceDriverContext | null = null;
 
@@ -267,7 +273,7 @@ export async function runBrowserSessionStage(params: {
         runId,
         browser: { ...browserInfo },
         changedAt,
-        reason: "startup-navigation-replay",
+        reason: lastBrowserReplayReason || "browser-replay",
       });
       Promise.resolve(sync).catch(() => {});
     }
@@ -322,6 +328,7 @@ export async function runBrowserSessionStage(params: {
       sourceContext = {
         config,
         mode: sourceMode,
+        replayMode: sourceReplayMode,
         page,
         browserContext,
         identity,
@@ -420,21 +427,21 @@ export async function runBrowserSessionStage(params: {
         };
       }
 
-      await markMailboxFailureStage({
-        config,
-        identity,
-        mailProviderService,
-        logger,
-        error,
-      });
-
       const shouldReplayStartupFlow = isStartupNavigationReplayableError(error)
         && browserRestartReplayCount < maxBrowserRestartReplays
+        && !keepBrowserOpenFromConfig;
+      const sourceReplay = !stopState.stopped && sourceContext
+        ? sourceDriver.canReplay?.(error, sourceContext) ?? null
+        : null;
+      const shouldReplayOAuthFlow = sourceReplay === "oauth-restart"
+        && oauthRestartReplayCount < maxOAuthRestartReplays
         && !keepBrowserOpenFromConfig;
 
       if (shouldReplayStartupFlow) {
         browserRestartReplayCount += 1;
         replayStartupFlow = true;
+        sourceReplayMode = undefined;
+        lastBrowserReplayReason = "startup-navigation-replay";
         keepBrowserOpenForDebug = false;
         artifactState.browserRestartReplayCount = browserRestartReplayCount;
         artifactState.logs = logger.entries;
@@ -456,7 +463,39 @@ export async function runBrowserSessionStage(params: {
           },
         }).catch(() => {});
         writeRunRecord(artifactsDir, { ...artifactState, logs: logger.entries });
+      } else if (shouldReplayOAuthFlow) {
+        oauthRestartReplayCount += 1;
+        replayOAuthFlow = true;
+        sourceReplayMode = sourceReplay;
+        lastBrowserReplayReason = "oauth-session-restart-replay";
+        keepBrowserOpenForDebug = false;
+        artifactState.oauthSessionRestartReplayCount = oauthRestartReplayCount;
+        artifactState.logs = logger.entries;
+        logger.warn("OAuth 会话失效，准备重启浏览器后重走 OAuth", {
+          launchAttempt: browserLaunchAttempt,
+          replayCount: oauthRestartReplayCount,
+          message: error.message,
+        });
+        await recordPageSnapshot(page, {
+          label: "oauth-session-replay-before-restart",
+          level: "warn",
+          emoji: "♻️",
+          message: "OAuth 会话失效，准备重启浏览器后重走 OAuth",
+          meta: {
+            error: error.message,
+            launchAttempt: browserLaunchAttempt,
+            replayCount: oauthRestartReplayCount,
+          },
+        }).catch(() => {});
+        writeRunRecord(artifactsDir, { ...artifactState, logs: logger.entries });
       } else {
+        await markMailboxFailureStage({
+          config,
+          identity,
+          mailProviderService,
+          logger,
+          error,
+        });
         if (isStartupNavigationReplayableError(error)) {
           error = normalizeStartupNavigationReplayError(error);
         }
@@ -503,14 +542,14 @@ export async function runBrowserSessionStage(params: {
         };
       }
     } finally {
-      runSettled = !replayStartupFlow;
+      runSettled = !replayStartupFlow && !replayOAuthFlow;
       const activeRun = activeRuns.get(runId);
       if (activeRun) {
         activeRun.livePreviewTimer = livePreviewTimer;
         activeRun.liveRecordTimer = liveRecordTimer;
       }
 
-      if (replayStartupFlow) {
+      if (replayStartupFlow || replayOAuthFlow) {
         activeRuns.delete(runId);
         await activeRuns.closeRunResources({
           browserContext,

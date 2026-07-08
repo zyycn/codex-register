@@ -21,9 +21,12 @@ export type AutomationSourceRunOutcome = {
   mailAccountUsed?: boolean;
 };
 
+export type AutomationSourceReplayMode = "oauth-restart";
+
 export type AutomationSourceDriverContext = {
   config: AutomationConfig;
   mode: AutomationSourceMode;
+  replayMode?: AutomationSourceReplayMode;
   page: AutomationPage;
   browserContext: AutomationBrowserContext;
   identity: AutomationIdentity;
@@ -71,5 +74,6 @@ export interface AutomationSourceDriver {
   supportsJobPayload?(payload: JobPayload, mode: AutomationSourceMode): boolean;
   configureIdentity?(context: AutomationSourceIdentityContext): void;
   classifyError?(error: Error, context: AutomationSourceDriverContext): AutomationSourceErrorClassification | null;
+  canReplay?(error: Error, context: AutomationSourceDriverContext): AutomationSourceReplayMode | null;
   run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome>;
 }

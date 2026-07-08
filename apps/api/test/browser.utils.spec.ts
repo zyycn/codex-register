@@ -139,7 +139,7 @@ describe("waitForCloudflareClear", () => {
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?foo=bar")).toBe(false);
   });
 
-  it("rechecks clearance at the timeout edge before logging Cloudflare timeout", async () => {
+  it("rechecks clearance at the timeout edge before logging incomplete Cloudflare clearance", async () => {
     let urlChecks = 0;
     const logger = {
       warn: jest.fn(),
@@ -164,7 +164,7 @@ describe("waitForCloudflareClear", () => {
       expect.objectContaining({ url: "https://auth.openai.com/email-verification" }),
     );
     expect(logger.warn).not.toHaveBeenCalledWith(
-      expect.stringContaining("超时"),
+      expect.stringContaining("放行确认未完成"),
       expect.any(Object),
     );
   });

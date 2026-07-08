@@ -21,6 +21,8 @@ const PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS = 60000;
 const PHONE_SIGNUP_SMS_CODE_MAX_RESEND_ATTEMPTS = 2;
 const PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS = 90000;
 const PHONE_SIGNUP_CODE_TRANSITION_WAIT_MS = 90000;
+const PHONE_SIGNUP_COMPLETION_WAIT_MS = 90000;
+const PHONE_SIGNUP_CLOUDFLARE_WAIT_MS = 90000;
 const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
 const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 15000;
@@ -585,7 +587,7 @@ async function waitForPhonePasswordStep(page: AutomationPage, timeoutMs: number,
     if (currentUrl.includes("/create-account/password") || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)) {
       return;
     }
-    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await waitForPhoneSignupCloudflare(page, deadline, logger);
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
@@ -638,7 +640,7 @@ async function waitForPhoneCodeReadyAfterPassword(page: AutomationPage, timeoutM
         return;
       }
     }
-    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await waitForPhoneSignupCloudflare(page, deadline, logger);
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
@@ -747,7 +749,7 @@ async function waitForPhoneCodeSubmissionTransition(
 }
 
 async function waitForPhoneSignupCompletion(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
-  const deadline = Date.now() + Math.min(timeoutMs, 30000);
+  const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_COMPLETION_WAIT_MS);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const currentUrl = page.url();
@@ -760,9 +762,22 @@ async function waitForPhoneSignupCompletion(page: AutomationPage, timeoutMs: num
     ) {
       return;
     }
-    await waitForCloudflareClear(page, Math.min(10000, timeoutMs), logger, "PhoneSignup").catch(() => false);
+    await waitForPhoneSignupCloudflare(page, deadline, logger);
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
+}
+
+async function waitForPhoneSignupCloudflare(
+  page: AutomationPage,
+  deadline: number,
+  logger: RunLogger,
+): Promise<void> {
+  const remainingMs = Math.max(0, deadline - Date.now());
+  const waitMs = Math.min(PHONE_SIGNUP_CLOUDFLARE_WAIT_MS, remainingMs);
+  if (waitMs <= 0) {
+    return;
+  }
+  await waitForCloudflareClear(page, waitMs, logger, "PhoneSignup").catch(() => false);
 }
 
 async function handleRetryablePhoneSignupError({

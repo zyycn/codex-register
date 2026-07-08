@@ -209,6 +209,7 @@ export interface AutomationIdentity {
   smsActivationBroker?: SmsActivationBroker | null;
   reservedSmsActivation?: ActivationLease | null;
   failFastOnPhoneVerification?: boolean;
+  oauthRestartReplayEligible?: boolean;
   runId?: string;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;

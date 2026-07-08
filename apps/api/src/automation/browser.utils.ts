@@ -904,8 +904,9 @@ export async function waitForCloudflareClear(
     return true;
   }
 
-  logger?.warn(`${label} Cloudflare 超时`, {
+  logger?.warn(`${label} Cloudflare 放行确认未完成`, {
     url: safePageUrl(page),
+    timeoutMs,
   });
 
   return false;

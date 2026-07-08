@@ -45,13 +45,19 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
   let tokenSnapshot: TokenSnapshot | null = null;
   let accountSnapshot: AccountSnapshot | null = null;
 
-  if (context.mode === "oauth-only") {
+  if (context.mode === "oauth-only" || context.replayMode === "oauth-restart") {
     if (!identity.email) {
       throw new Error("OAuth-only 模式需要可用的 email");
     }
-    logger.info("OAuth-only 模式：跳过注册 flow，直接开始授权链路", {
+    logger.info(
+      context.replayMode === "oauth-restart"
+        ? "OAuth 会话恢复：跳过注册 flow，重新开始授权链路"
+        : "OAuth-only 模式：跳过注册 flow，直接开始授权链路",
+      {
       email: identity.email,
-    });
+      },
+    );
+    identity.oauthRestartReplayEligible = true;
     const oauth = await runOAuthFlow({
       page,
       context: identity,
@@ -85,6 +91,7 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
     });
 
     if (shouldFinalizeOpenAiWithOAuth(flowResult)) {
+      identity.oauthRestartReplayEligible = true;
       logger.info("注册页面阶段结束，准备处理 AboutYou", {
         finalUrl: flowResult.finalUrl,
       });

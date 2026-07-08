@@ -64,6 +64,13 @@ export const openAiCodexDriver: AutomationSourceDriver = {
     return null;
   },
 
+  canReplay(error, context) {
+    if (!context.identity.oauthRestartReplayEligible) {
+      return null;
+    }
+    return isOAuthSessionRestartReplayableError(error) ? "oauth-restart" : null;
+  },
+
   async run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome> {
     const flow = await runOpenAiCodexFlow(context);
     if (!flow.tokenSnapshot || !flow.accountSnapshot) {
@@ -92,3 +99,14 @@ export const openAiCodexDriver: AutomationSourceDriver = {
     };
   },
 };
+
+function isOAuthSessionRestartReplayableError(error: Error): boolean {
+  const message = String(error?.message || "").trim();
+  if (!message) {
+    return false;
+  }
+  return message.includes("invalid_state")
+    || message.includes("会话已失效")
+    || message.includes("OAuth callback state 不匹配")
+    || message.includes("OAuth callback 返回错误: invalid_state");
+}

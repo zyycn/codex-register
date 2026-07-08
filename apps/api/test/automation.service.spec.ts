@@ -1083,6 +1083,81 @@ describe("AutomationService.runOnce", () => {
     expect(result.status).toBe("completed");
   });
 
+  it("restarts the browser once and replays only OAuth after an OAuth invalid_state failure", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.signupScenario = "chatgpt-phone-first";
+    const onBrowserStateChange = jest.fn();
+
+    const firstPage = {
+      url: () => "https://chatgpt.com/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const secondPage = {
+      url: () => "about:blank",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    const firstContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const secondContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest
+        .fn()
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: firstContext,
+          page: firstPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9222 },
+        }))
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: secondContext,
+          page: secondPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9224 },
+        })),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
+      finalUrl: "https://chatgpt.com/",
+      stepResults: [
+        { name: "submit-verification-code", action: "click", url: "https://chatgpt.com/", skipped: false },
+      ],
+    } as any);
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow")
+      .mockRejectedValueOnce(new Error("OAuth callback 返回错误: invalid_state: 您的登录会话已失效。请重新开始以继续。"))
+      .mockResolvedValueOnce({
+        callbackUrl: "https://chatgpt.com/",
+        tokens: {
+          accessToken: "access",
+          refreshToken: "refresh",
+          idToken: "id",
+          expiresIn: 3600,
+          accountId: "acc",
+        },
+      } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({ config, oauthOnly: false, onBrowserStateChange });
+
+    expect(result.status).toBe("completed");
+    expect(browserService.launch).toHaveBeenCalledTimes(2);
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(2);
+    expect(onBrowserStateChange).toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      reason: "oauth-session-restart-replay",
+    }));
+    expect(firstContext.close).toHaveBeenCalledTimes(1);
+    expect(firstPage.close).toHaveBeenCalledTimes(1);
+  });
+
   it("restarts browser once and replays signup flow after replayable startup failure", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
