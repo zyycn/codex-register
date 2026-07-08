@@ -15,19 +15,19 @@ import type { AutomationConfig, AutomationIdentity, RunLogger } from "../src/aut
 
 const buildLogger = (): RunLogger => {
   const entries: RunLogger["entries"] = [];
-  const push = (level: string, message: string) => {
-    entries.push({ timestamp: nowIso(), level, emoji: "", message, meta: {} });
+  const push = (level: string, message: string, meta: Record<string, unknown> = {}) => {
+    entries.push({ timestamp: nowIso(), level, emoji: "", message, meta });
   };
   return {
     entries,
-    info: (message) => push("info", message),
-    step: (message) => push("step", message),
-    action: (message) => push("action", message),
-    mail: (message) => push("mail", message),
-    wait: (message) => push("wait", message),
-    success: (message) => push("success", message),
-    warn: (message) => push("warn", message),
-    error: (message) => push("error", message),
+    info: (message, meta) => push("info", message, meta),
+    step: (message, meta) => push("step", message, meta),
+    action: (message, meta) => push("action", message, meta),
+    mail: (message, meta) => push("mail", message, meta),
+    wait: (message, meta) => push("wait", message, meta),
+    success: (message, meta) => push("success", message, meta),
+    warn: (message, meta) => push("warn", message, meta),
+    error: (message, meta) => push("error", message, meta),
   };
 };
 
@@ -718,6 +718,74 @@ describe("AutomationService.runOnce", () => {
     expect(result.status).toBe("completed");
     expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
     expect(logger.entries.some((entry) => entry.message === "开始创建临时邮箱")).toBe(false);
+  });
+
+  it("logs the generated password after the mailbox email is resolved", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "pool@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const runId = "run-password-log";
+    const artifactsDir = path.join(baseDir, "artifacts", runId);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir,
+        runId,
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+    const logger = buildLogger();
+    const password = "Generated!123";
+
+    const service = createService({
+      browserService,
+      identityService: { generate: jest.fn().mockReturnValue({ ...buildIdentity(), password }) },
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+      },
+      loggerService: { createLogger: jest.fn().mockReturnValue(logger) },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true, runId, artifactsDir });
+    const passwordLog = logger.entries.find((entry) => entry.message === "账号密码已生成");
+    const runRecord = JSON.parse(fs.readFileSync(path.join(result.artifactsDir, "run.json"), "utf8"));
+
+    expect(result.status).toBe("completed");
+    expect(passwordLog?.meta).toEqual(expect.objectContaining({
+      runId,
+      email: "pool@example.com",
+      password,
+    }));
+    expect(runRecord.logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        message: "账号密码已生成",
+        meta: expect.objectContaining({
+          email: "pool@example.com",
+          password,
+        }),
+      }),
+    ]));
   });
 
   it("marks a mailpool mailbox as used after a successful run", async () => {

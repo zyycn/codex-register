@@ -138,6 +138,13 @@ export class AutomationRunPipeline {
         mailProvider,
         logger,
       });
+      logger.info("账号密码已生成", {
+        runId,
+        email: identity.email,
+        password: identity.password,
+        name: identity.name,
+        birthdate: identity.birthdate,
+      });
 
       const browserStageResult = hasRunStage(sourcePlan, "browser-session")
         ? await runBrowserSessionStage({
