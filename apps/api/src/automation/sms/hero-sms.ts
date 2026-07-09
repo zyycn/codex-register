@@ -146,6 +146,13 @@ export interface HeroSmsOperatorOption {
   disabled: boolean;
 }
 
+export interface HeroSmsAvailability {
+  available: boolean;
+  availableCount: number;
+  price?: number;
+  source: "active" | "offers";
+}
+
 export interface HeroSmsProviderConfig {
   apiKey: string;
   baseUrl?: string;
@@ -1000,6 +1007,39 @@ export async function getHeroSmsOperators(
   options: Pick<HeroSmsNumberRequestOptions, "service" | "country">,
 ): Promise<HeroSmsOperatorOption[]> {
   return (await getHeroSmsOperatorOffers(config, options)).map(toOperatorOption);
+}
+
+export async function getHeroSmsAvailability(
+  config: Pick<HeroSmsProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  options: HeroSmsNumberRequestOptions,
+): Promise<HeroSmsAvailability> {
+  const providerConfig = config as HeroSmsProviderConfig;
+  const resolvedOptions = {
+    ...options,
+    operator: normalizeListValue(options.operator),
+  };
+  const activeActivation = await findReusableActiveActivation(providerConfig, resolvedOptions);
+  if (activeActivation) {
+    return {
+      available: true,
+      availableCount: 1,
+      price: activeActivation.activationCost,
+      source: "active",
+    };
+  }
+
+  const requestedOperators = normalizeCommaSeparatedList(resolvedOptions.operator);
+  const candidates = requestedOperators.length > 0
+    ? await resolveOperatorPriceCandidates(providerConfig, resolvedOptions, requestedOperators)
+    : await resolveCountryPriceCandidates(providerConfig, resolvedOptions);
+  const selectableCandidates = pickPriceCandidates(candidates, resolvedOptions);
+  const availableCount = selectableCandidates.reduce((sum, candidate) => sum + Math.max(0, candidate.count), 0);
+  return {
+    available: availableCount > 0,
+    availableCount,
+    price: selectableCandidates[0]?.cost,
+    source: "offers",
+  };
 }
 
 async function resolveNumberRequestOptionCandidates(

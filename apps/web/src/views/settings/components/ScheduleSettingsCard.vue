@@ -90,9 +90,14 @@ const isContinuousMode = computed(() => {
             label="异常号池自动恢复"
             @update:model-value="updateField('sub2apiErrorMonitorEnabled', Boolean($event))"
           />
+          <BaseCheckbox
+            :model-value="props.modelValue.smsInventoryMonitorEnabled"
+            label="短信有号即触发"
+            @update:model-value="updateField('smsInventoryMonitorEnabled', Boolean($event))"
+          />
         </div>
         <div class="mt-2 text-xs text-(--ui-text-muted)">
-          异常号池自动恢复可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
+          异常号池自动恢复和短信有号即触发可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
         </div>
         <div class="mt-3 grid gap-3 lg:grid-cols-4">
           <div class="min-w-0">
@@ -103,6 +108,17 @@ const isContinuousMode = computed(() => {
                 type="number"
                 size="sm"
                 @update:model-value="updateField('sub2apiErrorMonitorEveryMinutes', Number($event))"
+              />
+            </div>
+          </div>
+          <div class="min-w-0">
+            <label class="text-xs text-(--ui-text-muted)">短信号池检测间隔（分钟）</label>
+            <div class="mt-2">
+              <BaseInput
+                :model-value="props.modelValue.smsInventoryMonitorEveryMinutes"
+                type="number"
+                size="sm"
+                @update:model-value="updateField('smsInventoryMonitorEveryMinutes', Number($event))"
               />
             </div>
           </div>

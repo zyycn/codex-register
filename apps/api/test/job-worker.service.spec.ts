@@ -882,6 +882,63 @@ describe("JobWorkerService.execute", () => {
     expect(settings.setJson).not.toHaveBeenCalled();
   });
 
+  it("creates a runtime batch immediately when SMS inventory monitor finds available numbers", async () => {
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
+      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
+      getSmsInventoryAvailability: jest.fn().mockResolvedValue({
+        provider: "sms-pool",
+        checked: true,
+        available: true,
+        availableCount: 2,
+        price: 0.07,
+        source: "stock",
+        reason: "",
+      }),
+      createBatch: jest.fn().mockResolvedValue({ id: "batch-sms-inventory" }),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: false,
+            sub2apiErrorMonitorEnabled: false,
+            smsInventoryMonitorEnabled: true,
+            smsInventoryMonitorEveryMinutes: 1,
+            unit: "minutes",
+            every: 60,
+            count: 3,
+            mode: "sequential",
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_sms_inventory_monitor_cursor") {
+          return { lastSlotKey: "", lastCheckedAt: "" };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:18:00+08:00"));
+
+    expect(jobs.getSmsInventoryAvailability).toHaveBeenCalledTimes(1);
+    expect(jobs.createBatch).toHaveBeenCalledWith({
+      name: "SmsInventory-sms-pool-2026-04-15T09:18",
+      mode: "sequential",
+      count: 2,
+      worker: {
+        intervalMs: 0,
+      },
+    });
+    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sms_inventory_monitor_cursor", expect.objectContaining({
+      lastCheckedAt: "2026-04-15T01:18:00.000Z",
+      skippedReason: "",
+    }));
+  });
+
   it("creates one sequential three-job batch for an 18-minute schedule slot", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0);
     const jobs = {

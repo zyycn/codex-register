@@ -9,6 +9,7 @@ import {
   normalizeRuntimeScheduleConfig,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY,
   RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
   RuntimeScheduleConfig,
   RuntimeScheduleCursor,
@@ -103,12 +104,19 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         defaultRuntimeScheduleConfig(),
       ),
     );
-    if (!config.enabled && !config.sub2apiErrorMonitorEnabled) {
+    if (!config.enabled && !config.sub2apiErrorMonitorEnabled && !config.smsInventoryMonitorEnabled) {
       return;
     }
 
     if (config.sub2apiErrorMonitorEnabled) {
       const dispatched = await this.processSub2ApiErrorMonitor(now, config);
+      if (dispatched) {
+        return;
+      }
+    }
+
+    if (config.smsInventoryMonitorEnabled) {
+      const dispatched = await this.processSmsInventoryMonitor(now, config);
       if (dispatched) {
         return;
       }
@@ -268,6 +276,90 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
       ...cursor,
+      lastCheckedAt: now.toISOString(),
+      pendingSlotKey: "",
+      scheduledAt: now.toISOString(),
+      nextAdvanceMs: 0,
+      updatedAt: now.toISOString(),
+      skippedReason: "",
+    });
+    return true;
+  }
+
+  private async processSmsInventoryMonitor(now: Date, config: RuntimeScheduleConfig): Promise<boolean> {
+    if (!isWithinScheduleWindow(now, config)) {
+      return false;
+    }
+
+    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
+      RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY,
+      {
+        lastSlotKey: "",
+        lastCheckedAt: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        nextAdvanceMs: 0,
+        skippedReason: "",
+        updatedAt: "",
+      },
+    );
+    const lastCheckedAt = parseScheduleDate(cursor.lastCheckedAt);
+    const intervalMs = Math.max(1, Math.round(Number(config.smsInventoryMonitorEveryMinutes || 1))) * 60_000;
+    if (lastCheckedAt && now.getTime() - lastCheckedAt.getTime() < intervalMs) {
+      return false;
+    }
+
+    const activeOrPending = await this.jobs.countActiveOrPendingJobs();
+    if (activeOrPending > 0) {
+      await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+        ...cursor,
+        lastCheckedAt: cursor.lastCheckedAt || "",
+        updatedAt: now.toISOString(),
+        skippedReason: "active-or-pending-jobs",
+      });
+      return false;
+    }
+
+    const availability = typeof this.jobs.getSmsInventoryAvailability === "function"
+      ? await this.jobs.getSmsInventoryAvailability()
+      : {
+          provider: "unknown",
+          checked: false,
+          available: false,
+          availableCount: 0,
+          price: null,
+          source: "",
+          reason: "sms-inventory-check-unavailable",
+        };
+    if (!availability.available) {
+      await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+        ...cursor,
+        lastCheckedAt: now.toISOString(),
+        pendingSlotKey: "",
+        scheduledAt: now.toISOString(),
+        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
+        updatedAt: now.toISOString(),
+        skippedReason: availability.reason || "sms-inventory-empty",
+      });
+      return false;
+    }
+
+    const requestedCount = config.mode === "random" ? 1 : Math.max(1, Math.round(Number(config.count || 1)));
+    const availableCount = Math.max(1, Math.floor(Number(availability.availableCount || 1)));
+    const count = Math.min(requestedCount, availableCount);
+    const providerLabel = String(availability.provider || "unknown").replace(/[^a-z0-9-]/gi, "-") || "unknown";
+    const completionTarget = await this.resolveScheduleCompletionTarget(count);
+    await this.jobs.createBatch({
+      name: `SmsInventory-${providerLabel}-${formatLocalSlotKey(now)}`,
+      mode: config.mode === "sequential" || config.mode === "random" ? "sequential" : count > 1 ? "parallel" : "sequential",
+      count,
+      worker: await this.jobs.getWorkerSnapshot(),
+      ...(completionTarget ? { completionTarget } : {}),
+    });
+
+    await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+      ...cursor,
+      lastSlotKey: formatLocalSlotKey(now),
       lastCheckedAt: now.toISOString(),
       pendingSlotKey: "",
       scheduledAt: now.toISOString(),

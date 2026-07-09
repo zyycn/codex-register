@@ -120,6 +120,8 @@ export interface ScheduleSettings {
   enabled: boolean;
   sub2apiErrorMonitorEnabled: boolean;
   sub2apiErrorMonitorEveryMinutes: number;
+  smsInventoryMonitorEnabled: boolean;
+  smsInventoryMonitorEveryMinutes: number;
   unit: "minutes" | "hours";
   every: number;
   count: number;

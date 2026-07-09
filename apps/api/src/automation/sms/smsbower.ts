@@ -63,6 +63,13 @@ interface SmsBowerActivation extends SmsActivation {
   phoneNumber: string;
 }
 
+export interface SmsBowerAvailability {
+  available: boolean;
+  availableCount: number;
+  price?: number;
+  providerId?: string;
+}
+
 interface SmsBowerVerificationCode extends SmsVerificationCode {
   code: string;
   source: "status";
@@ -714,6 +721,28 @@ export async function getSmsBowerCountries(
 ): Promise<SmsBowerCountryOption[]> {
   const payload = await requestSmsBowerApi(config as SmsBowerProviderConfig, "getCountries");
   return normalizeCountriesPayload(payload);
+}
+
+export async function getSmsBowerAvailability(
+  config: Pick<SmsBowerProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  options: SmsBowerNumberRequestOptions,
+): Promise<SmsBowerAvailability> {
+  const payload = await requestSmsBowerApi(config as SmsBowerProviderConfig, "getPricesV3", {
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
+  });
+  const candidates = filterSmsBowerProviderPriceCandidates(
+    extractSmsBowerProviderPriceCandidates(payload, options),
+    options,
+  );
+  const selected = candidates[0];
+  const availableCount = candidates.reduce((sum, candidate) => sum + Math.max(0, candidate.count ?? 1), 0);
+  return {
+    available: availableCount > 0,
+    availableCount,
+    price: selected?.price,
+    providerId: selected?.providerId,
+  };
 }
 
 export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBowerProvider {

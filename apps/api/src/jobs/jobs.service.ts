@@ -7,6 +7,10 @@ import { and, asc, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-or
 import { AutomationService } from "../automation/automation.service";
 import { createRunId, isDebugBrowserAlive } from "../automation/browser.utils";
 import {
+  getSmsInventoryAvailability as resolveSmsInventoryAvailability,
+  type SmsInventoryAvailability,
+} from "../automation/sms/inventory";
+import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
@@ -295,6 +299,25 @@ export class JobsService {
       apiKey: config.apiKey,
       limit,
     });
+  }
+
+  async getSmsInventoryAvailability(): Promise<SmsInventoryAvailability> {
+    let provider = "unknown";
+    try {
+      const config = await this.resolveAutomationConfig();
+      provider = String(config.sms.provider || "none").trim().toLowerCase() || "none";
+      return await resolveSmsInventoryAvailability(config);
+    } catch (error) {
+      return {
+        provider,
+        checked: false,
+        available: false,
+        availableCount: 0,
+        price: null,
+        source: "",
+        reason: `sms-inventory-check-failed: ${formatError(error)}`,
+      };
+    }
   }
 
   async startRuntime(params: {

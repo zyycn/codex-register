@@ -47,13 +47,19 @@ export interface SmsPoolProviderConfig {
   logger?: RunLogger;
 }
 
-interface SmsPoolNumberRequestOptions {
+export interface SmsPoolNumberRequestOptions {
   service: string | number;
   country: string | number;
   pool?: string | number;
   preferredPhoneNumber?: string;
   maxPrice?: number;
   pricingOption?: number;
+}
+
+export interface SmsPoolAvailability {
+  available: boolean;
+  availableCount: number;
+  price?: number;
 }
 
 interface SmsPoolActivation extends SmsActivation {
@@ -736,6 +742,38 @@ function extractPrice(payload: unknown): number | undefined {
     ?? parseOptionalNumber(payload.cost);
 }
 
+function extractSmsPoolStockAmount(payload: unknown): number {
+  if (typeof payload === "number") {
+    return Number.isFinite(payload) && payload > 0 ? payload : 0;
+  }
+  if (typeof payload === "string") {
+    const parsed = Number(payload);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  if (Array.isArray(payload)) {
+    return payload.reduce((sum, item) => sum + extractSmsPoolStockAmount(item), 0);
+  }
+  if (!isRecord(payload)) {
+    return 0;
+  }
+
+  const directAmount = parseOptionalNumber(payload.amount)
+    ?? parseOptionalNumber(payload.stock)
+    ?? parseOptionalNumber(payload.quantity)
+    ?? parseOptionalNumber(payload.count)
+    ?? parseOptionalNumber(payload.available);
+  if (directAmount != null) {
+    return Math.max(0, directAmount);
+  }
+
+  return Object.entries(payload).reduce((sum, [key, value]) => {
+    if (["success", "status", "message", "price", "high_price", "cost", "balance"].includes(key)) {
+      return sum;
+    }
+    return sum + extractSmsPoolStockAmount(value);
+  }, 0);
+}
+
 async function assertPriceWithinLimit(
   config: SmsPoolProviderConfig,
   options: SmsPoolNumberRequestOptions,
@@ -745,11 +783,7 @@ async function assertPriceWithinLimit(
     return;
   }
 
-  const payload = await requestSmsPoolApi(config, "/request/price", {
-    key: ensureApiKeyConfigured(config),
-    service: ensureServiceConfigured(options),
-    country: ensureCountryConfigured(options),
-  });
+  const payload = await fetchSmsPoolPrice(config, options);
   const price = extractPrice(payload);
   if (price == null) {
     throw createApiError("/request/price", payload);
@@ -764,6 +798,46 @@ async function assertPriceWithinLimit(
     preferredPhoneNumber: normalizePreferredPhoneNumber(options.preferredPhoneNumber) ?? null,
     price,
     maxPrice,
+  });
+}
+
+export async function getSmsPoolAvailability(
+  config: Pick<SmsPoolProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  options: SmsPoolNumberRequestOptions,
+): Promise<SmsPoolAvailability> {
+  const providerConfig = config as SmsPoolProviderConfig;
+  const pricePayload = await fetchSmsPoolPrice(providerConfig, options);
+  const price = extractPrice(pricePayload);
+  const maxPrice = resolveMaxPrice(options);
+  if (price == null) {
+    throw createApiError("/request/price", pricePayload);
+  }
+  if (maxPrice != null && price > maxPrice) {
+    throw createPriceExceededError(options, price, maxPrice);
+  }
+
+  const stockPayload = await requestSmsPoolApi(providerConfig, "/sms/stock", {
+    key: ensureApiKeyConfigured(providerConfig),
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
+    pool: normalizePool(options.pool),
+  });
+  const availableCount = extractSmsPoolStockAmount(stockPayload);
+  return {
+    available: availableCount > 0,
+    availableCount,
+    price,
+  };
+}
+
+async function fetchSmsPoolPrice(
+  config: SmsPoolProviderConfig,
+  options: SmsPoolNumberRequestOptions,
+): Promise<unknown> {
+  return requestSmsPoolApi(config, "/request/price", {
+    key: ensureApiKeyConfigured(config),
+    service: ensureServiceConfigured(options),
+    country: ensureCountryConfigured(options),
   });
 }
 

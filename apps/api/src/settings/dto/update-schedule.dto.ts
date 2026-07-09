@@ -13,6 +13,15 @@ export class UpdateScheduleDto {
   @Min(1)
   sub2apiErrorMonitorEveryMinutes?: number;
 
+  @IsOptional()
+  @IsBoolean()
+  smsInventoryMonitorEnabled?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  smsInventoryMonitorEveryMinutes?: number;
+
   @IsIn(["minutes", "hours"])
   unit!: "minutes" | "hours";
 

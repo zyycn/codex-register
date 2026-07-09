@@ -21,6 +21,7 @@ export const RUNTIME_AUTOMATION_SETTINGS_KEY = "runtime_automation_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
 export const RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_sub2api_error_schedule_cursor";
+export const RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY = "runtime_sms_inventory_monitor_cursor";
 export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
 export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rotation";
 
@@ -28,6 +29,8 @@ export type RuntimeScheduleConfig = {
   enabled: boolean;
   sub2apiErrorMonitorEnabled: boolean;
   sub2apiErrorMonitorEveryMinutes: number;
+  smsInventoryMonitorEnabled: boolean;
+  smsInventoryMonitorEveryMinutes: number;
   unit: "minutes" | "hours";
   every: number;
   count: number;
@@ -91,6 +94,8 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
     enabled: false,
     sub2apiErrorMonitorEnabled: false,
     sub2apiErrorMonitorEveryMinutes: 10,
+    smsInventoryMonitorEnabled: false,
+    smsInventoryMonitorEveryMinutes: 1,
     unit: "minutes",
     every: 60,
     count: 1,
@@ -120,6 +125,11 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
     sub2apiErrorMonitorEveryMinutes: Math.max(
       1,
       Math.round(Number(value?.sub2apiErrorMonitorEveryMinutes ?? fallback.sub2apiErrorMonitorEveryMinutes) || fallback.sub2apiErrorMonitorEveryMinutes),
+    ),
+    smsInventoryMonitorEnabled: Boolean(value?.smsInventoryMonitorEnabled ?? fallback.smsInventoryMonitorEnabled),
+    smsInventoryMonitorEveryMinutes: Math.max(
+      1,
+      Math.round(Number(value?.smsInventoryMonitorEveryMinutes ?? fallback.smsInventoryMonitorEveryMinutes) || fallback.smsInventoryMonitorEveryMinutes),
     ),
     unit,
     every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode, sequentialTaskIntervalMinutes),
