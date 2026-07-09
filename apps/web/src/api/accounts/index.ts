@@ -23,6 +23,14 @@ export async function uploadAccountSub2Api(id: string): Promise<void> {
   });
 }
 
+export async function importAccountCpr(id: string): Promise<void> {
+  await request<void>({
+    method: "post",
+    url: `/accounts/${id}/import-cpr`,
+    data: {},
+  });
+}
+
 export async function exportSub2ApiAccounts(accountIds: string[]): Promise<AccountExportPayload> {
   return request<AccountExportPayload>({
     method: "post",

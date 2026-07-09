@@ -93,6 +93,52 @@ export class AccountsController {
     return { ok: result.ok, message: result.message };
   }
 
+  @Post(":id/import-cpr")
+  async importCpr(
+    @Param("id") id: string,
+  ): Promise<{ ok: boolean; message: string }> {
+    const account = await this.accounts.findById(id);
+    if (!account) {
+      throw new NotFoundException("Account not found");
+    }
+    if (!isSub2ApiUploadSupportedAccount(account)) {
+      throw new BadRequestException("只有 OpenAI 账号可以导入 CPR");
+    }
+
+    const token = await this.accounts.findTokenByRunId(account.runId);
+    if (!token) {
+      throw new NotFoundException("Token not found");
+    }
+
+    const rawConfig = await this.resolveAutomationConfig();
+    const config = {
+      ...this.sub2api.resolveConfig(rawConfig as unknown as Record<string, unknown>),
+      enabled: Boolean(rawConfig.cprImportEnabled),
+      apiUrl: String(rawConfig.cprImportApiUrl || "").trim(),
+      apiKey: String(rawConfig.cprImportAdminKey || "").trim(),
+    };
+    const result = await this.sub2api.importCprAccount({
+      token: {
+        accessToken: token.accessToken,
+        refreshToken: account.credentialType === "session_access_token" ? "" : token.refreshToken,
+        idToken: token.idToken,
+        accountId: token.accountId,
+        email: token.email,
+      },
+      config,
+      force: true,
+    });
+
+    if (result.attempted) {
+      await this.accounts.updateSub2ApiStatus(id, {
+        status: result.syncStatus ?? (result.ok ? "uploaded" : "failed"),
+        message: result.message,
+      });
+    }
+
+    return { ok: result.ok, message: result.message };
+  }
+
   private async resolveAutomationConfig(): Promise<AutomationConfig> {
     const config = loadConfigFromEnv();
     const overrides = await this.settings.ensureRuntimeOverrides();

@@ -4,7 +4,7 @@
       <AppPageHeader
         eyebrow="控制台"
         title="帐号管理"
-        description="查看账号状态、Sub2API 同步结果和最近更新时间"
+        description="查看账号状态、同步结果和最近更新时间"
       >
         <div class="inline-flex h-9 items-center gap-2 rounded-(--ui-radius-sm) bg-(--ui-control) px-3 text-xs text-(--ui-text-muted)">
           <AppIcon name="icon-[mdi--checkbox-marked-outline]" :size="14" />
@@ -57,7 +57,7 @@
         <th class="py-3">邮箱</th>
         <th class="py-3">来源</th>
         <th class="py-3">凭据</th>
-        <th class="py-3">Sub2API</th>
+        <th class="py-3">同步</th>
         <th class="py-3">更新时间</th>
         <th class="py-3">操作</th>
       </template>
@@ -99,13 +99,24 @@
               账号信息
             </BaseButton>
             <BaseButton
-              v-if="canUpload(account)"
+              v-if="canImportCpr(account)"
               variant="ghost"
               size="sm"
-              @click="upload(account.id)"
-              :disabled="Boolean(uploadingId)"
+              :loading="isAccountActionLoading(account.id, 'cpr')"
+              :disabled="isAnyAccountActionLoading"
+              @click="importCpr(account.id)"
             >
-              上传 Sub2API
+              导入 CPR
+            </BaseButton>
+            <BaseButton
+              v-if="canUploadSub2Api(account)"
+              variant="ghost"
+              size="sm"
+              :loading="isAccountActionLoading(account.id, 'sub2api')"
+              :disabled="isAnyAccountActionLoading"
+              @click="uploadSub2Api(account.id)"
+            >
+              同步 Sub2API
             </BaseButton>
           </div>
         </td>
@@ -180,14 +191,19 @@ import BaseDialog from "@/components/ui/BaseDialog.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BasePagination from "@/components/ui/BasePagination.vue";
 import BaseTable from "@/components/ui/BaseTable.vue";
-import { exportSub2ApiAccounts, listAccounts, uploadAccountSub2Api } from "@/api/accounts";
+import { exportSub2ApiAccounts, importAccountCpr, listAccounts, uploadAccountSub2Api } from "@/api/accounts";
 import type { AccountExportPayload, AccountRecord } from "@/api/accounts/type";
+import { getIntegrationSettings } from "@/api/settings";
+import type { IntegrationSettings } from "@/api/settings/type";
 import { usePaginatedList } from "@/composables/use-paginated-list";
 import { formatChinaTime } from "@/lib/datetime";
 
-const uploadingId = ref<string | null>(null);
+type AccountActionTarget = "cpr" | "sub2api";
+
+const runningAccountAction = ref<{ accountId: string; target: AccountActionTarget } | null>(null);
 const exportLoading = ref(false);
 const exportError = ref("");
+const integrationSettings = ref<IntegrationSettings | null>(null);
 const selectedAccountIds = ref<string[]>([]);
 const revealedAccountIds = ref<string[]>([]);
 const accountDialogOpen = ref(false);
@@ -211,6 +227,21 @@ const {
 } = usePaginatedList<AccountRecord>(listAccounts);
 
 const selectedCount = computed(() => selectedAccountIds.value.length);
+const cprImportConfigured = computed(() =>
+  Boolean(
+    integrationSettings.value?.cprImportEnabled
+    && integrationSettings.value.cprImportApiUrl.trim()
+    && integrationSettings.value.cprImportAdminKey.trim(),
+  ),
+);
+const sub2ApiConfigured = computed(() =>
+  Boolean(
+    integrationSettings.value?.sub2apiEnabled
+    && integrationSettings.value.sub2apiApiUrl.trim()
+    && integrationSettings.value.sub2apiApiKey.trim(),
+  ),
+);
+const isAnyAccountActionLoading = computed(() => Boolean(runningAccountAction.value));
 const currentPageAccountIds = computed(() => accounts.value.map(account => account.id));
 const currentPageSelected = computed({
   get: () =>
@@ -229,18 +260,34 @@ const currentPageSelected = computed({
   },
 });
 
-const upload = async (id: string) => {
-  if (uploadingId.value) {
+const loadAccountSettings = async () => {
+  integrationSettings.value = await getIntegrationSettings();
+};
+
+const runAccountAction = async (
+  id: string,
+  target: AccountActionTarget,
+  action: (id: string) => Promise<void>,
+) => {
+  if (runningAccountAction.value) {
     return;
   }
-  uploadingId.value = id;
+  runningAccountAction.value = { accountId: id, target };
   try {
-    await uploadAccountSub2Api(id);
+    await action(id);
     await load();
-  } finally {
-    uploadingId.value = null;
+  }
+  finally {
+    runningAccountAction.value = null;
   }
 };
+
+const uploadSub2Api = async (id: string) => runAccountAction(id, "sub2api", uploadAccountSub2Api);
+
+const importCpr = async (id: string) => runAccountAction(id, "cpr", importAccountCpr);
+
+const isAccountActionLoading = (accountId: string, target: AccountActionTarget) =>
+  runningAccountAction.value?.accountId === accountId && runningAccountAction.value.target === target;
 
 const isAccountSelected = (accountId: string) => selectedAccountIds.value.includes(accountId);
 
@@ -430,8 +477,11 @@ const formatPhoneRegion = (value?: string | null) => {
   return region ? `${region.label} (+${region.code})` : "";
 };
 
-const canUpload = (account: AccountRecord) =>
-  isSub2ApiCapableAccount(account) && !isSuccessfulSub2ApiStatus(account.sub2apiStatus);
+const canImportCpr = (account: AccountRecord) =>
+  cprImportConfigured.value && isSub2ApiCapableAccount(account);
+
+const canUploadSub2Api = (account: AccountRecord) =>
+  sub2ApiConfigured.value && isSub2ApiCapableAccount(account);
 
 const isOpenAiCodexAccount = (account: AccountRecord) =>
   account.source === "openai-codex" && account.credentialType === "oauth_refresh_token";
@@ -474,5 +524,10 @@ const downloadJson = (payload: AccountExportPayload, filename: string) => {
 
 const formatDownloadTimestamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
-onMounted(load);
+onMounted(async () => {
+  await Promise.all([
+    load(),
+    loadAccountSettings(),
+  ]);
+});
 </script>
