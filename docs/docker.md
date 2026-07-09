@@ -65,6 +65,12 @@ pnpm docker:up
 pnpm docker:up:arm
 ```
 
+默认基础镜像是 Docker Hub 官方的 `node:24-bookworm-slim`。如果当前网络环境必须走镜像代理，可以通过环境变量覆盖：
+
+```bash
+DOCKER_NODE_IMAGE=hub.rat.dev/library/node:24-bookworm-slim pnpm docker:up
+```
+
 ## 常用命令
 
 查看容器状态：

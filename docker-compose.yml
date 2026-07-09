@@ -5,6 +5,7 @@ services:
       context: .
       dockerfile: docker/Dockerfile
       args:
+        NODE_IMAGE: ${DOCKER_NODE_IMAGE:-node:24-bookworm-slim}
         APP_BUILD_TIME: ${APP_BUILD_TIME:-}
     container_name: codex-register
     restart: unless-stopped

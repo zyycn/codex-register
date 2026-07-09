@@ -11,6 +11,7 @@ if (rawArgs.includes("--help") || rawArgs.includes("-h")) {
     "Environment variables:",
     "  DOCKER_IMAGE   Remote image name, default: zyyzzz/codex-register",
     "  DOCKER_TAG     Extra explicit tag. If unset, also uses current git short SHA.",
+    "  DOCKER_NODE_IMAGE  Optional Dockerfile base image override.",
     "",
     "Behavior:",
     "  1. docker build -f docker/Dockerfile -t codex-register:latest .",
@@ -37,6 +38,7 @@ const buildTime = new Date().toISOString();
 const localImage = "codex-register:latest";
 const remoteLatest = `${remoteImage}:latest`;
 const remoteVersion = `${remoteImage}:${versionTag}`;
+const nodeImage = String(process.env.DOCKER_NODE_IMAGE || "").trim();
 
 run("docker", [
   "build",
@@ -44,6 +46,7 @@ run("docker", [
   "docker/Dockerfile",
   "-t",
   localImage,
+  ...(nodeImage ? ["--build-arg", `NODE_IMAGE=${nodeImage}`] : []),
   "--build-arg",
   `APP_BUILD_TIME=${buildTime}`,
   ".",
