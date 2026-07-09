@@ -99,6 +99,24 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (
+    detail.includes("phone_account_already_exists")
+    || detail.includes("与此电话号码相关联的账户已存在")
+    || detail.includes("与此手机号相关联的账户已存在")
+    || detail.includes("与该电话号码相关联的账户已存在")
+    || detail.includes("与该手机号相关联的账户已存在")
+    || detail.toLowerCase().includes("an account associated with this phone number already exists")
+    || detail.toLowerCase().includes("an account linked to this phone number already exists")
+    || detail.toLowerCase().includes("an account already exists for this phone number")
+  ) {
+    return {
+      code: "phone_account_already_exists",
+      category: "phone",
+      retryable: false,
+      detail,
+    };
+  }
+
   if (detail.includes("add-phone") || detail.includes("手机号验证") || detail.includes("电话号码必填")) {
     return {
       code: "phone_required",

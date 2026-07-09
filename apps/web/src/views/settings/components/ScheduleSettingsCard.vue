@@ -92,12 +92,12 @@ const isContinuousMode = computed(() => {
           />
           <BaseCheckbox
             :model-value="props.modelValue.smsInventoryMonitorEnabled"
-            label="短信有号即触发"
+            label="短信抢到号即触发"
             @update:model-value="updateField('smsInventoryMonitorEnabled', Boolean($event))"
           />
         </div>
         <div class="mt-2 text-xs text-(--ui-text-muted)">
-          异常号池自动恢复和短信有号即触发可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
+          异常号池自动恢复和短信抢到号即触发可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
         </div>
         <div class="mt-3 grid gap-3 lg:grid-cols-4">
           <div class="min-w-0">

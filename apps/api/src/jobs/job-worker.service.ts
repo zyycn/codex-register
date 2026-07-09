@@ -320,18 +320,16 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
 
-    const availability = typeof this.jobs.getSmsInventoryAvailability === "function"
-      ? await this.jobs.getSmsInventoryAvailability()
-      : {
-          provider: "unknown",
-          checked: false,
-          available: false,
-          availableCount: 0,
-          price: null,
-          source: "",
-          reason: "sms-inventory-check-unavailable",
-        };
-    if (!availability.available) {
+    const slotKey = formatLocalSlotKey(now);
+    const completionTarget = await this.resolveScheduleCompletionTarget(1);
+    let reservedBatch: Awaited<ReturnType<JobsService["createSmsActivationReservedBatch"]>>;
+    try {
+      reservedBatch = await this.jobs.createSmsActivationReservedBatch({
+        slotKey,
+        worker: await this.jobs.getWorkerSnapshot(),
+        ...(completionTarget ? { completionTarget } : {}),
+      });
+    } catch (error) {
       await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
         ...cursor,
         lastCheckedAt: now.toISOString(),
@@ -339,33 +337,22 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         scheduledAt: now.toISOString(),
         nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
         updatedAt: now.toISOString(),
-        skippedReason: availability.reason || "sms-inventory-empty",
+        skippedReason: `sms-activation-reserve-failed: ${formatScheduleError(error)}`,
       });
       return false;
     }
 
-    const requestedCount = config.mode === "random" ? 1 : Math.max(1, Math.round(Number(config.count || 1)));
-    const availableCount = Math.max(1, Math.floor(Number(availability.availableCount || 1)));
-    const count = Math.min(requestedCount, availableCount);
-    const providerLabel = String(availability.provider || "unknown").replace(/[^a-z0-9-]/gi, "-") || "unknown";
-    const completionTarget = await this.resolveScheduleCompletionTarget(count);
-    await this.jobs.createBatch({
-      name: `SmsInventory-${providerLabel}-${formatLocalSlotKey(now)}`,
-      mode: config.mode === "sequential" || config.mode === "random" ? "sequential" : count > 1 ? "parallel" : "sequential",
-      count,
-      worker: await this.jobs.getWorkerSnapshot(),
-      ...(completionTarget ? { completionTarget } : {}),
-    });
-
     await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
       ...cursor,
-      lastSlotKey: formatLocalSlotKey(now),
+      lastSlotKey: slotKey,
       lastCheckedAt: now.toISOString(),
       pendingSlotKey: "",
       scheduledAt: now.toISOString(),
       nextAdvanceMs: 0,
       updatedAt: now.toISOString(),
       skippedReason: "",
+      reservedActivationId: reservedBatch.reservation.activationId,
+      reservedProvider: reservedBatch.reservation.provider,
     });
     return true;
   }
@@ -729,6 +716,13 @@ function pickRandomScheduledRuntimeAt(
 function parseScheduleDate(value: unknown): Date | null {
   const parsed = new Date(String(value || ""));
   return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function formatScheduleError(error: unknown): string {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return String(error || "unknown error");
 }
 
 function clampScheduleCount(value: unknown, min: number, max: number): number {

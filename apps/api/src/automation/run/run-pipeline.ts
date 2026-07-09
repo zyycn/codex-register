@@ -26,6 +26,7 @@ import {
   createMailboxStage,
   preacquireSmsStage,
   releasePreparedResourcesStage,
+  useReservedSmsActivationStage,
 } from "./resource-stages";
 import type { AutomationRunOptions } from "./run.types";
 import { buildBrowserSessionPaths } from "../browser.utils";
@@ -50,14 +51,18 @@ export class AutomationRunPipeline {
       onEntry: options.onLog,
     });
     const identity = await this.identityService.generate();
+    const smsActivationReservationId = String(options.smsActivationReservationId || "").trim();
+    const consumedSmsReservation = smsActivationReservationId
+      ? this.smsProviderService.consumeActivationReservation(smsActivationReservationId, config, logger)
+      : null;
     const mailProvider: MailProvider | null = hasRunStage(sourcePlan, "mailbox")
       ? await this.mailProviderService.create(config, logger, {
         sub2apiAccountId: options.sub2apiAccountId,
       })
       : null;
-    const smsActivationBroker: SmsActivationBroker | null = hasRunStage(sourcePlan, "sms-preflight")
+    const smsActivationBroker: SmsActivationBroker | null = consumedSmsReservation?.broker ?? (!smsActivationReservationId && hasRunStage(sourcePlan, "sms-preflight")
       ? this.smsProviderService.create(config, logger)
-      : null;
+      : null);
     const stopState = { stopped: false, reason: "" };
     const runWatchdogTimeoutMs = resolveRunWatchdogTimeoutMs(config);
     let runWatchdogTriggered = false;
@@ -77,6 +82,9 @@ export class AutomationRunPipeline {
     };
     identity.assertNotStopped = ensureNotStopped;
     identity.smsActivationBroker = smsActivationBroker;
+    if (consumedSmsReservation) {
+      identity.reservedSmsActivation = consumedSmsReservation.lease;
+    }
     sourceDriver.configureIdentity?.({
       config,
       mode: sourceMode,
@@ -114,21 +122,36 @@ export class AutomationRunPipeline {
     runWatchdogTimer.unref?.();
 
     try {
-      const preflightFailure = await preacquireSmsStage({
-        plan: sourcePlan,
-        config,
-        sourceDriver,
-        sourceMode,
-        identity,
-        smsActivationBroker,
-        logger,
-        options,
-        runId,
-        artifactsDir,
-        startedAt,
-      });
-      if (preflightFailure) {
-        return preflightFailure;
+      if (smsActivationReservationId && !consumedSmsReservation) {
+        throw new Error(`短信预留号码不存在或已被消费: reservationId=${smsActivationReservationId}`);
+      }
+      if (consumedSmsReservation && !hasRunStage(sourcePlan, "sms-preflight")) {
+        throw new Error("当前任务类型不支持短信预留号码");
+      }
+      if (consumedSmsReservation && smsActivationBroker) {
+        await useReservedSmsActivationStage({
+          identity,
+          smsActivationBroker,
+          logger,
+          options,
+        });
+      } else {
+        const preflightFailure = await preacquireSmsStage({
+          plan: sourcePlan,
+          config,
+          sourceDriver,
+          sourceMode,
+          identity,
+          smsActivationBroker,
+          logger,
+          options,
+          runId,
+          artifactsDir,
+          startedAt,
+        });
+        if (preflightFailure) {
+          return preflightFailure;
+        }
       }
 
       await createMailboxStage({

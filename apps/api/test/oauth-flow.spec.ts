@@ -3374,7 +3374,7 @@ describe("handleOAuthAddPhoneState", () => {
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 60000,
+      waitTimeoutMs: 180000,
       maxResendAttempts: 0,
       keepAttemptOpenOnFailure: true,
     }));
@@ -3486,9 +3486,9 @@ describe("handleOAuthAddPhoneState", () => {
     })).resolves.toEqual({ action: "continue", stepIndex: 1 });
 
     expect(firstLease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 120000,
+      waitTimeoutMs: 240000,
       resendIntervalMs: 60000,
-      maxResendAttempts: 2,
+      maxResendAttempts: 4,
       resendImmediately: true,
       suppressImmediateResendAction: true,
       keepAttemptOpenOnFailure: true,
@@ -3602,9 +3602,9 @@ describe("handleOAuthAddPhoneState", () => {
     expect(events.indexOf("wait-sms")).toBeGreaterThan(events.indexOf("fill-phone"));
     expect(events.indexOf("wait-sms")).toBeLessThan(events.indexOf("submit"));
     expect(lease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 120000,
+      waitTimeoutMs: 240000,
       resendIntervalMs: 60000,
-      maxResendAttempts: 2,
+      maxResendAttempts: 4,
       resendImmediately: true,
       suppressImmediateResendAction: true,
     }));
@@ -3703,7 +3703,7 @@ describe("handleOAuthAddPhoneState", () => {
 
     expect(events.indexOf("wait-sms")).toBeGreaterThan(events.indexOf("submit"));
     expect(lease.waitForVerificationCode).toHaveBeenCalledWith(expect.objectContaining({
-      waitTimeoutMs: 60000,
+      waitTimeoutMs: 180000,
       maxResendAttempts: 0,
       resendImmediately: false,
       suppressImmediateResendAction: false,
@@ -3809,7 +3809,7 @@ describe("handleOAuthAddPhoneState", () => {
     expect(firstLease.waitForVerificationCode).toHaveBeenNthCalledWith(2, expect.objectContaining({
       resendImmediately: false,
       maxResendAttempts: 0,
-      waitTimeoutMs: 120000,
+      waitTimeoutMs: 240000,
     }));
     expect(broker.deferCurrentActivationUntil).not.toHaveBeenCalled();
     expect(broker.discardCurrentActivationIfUnused).not.toHaveBeenCalled();

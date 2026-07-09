@@ -20,6 +20,7 @@ const createJobsService = (params: {
   settings?: object;
   nodeProxy?: object;
   resources?: object;
+  smsProvider?: object;
 } = {}) => {
   return new JobsService(
     (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
@@ -28,6 +29,7 @@ const createJobsService = (params: {
     (params.settings ?? {}) as ConstructorParameters<typeof JobsService>[3],
     params.nodeProxy as ConstructorParameters<typeof JobsService>[4],
     params.resources as ConstructorParameters<typeof JobsService>[5],
+    params.smsProvider as ConstructorParameters<typeof JobsService>[6],
   );
 };
 
@@ -313,6 +315,111 @@ describe("JobsService.claimNextJob", () => {
       .where(eq(schema.jobs.batchId, batch?.id || ""))
       .orderBy(asc(schema.jobs.sequenceIndex));
     expect(batchJobs.map(job => job.sequenceIndex)).toEqual([1, 2, 3]);
+
+    sqlite.close();
+  });
+
+  it("creates an SMS-reserved monitor batch only after a number is reserved", async () => {
+    const { sqlite, db } = createDb();
+    const smsProvider = {
+      reserveActivation: jest.fn().mockResolvedValue({
+        reservationId: "reservation-1",
+        provider: "smsbower",
+        activationId: "act-1",
+        phoneNumber: "573181231372",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        createdAt: "2026-04-15T01:18:00.000Z",
+      }),
+      cancelActivationReservation: jest.fn(),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          sms: {
+            provider: "smsbower",
+            smsBowerApiKey: "key-1",
+          },
+        }),
+      },
+      smsProvider,
+    });
+
+    const result = await service.createSmsActivationReservedBatch({
+      slotKey: "2026-04-15T09:18",
+      worker: { intervalMs: 0 },
+    });
+
+    expect(result.reservation.activationId).toBe("act-1");
+    expect(smsProvider.reserveActivation).toHaveBeenCalledTimes(1);
+    expect(smsProvider.cancelActivationReservation).not.toHaveBeenCalled();
+
+    const [batch] = await db.select().from(schema.jobBatches);
+    expect(batch.name).toBe("SmsActivation-smsbower-2026-04-15T09:18");
+    expect(batch.totalCount).toBe(1);
+
+    const [job] = await db.select().from(schema.jobs);
+    expect(JSON.parse(job.payloadJson)).toEqual({
+      smsActivationReservation: {
+        reservationId: "reservation-1",
+        provider: "smsbower",
+        activationId: "act-1",
+        phoneNumber: "573181231372",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+      },
+    });
+
+    sqlite.close();
+  });
+
+  it("passes an SMS activation reservation id to automation execution", async () => {
+    const { sqlite, db } = createDb();
+    const automation = {
+      runOnce: jest.fn().mockResolvedValue({
+        runId: "run-1",
+        status: "completed",
+        startedAt: "2026-04-15T01:18:00.000Z",
+        finishedAt: "2026-04-15T01:19:00.000Z",
+        artifactsDir: "/tmp/run-1",
+        finalUrl: "https://chatgpt.com/",
+        email: "user@example.com",
+        browser: {},
+        logs: [],
+      }),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      automation,
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          sms: {
+            provider: "smsbower",
+            smsBowerApiKey: "key-1",
+          },
+        }),
+      },
+    });
+
+    await service.executeJob({
+      id: "job-1",
+      mode: "run",
+      payloadJson: JSON.stringify({
+        smsActivationReservation: {
+          reservationId: "reservation-1",
+          provider: "smsbower",
+          activationId: "act-1",
+          phoneNumber: "573181231372",
+        },
+      }),
+    });
+
+    expect(automation.runOnce).toHaveBeenCalledWith(expect.objectContaining({
+      smsActivationReservationId: "reservation-1",
+    }));
 
     sqlite.close();
   });

@@ -6,6 +6,7 @@ import { and, asc, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-or
 
 import { AutomationService } from "../automation/automation.service";
 import { createRunId, isDebugBrowserAlive } from "../automation/browser.utils";
+import { SmsProviderService, type ReservedSmsActivation } from "../automation/sms-provider.service";
 import {
   getSmsInventoryAvailability as resolveSmsInventoryAvailability,
   type SmsInventoryAvailability,
@@ -73,6 +74,11 @@ type JobsDb = DrizzleService["db"];
 type JobsTransaction = Parameters<Parameters<JobsDb["transaction"]>[0]>[0];
 type PersistDb = JobsDb | JobsTransaction;
 
+export type SmsActivationReservedBatchResult = {
+  batch: JobBatchRow | null;
+  reservation: ReservedSmsActivation;
+};
+
 export type ApiJobRecord = JobRow & {
   errorCode: string | null;
   errorCategory: string | null;
@@ -100,6 +106,7 @@ export class JobsService {
     private readonly settings: SettingsService,
     private readonly nodeProxy?: NodeProxyService,
     private readonly resources?: ResourcesService,
+    private readonly smsProvider?: SmsProviderService,
   ) {}
 
   async listJobs(options: { limit?: number; status?: string } = {}): Promise<ApiJobRecord[]> {
@@ -317,6 +324,47 @@ export class JobsService {
         source: "",
         reason: `sms-inventory-check-failed: ${formatError(error)}`,
       };
+    }
+  }
+
+  async createSmsActivationReservedBatch(params: {
+    slotKey: string;
+    worker?: WorkerRuntimeSnapshot;
+    completionTarget?: BatchCompletionTarget;
+  }): Promise<SmsActivationReservedBatchResult> {
+    if (!this.smsProvider) {
+      throw new Error("SMS provider service 不可用，无法抢号触发任务");
+    }
+
+    const config = await this.resolveAutomationConfig();
+    const reservation = await this.smsProvider.reserveActivation(config);
+    const providerLabel = normalizeProviderLabel(reservation.provider);
+    try {
+      const batch = await this.createBatch({
+        name: `SmsActivation-${providerLabel}-${params.slotKey}`,
+        mode: "sequential",
+        count: 1,
+        payload: {
+          smsActivationReservation: {
+            reservationId: reservation.reservationId,
+            provider: reservation.provider,
+            activationId: reservation.activationId,
+            phoneNumber: reservation.phoneNumber,
+            isNewActivation: reservation.isNewActivation,
+            requestedAnotherSms: reservation.requestedAnotherSms,
+            round: reservation.round,
+          },
+        },
+        worker: params.worker,
+        completionTarget: params.completionTarget,
+      });
+      return { batch, reservation };
+    } catch (error) {
+      await this.smsProvider.cancelActivationReservation(
+        reservation.reservationId,
+        "sms-reservation-batch-create-failed",
+      ).catch(() => undefined);
+      throw error;
     }
   }
 
@@ -603,6 +651,7 @@ export class JobsService {
         config,
         oauthOnly,
         sub2apiAccountId: payload.mailboxSource === "sub2api-error" ? payload.sub2apiAccountId : undefined,
+        smsActivationReservationId: payload.smsActivationReservation?.reservationId,
         runId: preflightRun.runId,
         artifactsDir: preflightRun.artifactsDir,
         onStart: async (meta) => {
@@ -1214,6 +1263,8 @@ export class JobsService {
     finishedAt: string,
     options: { runStatus?: "failed" | "warning" } = {},
   ): Promise<{ runningRunIds: string[]; stoppedJobs: number }> {
+    await this.cancelSmsActivationReservationsForOpenJobs("open-runtime-records-failed");
+
     const runningRunRows = await this.drizzle.db
       .select({ id: runs.id })
       .from(runs)
@@ -1557,6 +1608,8 @@ export class JobsService {
   }
 
   private async failStaleJob(job: JobRow, errorText: string, finishedAt = nowIso()): Promise<void> {
+    await this.cancelSmsActivationReservationFromPayload(job.payloadJson, "stale-job");
+
     await this.drizzle.db
       .update(jobs)
       .set({
@@ -1576,6 +1629,14 @@ export class JobsService {
       return;
     }
 
+    const pendingBatchJobs = await this.drizzle.db
+      .select({ payloadJson: jobs.payloadJson })
+      .from(jobs)
+      .where(and(eq(jobs.batchId, job.batchId), eq(jobs.status, "pending")));
+    for (const pendingJob of pendingBatchJobs) {
+      await this.cancelSmsActivationReservationFromPayload(pendingJob.payloadJson, "stale-batch");
+    }
+
     await this.drizzle.db
       .update(jobs)
       .set({
@@ -1592,6 +1653,30 @@ export class JobsService {
         updatedAt: finishedAt,
       })
       .where(eq(jobBatches.id, job.batchId));
+  }
+
+  private async cancelSmsActivationReservationsForOpenJobs(reason: string): Promise<void> {
+    if (!this.smsProvider) {
+      return;
+    }
+    const openJobs = await this.drizzle.db
+      .select({ payloadJson: jobs.payloadJson })
+      .from(jobs)
+      .where(sql`${jobs.status} in ('pending', 'starting', 'running')`);
+    for (const job of openJobs) {
+      await this.cancelSmsActivationReservationFromPayload(job.payloadJson, reason);
+    }
+  }
+
+  private async cancelSmsActivationReservationFromPayload(payloadJson: string | null | undefined, reason: string): Promise<void> {
+    if (!this.smsProvider || !payloadJson) {
+      return;
+    }
+    const reservationId = String(parsePayload(payloadJson).smsActivationReservation?.reservationId || "").trim();
+    if (!reservationId) {
+      return;
+    }
+    await this.smsProvider.cancelActivationReservation(reservationId, reason).catch(() => undefined);
   }
 
   private getMergedBrowserInfo(runId: string, browser: BrowserInfo): BrowserInfo {
@@ -2403,6 +2488,10 @@ function compactDefined<T extends object>(value: T | null | undefined): Partial<
   return Object.fromEntries(
     Object.entries(value).filter(([, next]) => next !== undefined),
   ) as Partial<T>;
+}
+
+function normalizeProviderLabel(value: unknown): string {
+  return String(value || "unknown").replace(/[^a-z0-9-]/gi, "-") || "unknown";
 }
 
 function formatError(error: unknown): string {

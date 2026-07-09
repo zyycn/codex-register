@@ -15,6 +15,16 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies phone-account-existing failures as terminal phone errors", () => {
+    expect(classifyAutomationError("手机号优先注册密码提交失败: phone_account_already_exists: 与此电话号码相关联的账户已存在")).toEqual(
+      expect.objectContaining({
+        code: "phone_account_already_exists",
+        category: "phone",
+        retryable: false,
+      }),
+    );
+  });
+
   it("classifies HeroSMS no-balance failures as provider errors", () => {
     expect(classifyAutomationError("HeroSMS getNumberV2 请求失败: NO_BALANCE: Payment Required")).toEqual(
       expect.objectContaining({

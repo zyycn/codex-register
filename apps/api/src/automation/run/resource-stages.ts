@@ -135,6 +135,46 @@ export async function preacquireSmsStage(params: {
   }
 }
 
+export async function useReservedSmsActivationStage(params: {
+  identity: AutomationIdentity;
+  smsActivationBroker: SmsActivationBroker;
+  logger: RunLogger;
+  options: Pick<AutomationRunOptions, "onSmsActivationReady">;
+}): Promise<void> {
+  const {
+    identity,
+    smsActivationBroker,
+    logger,
+    options,
+  } = params;
+  const lease = identity.reservedSmsActivation;
+  if (!lease) {
+    throw new Error("短信预留号码不存在，无法复用已抢到的手机号");
+  }
+
+  logger.success("SMS 已抢到手机号，复用监测预留号码", {
+    activationId: lease.activationId,
+    phoneNumber: maskPhoneNumber(lease.phoneNumber),
+    isNewActivation: lease.isNewActivation,
+    requestedAnotherSms: lease.requestedAnotherSms,
+    round: lease.round,
+  });
+
+  const activationIdentity = smsActivationBroker.getCurrentActivationIdentity?.();
+  await options.onSmsActivationReady?.({
+    provider: activationIdentity?.provider ?? "sms",
+    activationId: activationIdentity?.activationId ?? lease.activationId,
+    phoneNumber: activationIdentity?.phoneNumber ?? lease.phoneNumber,
+    isNewActivation: lease.isNewActivation,
+    requestedAnotherSms: lease.requestedAnotherSms,
+    round: lease.round,
+    existingNodeProxy: await smsActivationBroker.getCurrentActivationNodeProxy?.() ?? null,
+    setNodeProxy: async (nodeProxy: string) => {
+      await smsActivationBroker.setCurrentActivationNodeProxy?.(nodeProxy);
+    },
+  });
+}
+
 function shouldPreacquireSmsBeforeBrowser(config: AutomationConfig, sourceMode: AutomationSourceMode): boolean {
   return sourceMode === "oauth-only"
     || config.signupScenario !== "chatgpt-phone-first"

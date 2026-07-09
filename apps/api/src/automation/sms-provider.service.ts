@@ -13,7 +13,7 @@ import {
 import { createHeroSmsProvider } from "./sms/hero-sms";
 import { createSmsBowerProvider } from "./sms/smsbower";
 import { createSmsPoolProvider } from "./sms/sms-pool";
-import type { SmsActivationBroker } from "./sms/provider";
+import type { ActivationLease, SmsActivationBroker } from "./sms/provider";
 import { normalizeSmsMaxSuccessfulTokenBindings } from "../common/automation-config";
 import { nowIso } from "../common/datetime";
 import { DrizzleService } from "../database/drizzle.service";
@@ -24,9 +24,31 @@ type CachedSmsBroker = {
   setLogger(logger?: RunLogger): void;
 };
 
+export type ReservedSmsActivation = {
+  reservationId: string;
+  provider: string;
+  activationId: string;
+  phoneNumber: string;
+  isNewActivation: boolean;
+  requestedAnotherSms: boolean;
+  round: number;
+  createdAt: string;
+};
+
+export type ConsumedSmsActivationReservation = {
+  reservation: ReservedSmsActivation;
+  broker: SmsActivationBroker;
+  lease: ActivationLease;
+};
+
+type StoredSmsActivationReservation = ConsumedSmsActivationReservation & {
+  setLogger?: (logger?: RunLogger) => void;
+};
+
 @Injectable()
 export class SmsProviderService {
   private readonly brokerCache = new Map<string, CachedSmsBroker>();
+  private readonly activationReservations = new Map<string, StoredSmsActivationReservation>();
 
   constructor(private readonly drizzle: DrizzleService) {}
 
@@ -44,6 +66,87 @@ export class SmsProviderService {
       return this.createSmsBowerBroker(config, logger);
     }
     return null;
+  }
+
+  async reserveActivation(config: AutomationConfig, logger?: RunLogger): Promise<ReservedSmsActivation> {
+    const broker = this.create(config, logger);
+    if (!broker) {
+      throw new Error("SMS provider 未启用，无法抢号");
+    }
+
+    const lease = await broker.getActivation();
+    const identity = broker.getCurrentActivationIdentity?.();
+    const reservation: ReservedSmsActivation = {
+      reservationId: randomUUID(),
+      provider: String(identity?.provider || config.sms.provider || "sms").trim() || "sms",
+      activationId: String(identity?.activationId || lease.activationId || "").trim(),
+      phoneNumber: String(identity?.phoneNumber || lease.phoneNumber || "").trim(),
+      isNewActivation: Boolean(lease.isNewActivation),
+      requestedAnotherSms: Boolean(lease.requestedAnotherSms),
+      round: Math.max(1, Math.round(Number(lease.round || 1))),
+      createdAt: nowIso(),
+    };
+    if (!reservation.activationId || !reservation.phoneNumber) {
+      await broker.discardAndCancelCurrentActivation("sms-reservation-invalid").catch(() => undefined);
+      throw new Error("SMS provider 已抢到号码但返回缺少 activationId 或手机号");
+    }
+
+    const cached = this.getCachedBroker(config);
+    this.activationReservations.set(reservation.reservationId, {
+      reservation,
+      broker,
+      lease,
+      setLogger: cached?.setLogger,
+    });
+    return reservation;
+  }
+
+  consumeActivationReservation(
+    reservationId: string,
+    config?: AutomationConfig,
+    logger?: RunLogger,
+  ): ConsumedSmsActivationReservation | null {
+    const normalizedReservationId = String(reservationId || "").trim();
+    if (!normalizedReservationId) {
+      return null;
+    }
+    const stored = this.activationReservations.get(normalizedReservationId);
+    if (!stored) {
+      return null;
+    }
+    this.activationReservations.delete(normalizedReservationId);
+    stored.setLogger?.(logger);
+    if (!stored.setLogger && config) {
+      this.getCachedBroker(config)?.setLogger(logger);
+    }
+    return {
+      reservation: stored.reservation,
+      broker: stored.broker,
+      lease: stored.lease,
+    };
+  }
+
+  async cancelActivationReservation(reservationId: string, reason = "sms-reservation-cancelled"): Promise<boolean> {
+    const consumed = this.consumeActivationReservation(reservationId);
+    if (!consumed) {
+      return false;
+    }
+    await consumed.broker.discardAndCancelCurrentActivation(reason);
+    return true;
+  }
+
+  private getCachedBroker(config: AutomationConfig): CachedSmsBroker | undefined {
+    const provider = String(config.sms.provider || "none").trim().toLowerCase();
+    if (provider === "herosms") {
+      return this.brokerCache.get(buildHeroSmsBrokerCacheKey(config));
+    }
+    if (provider === "sms-pool") {
+      return this.brokerCache.get(buildSmsPoolBrokerCacheKey(config));
+    }
+    if (provider === "smsbower") {
+      return this.brokerCache.get(buildSmsBowerBrokerCacheKey(config));
+    }
+    return undefined;
   }
 
   private createHeroSmsBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {

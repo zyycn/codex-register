@@ -1417,6 +1417,95 @@ describe("AutomationService.runOnce", () => {
     expect(runJson.email).toBe("");
   });
 
+  it("uses an SMS reservation without requesting another activation", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = {
+      ...buildConfig(baseDir),
+      sms: {
+        ...buildConfig(baseDir).sms,
+        provider: "smsbower",
+        smsBowerApiKey: "key-1",
+      },
+    };
+    const page = { url: () => "about:blank" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-reserved"),
+        runId: "run-reserved",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+    const broker = {
+      getActivation: jest.fn(),
+      getCurrentActivationIdentity: jest.fn().mockReturnValue({
+        provider: "smsbower",
+        activationId: "act-reserved",
+        phoneNumber: "573181231372",
+      }),
+      getCurrentActivationNodeProxy: jest.fn().mockResolvedValue(null),
+      setCurrentActivationNodeProxy: jest.fn(),
+      discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(false),
+      releaseUnusedAttempt: jest.fn().mockResolvedValue(undefined),
+    };
+    const consumeActivationReservation = jest.fn().mockReturnValue({
+      reservation: {
+        reservationId: "reservation-1",
+        provider: "smsbower",
+        activationId: "act-reserved",
+        phoneNumber: "573181231372",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        createdAt: "2026-04-15T01:18:00.000Z",
+      },
+      broker,
+      lease: {
+        activationId: "act-reserved",
+        phoneNumber: "573181231372",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+    });
+    const create = jest.fn();
+    const service = createService({
+      browserService,
+      smsProviderService: {
+        create,
+        consumeActivationReservation,
+      },
+    });
+
+    const result = await service.runOnce({
+      config,
+      oauthOnly: true,
+      smsActivationReservationId: "reservation-1",
+    });
+
+    expect(result.status).toBe("completed");
+    expect(consumeActivationReservation).toHaveBeenCalledWith("reservation-1", config, expect.any(Object));
+    expect(create).not.toHaveBeenCalled();
+    expect(broker.getActivation).not.toHaveBeenCalled();
+    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
+    expect(broker.discardCurrentActivationIfUnused).toHaveBeenCalledWith("preacquired_run_completed_without_phone");
+  });
+
   it("delays SMS acquisition for phone-first debug runs until the phone form is reached", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = {

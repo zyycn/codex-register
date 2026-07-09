@@ -882,20 +882,23 @@ describe("JobWorkerService.execute", () => {
     expect(settings.setJson).not.toHaveBeenCalled();
   });
 
-  it("creates a runtime batch immediately when SMS inventory monitor finds available numbers", async () => {
+  it("creates a runtime batch immediately after SMS inventory monitor reserves a number", async () => {
     const jobs = {
       getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
       countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
-      getSmsInventoryAvailability: jest.fn().mockResolvedValue({
-        provider: "sms-pool",
-        checked: true,
-        available: true,
-        availableCount: 2,
-        price: 0.07,
-        source: "stock",
-        reason: "",
+      createSmsActivationReservedBatch: jest.fn().mockResolvedValue({
+        batch: { id: "batch-sms-inventory" },
+        reservation: {
+          reservationId: "reservation-1",
+          provider: "sms-pool",
+          activationId: "order-1",
+          phoneNumber: "15551234567",
+          isNewActivation: true,
+          requestedAnotherSms: false,
+          round: 1,
+          createdAt: "2026-04-15T01:18:00.000Z",
+        },
       }),
-      createBatch: jest.fn().mockResolvedValue({ id: "batch-sms-inventory" }),
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
@@ -924,11 +927,8 @@ describe("JobWorkerService.execute", () => {
 
     await service.processScheduledRuntime(new Date("2026-04-15T09:18:00+08:00"));
 
-    expect(jobs.getSmsInventoryAvailability).toHaveBeenCalledTimes(1);
-    expect(jobs.createBatch).toHaveBeenCalledWith({
-      name: "SmsInventory-sms-pool-2026-04-15T09:18",
-      mode: "sequential",
-      count: 2,
+    expect(jobs.createSmsActivationReservedBatch).toHaveBeenCalledWith({
+      slotKey: "2026-04-15T09:18",
       worker: {
         intervalMs: 0,
       },
@@ -936,6 +936,8 @@ describe("JobWorkerService.execute", () => {
     expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sms_inventory_monitor_cursor", expect.objectContaining({
       lastCheckedAt: "2026-04-15T01:18:00.000Z",
       skippedReason: "",
+      reservedActivationId: "order-1",
+      reservedProvider: "sms-pool",
     }));
   });
 

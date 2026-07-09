@@ -10,6 +10,7 @@ export type AutomationRunOptions = {
   config: AutomationConfig;
   oauthOnly?: boolean;
   sub2apiAccountId?: number;
+  smsActivationReservationId?: string;
   runId?: string;
   artifactsDir?: string;
   onStart?: (meta: {

@@ -16,6 +16,6 @@ import { ResourcesModule } from "../resources/resources.module";
     SmsProviderService,
     IdentityService,
   ],
-  exports: [AutomationService],
+  exports: [AutomationService, SmsProviderService],
 })
 export class AutomationModule {}

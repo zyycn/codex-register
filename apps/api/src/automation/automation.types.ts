@@ -339,4 +339,13 @@ export interface JobPayload {
   mailboxSource?: "sub2api-error";
   sub2apiAccountId?: number;
   sub2apiAccountEmail?: string;
+  smsActivationReservation?: {
+    reservationId: string;
+    provider: string;
+    activationId: string;
+    phoneNumber: string;
+    isNewActivation?: boolean;
+    requestedAnotherSms?: boolean;
+    round?: number;
+  };
 }
