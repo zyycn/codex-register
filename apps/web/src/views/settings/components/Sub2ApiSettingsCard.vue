@@ -47,7 +47,7 @@ const sourceCopy: Record<AutomationSource, {
   "openai-codex": {
     badge: "OpenAI",
     title: "OpenAI / Codex",
-    detail: "注册完成后保存 refresh token，并可同步到 Sub2API。",
+    detail: "注册完成后保存 refresh token，并可导入 CPR。",
     saveLabel: "保存 OpenAI 来源",
   },
   "openai-chatgpt": {
@@ -137,6 +137,35 @@ function normalizeGroupIds(values: string[]): string {
       </div>
 
       <div v-if="currentSource() !== 'grok'" class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
+        <div class="min-w-0 lg:col-span-3">
+          <div class="text-xs font-semibold text-(--ui-text-muted)">CPR 导入</div>
+        </div>
+        <div class="min-w-0 lg:col-span-2">
+          <label class="text-xs text-(--ui-text-muted)">CPR Import URL</label>
+          <div class="mt-2">
+            <BaseInput
+              :model-value="props.modelValue.cprImportApiUrl"
+              placeholder="https://relay.example.com/api/admin/accounts/import"
+              size="sm"
+              @update:model-value="updateField('cprImportApiUrl', String($event))"
+            />
+          </div>
+        </div>
+        <div class="min-w-0">
+          <label class="text-xs text-(--ui-text-muted)">CPR Admin Key</label>
+          <div class="mt-2">
+            <BaseInput
+              :model-value="props.modelValue.cprImportAdminKey"
+              type="password"
+              placeholder="admin-..."
+              size="sm"
+              @update:model-value="updateField('cprImportAdminKey', String($event))"
+            />
+          </div>
+        </div>
+        <div class="min-w-0 lg:col-span-3 border-t border-(--ui-border) pt-3">
+          <div class="text-xs font-semibold text-(--ui-text-muted)">Sub2API</div>
+        </div>
         <div class="min-w-0">
           <label class="text-xs text-(--ui-text-muted)">Sub2API URL</label>
           <div class="mt-2">

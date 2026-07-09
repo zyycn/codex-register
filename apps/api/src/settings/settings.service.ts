@@ -16,6 +16,7 @@ import { appSettings } from "../database/schema";
 export const RUNTIME_MAIL_SETTINGS_KEY = "runtime_mail_config";
 export const RUNTIME_SMS_SETTINGS_KEY = "runtime_sms_config";
 export const RUNTIME_SUB2API_SETTINGS_KEY = "runtime_sub2api_config";
+export const RUNTIME_CPR_IMPORT_SETTINGS_KEY = "runtime_cpr_import_config";
 export const RUNTIME_SOURCE_SETTINGS_KEY = "runtime_source_config";
 export const RUNTIME_AUTOMATION_SETTINGS_KEY = "runtime_automation_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
@@ -287,6 +288,14 @@ export class SettingsService {
         sub2apiAccountPriority: fallback.sub2apiAccountPriority ?? 1,
       },
     );
+    const cprImport = await this.ensureJson<Pick<RuntimeConfigOverrides, "cprImportEnabled" | "cprImportApiUrl" | "cprImportAdminKey">>(
+      RUNTIME_CPR_IMPORT_SETTINGS_KEY,
+      {
+        cprImportEnabled: fallback.cprImportEnabled ?? false,
+        cprImportApiUrl: fallback.cprImportApiUrl ?? "",
+        cprImportAdminKey: fallback.cprImportAdminKey ?? "",
+      },
+    );
     const source = await this.ensureJson<Pick<RuntimeConfigOverrides, "automationSource" | "openaiChatgptWorkspaceIds" | "openaiChatgptWorkspaceAction" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
       RUNTIME_SOURCE_SETTINGS_KEY,
       {
@@ -314,6 +323,9 @@ export class SettingsService {
       sub2apiApiKey: sub2api.sub2apiApiKey,
       sub2apiGroupIds: sub2api.sub2apiGroupIds,
       sub2apiAccountPriority: sub2api.sub2apiAccountPriority,
+      cprImportEnabled: cprImport.cprImportEnabled,
+      cprImportApiUrl: cprImport.cprImportApiUrl,
+      cprImportAdminKey: cprImport.cprImportAdminKey,
       openaiChatgptWorkspaceIds: String(source.openaiChatgptWorkspaceIds ?? "").trim(),
       openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(source.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),

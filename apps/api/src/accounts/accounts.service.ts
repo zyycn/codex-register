@@ -62,6 +62,7 @@ export type Sub2ApiImportPayload = {
   exported_at: string;
   proxies: unknown[];
   accounts: Sub2ApiExportAccount[];
+  sourceFormat: "sub2api";
 };
 
 type JwtPayload = Record<string, unknown> & {
@@ -197,6 +198,7 @@ export class AccountsService {
         exported_at: nowIso(),
         proxies: [],
         accounts: [],
+        sourceFormat: "sub2api",
       };
     }
 
@@ -230,6 +232,7 @@ export class AccountsService {
         .map((id) => rowById.get(id))
         .filter((row): row is NonNullable<typeof row> => Boolean(row))
         .map((row) => buildSub2ExportAccount(row, clientId)),
+      sourceFormat: "sub2api",
     };
   }
 

@@ -268,6 +268,41 @@ export class ResourcesService {
     return Boolean(await this.selectSub2ApiErrorRecoveryAccount(options));
   }
 
+  async hasAvailableMailboxPoolAccount(provider: string): Promise<boolean> {
+    const now = nowIso();
+    if (provider === "oauth-mailpool") {
+      const [entry] = await this.drizzle.db
+        .select({ id: oauthMailboxPoolEntries.id })
+        .from(oauthMailboxPoolEntries)
+        .where(and(
+          eq(oauthMailboxPoolEntries.status, "active"),
+          or(
+            isNull(oauthMailboxPoolEntries.cooldownUntil),
+            lte(oauthMailboxPoolEntries.cooldownUntil, now),
+          ),
+        ))
+        .limit(1);
+      return Boolean(entry);
+    }
+
+    if (provider === "mailpool") {
+      const [entry] = await this.drizzle.db
+        .select({ id: mailboxPoolEntries.id })
+        .from(mailboxPoolEntries)
+        .where(and(
+          eq(mailboxPoolEntries.status, "active"),
+          or(
+            isNull(mailboxPoolEntries.cooldownUntil),
+            lte(mailboxPoolEntries.cooldownUntil, now),
+          ),
+        ))
+        .limit(1);
+      return Boolean(entry);
+    }
+
+    return true;
+  }
+
   async listSub2ApiErrorRecoveryAccounts(options: {
     apiUrl: string;
     apiKey: string;

@@ -15,12 +15,9 @@ export interface AccountRecord {
   sub2apiUpdatedAt?: string | null;
 }
 
-interface AccountExportItem {
-  token: string;
-  refreshToken: string;
-  label: string;
-}
-
 export interface AccountExportPayload {
-  accounts: AccountExportItem[];
+  exported_at?: string;
+  proxies?: unknown[];
+  accounts: unknown[];
+  sourceFormat?: "sub2api";
 }

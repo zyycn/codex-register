@@ -330,6 +330,11 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         ...(completionTarget ? { completionTarget } : {}),
       });
     } catch (error) {
+      const errorText = formatScheduleError(error);
+      if (isMailboxPoolEmptyScheduleError(errorText)) {
+        await this.disableSmsInventoryMonitorForMailboxPoolEmpty(config, cursor, now, errorText);
+        return true;
+      }
       await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
         ...cursor,
         lastCheckedAt: now.toISOString(),
@@ -337,7 +342,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         scheduledAt: now.toISOString(),
         nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
         updatedAt: now.toISOString(),
-        skippedReason: `sms-activation-reserve-failed: ${formatScheduleError(error)}`,
+        skippedReason: `sms-activation-reserve-failed: ${errorText}`,
       });
       return false;
     }
@@ -355,6 +360,50 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       reservedProvider: reservedBatch.reservation.provider,
     });
     return true;
+  }
+
+  private async disableSmsInventoryMonitorForMailboxPoolEmpty(
+    config: RuntimeScheduleConfig,
+    cursor: RuntimeScheduleCursor,
+    now: Date,
+    sourceError: string,
+  ): Promise<void> {
+    const updatedAt = now.toISOString();
+    await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, {
+      ...config,
+      enabled: false,
+      smsInventoryMonitorEnabled: false,
+    });
+
+    const scheduleCursor = await this.settings.getJson<RuntimeScheduleCursor>(
+      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      {
+        lastSlotKey: "",
+        pendingSlotKey: "",
+        scheduledAt: "",
+        nextAdvanceMs: 0,
+        skippedReason: "",
+        updatedAt: "",
+      },
+    );
+    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      ...scheduleCursor,
+      pendingSlotKey: "",
+      nextAdvanceMs: 0,
+      skippedReason: "mailbox-pool-empty",
+      updatedAt,
+    });
+
+    await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+      ...cursor,
+      lastCheckedAt: updatedAt,
+      pendingSlotKey: "",
+      scheduledAt: updatedAt,
+      nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
+      updatedAt,
+      skippedReason: "mailbox-pool-empty",
+      sourceError,
+    });
   }
 
   private async processRandomScheduleSlot(
@@ -723,6 +772,11 @@ function formatScheduleError(error: unknown): string {
     return error.message;
   }
   return String(error || "unknown error");
+}
+
+function isMailboxPoolEmptyScheduleError(errorText: unknown): boolean {
+  const detail = String(errorText || "").trim();
+  return detail.includes("MailPool 邮箱池已耗尽") || detail.includes("邮箱池已空，请补充账号");
 }
 
 function clampScheduleCount(value: unknown, min: number, max: number): number {

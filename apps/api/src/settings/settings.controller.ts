@@ -34,6 +34,7 @@ import {
   normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
   RUNTIME_AUTOMATION_SETTINGS_KEY,
+  RUNTIME_CPR_IMPORT_SETTINGS_KEY,
   RUNTIME_MAIL_SETTINGS_KEY,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
@@ -103,6 +104,9 @@ export class SettingsController {
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
       sub2apiGroupIds: String(runtimeOverrides.sub2apiGroupIds ?? ""),
       sub2apiAccountPriority: normalizeNonNegativeInteger(runtimeOverrides.sub2apiAccountPriority, 1),
+      cprImportEnabled: Boolean(runtimeOverrides.cprImportEnabled ?? false),
+      cprImportApiUrl: String(runtimeOverrides.cprImportApiUrl ?? ""),
+      cprImportAdminKey: String(runtimeOverrides.cprImportAdminKey ?? ""),
       openaiChatgptWorkspaceIds: String(runtimeOverrides.openaiChatgptWorkspaceIds ?? ""),
       openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(runtimeOverrides.openaiChatgptWorkspaceAction),
       grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
@@ -386,6 +390,12 @@ export class SettingsController {
     const nextSub2ApiAccountPriority = body.sub2apiAccountPriority !== undefined
       ? body.sub2apiAccountPriority
       : runtimeOverrides.sub2apiAccountPriority;
+    const nextCprImportApiUrl = body.cprImportApiUrl !== undefined
+      ? body.cprImportApiUrl
+      : runtimeOverrides.cprImportApiUrl;
+    const nextCprImportAdminKey = body.cprImportAdminKey !== undefined
+      ? body.cprImportAdminKey
+      : runtimeOverrides.cprImportAdminKey;
 
     await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
     await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
@@ -395,6 +405,11 @@ export class SettingsController {
       sub2apiGroupIds: String(nextSub2ApiGroupIds ?? "").trim(),
       sub2apiAccountPriority: normalizeNonNegativeInteger(nextSub2ApiAccountPriority, 1),
       sub2apiEnabled: Boolean(String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
+    });
+    await this.settings.setJson(RUNTIME_CPR_IMPORT_SETTINGS_KEY, {
+      cprImportApiUrl: String(nextCprImportApiUrl ?? "").trim(),
+      cprImportAdminKey: String(nextCprImportAdminKey ?? "").trim(),
+      cprImportEnabled: Boolean(String(nextCprImportApiUrl ?? "").trim() && String(nextCprImportAdminKey ?? "").trim()),
     });
     await this.settings.setJson(RUNTIME_SOURCE_SETTINGS_KEY, {
       automationSource: normalizeAutomationSource(runtimeSource.automationSource),

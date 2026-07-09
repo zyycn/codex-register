@@ -150,6 +150,14 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  cprImportApiUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  cprImportAdminKey?: string;
+
+  @IsOptional()
+  @IsString()
   openaiChatgptWorkspaceIds?: string;
 
   @IsOptional()

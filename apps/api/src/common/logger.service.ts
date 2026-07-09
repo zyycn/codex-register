@@ -236,6 +236,30 @@ const FRONTEND_DIRECT_LOG_PRESENTATIONS: Record<string, DirectLogPresentation> =
     displayLevel: "warn",
     displayDetail: "本地结果没丢，只是外部漏了一拍，后面单独补就行。",
   },
+  "CPR 导入成功": {
+    displayEmoji: "🔗",
+    displayMessage: "结果已经导入 CPR",
+    displayLevel: "success",
+    displayDetail: "CPR 已经收下这轮账号导入结果。",
+  },
+  "CPR 导入失败": {
+    displayEmoji: "🪫",
+    displayMessage: "CPR 导入没成功，但本地结果还在",
+    displayLevel: "warn",
+    displayDetail: "本地结果没丢，只是 CPR 没接住，后面可以单独补导入。",
+  },
+  "CPR 同步成功": {
+    displayEmoji: "🔗",
+    displayMessage: "CPR 同步已经完成",
+    displayLevel: "success",
+    displayDetail: "CPR 已经记下这轮账号记录。",
+  },
+  "CPR 同步失败": {
+    displayEmoji: "🪫",
+    displayMessage: "CPR 同步没成功，但本地结果还在",
+    displayLevel: "warn",
+    displayDetail: "本地结果没丢，只是 CPR 漏了一拍，后面单独补就行。",
+  },
   "OAuth callback 已捕获": {
     displayEmoji: "🎯",
     displayMessage: "授权回调已经拿到，快收尾了",

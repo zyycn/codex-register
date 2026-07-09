@@ -92,6 +92,9 @@ export type RuntimeConfigOverrides = {
   sub2apiApiKey?: string;
   sub2apiGroupIds?: string;
   sub2apiAccountPriority?: number;
+  cprImportEnabled?: boolean;
+  cprImportApiUrl?: string;
+  cprImportAdminKey?: string;
   openaiChatgptWorkspaceIds?: string;
   openaiChatgptWorkspaceAction?: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl?: string;
@@ -153,6 +156,9 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     sub2apiApiKey: "",
     sub2apiGroupIds: "",
     sub2apiAccountPriority: 1,
+    cprImportEnabled: false,
+    cprImportApiUrl: "",
+    cprImportAdminKey: "",
     openaiChatgptWorkspaceIds: "",
     openaiChatgptWorkspaceAction: "request",
     grokWebchat2ApiUrl: "",
@@ -166,6 +172,8 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
   const raw = buildRawConfigFromEnv(env);
   const sub2apiApiUrl = String(env.SUB2API_API_URL ?? "").trim();
   const sub2apiApiKey = String(env.SUB2API_API_KEY ?? "").trim();
+  const cprImportApiUrl = String(env.CPR_IMPORT_API_URL ?? "").trim();
+  const cprImportAdminKey = String(env.CPR_IMPORT_ADMIN_KEY ?? "").trim();
   return {
     ...fallback,
     automationSource: normalizeAutomationSource(raw.automationSource),
@@ -176,6 +184,9 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
     sub2apiApiKey,
     sub2apiGroupIds: String(env.SUB2API_GROUP_IDS ?? "").trim(),
     sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(env.SUB2API_ACCOUNT_PRIORITY, 1)),
+    cprImportEnabled: Boolean(cprImportApiUrl && cprImportAdminKey),
+    cprImportApiUrl,
+    cprImportAdminKey,
     openaiChatgptWorkspaceIds: String(raw.openaiChatgptWorkspaceIds ?? "").trim(),
     openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(raw.openaiChatgptWorkspaceAction),
     grokWebchat2ApiUrl: String(raw.grokWebchat2ApiUrl ?? "").trim(),
@@ -256,6 +267,9 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
     sub2apiApiKey: String(source.sub2apiApiKey ?? "").trim(),
     sub2apiGroupIds: String(source.sub2apiGroupIds ?? "").trim(),
     sub2apiAccountPriority: Math.round(resolveNonNegativeNumber(source.sub2apiAccountPriority, 1)),
+    cprImportEnabled: Boolean(source.cprImportEnabled ?? false),
+    cprImportApiUrl: String(source.cprImportApiUrl ?? "").trim(),
+    cprImportAdminKey: String(source.cprImportAdminKey ?? "").trim(),
     openaiChatgptWorkspaceIds: String(source.openaiChatgptWorkspaceIds ?? "").trim(),
     openaiChatgptWorkspaceAction: normalizeOpenAiWorkspaceAction(source.openaiChatgptWorkspaceAction),
     grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
@@ -325,6 +339,15 @@ export function applyRuntimeOverrides(
   if (overrides.sub2apiAccountPriority !== undefined) {
     config.sub2apiAccountPriority = Math.round(resolveNonNegativeNumber(overrides.sub2apiAccountPriority, 1));
   }
+  if (overrides.cprImportEnabled !== undefined) {
+    config.cprImportEnabled = Boolean(overrides.cprImportEnabled);
+  }
+  if (overrides.cprImportApiUrl !== undefined) {
+    config.cprImportApiUrl = String(overrides.cprImportApiUrl ?? "").trim();
+  }
+  if (overrides.cprImportAdminKey !== undefined) {
+    config.cprImportAdminKey = String(overrides.cprImportAdminKey ?? "").trim();
+  }
   if (overrides.openaiChatgptWorkspaceIds !== undefined) {
     config.openaiChatgptWorkspaceIds = String(overrides.openaiChatgptWorkspaceIds ?? "").trim();
   }
@@ -340,6 +363,9 @@ export function applyRuntimeOverrides(
 
   if (!config.sub2apiApiUrl || !config.sub2apiApiKey) {
     config.sub2apiEnabled = false;
+  }
+  if (!config.cprImportApiUrl || !config.cprImportAdminKey) {
+    config.cprImportEnabled = false;
   }
 
   return config;

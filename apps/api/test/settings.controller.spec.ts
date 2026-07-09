@@ -105,6 +105,8 @@ describe("SettingsController", () => {
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: "7",
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
       openaiChatgptWorkspaceIds: "ws-1\nws-2",
       openaiChatgptWorkspaceAction: "accept",
       grokWebchat2ApiUrl: "https://webchat.example.com/admin",
@@ -125,14 +127,19 @@ describe("SettingsController", () => {
       sub2apiAccountPriority: 7,
       sub2apiEnabled: true,
     });
-    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_source_config", {
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_cpr_import_config", {
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
+      cprImportEnabled: true,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_source_config", {
       automationSource: "grok",
       openaiChatgptWorkspaceIds: "ws-1\nws-2",
       openaiChatgptWorkspaceAction: "accept",
       grokWebchat2ApiUrl: "https://webchat.example.com/admin",
       grokWebchat2ApiAdminKey: "webchat-secret",
     });
-    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_automation_config", {
+    expect(setJson).toHaveBeenNthCalledWith(6, "runtime_automation_config", {
       signupScenario: "chatgpt-phone-first",
     });
   });

@@ -337,6 +337,7 @@ export class JobsService {
     }
 
     const config = await this.resolveAutomationConfig();
+    await this.ensureSmsTriggerAccountPoolAvailable(config);
     const reservation = await this.smsProvider.reserveActivation(config);
     const providerLabel = normalizeProviderLabel(reservation.provider);
     try {
@@ -365,6 +366,32 @@ export class JobsService {
         "sms-reservation-batch-create-failed",
       ).catch(() => undefined);
       throw error;
+    }
+  }
+
+  private async ensureSmsTriggerAccountPoolAvailable(config: AutomationConfig): Promise<void> {
+    const provider = String(config.mail.provider || "").trim();
+    if (!isMailboxPoolProvider(provider)) {
+      return;
+    }
+    if (!this.resources) {
+      throw new Error(MAILBOX_POOL_EMPTY_WARNING);
+    }
+
+    if (provider === "sub2api-error-mailpool") {
+      const apiUrl = String(config.sub2apiApiUrl || "").trim();
+      const apiKey = String(config.sub2apiApiKey || "").trim();
+      const available = Boolean(apiUrl && apiKey)
+        && await this.resources.hasAvailableSub2ApiErrorRecoveryAccount({ apiUrl, apiKey });
+      if (!available) {
+        throw new Error(MAILBOX_POOL_EMPTY_WARNING);
+      }
+      return;
+    }
+
+    const available = await this.resources.hasAvailableMailboxPoolAccount(provider);
+    if (!available) {
+      throw new Error(MAILBOX_POOL_EMPTY_WARNING);
     }
   }
 
@@ -859,9 +886,9 @@ export class JobsService {
       },
     });
 
-    const sub2apiStatus = await this.tryUploadSub2Api(result);
-    if (sub2apiStatus) {
-      await this.persistUploadOutcome(result, sub2apiStatus);
+    const cprImportStatus = await this.tryImportCprAccount(result);
+    if (cprImportStatus) {
+      await this.persistUploadOutcome(result, cprImportStatus);
     }
     if (job.batchId) {
       await this.replenishSmsBindingBatch(job.batchId, smsBindingConfirmed);
@@ -1762,7 +1789,7 @@ export class JobsService {
       .run();
   }
 
-  private async tryUploadSub2Api(
+  private async tryImportCprAccount(
     result: AutomationRunResult,
   ): Promise<{ status: string; message: string } | null> {
     if (!result.tokenSnapshot) {
@@ -1777,8 +1804,13 @@ export class JobsService {
       return null;
     }
 
-    const sub2apiConfig = this.sub2api.resolveConfig({ ...rawConfig });
-    const uploadResult = await this.sub2api.uploadAccount({
+    const cprConfig = {
+      ...this.sub2api.resolveConfig({ ...rawConfig }),
+      enabled: Boolean(rawConfig.cprImportEnabled),
+      apiUrl: String(rawConfig.cprImportApiUrl || "").trim(),
+      apiKey: String(rawConfig.cprImportAdminKey || "").trim(),
+    };
+    const importResult = await this.sub2api.importCprAccount({
       token: {
         accessToken: result.tokenSnapshot.accessToken,
         refreshToken: result.tokenSnapshot.refreshToken,
@@ -1786,20 +1818,20 @@ export class JobsService {
         accountId: result.tokenSnapshot.accountId,
         email: result.tokenSnapshot.email,
       },
-      config: sub2apiConfig,
+      config: cprConfig,
       force: false,
     });
 
-    if (!uploadResult.attempted) {
+    if (!importResult.attempted) {
       return null;
     }
 
-    const message = uploadResult.message;
-    const status = uploadResult.syncStatus ?? (uploadResult.ok ? "uploaded" : "failed");
+    const message = importResult.message;
+    const status = importResult.syncStatus ?? (importResult.ok ? "uploaded" : "failed");
     this.appendRunLog(result, {
-      level: uploadResult.ok ? "success" : "warn",
-      emoji: uploadResult.ok ? "✅" : "⚠️",
-      message: uploadResult.ok ? (status === "updated" ? "Sub2API 更新成功" : "Sub2API 上传成功") : "Sub2API 上传失败",
+      level: importResult.ok ? "success" : "warn",
+      emoji: importResult.ok ? "✅" : "⚠️",
+      message: importResult.ok ? "CPR 导入成功" : "CPR 导入失败",
       meta: { message, status },
     });
 
@@ -1984,7 +2016,7 @@ export class JobsService {
 
   private async persistUploadOutcome(
     result: AutomationRunResult,
-    sub2api: { status: string; message: string },
+    cpr: { status: string; message: string },
   ): Promise<void> {
     await this.drizzle.db
       .update(runs)
@@ -2001,8 +2033,8 @@ export class JobsService {
     await this.drizzle.db
       .update(accounts)
       .set({
-        sub2apiStatus: sub2api.status,
-        sub2apiMessage: sub2api.message,
+        sub2apiStatus: cpr.status,
+        sub2apiMessage: cpr.message,
         sub2apiUpdatedAt: now,
         updatedAt: now,
       })
@@ -2012,13 +2044,13 @@ export class JobsService {
       runId: result.runId,
       eventType: "integration",
       timestamp: now,
-      level: isSuccessfulSub2ApiStatus(sub2api.status) ? "success" : "warn",
-      emoji: isSuccessfulSub2ApiStatus(sub2api.status) ? "🔗" : "⚠️",
-      message: isSuccessfulSub2ApiStatus(sub2api.status) ? "Sub2API 同步成功" : "Sub2API 同步失败",
+      level: isSuccessfulSub2ApiStatus(cpr.status) ? "success" : "warn",
+      emoji: isSuccessfulSub2ApiStatus(cpr.status) ? "🔗" : "⚠️",
+      message: isSuccessfulSub2ApiStatus(cpr.status) ? "CPR 同步成功" : "CPR 同步失败",
       meta: {
-        provider: "sub2api",
-        status: sub2api.status,
-        message: sub2api.message,
+        provider: "cpr",
+        status: cpr.status,
+        message: cpr.message,
         accountId: result.accountSnapshot.id,
       },
     });
@@ -2383,6 +2415,10 @@ function normalizeWorkerRuntimeSnapshot(value: Partial<WorkerRuntimeSnapshot>): 
 function isMailboxPoolExhausted(errorText: unknown): boolean {
   const detail = String(errorText || "").trim();
   return detail.includes(MAILBOX_POOL_EXHAUSTED_ERROR) || detail.includes(MAILBOX_POOL_EMPTY_WARNING);
+}
+
+function isMailboxPoolProvider(provider: string): boolean {
+  return provider === "mailpool" || provider === "oauth-mailpool" || provider === "sub2api-error-mailpool";
 }
 
 function isMailProviderConfigInvalid(errorText: unknown): boolean {

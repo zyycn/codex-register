@@ -135,6 +135,9 @@ export interface AutomationConfig {
   sub2apiApiKey: string;
   sub2apiGroupIds: string;
   sub2apiAccountPriority: number;
+  cprImportEnabled: boolean;
+  cprImportApiUrl: string;
+  cprImportAdminKey: string;
   openaiChatgptWorkspaceIds: string;
   openaiChatgptWorkspaceAction: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl: string;

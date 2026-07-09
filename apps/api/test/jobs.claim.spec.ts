@@ -344,6 +344,9 @@ describe("JobsService.claimNextJob", () => {
           },
         }),
       },
+      resources: {
+        hasAvailableMailboxPoolAccount: jest.fn().mockResolvedValue(true),
+      },
       smsProvider,
     });
 
@@ -372,6 +375,47 @@ describe("JobsService.claimNextJob", () => {
         round: 1,
       },
     });
+
+    sqlite.close();
+  });
+
+  it("does not reserve an SMS activation when the account pool is empty", async () => {
+    const { sqlite, db } = createDb();
+    const smsProvider = {
+      reserveActivation: jest.fn(),
+      cancelActivationReservation: jest.fn(),
+    };
+    const resources = {
+      hasAvailableMailboxPoolAccount: jest.fn().mockResolvedValue(false),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          mail: {
+            provider: "mailpool",
+          },
+          sms: {
+            provider: "smsbower",
+            smsBowerApiKey: "key-1",
+          },
+        }),
+      },
+      resources,
+      smsProvider,
+    });
+
+    await expect(service.createSmsActivationReservedBatch({
+      slotKey: "2026-04-15T09:18",
+      worker: { intervalMs: 0 },
+    })).rejects.toThrow("邮箱池已空，请补充账号");
+
+    expect(resources.hasAvailableMailboxPoolAccount).toHaveBeenCalledWith("mailpool");
+    expect(smsProvider.reserveActivation).not.toHaveBeenCalled();
+    expect(smsProvider.cancelActivationReservation).not.toHaveBeenCalled();
+
+    const batches = await db.select().from(schema.jobBatches);
+    expect(batches).toHaveLength(0);
 
     sqlite.close();
   });
@@ -2774,7 +2818,7 @@ describe("JobsService.claimNextJob", () => {
 
     const sub2api = {
       resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
-      uploadAccount: jest.fn().mockResolvedValue({
+      importCprAccount: jest.fn().mockResolvedValue({
         attempted: true,
         ok: false,
         message: "upstream down",
@@ -2784,7 +2828,13 @@ describe("JobsService.claimNextJob", () => {
       { db } as any,
       {} as any,
       sub2api as any,
-      { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
+      {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          cprImportEnabled: true,
+          cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+          cprImportAdminKey: "secret",
+        }),
+      } as any,
     );
 
     await service.completeJob(
@@ -2852,8 +2902,8 @@ describe("JobsService.claimNextJob", () => {
     expect(account?.sub2apiMessage).toBe("upstream down");
     expect(account?.sub2apiUpdatedAt).toBeTruthy();
     expect(syncRecords).toEqual([]);
-    expect(logs.some((entry: any) => entry.message === "Sub2API 上传失败")).toBe(true);
-    expect(events.some((event) => event.eventType === "integration" && event.message === "Sub2API 同步失败")).toBe(true);
+    expect(logs.some((entry: any) => entry.message === "CPR 导入失败")).toBe(true);
+    expect(events.some((event) => event.eventType === "integration" && event.message === "CPR 同步失败")).toBe(true);
 
     sqlite.close();
   });
@@ -2880,7 +2930,7 @@ describe("JobsService.claimNextJob", () => {
 
     const sub2api = {
       resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
-      uploadAccount: jest.fn(),
+      importCprAccount: jest.fn(),
     };
     const service = new JobsService(
       { db } as any,
@@ -2944,7 +2994,7 @@ describe("JobsService.claimNextJob", () => {
     expect(account?.credentialPresent).toBe(true);
     expect(account?.refreshTokenPresent).toBe(false);
     expect(tokenRows).toEqual([]);
-    expect(sub2api.uploadAccount).not.toHaveBeenCalled();
+    expect(sub2api.importCprAccount).not.toHaveBeenCalled();
 
     sqlite.close();
   });
@@ -2957,7 +3007,7 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
     );
@@ -3073,7 +3123,7 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
     );
@@ -3156,7 +3206,7 @@ describe("JobsService.claimNextJob", () => {
       drizzle: { db },
       sub2api: {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       },
       settings: { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) },
     });
@@ -3261,7 +3311,7 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
+        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       {} as any,
     );

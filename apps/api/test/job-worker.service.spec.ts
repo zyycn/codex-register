@@ -941,6 +941,70 @@ describe("JobWorkerService.execute", () => {
     }));
   });
 
+  it("stops SMS inventory monitoring when the account pool is empty before reservation", async () => {
+    const jobs = {
+      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
+      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
+      createSmsActivationReservedBatch: jest.fn().mockRejectedValue(new Error("邮箱池已空，请补充账号")),
+      listActiveJobs: jest.fn(),
+      createBatch: jest.fn(),
+    };
+    const settings = {
+      getJson: jest.fn(async (key: string, fallback: unknown) => {
+        if (key === "runtime_schedule_config") {
+          return {
+            enabled: true,
+            sub2apiErrorMonitorEnabled: false,
+            smsInventoryMonitorEnabled: true,
+            smsInventoryMonitorIntervalSeconds: 2,
+            unit: "minutes",
+            every: 60,
+            count: 1,
+            mode: "sequential",
+            windowStart: "09:00",
+            windowEnd: "18:00",
+          };
+        }
+        if (key === "runtime_sms_inventory_monitor_cursor") {
+          return { lastSlotKey: "", lastCheckedAt: "" };
+        }
+        if (key === "runtime_schedule_cursor") {
+          return {
+            lastSlotKey: "",
+            pendingSlotKey: "2026-04-15T09:18",
+            scheduledAt: "2026-04-15T01:18:00.000Z",
+            nextAdvanceMs: 1000,
+            skippedReason: "",
+            updatedAt: "",
+          };
+        }
+        return fallback;
+      }),
+      setJson: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new JobWorkerService(jobs as any, settings as any);
+
+    await service.processScheduledRuntime(new Date("2026-04-15T09:18:00+08:00"));
+
+    expect(jobs.createSmsActivationReservedBatch).toHaveBeenCalledTimes(1);
+    expect(jobs.createBatch).not.toHaveBeenCalled();
+    expect(jobs.listActiveJobs).not.toHaveBeenCalled();
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      enabled: false,
+      smsInventoryMonitorEnabled: false,
+    }));
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      pendingSlotKey: "",
+      nextAdvanceMs: 0,
+      skippedReason: "mailbox-pool-empty",
+    }));
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_sms_inventory_monitor_cursor", expect.objectContaining({
+      lastCheckedAt: "2026-04-15T01:18:00.000Z",
+      skippedReason: "mailbox-pool-empty",
+      sourceError: "邮箱池已空，请补充账号",
+    }));
+  });
+
   it("creates one sequential three-job batch for an 18-minute schedule slot", async () => {
     jest.spyOn(Math, "random").mockReturnValue(0);
     const jobs = {

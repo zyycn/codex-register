@@ -336,6 +336,7 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
     ]);
 
     expect(exported.proxies).toEqual([]);
+    expect(exported.sourceFormat).toBe("sub2api");
     expect(exported.exported_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(exported.accounts).toHaveLength(3);
     expect(exported.accounts[0]).toEqual(expect.objectContaining({
@@ -387,6 +388,7 @@ describe("AccountsService.exportSub2ApiAccounts", () => {
     await expect(service.exportSub2ApiAccounts([])).resolves.toEqual(expect.objectContaining({
       proxies: [],
       accounts: [],
+      sourceFormat: "sub2api",
     }));
 
     sqlite.close();
