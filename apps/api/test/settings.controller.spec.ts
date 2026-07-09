@@ -623,7 +623,7 @@ describe("SettingsController", () => {
       sub2apiErrorMonitorEnabled: false,
       sub2apiErrorMonitorEveryMinutes: 10,
       smsInventoryMonitorEnabled: false,
-      smsInventoryMonitorEveryMinutes: 1,
+      smsInventoryMonitorIntervalSeconds: 2,
       unit: "minutes",
       every: 60,
       count: 1,
@@ -645,7 +645,7 @@ describe("SettingsController", () => {
       sub2apiErrorMonitorEnabled: true,
       sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
-      smsInventoryMonitorEveryMinutes: 2,
+      smsInventoryMonitorIntervalSeconds: 2,
       unit: "hours",
       every: 2,
       count: 3,
@@ -660,7 +660,7 @@ describe("SettingsController", () => {
       sub2apiErrorMonitorEnabled: true,
       sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
-      smsInventoryMonitorEveryMinutes: 2,
+      smsInventoryMonitorIntervalSeconds: 2,
       unit: "hours",
       every: 2,
       count: 3,
@@ -674,7 +674,7 @@ describe("SettingsController", () => {
       sub2apiErrorMonitorEnabled: true,
       sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
-      smsInventoryMonitorEveryMinutes: 2,
+      smsInventoryMonitorIntervalSeconds: 2,
       unit: "hours",
       every: 2,
       count: 3,
@@ -683,6 +683,30 @@ describe("SettingsController", () => {
       windowStart: "09:30",
       windowEnd: "18:00",
     });
+  });
+
+  it("enforces a two-second minimum interval for SMS inventory monitoring", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: false,
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 1,
+      unit: "minutes",
+      every: 60,
+      count: 1,
+      mode: "random",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 2,
+    }));
   });
 
   it("enforces a five-minute-per-task minimum interval for sequential schedules", async () => {

@@ -904,7 +904,7 @@ describe("JobWorkerService.execute", () => {
             enabled: false,
             sub2apiErrorMonitorEnabled: false,
             smsInventoryMonitorEnabled: true,
-            smsInventoryMonitorEveryMinutes: 1,
+            smsInventoryMonitorIntervalSeconds: 2,
             unit: "minutes",
             every: 60,
             count: 3,

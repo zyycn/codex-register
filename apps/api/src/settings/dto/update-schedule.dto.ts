@@ -19,8 +19,8 @@ export class UpdateScheduleDto {
 
   @IsOptional()
   @IsInt()
-  @Min(1)
-  smsInventoryMonitorEveryMinutes?: number;
+  @Min(2)
+  smsInventoryMonitorIntervalSeconds?: number;
 
   @IsIn(["minutes", "hours"])
   unit!: "minutes" | "hours";

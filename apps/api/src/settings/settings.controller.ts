@@ -433,7 +433,7 @@ export class SettingsController {
       sub2apiErrorMonitorEnabled: Boolean(body.sub2apiErrorMonitorEnabled),
       sub2apiErrorMonitorEveryMinutes: Math.max(1, Math.round(Number(body.sub2apiErrorMonitorEveryMinutes || 10))),
       smsInventoryMonitorEnabled: Boolean(body.smsInventoryMonitorEnabled),
-      smsInventoryMonitorEveryMinutes: Math.max(1, Math.round(Number(body.smsInventoryMonitorEveryMinutes || 1))),
+      smsInventoryMonitorIntervalSeconds: Math.max(2, Math.round(Number(body.smsInventoryMonitorIntervalSeconds || 2))),
       unit,
       every: normalizeScheduleIntervalForMode(
         Math.max(1, Math.round(Number(body.every || 1))),

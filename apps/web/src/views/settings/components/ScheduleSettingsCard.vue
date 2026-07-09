@@ -112,13 +112,13 @@ const isContinuousMode = computed(() => {
             </div>
           </div>
           <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">短信号池检测间隔（分钟）</label>
+            <label class="text-xs text-(--ui-text-muted)">短信号池检测间隔（秒）</label>
             <div class="mt-2">
               <BaseInput
-                :model-value="props.modelValue.smsInventoryMonitorEveryMinutes"
+                :model-value="props.modelValue.smsInventoryMonitorIntervalSeconds"
                 type="number"
                 size="sm"
-                @update:model-value="updateField('smsInventoryMonitorEveryMinutes', Number($event))"
+                @update:model-value="updateField('smsInventoryMonitorIntervalSeconds', Number($event))"
               />
             </div>
           </div>

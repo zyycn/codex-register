@@ -304,7 +304,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       },
     );
     const lastCheckedAt = parseScheduleDate(cursor.lastCheckedAt);
-    const intervalMs = Math.max(1, Math.round(Number(config.smsInventoryMonitorEveryMinutes || 1))) * 60_000;
+    const intervalMs = Math.max(2, Math.round(Number(config.smsInventoryMonitorIntervalSeconds || 2))) * 1000;
     if (lastCheckedAt && now.getTime() - lastCheckedAt.getTime() < intervalMs) {
       return false;
     }

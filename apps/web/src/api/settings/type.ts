@@ -121,7 +121,7 @@ export interface ScheduleSettings {
   sub2apiErrorMonitorEnabled: boolean;
   sub2apiErrorMonitorEveryMinutes: number;
   smsInventoryMonitorEnabled: boolean;
-  smsInventoryMonitorEveryMinutes: number;
+  smsInventoryMonitorIntervalSeconds: number;
   unit: "minutes" | "hours";
   every: number;
   count: number;

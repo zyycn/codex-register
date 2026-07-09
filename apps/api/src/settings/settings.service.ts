@@ -30,7 +30,7 @@ export type RuntimeScheduleConfig = {
   sub2apiErrorMonitorEnabled: boolean;
   sub2apiErrorMonitorEveryMinutes: number;
   smsInventoryMonitorEnabled: boolean;
-  smsInventoryMonitorEveryMinutes: number;
+  smsInventoryMonitorIntervalSeconds: number;
   unit: "minutes" | "hours";
   every: number;
   count: number;
@@ -50,6 +50,10 @@ export type RuntimeScheduleCursor = {
   nextAdvanceMs?: number;
   skippedReason?: string;
   updatedAt: string;
+};
+
+type RuntimeScheduleConfigInput = Partial<RuntimeScheduleConfig> & {
+  smsInventoryMonitorEveryMinutes?: unknown;
 };
 
 export type RuntimeNodeProxyItem = {
@@ -95,7 +99,7 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
     sub2apiErrorMonitorEnabled: false,
     sub2apiErrorMonitorEveryMinutes: 10,
     smsInventoryMonitorEnabled: false,
-    smsInventoryMonitorEveryMinutes: 1,
+    smsInventoryMonitorIntervalSeconds: 2,
     unit: "minutes",
     every: 60,
     count: 1,
@@ -127,10 +131,7 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
       Math.round(Number(value?.sub2apiErrorMonitorEveryMinutes ?? fallback.sub2apiErrorMonitorEveryMinutes) || fallback.sub2apiErrorMonitorEveryMinutes),
     ),
     smsInventoryMonitorEnabled: Boolean(value?.smsInventoryMonitorEnabled ?? fallback.smsInventoryMonitorEnabled),
-    smsInventoryMonitorEveryMinutes: Math.max(
-      1,
-      Math.round(Number(value?.smsInventoryMonitorEveryMinutes ?? fallback.smsInventoryMonitorEveryMinutes) || fallback.smsInventoryMonitorEveryMinutes),
-    ),
+    smsInventoryMonitorIntervalSeconds: normalizeSmsInventoryMonitorIntervalSeconds(value, fallback.smsInventoryMonitorIntervalSeconds),
     unit,
     every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode, sequentialTaskIntervalMinutes),
     count,
@@ -165,6 +166,23 @@ export function normalizeScheduleMode(value: unknown): RuntimeScheduleConfig["mo
     return value;
   }
   return "random";
+}
+
+function normalizeSmsInventoryMonitorIntervalSeconds(
+  value: RuntimeScheduleConfigInput | null | undefined,
+  fallback: number,
+): number {
+  const rawSeconds = Number(value?.smsInventoryMonitorIntervalSeconds);
+  if (Number.isFinite(rawSeconds) && rawSeconds > 0) {
+    return Math.max(2, Math.round(rawSeconds));
+  }
+
+  const legacyMinutes = Number(value?.smsInventoryMonitorEveryMinutes);
+  if (Number.isFinite(legacyMinutes) && legacyMinutes > 0) {
+    return Math.max(2, Math.round(legacyMinutes * 60));
+  }
+
+  return Math.max(2, Math.round(Number(fallback) || 2));
 }
 
 function normalizeControllerUrl(value: unknown, fallback: string): string {
