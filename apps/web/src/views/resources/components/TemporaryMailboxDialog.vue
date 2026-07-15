@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
+import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
+import AppInlineAlert from "@/components/feedback/AppInlineAlert.vue";
+import AppFormField from "@/components/form/AppFormField.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import {
@@ -154,49 +156,35 @@ function writeStorageValue(key: string, value: string): void {
     @close="close"
   >
     <div class="grid h-[min(72vh,40rem)] items-stretch gap-4 lg:grid-cols-[minmax(20rem,0.8fr)_minmax(0,1.2fr)]">
-      <BaseCard class="flex h-full min-h-0 flex-col gap-4 overflow-hidden" padding="lg">
+      <section class="flex h-full min-h-0 flex-col gap-4 overflow-hidden rounded-(--ui-radius-lg) bg-surface p-4.5 shadow-ui-raised">
         <div class="grid gap-3">
-          <div>
-            <label class="text-xs text-(--ui-text-muted)">Authorization</label>
-            <div class="mt-2">
-              <BaseInput
-                v-model="authorization"
-                type="password"
-                placeholder="Bearer eyJ..."
-                size="sm"
-                :disabled="generating || importing"
-              />
-            </div>
-          </div>
-          <div>
-            <label class="text-xs text-(--ui-text-muted)">X-PP-RT</label>
-            <div class="mt-2">
-              <BaseInput
-                v-model="refreshToken"
-                type="password"
-                placeholder="refresh token"
-                size="sm"
-                :disabled="generating || importing"
-              />
-            </div>
-          </div>
-          <div>
-            <label class="text-xs text-(--ui-text-muted)">生成数量</label>
-            <div class="mt-2">
-              <BaseInput
-                v-model="count"
-                type="number"
-                placeholder="10"
-                size="sm"
-                :disabled="generating || importing"
-              />
-            </div>
-          </div>
+          <AppFormField label="Authorization" help="Privacy Portal 请求使用的授权值。">
+            <BaseInput
+              v-model="authorization"
+              type="password"
+              placeholder="Bearer eyJ…"
+              :disabled="generating || importing"
+            />
+          </AppFormField>
+          <AppFormField label="X-PP-RT" help="可选的刷新凭据。">
+            <BaseInput
+              v-model="refreshToken"
+              type="password"
+              placeholder="refresh token"
+              :disabled="generating || importing"
+            />
+          </AppFormField>
+          <AppFormField label="生成数量" help="单次最多生成 200 个邮箱。">
+            <BaseInput
+              v-model="count"
+              type="number"
+              placeholder="10"
+              :disabled="generating || importing"
+            />
+          </AppFormField>
         </div>
 
-        <div v-if="errorMessage" class="rounded-(--ui-radius-sm) bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-3 py-2 text-xs leading-5 text-(--ui-danger)">
-          {{ errorMessage }}
-        </div>
+        <AppInlineAlert v-if="errorMessage" tone="danger">{{ errorMessage }}</AppInlineAlert>
 
         <div class="mt-auto flex flex-wrap gap-2">
           <BaseButton
@@ -217,17 +205,17 @@ function writeStorageValue(key: string, value: string): void {
             取消
           </BaseButton>
         </div>
-      </BaseCard>
+      </section>
 
-      <BaseCard class="flex h-full min-h-0 flex-col gap-4 overflow-hidden" padding="lg">
+      <section class="flex h-full min-h-0 flex-col gap-4 overflow-hidden rounded-(--ui-radius-lg) bg-surface p-4.5 shadow-ui-raised">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div class="text-xs uppercase tracking-[0.18em] text-(--ui-text-faint)">
+            <h3 class="text-sm font-bold text-foreground">
               生成结果
-            </div>
-            <div class="mt-1 text-sm text-(--ui-text-muted)">
+            </h3>
+            <p class="mt-1 text-[13px] leading-5 text-foreground-muted">
               当前生成 {{ generatedItems.length }} 个邮箱。
-            </div>
+            </p>
           </div>
           <BaseButton
             variant="primary"
@@ -243,12 +231,12 @@ function writeStorageValue(key: string, value: string): void {
 
         <div
           v-if="generatedItems.length"
-          class="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto rounded-(--ui-radius-md) bg-(--ui-control) p-3"
+          class="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto rounded-(--ui-radius-md) bg-control p-3 shadow-ui-inset"
         >
           <div
             v-for="item in generatedItems"
             :key="item.email"
-            class="rounded-(--ui-radius-sm) bg-(--ui-control-hover) px-3 py-2 font-mono text-xs leading-5 text-(--ui-text) shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            class="rounded-(--ui-radius-sm) bg-surface px-3 py-2 font-mono text-xs leading-5 text-foreground shadow-ui-soft"
           >
             {{ item.email }}
           </div>
@@ -256,11 +244,15 @@ function writeStorageValue(key: string, value: string): void {
 
         <div
           v-else
-          class="flex min-h-0 flex-1 items-center justify-center rounded-(--ui-radius-md) bg-(--ui-control) px-6 text-center text-sm text-(--ui-text-muted)"
+          class="min-h-0 flex-1 rounded-(--ui-radius-md) bg-control shadow-ui-inset"
         >
-          点击生成后，这里会显示待入库的临时邮箱。
+          <AppEmptyState
+            title="尚未生成邮箱"
+            description="填写左侧凭据并开始生成。"
+            compact
+          />
         </div>
-      </BaseCard>
+      </section>
     </div>
   </BaseDialog>
 </template>

@@ -25,7 +25,7 @@ pnpm typecheck
 前端类型检查：
 
 ```bash
-pnpm --filter web exec vue-tsc --noEmit
+pnpm web:typecheck
 ```
 
 前端构建：
@@ -39,6 +39,14 @@ pnpm web:build
 ```bash
 pnpm build
 ```
+
+架构与重复代码门禁：
+
+```bash
+pnpm quality
+```
+
+该命令检查前后端循环依赖，并将源代码重复率限制在 1.5% 以内。Provider 插件入口由 Nest Discovery 或 Vite glob 动态发现，不能仅凭静态 orphan 列表删除。
 
 本地冒烟检查：
 

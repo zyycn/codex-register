@@ -132,6 +132,59 @@ export class Sub2ApiService {
     return parseGroups(await readJsonResponse(response));
   }
 
+  async importDataPayload(params: {
+    data: Record<string, unknown>;
+    config: Pick<Sub2ApiConfig, "apiUrl" | "apiKey">;
+    skipDefaultGroupBind?: boolean;
+  }): Promise<Sub2ApiUploadResult> {
+    if (!params.config.apiUrl) {
+      return { attempted: true, ok: false, message: "Sub2API API URL 未配置" };
+    }
+    if (!params.config.apiKey) {
+      return { attempted: true, ok: false, message: "Sub2API API Key 未配置" };
+    }
+    const baseUrl = params.config.apiUrl.replace(/\/+$/, "");
+    try {
+      const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/data`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/plain, */*",
+          Referer: `${baseUrl}/admin/accounts`,
+          "x-api-key": params.config.apiKey,
+        },
+        body: JSON.stringify({
+          data: params.data,
+          skip_default_group_bind: params.skipDefaultGroupBind ?? true,
+        }),
+      }, 30000);
+      if (!response.ok) {
+        const message = await extractResponseMessage(response, `Grok 数据导入失败: HTTP ${response.status}`);
+        return {
+          attempted: true,
+          ok: false,
+          message,
+          syncStatus: "failed",
+          statusCode: response.status,
+        };
+      }
+      return {
+        attempted: true,
+        ok: true,
+        message: "Grok OAuth 数据已导入 Sub2API",
+        syncStatus: "uploaded",
+        statusCode: response.status,
+      };
+    } catch (error) {
+      return {
+        attempted: true,
+        ok: false,
+        message: `Grok 数据导入异常: ${formatError(error)}`,
+        syncStatus: "failed",
+      };
+    }
+  }
+
   async listErroredOAuthAccounts(config: Pick<Sub2ApiConfig, "apiUrl" | "apiKey"> & {
     page?: number;
     pageSize?: number;

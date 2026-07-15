@@ -437,13 +437,13 @@ async function describePage(page) {
 function printHelp() {
   console.log(`Usage:
   pnpm cdp help
-  pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173 --viewport=1440x900
+  pnpm cdp launch --port=9223 --url=http://127.0.0.1:5174 --viewport=1440x900
   pnpm cdp wait --port=9222 --timeout=30000
   pnpm cdp status --port=9222
   pnpm cdp list --port=9222
   pnpm cdp snapshot --port=9222 [--page=0|--url-match=...]
   pnpm cdp screenshot --port=9222 [--output=runtime/artifacts/cdp.png] [--full-page]
-  pnpm cdp goto --port=9223 --url=http://127.0.0.1:5173/settings
+  pnpm cdp goto --port=9223 --url=http://127.0.0.1:5174/settings
   pnpm cdp click --port=9223 --selector='button'
   pnpm cdp fill --port=9223 --selector='input[name=email]' --text='a@example.com'
   pnpm cdp type --port=9223 --selector='input' --text='hello' [--delay=30]

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, useAttrs } from "vue";
 import AppIcon from "@/components/AppIcon.vue";
+
+defineOptions({ inheritAttrs: false });
 
 const model = defineModel<string | number | null>({ default: "" });
 
@@ -15,11 +17,16 @@ const props = withDefaults(
     type: "text",
     placeholder: "",
     disabled: false,
-    size: "sm",
+    size: "md",
   },
 );
 
 const passwordVisible = shallowRef(false);
+const attrs = useAttrs();
+
+const inputAttrs = computed(() => Object.fromEntries(
+  Object.entries(attrs).filter(([key]) => key !== "class" && key !== "style"),
+));
 
 const isPasswordInput = computed(() => props.type === "password");
 
@@ -27,21 +34,11 @@ const resolvedType = computed(() =>
   isPasswordInput.value && passwordVisible.value ? "text" : props.type,
 );
 
-const sizeClass = computed(() =>
-  props.size === "md"
-    ? "px-3 py-1.5 text-sm"
-    : "px-3 py-1.5 text-xs",
-);
-
-const baseClass = computed(
-  () =>
-    `w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden placeholder:text-(--ui-text-faint)`,
-);
-
 const inputClass = computed(() => [
-  baseClass.value,
-  isPasswordInput.value ? "pr-10" : "",
-  props.disabled ? "cursor-not-allowed opacity-60" : "",
+  props.size === "md"
+    ? "h-10 px-3 text-sm"
+    : "h-8.5 px-2.5 text-[13px]",
+  isPasswordInput.value ? "pr-11" : "",
 ]);
 
 const visibilityIcon = computed(() =>
@@ -58,38 +55,30 @@ function togglePasswordVisibility(): void {
   }
   passwordVisible.value = !passwordVisible.value;
 }
-
-function handleVisibilityKeydown(event: KeyboardEvent): void {
-  if (event.key !== "Enter" && event.key !== " ") {
-    return;
-  }
-  event.preventDefault();
-  togglePasswordVisibility();
-}
 </script>
 
 <template>
-  <div class="relative w-full">
+  <div class="relative w-full" :class="$attrs.class" :style="$attrs.style">
     <input
+      v-bind="inputAttrs"
       v-model="model"
       :type="resolvedType"
       :placeholder="props.placeholder"
       :disabled="props.disabled"
+      class="w-full rounded-(--ui-radius-sm) bg-control text-foreground shadow-ui-inset outline-none transition-[background-color,box-shadow] duration-150 placeholder:text-foreground-faint enabled:hover:bg-control-hover focus:bg-surface-raised focus:shadow-ui-input-active disabled:cursor-not-allowed disabled:opacity-55"
       :class="inputClass"
     />
-    <span
+    <button
       v-if="isPasswordInput"
-      role="button"
-      :tabindex="props.disabled ? -1 : 0"
-      class="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-(--ui-radius-sm) text-(--ui-text-muted) transition-colors duration-150 hover:bg-(--ui-control-hover) hover:text-(--ui-text)"
-      :class="props.disabled ? 'pointer-events-none cursor-not-allowed opacity-50' : ''"
+      type="button"
+      :disabled="props.disabled"
+      class="absolute top-1/2 right-1.5 flex h-7 w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg bg-transparent text-foreground-muted transition-colors duration-150 hover:bg-control-hover hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
       :aria-label="visibilityLabel"
       :aria-pressed="passwordVisible"
       :title="visibilityLabel"
       @click="togglePasswordVisibility"
-      @keydown="handleVisibilityKeydown"
     >
       <AppIcon :name="visibilityIcon" :size="16" />
-    </span>
+    </button>
   </div>
 </template>

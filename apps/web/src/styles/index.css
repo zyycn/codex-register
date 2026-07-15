@@ -1,155 +1,224 @@
 @import "tailwindcss";
 @plugin "@iconify/tailwind4";
 
+@theme inline {
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+  --color-canvas: var(--ui-canvas);
+  --color-surface: var(--ui-surface);
+  --color-surface-raised: var(--ui-surface-raised);
+  --color-surface-soft: var(--ui-surface-soft);
+  --color-surface-muted: var(--ui-surface-muted);
+  --color-surface-subtle: var(--ui-surface-subtle);
+  --color-control: var(--ui-control);
+  --color-control-hover: var(--ui-control-hover);
+  --color-control-active: var(--ui-control-active);
+  --color-foreground: var(--ui-text);
+  --color-foreground-soft: var(--ui-text-soft);
+  --color-foreground-muted: var(--ui-text-muted);
+  --color-foreground-faint: var(--ui-text-faint);
+  --color-primary: var(--ui-primary-end);
+  --color-primary-hover: var(--ui-primary-start);
+  --color-primary-soft: var(--ui-primary-soft);
+  --color-on-primary: var(--ui-on-primary);
+  --color-info: var(--ui-info);
+  --color-success: var(--ui-success);
+  --color-warning: var(--ui-warning);
+  --color-danger: var(--ui-danger);
+  --color-dialog-backdrop: var(--ui-dialog-backdrop);
+  --color-scroll-thumb: var(--ui-scroll-thumb);
+  --color-scroll-thumb-hover: var(--ui-scroll-thumb-hover);
+  --radius-ui-xs: var(--ui-radius-xs);
+  --radius-control: var(--ui-radius-control);
+  --radius-ui-sm: var(--ui-radius-sm);
+  --radius-ui-md: var(--ui-radius-md);
+  --radius-ui-lg: var(--ui-radius-lg);
+  --radius-ui-xl: var(--ui-radius-xl);
+  --shadow-ui-soft: var(--ui-shadow-soft);
+  --shadow-ui-raised: var(--ui-shadow-raised);
+  --shadow-ui-inset: var(--ui-shadow-inset);
+  --shadow-ui-float: var(--ui-shadow-float);
+  --shadow-ui-pressed: var(--ui-shadow-pressed);
+  --shadow-ui-segment: var(--ui-shadow-segment);
+  --shadow-ui-segment-track: var(--ui-shadow-segment-track);
+  --shadow-ui-input-active: var(--ui-shadow-input-active);
+  --shadow-ui-header: var(--ui-header-shadow);
+}
+
 :root {
-  --ui-font-sans:
-    "Segoe UI",
-    Tahoma,
-    Geneva,
-    Verdana,
-    sans-serif;
-  --ui-radius-xl: 20px;
+  --ui-font-sans: "Manrope Variable", "Manrope", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --ui-font-mono: "JetBrains Mono Variable", "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  --ui-radius-xl: 22px;
   --ui-radius-lg: 18px;
   --ui-radius-md: 14px;
-  --ui-radius-sm: 12px;
-  --ui-radius-xs: 10px;
+  --ui-radius-sm: 11px;
+  --ui-radius-xs: 9px;
+  --ui-radius-control: 11px;
+  --ui-duration-fast: 160ms;
+  --ui-duration-normal: 220ms;
+  --ui-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ui-z-top-nav: 30;
+  --ui-z-popover: 50;
+  --ui-z-notification: 50;
+  --ui-z-dialog: 60;
+  --ui-z-table-header: 11;
+  --ui-z-table-action: 10;
+  --ui-sidebar-collapsed: 4.5rem;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --ui-page-bg: #fbfcfe;
-  --ui-page-bg-alt: #fbfcfe;
-  --ui-page-glow-a: rgba(102, 126, 234, 0.08);
-  --ui-page-glow-b: rgba(118, 75, 162, 0.05);
-  --ui-page-glow-c: rgba(125, 211, 252, 0.04);
-  --ui-surface: #ffffff;
-  --ui-surface-strong: #f3f5f9;
-  --ui-surface-soft: #f8f9fc;
-  --ui-control: #fcfdff;
-  --ui-control-hover: #f4f6fa;
-  --ui-control-active: #edf1f6;
-  --ui-border: rgba(170, 176, 187, 0.18);
-  --ui-border-strong: rgba(170, 176, 187, 0.3);
-  --ui-text: #545d68;
-  --ui-text-soft: #68717d;
-  --ui-text-muted: #8a93a0;
-  --ui-text-faint: #a3abb7;
-  --ui-primary-start: #667eea;
-  --ui-primary-end: #764ba2;
-  --ui-success: #667eea;
-  --ui-warning: #d97706;
-  --ui-danger: #dc4f75;
-  --ui-info: #5e81ac;
-  --ui-shadow-raised:
-    6px 6px 12px rgba(163, 177, 198, 0.34),
-    -6px -6px 12px rgba(255, 255, 255, 0.88);
-  --ui-shadow-soft:
-    4px 4px 8px rgba(163, 177, 198, 0.26),
-    -4px -4px 8px rgba(255, 255, 255, 0.84);
-  --ui-shadow-inset:
-    inset 5px 5px 10px rgba(163, 177, 198, 0.38),
-    inset -5px -5px 10px rgba(255, 255, 255, 0.58);
-  --ui-shadow-pressed:
-    inset 5px 5px 10px rgba(185, 190, 198, 0.26),
-    inset -5px -5px 10px rgba(255, 255, 255, 0.78);
-  --ui-shadow-input-active:
-    inset 6px 6px 12px rgba(185, 190, 198, 0.28),
-    inset -6px -6px 12px rgba(255, 255, 255, 0.8);
-  --ui-scroll-track: rgba(248, 249, 251, 0.96);
-  --ui-scroll-thumb: rgba(165, 171, 180, 0.42);
-  --ui-scroll-thumb-hover: rgba(126, 134, 145, 0.64);
-  --ui-header-shadow:
-    4px 0 8px rgba(163, 177, 198, 0.3),
-    -2px 0 4px rgba(255, 255, 255, 0.8);
+  --ui-canvas: #edf0f5;
+  --ui-page-bg: #edf0f5;
+  --ui-page-bg-alt: #edf0f5;
+  --ui-surface: #edf0f5;
+  --ui-surface-solid: #edf0f5;
+  --ui-surface-raised: #edf0f5;
+  --ui-surface-soft: #edf0f5;
+  --ui-surface-strong: #e4e8ef;
+  --ui-surface-subtle: #e8ecf2;
+  --ui-surface-muted: #e8ecf2;
+  --ui-control: #edf0f5;
+  --ui-control-hover: #f0f3f8;
+  --ui-control-active: #e4e8ef;
+  --ui-divider: rgba(132, 142, 158, 0.16);
+  --ui-text: #4b5666;
+  --ui-text-soft: #637083;
+  --ui-text-muted: #818da0;
+  --ui-text-faint: #9ca7b6;
+  --ui-primary-start: #7b86d7;
+  --ui-primary-end: #7462b7;
+  --ui-primary-soft: rgba(116, 98, 183, 0.12);
+  --ui-on-primary: #f8f8fc;
+  --ui-success: #5f927c;
+  --ui-warning: #ba8338;
+  --ui-danger: #c15e76;
+  --ui-info: #647ea6;
+  --ui-shadow-raised: 7px 7px 15px rgba(178, 185, 198, 0.54), -7px -7px 15px rgba(255, 255, 255, 0.9);
+  --ui-shadow-soft: 4px 4px 9px rgba(178, 185, 198, 0.42), -4px -4px 9px rgba(255, 255, 255, 0.82);
+  --ui-shadow-float: 12px 12px 28px rgba(166, 174, 190, 0.5), -10px -10px 24px rgba(255, 255, 255, 0.92);
+  --ui-shadow-inset: inset 4px 4px 9px rgba(178, 185, 198, 0.46), inset -4px -4px 9px rgba(255, 255, 255, 0.78);
+  --ui-shadow-pressed: inset 5px 5px 11px rgba(170, 178, 192, 0.5), inset -5px -5px 11px rgba(255, 255, 255, 0.76);
+  --ui-shadow-input-active: inset 5px 5px 11px rgba(170, 178, 192, 0.5), inset -5px -5px 11px rgba(255, 255, 255, 0.82);
+  --ui-shadow-segment: 3px 3px 7px rgba(178, 185, 198, 0.42), -3px -3px 7px rgba(255, 255, 255, 0.88);
+  --ui-shadow-segment-track: inset 3px 3px 7px rgba(178, 185, 198, 0.34), inset -3px -3px 7px rgba(255, 255, 255, 0.64);
+  --ui-shadow-panel: var(--ui-shadow-raised);
+  --ui-shadow-panel-soft: var(--ui-shadow-soft);
+  --ui-scroll-thumb: rgba(126, 136, 152, 0.42);
+  --ui-scroll-thumb-hover: rgba(102, 112, 129, 0.62);
+  --ui-header-shadow: 5px 0 11px rgba(178, 185, 198, 0.46), -3px 0 8px rgba(255, 255, 255, 0.82);
+  --ui-dialog-backdrop: color-mix(in srgb, #edf0f5 62%, rgba(53, 59, 70, 0.62));
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --ui-canvas: #2e3440;
   --ui-page-bg: #2e3440;
   --ui-page-bg-alt: #2e3440;
-  --ui-page-glow-a: rgba(136, 192, 208, 0.08);
-  --ui-page-glow-b: rgba(94, 129, 172, 0.08);
-  --ui-page-glow-c: rgba(76, 86, 106, 0.06);
   --ui-surface: #2e3440;
-  --ui-surface-strong: #2a313d;
-  --ui-surface-soft: #363e4c;
+  --ui-surface-solid: #2e3440;
+  --ui-surface-raised: #2e3440;
+  --ui-surface-soft: #2e3440;
+  --ui-surface-strong: #292f3a;
+  --ui-surface-subtle: #343b48;
+  --ui-surface-muted: #343b48;
   --ui-control: #2e3440;
-  --ui-control-hover: #3a4351;
-  --ui-control-active: #2b3441;
-  --ui-border: rgba(76, 86, 106, 0.22);
-  --ui-border-strong: rgba(76, 86, 106, 0.34);
-  --ui-text: #d8dee9;
-  --ui-text-soft: #cbd5e1;
-  --ui-text-muted: #94a3b8;
-  --ui-text-faint: #64748b;
-  --ui-primary-start: #88c0d0;
-  --ui-primary-end: #5e81ac;
-  --ui-success: #88c0d0;
-  --ui-warning: #fbbf24;
-  --ui-danger: #fb7185;
-  --ui-info: #7dd3fc;
-  --ui-shadow-raised:
-    8px 8px 16px rgba(0, 0, 0, 0.24),
-    -6px -6px 14px rgba(76, 86, 106, 0.11);
-  --ui-shadow-soft:
-    5px 5px 10px rgba(0, 0, 0, 0.22),
-    -5px -5px 10px rgba(76, 86, 106, 0.09);
-  --ui-shadow-inset:
-    inset 4px 4px 8px rgba(0, 0, 0, 0.3),
-    inset -4px -4px 8px rgba(76, 86, 106, 0.08);
-  --ui-shadow-pressed:
-    inset 5px 5px 10px rgba(0, 0, 0, 0.34),
-    inset -5px -5px 10px rgba(76, 86, 106, 0.07);
-  --ui-shadow-input-active:
-    inset 6px 6px 12px rgba(0, 0, 0, 0.36),
-    inset -6px -6px 12px rgba(76, 86, 106, 0.09);
-  --ui-scroll-track: rgba(15, 23, 42, 0.76);
-  --ui-scroll-thumb: rgba(148, 163, 184, 0.5);
-  --ui-scroll-thumb-hover: rgba(186, 199, 217, 0.72);
-  --ui-header-shadow:
-    0 2px 4px rgba(0, 0, 0, 0.24);
+  --ui-control-hover: #37404e;
+  --ui-control-active: #29313c;
+  --ui-divider: rgba(148, 163, 184, 0.12);
+  --ui-text: #d6dce6;
+  --ui-text-soft: #bdc7d5;
+  --ui-text-muted: #93a0b2;
+  --ui-text-faint: #6f7c8f;
+  --ui-primary-start: #9b8cd5;
+  --ui-primary-end: #8875c4;
+  --ui-primary-soft: rgba(136, 117, 196, 0.18);
+  --ui-on-primary: #f6f3fc;
+  --ui-success: #83ad9b;
+  --ui-warning: #d4a455;
+  --ui-danger: #d7788e;
+  --ui-info: #8caad0;
+  --ui-shadow-raised: 8px 8px 17px rgba(18, 22, 29, 0.48), -7px -7px 15px rgba(73, 83, 101, 0.18);
+  --ui-shadow-soft: 5px 5px 11px rgba(18, 22, 29, 0.4), -5px -5px 11px rgba(73, 83, 101, 0.14);
+  --ui-shadow-float: 13px 13px 30px rgba(14, 18, 24, 0.56), -9px -9px 22px rgba(73, 83, 101, 0.15);
+  --ui-shadow-inset: inset 5px 5px 11px rgba(17, 21, 27, 0.5), inset -5px -5px 11px rgba(73, 83, 101, 0.13);
+  --ui-shadow-pressed: inset 6px 6px 13px rgba(14, 18, 24, 0.56), inset -6px -6px 13px rgba(73, 83, 101, 0.12);
+  --ui-shadow-input-active: inset 6px 6px 13px rgba(14, 18, 24, 0.58), inset -6px -6px 13px rgba(73, 83, 101, 0.14);
+  --ui-shadow-segment: 3px 3px 7px rgba(18, 22, 29, 0.44), -3px -3px 7px rgba(73, 83, 101, 0.16);
+  --ui-shadow-segment-track: inset 3px 3px 7px rgba(17, 21, 27, 0.46), inset -3px -3px 7px rgba(73, 83, 101, 0.11);
+  --ui-shadow-panel: var(--ui-shadow-raised);
+  --ui-shadow-panel-soft: var(--ui-shadow-soft);
+  --ui-scroll-thumb: rgba(148, 163, 184, 0.46);
+  --ui-scroll-thumb-hover: rgba(186, 199, 217, 0.68);
+  --ui-header-shadow: 5px 0 12px rgba(17, 21, 27, 0.44), -3px 0 9px rgba(73, 83, 101, 0.12);
+  --ui-dialog-backdrop: color-mix(in srgb, #2e3440 58%, black);
+}
+
+@utility ui-raised {
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-raised);
+}
+
+@utility ui-raised-soft {
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-soft);
+}
+
+@utility ui-inset {
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-inset);
+}
+
+@utility ui-pressed {
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-pressed);
+}
+
+@utility ui-groove-bottom {
+  box-shadow: inset 0 -1px 0 var(--ui-divider), inset 0 -2px 0 color-mix(in srgb, var(--ui-surface-raised) 76%, transparent);
+}
+
+@utility ui-groove-top {
+  box-shadow: inset 0 1px 0 var(--ui-divider), inset 0 2px 0 color-mix(in srgb, var(--ui-surface-raised) 76%, transparent);
 }
 
 * {
   box-sizing: border-box;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--ui-scroll-thumb) var(--ui-scroll-track);
+html {
+  min-height: 100%;
+  font-size: 16px;
+  background: var(--ui-page-bg);
 }
 
-*::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-*::-webkit-scrollbar-track {
-  background: var(--ui-scroll-track);
-  border-radius: 999px;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: var(--ui-scroll-thumb);
-  border: 2px solid var(--ui-scroll-track);
-  border-radius: 999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background: var(--ui-scroll-thumb-hover);
-}
-
-html,
 body {
+  min-height: 100vh;
+  min-height: 100svh;
   margin: 0;
-  height: 100vh;
-  height: 100svh;
-  font-family: var(--ui-font-sans);
+  overflow-x: hidden;
   color: var(--ui-text);
   background: var(--ui-page-bg);
-  overflow: hidden;
+  font-family: var(--ui-font-sans);
+  font-size: 14px;
+  line-height: 1.5;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+button,
+[role="button"],
+a,
+select,
+label {
+  touch-action: manipulation;
 }
 
 a {
@@ -157,10 +226,23 @@ a {
   text-decoration: none;
 }
 
+::selection {
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--ui-primary-end) 22%, transparent);
+}
+
+:where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ui-primary-end) 52%, transparent);
+  outline-offset: 2px;
+}
+
+:where(input, textarea, select):focus-visible {
+  outline: none;
+}
+
 #app {
-  height: 100vh;
-  height: 100svh;
-  overflow: hidden;
+  min-height: 100vh;
+  min-height: 100svh;
 }
 
 #nprogress {
@@ -173,163 +255,37 @@ a {
   left: 0;
   z-index: 10000;
   width: 100%;
-  height: 3px;
-  background: linear-gradient(90deg, var(--ui-primary-start), var(--ui-primary-end));
-  box-shadow: 0 0 16px color-mix(in srgb, var(--ui-primary-end) 46%, transparent);
+  height: 2px;
+  background: var(--ui-primary-end);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--ui-primary-end) 42%, transparent);
 }
 
 #nprogress .peg {
   position: absolute;
   right: 0;
   display: block;
-  width: 110px;
+  width: 100px;
   height: 100%;
-  box-shadow:
-    0 0 10px var(--ui-primary-end),
-    0 0 5px var(--ui-primary-end);
-  opacity: 1;
-  transform: rotate(3deg) translate(0, -4px);
+  opacity: 0.9;
+  box-shadow: 0 0 9px var(--ui-primary-end);
 }
 
-@layer components {
-  .ui-surface {
-    background: var(--ui-surface);
-    border: 1px solid var(--ui-border);
-    box-shadow: var(--ui-shadow-raised);
+@media (min-width: 1024px) {
+  html,
+  body,
+  #app {
+    height: 100%;
+    overflow: hidden;
   }
+}
 
-  .ui-surface-strong {
-    background: var(--ui-surface-strong);
-    border: 1px solid var(--ui-border-strong);
-    box-shadow: var(--ui-shadow-raised);
-  }
-
-  .ui-surface-soft {
-    background: var(--ui-surface-soft);
-    border: 1px solid var(--ui-border);
-    box-shadow: var(--ui-shadow-soft);
-  }
-
-  .ui-surface-inset {
-    background: var(--ui-surface);
-    border: 1px solid var(--ui-border);
-    box-shadow: var(--ui-shadow-inset);
-  }
-
-  .ui-control {
-    background: var(--ui-control);
-    border: 1px solid var(--ui-border);
-    box-shadow: var(--ui-shadow-soft);
-  }
-
-  .ui-control-sunken {
-    background: var(--ui-control);
-    border: 1px solid var(--ui-border);
-    box-shadow: var(--ui-shadow-inset);
-  }
-
-  .ui-control-input {
-    background: var(--ui-control);
-    border: 0;
-    box-shadow: var(--ui-shadow-inset);
-    transition:
-      background-color 200ms ease,
-      box-shadow 200ms ease,
-      transform 200ms ease;
-  }
-
-  .ui-control-input:focus,
-  .ui-control-input:active {
-    box-shadow: var(--ui-shadow-input-active);
-  }
-
-  .ui-control-hoverable {
-    transition:
-      transform 200ms ease,
-      background-color 200ms ease,
-      border-color 200ms ease,
-      box-shadow 200ms ease,
-      opacity 200ms ease;
-  }
-
-  .ui-control-hoverable:hover {
-    background: var(--ui-control-hover);
-    transform: translateY(-1px);
-  }
-
-  .ui-control-pressed {
-    box-shadow: var(--ui-shadow-pressed);
-    transform: translateY(0);
-  }
-
-  .ui-text-soft {
-    color: var(--ui-text-soft);
-  }
-
-  .ui-text-muted {
-    color: var(--ui-text-muted);
-  }
-
-  .ui-text-faint {
-    color: var(--ui-text-faint);
-  }
-
-  .ui-border {
-    border-color: var(--ui-border);
-  }
-
-  .ui-border-strong {
-    border-color: var(--ui-border-strong);
-  }
-
-  .soft-raised,
-  .soft-raised-dark {
-    box-shadow: var(--ui-shadow-raised);
-  }
-
-  .soft-inset,
-  .soft-inset-dark {
-    box-shadow: var(--ui-shadow-inset);
-  }
-
-  .soft-hover:hover,
-  .soft-hover-dark:hover {
-    transform: translateY(-2px);
-    box-shadow: var(--ui-shadow-raised);
-  }
-
-  .soft-pressed {
-    box-shadow: var(--ui-shadow-pressed);
-  }
-
-  .runtime-error-pill {
-    display: inline-flex;
-    align-items: center;
-    border-radius: 999px;
-    padding: 0.25rem 0.625rem;
-    font-size: 0.75rem;
-    line-height: 1rem;
-    box-shadow: var(--ui-shadow-soft);
-  }
-
-  .runtime-error-pill--manual {
-    background: color-mix(in srgb, var(--ui-text-muted) 14%, transparent);
-    color: var(--ui-text-soft);
-  }
-
-  .runtime-error-pill--warning {
-    background: color-mix(in srgb, var(--ui-warning) 14%, transparent);
-    color: var(--ui-warning);
-  }
-
-  .runtime-error-pill--danger {
-    background: color-mix(in srgb, var(--ui-danger) 14%, transparent);
-    color: var(--ui-danger);
-  }
-
-  .runtime-error-pill--neutral {
-    background: var(--ui-control);
-    color: var(--ui-text-soft);
-    border: 1px solid var(--ui-border);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }

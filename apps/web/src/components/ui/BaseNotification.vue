@@ -37,28 +37,15 @@ const positionStyle = computed(() => {
 
 const toneClass = computed(() => {
   if (props.variant === "error") {
-    return "text-(--ui-danger)";
+    return "text-danger";
   }
   if (props.variant === "warning") {
-    return "text-(--ui-warning)";
+    return "text-warning";
   }
   if (props.variant === "info") {
-    return "text-(--ui-info)";
+    return "text-info";
   }
-  return "text-(--ui-success)";
-});
-
-const accentClass = computed(() => {
-  if (props.variant === "error") {
-    return "bg-(--ui-danger)";
-  }
-  if (props.variant === "warning") {
-    return "bg-(--ui-warning)";
-  }
-  if (props.variant === "info") {
-    return "bg-(--ui-info)";
-  }
-  return "bg-(--ui-success)";
+  return "text-success";
 });
 
 const badgeClass = computed(() => {
@@ -86,34 +73,41 @@ const iconName = computed(() => {
   }
   return "icon-[mdi--check]";
 });
+
+const liveRole = computed(() => props.variant === "error" ? "alert" : "status");
+const livePoliteness = computed(() => props.variant === "error" ? "assertive" : "polite");
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="base-notification">
+    <Transition
+      enter-active-class="transition-opacity duration-150"
+      enter-from-class="opacity-0"
+      leave-active-class="transition-opacity duration-150"
+      leave-to-class="opacity-0"
+    >
       <div v-if="props.open" class="pointer-events-none fixed z-50" :style="positionStyle">
         <div
           :class="[
-            'pointer-events-auto relative w-[min(92vw,22rem)] overflow-hidden rounded-(--ui-radius-md) ui-surface px-3 py-3',
+            'pointer-events-auto relative w-[min(92vw,22rem)] overflow-hidden rounded-(--ui-radius-lg) bg-surface px-3 py-3 shadow-ui-float',
           ]"
-          role="alert"
+          :role="liveRole"
+          :aria-live="livePoliteness"
+          aria-atomic="true"
         >
           <div class="flex items-start gap-3 pt-1">
-            <span :class="['mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-(--ui-radius-sm) ui-control shadow-(--ui-shadow-soft)', badgeClass, toneClass]">
+            <span :class="['mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-[14px] shadow-ui-soft', badgeClass, toneClass]">
               <AppIcon :name="iconName" :size="16" />
             </span>
             <div class="min-w-0 flex-1 space-y-1">
-              <div class="flex items-center gap-2">
-                <span :class="['h-2 w-2 rounded-full', accentClass]"></span>
-                <div class="text-sm font-semibold text-(--ui-text)">{{ props.title }}</div>
-              </div>
-              <div v-if="props.message" class="text-xs leading-5 text-(--ui-text-muted)">
+              <div class="font-semibold text-foreground">{{ props.title }}</div>
+              <div v-if="props.message" class="leading-5 text-foreground-muted">
                 {{ props.message }}
               </div>
             </div>
             <button
               type="button"
-              class="ui-control ui-control-hoverable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-(--ui-text-muted)"
+              class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-(--ui-radius-sm) bg-control text-foreground-muted shadow-ui-soft transition-[color,background-color,box-shadow] duration-150 hover:bg-control-hover hover:text-foreground hover:shadow-ui-raised active:shadow-ui-pressed"
               aria-label="关闭通知"
               title="关闭通知"
               @click="emit('close')"
@@ -126,18 +120,3 @@ const iconName = computed(() => {
     </Transition>
   </Teleport>
 </template>
-
-<style scoped>
-.base-notification-enter-active,
-.base-notification-leave-active {
-  transition:
-    opacity 180ms ease,
-    transform 180ms ease;
-}
-
-.base-notification-enter-from,
-.base-notification-leave-to {
-  opacity: 0;
-  transform: translate3d(0, -8px, 0);
-}
-</style>

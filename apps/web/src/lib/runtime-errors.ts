@@ -43,10 +43,10 @@ export function errorCategoryLabel(category: unknown): string {
   return CATEGORY_LABELS[normalized] || normalized || "未知";
 }
 
-export function errorPillTone(category: unknown): "manual" | "warning" | "danger" | "neutral" {
+export function errorStatusTone(category: unknown): "info" | "warning" | "danger" | "neutral" {
   const normalized = String(category || "").trim();
   if (normalized === "manual") {
-    return "manual";
+    return "info";
   }
   if (normalized === "mailbox" || normalized === "phone" || normalized === "provider" || normalized === "risk") {
     return "warning";

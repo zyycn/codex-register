@@ -1,9 +1,10 @@
-export type AutomationSource = "openai-codex" | "openai-chatgpt" | "grok";
-export type OpenAiWorkspaceAction = "request" | "accept";
+export type ProviderId = string;
+export type ProviderFlow = string;
 export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
 
 export interface IntegrationSettings {
-  automationSource: AutomationSource;
+  providerId: ProviderId;
+  providerFlow: ProviderFlow;
   signupScenario: SignupScenario;
   mailProvider: string;
   mailApiBase: string;
@@ -48,8 +49,6 @@ export interface IntegrationSettings {
   cprImportEnabled: boolean;
   cprImportApiUrl: string;
   cprImportAdminKey: string;
-  openaiChatgptWorkspaceIds: string;
-  openaiChatgptWorkspaceAction: OpenAiWorkspaceAction;
   grokWebchat2ApiUrl: string;
   grokWebchat2ApiAdminKey: string;
 }

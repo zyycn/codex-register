@@ -1,0 +1,857 @@
+import { SettingsController } from "../../../src/administration/settings/settings.controller";
+import { getHeroSmsCountries, getHeroSmsOperators } from "../../../src/registration/automation/sms/hero-sms";
+import { getLocalSmsPoolCountries, getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../../../src/registration/automation/sms/sms-pool";
+import { getSmsBowerCountries } from "../../../src/registration/automation/sms/smsbower";
+
+jest.mock("../../../src/registration/automation/sms/hero-sms", () => ({
+  getHeroSmsCountries: jest.fn(),
+  getHeroSmsOperators: jest.fn(),
+}));
+jest.mock("../../../src/registration/automation/sms/sms-pool", () => ({
+  getLocalSmsPoolCountries: jest.fn(() => [
+    {
+      id: 43,
+      chn: "",
+      eng: "Argentina",
+      rus: "",
+      name: "Argentina",
+      shortName: "AR",
+      cc: "54",
+      region: "South America",
+      visible: true,
+      retry: true,
+      disabled: false,
+    },
+  ]),
+  getSmsPoolCountries: jest.fn(),
+  getSmsPoolPools: jest.fn(),
+  getSmsPoolServices: jest.fn(),
+}));
+jest.mock("../../../src/registration/automation/sms/smsbower", () => ({
+  getSmsBowerCountries: jest.fn(),
+}));
+
+const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
+const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
+const mockedGetSmsPoolCountries = jest.mocked(getSmsPoolCountries);
+const mockedGetLocalSmsPoolCountries = jest.mocked(getLocalSmsPoolCountries);
+const mockedGetSmsPoolPools = jest.mocked(getSmsPoolPools);
+const mockedGetSmsPoolServices = jest.mocked(getSmsPoolServices);
+const mockedGetSmsBowerCountries = jest.mocked(getSmsBowerCountries);
+
+describe("SettingsController", () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.clearAllMocks();
+  });
+
+  it("returns runtime-backed integrations only", async () => {
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+        signupScenario: "chatgpt",
+        mail: { provider: "mailpool" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+        sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
+      }),
+    } as any);
+
+    const config = await controller.getIntegrations();
+
+    expect(config).not.toHaveProperty("flowDelayMs");
+    expect(config).not.toHaveProperty("mailPoolEmail");
+    expect(config).not.toHaveProperty("mailDuckEmail");
+    expect(config).not.toHaveProperty("mailDuckToken");
+    expect(config).toHaveProperty("providerId", "openai");
+    expect(config).toHaveProperty("providerFlow", "codex-oauth");
+    expect(config).toHaveProperty("signupScenario", "chatgpt");
+    expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
+    expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
+  });
+
+  it("persists runtime integrations in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+        signupScenario: "chatgpt",
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+        sub2apiAccountPriority: 1,
+        grokWebchat2ApiUrl: "",
+        grokWebchat2ApiAdminKey: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      providerId: "grok",
+      providerFlow: "full",
+      signupScenario: "chatgpt-phone-first",
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "secret",
+      sub2apiGroupIds: "1,2",
+      sub2apiAccountPriority: "7",
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "mailpool",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "none",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "secret",
+      sub2apiGroupIds: "1,2",
+      sub2apiAccountPriority: 7,
+      sub2apiEnabled: true,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_cpr_import_config", {
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
+      cprImportEnabled: true,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_provider_config", {
+      providerId: "grok",
+      providerFlow: "full",
+      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
+      grokWebchat2ApiAdminKey: "webchat-secret",
+    });
+    expect(setJson).toHaveBeenNthCalledWith(6, "runtime_automation_config", {
+      signupScenario: "chatgpt-phone-first",
+    });
+  });
+
+  it("returns Sub2API groups from the configured admin API", async () => {
+    const listGroups = jest.fn().mockResolvedValue([
+      {
+        id: 3,
+        name: "新兵",
+        description: "",
+        platform: "openai",
+        status: "active",
+        accountCount: 12,
+        activeAccountCount: 10,
+        sortOrder: 2,
+      },
+    ]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sub2apiApiUrl: "https://sub2api.example.com",
+        sub2apiApiKey: "secret",
+      }),
+    } as any, undefined, { listGroups } as any);
+
+    await expect(controller.getSub2ApiGroups()).resolves.toEqual({
+      groups: [expect.objectContaining({ id: 3, name: "新兵" })],
+    });
+    expect(listGroups).toHaveBeenCalledWith({
+      apiUrl: "https://sub2api.example.com",
+      apiKey: "secret",
+    });
+  });
+
+  it("persists HeroSMS runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "herosms",
+      smsMaxSuccessfulTokenBindings: "4",
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsService: "dr",
+      heroSmsCountry: "52",
+      heroSmsOperator: "dtac",
+      heroSmsMinPrice: "0.02",
+      heroSmsMaxPrice: "0.08",
+      heroSmsPollAttempts: "9",
+      heroSmsPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "herosms",
+      smsMaxSuccessfulTokenBindings: 4,
+      heroSmsApiKey: "hero-key",
+      heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+      heroSmsService: "dr",
+      heroSmsCountry: 52,
+      heroSmsOperator: "dtac",
+      heroSmsMinPrice: 0.02,
+      heroSmsMaxPrice: 0.08,
+      heroSmsPollAttempts: 9,
+      heroSmsPollIntervalMs: 1500,
+    });
+  });
+
+  it("persists SMSPool runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "sms-pool",
+      smsMaxSuccessfulTokenBindings: "5",
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: "1",
+      smsPoolPool: "3",
+      smsPoolPreferredPhoneNumber: "+1 555 123 4567",
+      smsPoolMaxPrice: "0.1",
+      smsPoolPricingOption: "0",
+      smsPoolPollAttempts: "9",
+      smsPoolPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "sms-pool",
+      smsMaxSuccessfulTokenBindings: 5,
+      smsPoolApiKey: "sms-pool-key",
+      smsPoolBaseUrl: "https://sms-pool.example",
+      smsPoolService: "671",
+      smsPoolCountry: 1,
+      smsPoolPool: "3",
+      smsPoolPreferredPhoneNumber: "15551234567",
+      smsPoolMaxPrice: 0.1,
+      smsPoolPricingOption: 0,
+      smsPoolPollAttempts: 9,
+      smsPoolPollIntervalMs: 1500,
+    });
+  });
+
+  it("persists SMSBower runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "smsbower",
+      smsMaxSuccessfulTokenBindings: "4",
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: "1",
+      smsBowerPreferredPhoneNumber: "+57 318 1231372",
+      smsBowerMinPrice: "0.02",
+      smsBowerMaxPrice: "0.08",
+      smsBowerPollAttempts: "9",
+      smsBowerPollIntervalMs: "1500",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "smsbower",
+      smsMaxSuccessfulTokenBindings: 4,
+      smsBowerApiKey: "smsbower-key",
+      smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+      smsBowerService: "dr",
+      smsBowerCountry: 1,
+      smsBowerPreferredPhoneNumber: "573181231372",
+      smsBowerMinPrice: 0.02,
+      smsBowerMaxPrice: 0.08,
+      smsBowerPollAttempts: 9,
+      smsBowerPollIntervalMs: 1500,
+    });
+  });
+
+  it("returns HeroSMS countries from the SMS provider", async () => {
+    mockedGetHeroSmsCountries.mockResolvedValueOnce([{
+      id: 52,
+      rus: "Таиланд",
+      eng: "Thailand",
+      chn: "泰国",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "herosms",
+          heroSmsApiKey: "hero-key",
+          heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getHeroSmsCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 52,
+        chn: "泰国",
+        disabled: false,
+      })],
+    });
+    expect(mockedGetHeroSmsCountries).toHaveBeenCalledWith({
+      apiKey: "hero-key",
+      baseUrl: "https://hero.example/stubs/handler_api.php",
+    });
+  });
+
+  it("returns HeroSMS operators for the selected service and country", async () => {
+    mockedGetHeroSmsOperators.mockResolvedValueOnce([
+      { name: "any", localName: "任何操作员", availableCount: 761, disabled: false },
+      { name: "ais", localName: "AIS", availableCount: 0, disabled: true },
+    ]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "herosms",
+          heroSmsApiKey: "hero-key",
+          heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
+          heroSmsService: "dr",
+          heroSmsCountry: 182,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getHeroSmsOperators("dr", "52")).resolves.toEqual({
+      operators: [
+        { name: "any", localName: "任何操作员", availableCount: 761, disabled: false },
+        { name: "ais", localName: "AIS", availableCount: 0, disabled: true },
+      ],
+    });
+    expect(mockedGetHeroSmsOperators).toHaveBeenCalledWith({
+      apiKey: "hero-key",
+      baseUrl: "https://hero.example/stubs/handler_api.php",
+    }, {
+      service: "dr",
+      country: 52,
+    });
+  });
+
+  it("returns SMSPool countries, services and pools from SMSPool endpoints", async () => {
+    mockedGetSmsPoolCountries.mockResolvedValueOnce([{
+      id: 1,
+      chn: "",
+      eng: "United States",
+      rus: "",
+      name: "United States",
+      shortName: "US",
+      cc: "1",
+      region: "North America",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    mockedGetSmsPoolServices.mockResolvedValueOnce([{
+      id: 671,
+      name: "OpenAI / ChatGPT",
+      favourite: false,
+      disabled: false,
+    }]);
+    mockedGetSmsPoolPools.mockResolvedValueOnce([{
+      id: 3,
+      name: "Charlie",
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+          smsPoolCountry: 1,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 1,
+        eng: "United States",
+        disabled: false,
+      })],
+    });
+    await expect(controller.getSmsPoolServices("1")).resolves.toEqual({
+      services: [expect.objectContaining({
+        id: 671,
+        name: "OpenAI / ChatGPT",
+      })],
+    });
+    await expect(controller.getSmsPoolPools()).resolves.toEqual({
+      pools: [expect.objectContaining({
+        id: 3,
+        name: "Charlie",
+      })],
+    });
+    expect(mockedGetSmsPoolCountries).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
+    });
+    expect(mockedGetSmsPoolServices).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
+    }, {
+      country: 1,
+    });
+    expect(mockedGetSmsPoolPools).toHaveBeenCalledWith({
+      baseUrl: "https://sms-pool.example",
+    });
+  });
+
+  it("returns empty SMSPool services when the public endpoint fails", async () => {
+    mockedGetSmsPoolServices.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+          smsPoolCountry: 1,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolServices("1")).resolves.toEqual({
+      services: [],
+    });
+  });
+
+  it("returns empty SMSPool pools when the public endpoint fails", async () => {
+    mockedGetSmsPoolPools.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolPools()).resolves.toEqual({
+      pools: [],
+    });
+  });
+
+  it("falls back to local SMSPool countries when the public endpoint fails", async () => {
+    mockedGetSmsPoolCountries.mockRejectedValueOnce(new Error("network down"));
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "sms-pool",
+          smsPoolBaseUrl: "https://sms-pool.example",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsPoolCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 43,
+        eng: "Argentina",
+        shortName: "AR",
+        cc: "54",
+      })],
+    });
+    expect(mockedGetLocalSmsPoolCountries).toHaveBeenCalled();
+  });
+
+  it("returns SMSBower countries from the configured provider", async () => {
+    mockedGetSmsBowerCountries.mockResolvedValueOnce([{
+      id: 69,
+      rus: "",
+      eng: "United States",
+      chn: "",
+      name: "United States",
+      shortName: "US",
+      cc: "1",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "smsbower",
+          smsBowerApiKey: "smsbower-key",
+          smsBowerBaseUrl: "https://smsbower.example/stubs/handler_api.php",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsBowerCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 69,
+        eng: "United States",
+        shortName: "US",
+        cc: "1",
+        disabled: false,
+      })],
+    });
+    expect(mockedGetSmsBowerCountries).toHaveBeenCalledWith({
+      apiKey: "smsbower-key",
+      baseUrl: "https://smsbower.example/stubs/handler_api.php",
+    });
+  });
+
+  it("returns no SMSBower countries until SMSBower is configured", async () => {
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "none",
+          smsBowerApiKey: "smsbower-key",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsBowerCountries()).resolves.toEqual({
+      countries: [],
+    });
+    expect(mockedGetSmsBowerCountries).not.toHaveBeenCalled();
+  });
+
+  it("persists cfworker integration mail settings only", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: {
+          provider: "cfworker",
+          apiBase: "https://mail.example.com",
+        },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      mailProvider: "cfworker",
+      mailAdminEmail: "admin@example.com",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "cfworker",
+      apiBase: "https://mail.example.com",
+      adminEmail: "admin@example.com",
+    });
+  });
+
+  it("keeps cfworker config unchanged for self-built mail", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: {
+          provider: "cfworker",
+          apiBase: "https://mail.example.com",
+          adminEmail: "admin@example.com",
+          adminPassword: "secret",
+          domain: "example.com",
+        },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const config = await controller.getIntegrations();
+    expect(config.mailProvider).toBe("cfworker");
+
+    await controller.updateIntegrations({
+      mailProvider: "cfworker",
+    });
+
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "cfworker",
+      apiBase: "https://mail.example.com",
+      adminEmail: "admin@example.com",
+      adminPassword: "secret",
+      domain: "example.com",
+    });
+  });
+
+  it("returns default schedule settings when none exist", async () => {
+    const controller = new SettingsController({
+      getJson: jest.fn().mockResolvedValue({
+        enabled: false,
+        unit: "minutes",
+        every: 60,
+        count: 1,
+        mode: "random",
+        windowStart: "",
+        windowEnd: "",
+      }),
+    } as any);
+
+    await expect(controller.getSchedule()).resolves.toEqual({
+      enabled: false,
+      sub2apiErrorMonitorEnabled: false,
+      sub2apiErrorMonitorEveryMinutes: 10,
+      smsInventoryMonitorEnabled: false,
+      smsInventoryMonitorIntervalSeconds: 2,
+      unit: "minutes",
+      every: 60,
+      count: 1,
+      sequentialTaskIntervalMinutes: 5,
+      mode: "random",
+      windowStart: "",
+      windowEnd: "",
+    });
+  });
+
+  it("persists schedule settings with normalized time values", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateSchedule({
+      enabled: true,
+      sub2apiErrorMonitorEnabled: true,
+      sub2apiErrorMonitorEveryMinutes: 15,
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 2,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      sequentialTaskIntervalMinutes: 7,
+      mode: "sequential",
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
+
+    expect(result).toEqual({
+      enabled: true,
+      sub2apiErrorMonitorEnabled: true,
+      sub2apiErrorMonitorEveryMinutes: 15,
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 2,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      sequentialTaskIntervalMinutes: 7,
+      mode: "sequential",
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
+      enabled: true,
+      sub2apiErrorMonitorEnabled: true,
+      sub2apiErrorMonitorEveryMinutes: 15,
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 2,
+      unit: "hours",
+      every: 2,
+      count: 3,
+      sequentialTaskIntervalMinutes: 7,
+      mode: "sequential",
+      windowStart: "09:30",
+      windowEnd: "18:00",
+    });
+  });
+
+  it("enforces a two-second minimum interval for SMS inventory monitoring", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: false,
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 1,
+      unit: "minutes",
+      every: 60,
+      count: 1,
+      mode: "random",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      smsInventoryMonitorEnabled: true,
+      smsInventoryMonitorIntervalSeconds: 2,
+    }));
+  });
+
+  it("enforces a five-minute-per-task minimum interval for sequential schedules", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 12,
+      count: 3,
+      mode: "sequential",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 15,
+      count: 3,
+      sequentialTaskIntervalMinutes: 5,
+      mode: "sequential",
+    }));
+  });
+
+  it("enforces the configured per-task minimum interval for sequential schedules", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 10,
+      count: 3,
+      sequentialTaskIntervalMinutes: 4,
+      mode: "sequential",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 12,
+      count: 3,
+      sequentialTaskIntervalMinutes: 4,
+      mode: "sequential",
+    }));
+  });
+
+  it("persists continuous schedule mode without applying the sequential interval guard", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateSchedule({
+      enabled: true,
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+    }));
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+      unit: "minutes",
+      every: 1,
+      count: 3,
+      mode: "continuous",
+    }));
+  });
+
+  it("persists normalized node proxy settings", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateNodeProxy({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090/",
+      secret: " secret ",
+      selector: "节点选择",
+      selectors: ["节点选择", " 漏网之鱼 ", "节点选择"],
+      nodes: [
+        { name: " HK 01 ", enabled: true },
+        { name: "HK 01", enabled: false },
+        { name: "US 01", enabled: false },
+        { name: "", enabled: true },
+      ],
+    });
+
+    expect(result).toEqual({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "secret",
+      selector: "节点选择",
+      selectors: ["节点选择", "漏网之鱼"],
+      nodes: [
+        { name: "HK 01", enabled: true },
+        { name: "US 01", enabled: false },
+      ],
+    });
+    expect(setJson).toHaveBeenCalledWith("runtime_node_proxy_config", result);
+  });
+
+  it("returns Clash selectors for node proxy settings", async () => {
+    const nodeProxy = {
+      listClashSelectors: jest.fn().mockResolvedValue([
+        { name: "🔎 OpenAI", now: "🇯🇵日本丨MIXˣ¹", type: "Selector" },
+      ]),
+    };
+    const controller = new SettingsController({
+      getJson: jest.fn().mockResolvedValue({
+        enabled: true,
+        controllerUrl: "http://127.0.0.1:9090",
+        secret: "secret",
+        selector: "GLOBAL",
+        nodes: [],
+      }),
+    } as any, nodeProxy as any);
+
+    const result = await controller.getNodeProxySelectors();
+
+    expect(result).toEqual({
+      selectors: [
+        { name: "🔎 OpenAI", now: "🇯🇵日本丨MIXˣ¹", type: "Selector" },
+      ],
+    });
+    expect(nodeProxy.listClashSelectors).toHaveBeenCalledWith({
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "secret",
+    });
+  });
+});

@@ -22,8 +22,8 @@ const toggle = () => {
   <button
     type="button"
     :class="[
-      'inline-flex h-9 w-9 items-center justify-center rounded-xl bg-(--ui-control) text-(--ui-text) shadow-(--ui-shadow-soft) transition duration-200 hover:bg-(--ui-control-hover) hover:text-(--ui-text) focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ui-control-active)',
-      theme.mode === 'dark' ? 'ui-control-pressed' : '',
+      'inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-(--ui-radius-sm) bg-control text-foreground shadow-ui-soft transition-[color,background-color,box-shadow] duration-150 hover:bg-control-hover hover:shadow-ui-raised active:shadow-ui-pressed',
+      theme.mode === 'dark' ? 'shadow-ui-inset' : '',
     ]"
     :title="title"
     :aria-label="title"

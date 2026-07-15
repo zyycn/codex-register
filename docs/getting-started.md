@@ -5,7 +5,7 @@
 ## 环境要求
 
 - Node.js `24`
-- `pnpm` `10`
+- `pnpm` `11`
 - Docker Desktop 或可用的 Docker Engine
 
 补充说明：
@@ -29,7 +29,7 @@ cp apps/api/.env.example apps/api/.env
 
 启动前至少确认两件事：
 
-- `apps/api/.env` 里的 `BROWSER_PATH` 指向的浏览器文件真实存在
+- 如果配置了 `BROWSER_PATH`，确认它指向的浏览器文件真实存在；留空则使用 CloakBrowser 内置浏览器
 - 运行目录 `runtime/browser`、`runtime/data`、`runtime/artifacts`、`runtime/profiles` 对当前环境可读写
 
 ## 本地开发
@@ -51,16 +51,19 @@ pnpm web:dev
 - `http://127.0.0.1:1455`：API 根地址；只有在构建过前端后才会托管控制台页面
 - `http://127.0.0.1:1455/health`：健康检查
 - `http://127.0.0.1:1455/api/meta`：构建时间元信息
-- `http://127.0.0.1:5173`：前端开发服务器
+- `http://127.0.0.1:5174`：前端开发服务器
 
 常见页面：
 
-- `http://127.0.0.1:5173/login`
-- `http://127.0.0.1:5173/`
-- `http://127.0.0.1:5173/settings`
-- `http://127.0.0.1:5173/resources`
-- `http://127.0.0.1:5173/accounts`
-- `http://127.0.0.1:5173/runs`
+- `http://127.0.0.1:5174/login`
+- `http://127.0.0.1:5174/`
+- `http://127.0.0.1:5174/providers/grok/full`
+- `http://127.0.0.1:5174/providers/grok/oauth`
+- `http://127.0.0.1:5174/providers/grok/accounts`
+- `http://127.0.0.1:5174/providers/openai/codex-oauth`
+- `http://127.0.0.1:5174/settings`
+- `http://127.0.0.1:5174/resources`
+- `http://127.0.0.1:5174/runs`
 
 ## 新对话接手调试
 
@@ -72,12 +75,12 @@ pnpm web:dev
 4. 连接页面：`pnpm cdp wait --port=9222 --timeout=30000`
 5. 看现场：`pnpm cdp snapshot --port=9222`
 6. 查产物：`runtime/artifacts/<runId>/run.json`
-7. 涉及短信时，同时查 SMS 平台和本地 `sms_activation_bindings`
+7. 涉及短信时，同时查 SMS 平台和本地 `resource_sms_bindings`
 
 ## 生产构建
 
 ```bash
-pnpm --filter web exec vue-tsc --noEmit
+pnpm web:typecheck
 pnpm web:build
 pnpm build
 pnpm start

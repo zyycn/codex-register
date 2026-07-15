@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { shallowRef, watch } from "vue";
+
 import AppIcon from "@/components/AppIcon.vue";
+import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
+import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
+import AppSection from "@/components/page/AppSection.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import type { RuntimeRun } from "../types";
@@ -42,7 +46,9 @@ async function openTakeoverWindow(): Promise<void> {
   if (props.takeoverPending) {
     return;
   }
-  await props.ensureTakeoverReady();
+  if (!(await props.ensureTakeoverReady())) {
+    return;
+  }
   window.open(takeoverUrl, "_blank", "noopener,noreferrer");
 }
 
@@ -62,66 +68,81 @@ watch(
 </script>
 
 <template>
-  <div class="order-2 flex h-48 flex-col gap-1 overflow-visible md:order-0 md:h-60 md:flex-none md:gap-2 md:overflow-hidden">
-    <div class="flex items-center gap-2 text-sm text-(--ui-text-muted)">
-      <AppIcon name="icon-[mdi--monitor-eye]" :size="16" />
-      <span>浏览器画面监控</span>
-    </div>
+  <AppSection
+    class="flex min-h-0 flex-col xl:h-full"
+    title="浏览器画面"
+    description="查看实时画面，必要时切换为人工接管。"
+    icon="icon-[mdi--monitor-eye]"
+    padding="none"
+    body-class="min-h-0 flex-1"
+    :stack-actions-on-mobile="false"
+  >
+    <template #actions>
+      <AppStatusBadge :tone="props.previews.length ? 'success' : 'neutral'" dot mono>
+        {{ props.previews.length }} 路
+      </AppStatusBadge>
+    </template>
+
     <div
-      class="flex h-48 min-h-0 md:flex-1"
-      :class="
-        previews.length
-          ? previews.length === 1
-            ? 'flex min-h-0'
-            : 'grid min-h-0 auto-rows-fr gap-2 sm:grid-cols-2 xl:grid-cols-4'
-          : 'relative flex flex-col'
-      "
+      v-if="props.previews.length"
+      class="grid h-full min-h-0 gap-2 p-3"
+      :class="props.previews.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'"
     >
-      <template v-if="previews.length">
-        <div
-          v-for="preview in previews"
-          :key="preview.id"
-          :class="
-            previews.length === 1
-              ? 'flex h-full min-h-0 w-[min(100%,26rem)] flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
-              : 'flex h-full min-h-0 flex-col overflow-hidden rounded-(--ui-radius-md) ui-control-sunken'
-          "
+      <article
+        v-for="preview in props.previews"
+        :key="preview.id"
+        class="group relative min-h-64 overflow-hidden rounded-(--ui-radius-md) bg-[#0a0d12] sm:min-h-72 xl:h-full xl:min-h-0"
+      >
+        <button
+          type="button"
+          class="absolute inset-0 block h-full w-full cursor-zoom-in overflow-hidden text-left focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-(--ui-primary-start)"
+          :aria-label="`放大查看 ${preview.email || preview.id} 的浏览器画面`"
+          @click="openMonitor(preview)"
         >
-          <div class="relative flex-1 overflow-hidden rounded-[inherit] p-1">
-            <img
-              :src="previewStreamUrl(preview)"
-              class="block h-full w-full cursor-pointer rounded-[calc(var(--ui-radius-md)-2px)] object-cover object-[center_10%]"
-              alt="preview"
-              @click="openMonitor(preview)"
-            />
-            <div class="absolute inset-x-0 bottom-0 bg-linear-to-t from-black/50 via-black/20 to-transparent px-2 py-1">
-              <div class="flex items-center justify-between gap-2">
-                <div class="truncate text-[11px] leading-none text-(--ui-text-soft)">账号/邮箱: {{ preview.email }}</div>
-                <BaseButton
-                  variant="outline"
-                  size="sm"
-                  class="h-6 min-h-0 w-auto whitespace-nowrap px-2 text-[10px]"
-                  :disabled="takeoverPending"
-                  @click.stop="openTakeover(preview)"
-                >
-                  接管
-                </BaseButton>
+          <img
+            :src="props.previewStreamUrl(preview)"
+            width="1280"
+            height="720"
+            class="block h-full w-full object-cover object-[center_10%]"
+            :alt="`${preview.email || preview.id} 的浏览器实时预览`"
+          />
+        </button>
+
+        <div class="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/85 via-black/50 to-transparent px-3 pb-3 pt-12 text-white">
+          <div class="flex items-end justify-between gap-3">
+            <div class="min-w-0">
+              <div class="truncate text-xs font-medium" :title="preview.email || preview.id">
+                {{ preview.email || preview.id }}
               </div>
             </div>
+            <BaseButton
+              variant="outline"
+              size="sm"
+              class="pointer-events-auto min-h-8 w-auto shrink-0 bg-black/40 px-2.5 text-xs text-white shadow-[4px_4px_9px_rgba(0,0,0,0.35),-3px_-3px_8px_rgba(255,255,255,0.12)] backdrop-blur-md hover:bg-black/50 active:shadow-[inset_4px_4px_8px_rgba(0,0,0,0.45),inset_-3px_-3px_7px_rgba(255,255,255,0.1)]"
+              :loading="props.takeoverPending"
+              @click.stop="openTakeover(preview)"
+            >
+              <AppIcon name="icon-[mdi--cursor-default-click-outline]" :size="14" aria-hidden="true" />
+              接管
+            </BaseButton>
           </div>
         </div>
-      </template>
-      <div
-        v-else
-        class="flex h-48 items-center justify-center rounded-(--ui-radius-md) ui-control-sunken px-4 text-center text-sm text-(--ui-text-faint) md:min-h-44 md:flex-1"
-      >
-        暂无实时画面
-      </div>
+      </article>
     </div>
+
+    <AppEmptyState
+      v-else
+      compact
+      class="h-full min-h-64"
+      icon="icon-[mdi--monitor-off]"
+      title="当前没有浏览器画面"
+      description="任务进入网页阶段后，实时画面会自动显示。"
+    />
+
     <BaseDialog
-      :open="previewOpen && Boolean(activePreview) && !controlMode"
+      :open="props.previewOpen && Boolean(props.activePreview) && !controlMode"
       title="浏览器画面监控"
-      :description="activePreview ? `账号/邮箱: ${activePreview.email || '-'}` : ''"
+      :description="props.activePreview ? `账号/邮箱：${props.activePreview.email || '-'}` : ''"
       max-width-class="max-w-6xl"
       @close="closeDialog"
     >
@@ -131,16 +152,17 @@ watch(
             variant="primary"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="!activePreview || takeoverPending"
-            @click="activePreview && openTakeover(activePreview)"
+            :disabled="!props.activePreview"
+            :loading="props.takeoverPending"
+            @click="props.activePreview && openTakeover(props.activePreview)"
           >
-            接管
+            接管浏览器
           </BaseButton>
           <BaseButton
             variant="outline"
             size="sm"
             class="w-auto whitespace-nowrap"
-            :disabled="takeoverPending"
+            :disabled="props.takeoverPending"
             @click="openTakeoverWindow"
           >
             新窗口打开
@@ -148,29 +170,31 @@ watch(
         </div>
       </template>
       <div
-        v-if="activePreview"
-        class="h-[70vh] w-full overflow-hidden rounded-(--ui-radius-md) bg-(--ui-control)"
+        v-if="props.activePreview"
+        class="h-[70vh] w-full overflow-hidden rounded-xl bg-black"
       >
         <img
-          :src="previewStreamUrl(activePreview)"
-          class="h-full w-full rounded-[inherit] object-contain"
-          alt="preview-large"
+          :src="props.previewStreamUrl(props.activePreview)"
+          width="1280"
+          height="720"
+          class="h-full w-full object-contain"
+          :alt="`${props.activePreview.email || props.activePreview.id} 的浏览器放大预览`"
         />
       </div>
     </BaseDialog>
 
     <Teleport to="body">
       <div
-        v-if="previewOpen && activePreview && controlMode"
-        class="fixed inset-0 z-70 bg-black/72 backdrop-blur-[2px]"
+        v-if="props.previewOpen && props.activePreview && controlMode"
+        class="fixed inset-0 z-70 bg-black"
       >
         <div class="relative h-full overflow-hidden bg-black">
-          <div class="pointer-events-none absolute right-3 top-3 z-10">
-            <div class="pointer-events-auto flex items-center gap-2 rounded-[18px] bg-white/92 px-2 py-2 shadow-[0_10px_30px_rgba(15,23,42,0.18)]">
+          <div class="pointer-events-none absolute right-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-10">
+            <div class="pointer-events-auto flex flex-wrap items-center justify-end gap-2 rounded-xl bg-black/70 p-2 text-white shadow-ui-float backdrop-blur-xl">
               <BaseButton
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                class="w-auto whitespace-nowrap"
+                class="w-auto whitespace-nowrap bg-white/10 text-white shadow-[4px_4px_9px_rgba(0,0,0,0.35),-3px_-3px_8px_rgba(255,255,255,0.12)] hover:bg-white/15"
                 @click="controlMode = false"
               >
                 返回监看
@@ -178,32 +202,30 @@ watch(
               <BaseButton
                 variant="outline"
                 size="sm"
-                class="w-auto whitespace-nowrap"
-                :disabled="takeoverPending"
+                class="w-auto whitespace-nowrap bg-white/10 text-white shadow-[4px_4px_9px_rgba(0,0,0,0.35),-3px_-3px_8px_rgba(255,255,255,0.12)] hover:bg-white/15"
+                :disabled="props.takeoverPending"
                 @click="openTakeoverWindow"
               >
                 新窗口打开
               </BaseButton>
               <button
-                class="inline-flex h-9 w-9 items-center justify-center rounded-[14px] bg-(--ui-control) text-(--ui-text-soft) shadow-(--ui-shadow-soft) transition hover:bg-(--ui-control-hover)"
+                class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/15"
                 type="button"
-                aria-label="关闭"
+                aria-label="关闭浏览器接管"
                 @click="closeDialog"
               >
-                <AppIcon name="icon-[mdi--close]" :size="16" />
+                <AppIcon name="icon-[mdi--close]" :size="16" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          <div class="h-full w-full overflow-hidden bg-black">
-            <iframe
-              :src="takeoverUrl"
-              class="block h-full w-full border-0"
-              title="browser-takeover"
-            />
-          </div>
+          <iframe
+            :src="takeoverUrl"
+            class="block h-full w-full border-0"
+            title="浏览器人工接管"
+          />
         </div>
       </div>
     </Teleport>
-  </div>
+  </AppSection>
 </template>

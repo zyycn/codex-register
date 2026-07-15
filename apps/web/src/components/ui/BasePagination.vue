@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed } from "vue";
 
 import AppIcon from "../AppIcon.vue";
-import BaseCard from "./BaseCard.vue";
 import BaseButton from "./BaseButton.vue";
 import BaseSelect from "./BaseSelect.vue";
 
@@ -38,11 +37,9 @@ const emit = defineEmits<{
   change: [{ page: number; pageSize: string }];
 }>();
 
-const isCompactViewport = ref(false);
-
 const effectiveMaxVisiblePages = computed(() => {
   const configured = Math.max(5, Math.round(Number(props.maxVisiblePages || 7)));
-  return isCompactViewport.value ? Math.min(configured, 5) : configured;
+  return configured;
 });
 
 const totalPages = computed(() => {
@@ -54,38 +51,6 @@ const pageItems = computed<PageItem[]>(() => {
   const total = totalPages.value;
   const current = clampPage(page.value);
   const maxVisible = effectiveMaxVisiblePages.value;
-
-  if (isCompactViewport.value) {
-    if (total <= 4) {
-      return Array.from({ length: total }, (_, index) => index + 1);
-    }
-
-    const items: PageItem[] = [];
-
-    if (current > 2) {
-      items.push(1);
-    }
-    if (current > 3) {
-      items.push("ellipsis");
-    }
-    if (current > 1) {
-      items.push(current - 1);
-    }
-
-    items.push(current);
-
-    if (current < total) {
-      items.push(current + 1);
-    }
-    if (current < total - 2) {
-      items.push("ellipsis");
-    }
-    if (current < total - 1) {
-      items.push(total);
-    }
-
-    return items.filter((item, index, array) => item === "ellipsis" || array.indexOf(item) === index);
-  }
 
   if (total <= maxVisible) {
     return Array.from({ length: total }, (_, index) => index + 1);
@@ -148,75 +113,69 @@ const selectPageSize = (value: string) => {
   page.value = 1;
   emit("change", { page: 1, pageSize: value });
 };
-
-const syncViewportMode = () => {
-  if (typeof window === "undefined") {
-    return;
-  }
-  isCompactViewport.value = window.innerWidth < 640;
-};
-
-onMounted(() => {
-  syncViewportMode();
-  window.addEventListener("resize", syncViewportMode);
-});
-
-onUnmounted(() => {
-  window.removeEventListener("resize", syncViewportMode);
-});
 </script>
 
 <template>
-  <BaseCard class="flex flex-wrap items-center justify-end gap-2 sm:gap-3" padding="md">
-    <div class="hidden text-sm text-(--ui-text-muted) sm:block">
-      共 {{ props.total }} 条
-    </div>
+  <nav class="flex flex-wrap items-center justify-between gap-2 rounded-(--ui-radius-md) bg-surface p-3 shadow-ui-soft sm:gap-3" aria-label="分页导航">
+      <div class="hidden tabular-nums text-foreground-muted sm:block">
+        共 {{ props.total.toLocaleString() }} 条
+      </div>
 
-    <div class="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
-      <BaseButton
-        variant="outline"
-        size="sm"
-        :disabled="props.disabled || page <= 1"
-        @click="goToPage(page - 1)"
-      >
-        <AppIcon name="icon-[mdi--chevron-left]" :size="16" />
-      </BaseButton>
-
-      <template v-for="(item, index) in pageItems" :key="typeof item === 'number' ? `page-${item}` : `ellipsis-${index}`">
+      <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
         <BaseButton
-          v-if="typeof item === 'number'"
           variant="outline"
           size="sm"
-          :active="item === page"
-          :disabled="props.disabled"
-          @click="goToPage(item)"
+          :icon-only="true"
+          aria-label="上一页"
+          title="上一页"
+          :disabled="props.disabled || page <= 1"
+          @click="goToPage(page - 1)"
         >
-          {{ item }}
+          <AppIcon name="icon-[mdi--chevron-left]" :size="16" />
         </BaseButton>
-        <span v-else class="px-1 text-sm text-(--ui-text-faint)">…</span>
-      </template>
 
-      <BaseButton
-        variant="outline"
-        size="sm"
-        :disabled="props.disabled || page >= totalPages"
-        @click="goToPage(page + 1)"
-      >
-        <AppIcon name="icon-[mdi--chevron-right]" :size="16" />
-      </BaseButton>
+        <template v-for="(item, index) in pageItems" :key="typeof item === 'number' ? `page-${item}` : `ellipsis-${index}`">
+          <BaseButton
+            v-if="typeof item === 'number'"
+            variant="outline"
+            size="sm"
+            :active="item === page"
+            :disabled="props.disabled"
+            :aria-label="`第 ${item} 页`"
+            :aria-current="item === page ? 'page' : undefined"
+            :class="item === page ? '' : 'hidden sm:inline-flex'"
+            @click="goToPage(item)"
+          >
+            {{ item }}
+          </BaseButton>
+          <span v-else class="hidden px-1 text-foreground-faint sm:inline">…</span>
+        </template>
 
-      <div class="hidden w-28 sm:block">
-        <BaseSelect
-          :model-value="pageSize"
-          :options="props.pageSizeOptions"
+        <BaseButton
+          variant="outline"
           size="sm"
-          @update:modelValue="selectPageSize"
-        />
-      </div>
+          :icon-only="true"
+          aria-label="下一页"
+          title="下一页"
+          :disabled="props.disabled || page >= totalPages"
+          @click="goToPage(page + 1)"
+        >
+          <AppIcon name="icon-[mdi--chevron-right]" :size="16" />
+        </BaseButton>
 
-      <div class="ml-1 hidden text-sm text-(--ui-text-muted) sm:block">
-        第 {{ page }} / {{ totalPages }} 页
+        <div class="hidden w-28 sm:block">
+          <BaseSelect
+            :model-value="pageSize"
+            :options="props.pageSizeOptions"
+            size="sm"
+            aria-label="每页条数"
+            @update:modelValue="selectPageSize"
+          />
+        </div>
+
+        <div class="ml-1 hidden font-mono text-xs tabular-nums text-foreground-muted sm:block">
+          第 {{ page }} / {{ totalPages }} 页
+        </div>
       </div>
-    </div>
-  </BaseCard>
+  </nav>
 </template>

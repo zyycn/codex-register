@@ -5,7 +5,6 @@ import {
   getDashboardSnapshot,
   isActiveJobStatus,
   startTakeover,
-  startRuntime,
   stopRuntime,
 } from "@/api/dashboard";
 import { withAuthToken } from "@/lib/auth-url";
@@ -21,8 +20,6 @@ import type {
 
 export function useRuntimeConsole() {
   const configNotice = ref<RuntimeNotice | null>(null);
-  const batchCount = ref(1);
-  const workerIntervalSec = ref(0);
   const updatingWorker = ref(false);
   const jobs = ref<RuntimeJob[]>([]);
   const runs = ref<RuntimeRun[]>([]);
@@ -34,7 +31,7 @@ export function useRuntimeConsole() {
   });
   const liveLogs = ref<RuntimeLogEntry[]>([]);
   const logFilter = ref<RuntimeLogFilter>("all");
-  const pendingRunAction = ref<"start" | "stop" | null>(null);
+  const pendingRunAction = ref<"stop" | null>(null);
   const previewOpen = ref(false);
   const activePreview = ref<RuntimeRun | null>(null);
   const takeoverPending = ref(false);
@@ -55,8 +52,6 @@ export function useRuntimeConsole() {
   });
 
   const browserStatus = computed<string>(() => {
-    if (pendingRunAction.value === "start")
-      return "启动中";
     if (pendingRunAction.value === "stop")
       return "停止中";
     if (activeRuns.value.length > 0)
@@ -70,7 +65,6 @@ export function useRuntimeConsole() {
     activeRuntimeCount.value > 0 || jobs.value.some(job => isActiveJobStatus(String(job?.status || ""))),
   );
 
-  const runActionPending = computed<boolean>(() => pendingRunAction.value !== null);
   const successCount = computed<number>(() => runStats.value.completed);
   const latestRun = computed<RuntimeRun | null>(() =>
     runs.value
@@ -115,43 +109,14 @@ export function useRuntimeConsole() {
     }, 3800);
   }
 
-  async function startRun(): Promise<void> {
-    if (runActionPending.value)
-      return;
-    pendingRunAction.value = "start";
-    updatingWorker.value = true;
-    try {
-      const count = Math.max(1, Math.round(Number(batchCount.value || 1)));
-      const result = await startRuntime({
-        count,
-        intervalMs: Math.max(0, Math.round(Number(workerIntervalSec.value || 0) * 1000)),
-      });
-      const intervalMs = Number(result?.worker?.intervalMs ?? 0) || 0;
-      workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
-      await loadRuntimeSnapshot();
-      if (!result?.reachedActive)
-        showConfigNotice("warning", "启动确认超时", "后端已提交启动，但还没确认进入运行态，请检查 worker 或稍后刷新。");
-    }
-    catch {
-      await loadRuntimeSnapshot();
-      showConfigNotice("error", "启动失败", "任务或 worker 未能成功启动，界面已重新同步。");
-    }
-    finally {
-      pendingRunAction.value = null;
-      updatingWorker.value = false;
-    }
-  }
-
   async function stopWorker(): Promise<void> {
-    if (runActionPending.value)
+    if (pendingRunAction.value)
       return;
     pendingRunAction.value = "stop";
     updatingWorker.value = true;
     try {
       liveLogs.value = [];
       const result = await stopRuntime();
-      const intervalMs = Number(result?.worker?.intervalMs ?? 0) || 0;
-      workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
       await loadRuntimeSnapshot();
       if (!result?.reachedIdle)
         showConfigNotice("warning", "停止确认超时", "后端已发送停止指令，但仍检测到活跃任务，请稍后再看。");
@@ -173,11 +138,6 @@ export function useRuntimeConsole() {
     stats?: RuntimeStats;
     logs?: RuntimeLogEntry[];
   }): void {
-    if (snapshot.worker) {
-      const intervalMs = Number(snapshot.worker.intervalMs ?? 0) || 0;
-      workerIntervalSec.value = intervalMs > 0 ? Math.round(intervalMs / 1000) : 0;
-    }
-
     jobs.value = Array.isArray(snapshot.jobs) ? snapshot.jobs : [];
     runs.value = Array.isArray(snapshot.runs) ? snapshot.runs : [];
     runStats.value = snapshot.stats || runStats.value;
@@ -266,7 +226,6 @@ export function useRuntimeConsole() {
   return {
     activePreview,
     activeRuntimeCount,
-    batchCount,
     browserStatus,
     closePreview,
     configNotice,
@@ -281,14 +240,11 @@ export function useRuntimeConsole() {
     previewOpen,
     previews,
     previewStreamUrl,
-    runActionPending,
     setLogFilter,
-    startRun,
     stopWorker,
     successCount,
     takeoverPending,
     updatingWorker,
-    workerIntervalSec,
   };
 }
 
@@ -299,7 +255,7 @@ function isPreviewEligible(run: RuntimeRun): boolean {
   const lowered = startUrl.toLowerCase();
   if (lowered.startsWith("about:"))
     return false;
-  if (lowered.includes("localhost:5173") || lowered.includes("localhost:1455"))
+  if (lowered.includes("localhost:5174") || lowered.includes("localhost:1455"))
     return false;
   return true;
 }

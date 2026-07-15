@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
+import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
+import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import BaseTextarea from "@/components/ui/BaseTextarea.vue";
 import type { MailboxImportInput } from "@/api/resources/type";
@@ -88,25 +89,23 @@ function parseMailboxImportText(input: string): MailboxImportInput[] {
 <template>
   <BaseDialog
     :open="props.open"
-    title="智能识别导入"
-    description="直接粘贴原始文本，只提取邮箱，其他内容全部忽略。"
+    title="批量导入邮箱"
+    description="粘贴原始文本，系统只提取其中的邮箱地址。"
     max-width-class="max-w-6xl"
     @close="close"
   >
     <div class="grid h-[min(72vh,42rem)] items-stretch gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(22rem,0.85fr)]">
-      <BaseCard class="flex h-full min-h-0 flex-col gap-4 overflow-hidden" padding="lg">
+      <section class="flex h-full min-h-0 flex-col gap-4 overflow-hidden rounded-(--ui-radius-lg) bg-surface p-4.5 shadow-ui-raised">
         <div class="space-y-1">
-          <div class="text-xs uppercase tracking-[0.18em] text-(--ui-text-faint)">
+          <h3 class="text-sm font-bold text-foreground">
             原始文本
-          </div>
-          <div class="text-sm text-(--ui-text-muted)">
-            支持整段粘贴。系统会自动提取所有邮箱并去重。
-          </div>
+          </h3>
+          <p class="text-[13px] leading-5 text-foreground-muted">支持整段粘贴；默认去除重复邮箱。</p>
         </div>
 
-        <div class="rounded-(--ui-radius-md) bg-(--ui-control) p-3 text-xs leading-6 text-(--ui-text-muted)">
-          <div class="font-medium text-(--ui-text)">支持像下面这种格式：</div>
-          <div class="mt-2 whitespace-pre-wrap font-mono text-[11px] text-(--ui-text-soft)">ooo
+        <div class="rounded-(--ui-radius-md) bg-control p-3 text-xs leading-6 text-foreground-muted shadow-ui-inset">
+          <div class="font-semibold text-foreground">示例格式</div>
+          <div class="mt-2 whitespace-pre-wrap font-mono text-xs text-foreground-soft">ooo
 alpha.one@example.com
 alias
 bbq
@@ -125,24 +124,24 @@ beta.two@example.com</div>
         </div>
 
         <div class="flex flex-wrap gap-2">
-          <span class="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-primary-start)_16%,transparent)] px-3 py-1 text-xs font-medium text-(--ui-text)">
+          <AppStatusBadge tone="info" mono>
             识别 {{ parsedItems.length }} 个邮箱
-          </span>
-          <span class="inline-flex items-center rounded-full bg-(--ui-control) px-3 py-1 text-xs text-(--ui-text-muted)">
+          </AppStatusBadge>
+          <AppStatusBadge mono>
             忽略约 {{ ignoredLineCount }} 行噪音
-          </span>
+          </AppStatusBadge>
         </div>
-      </BaseCard>
+      </section>
 
-      <BaseCard class="flex h-full min-h-0 flex-col gap-4 overflow-hidden" padding="lg">
+      <section class="flex h-full min-h-0 flex-col gap-4 overflow-hidden rounded-(--ui-radius-lg) bg-surface p-4.5 shadow-ui-raised">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div class="text-xs uppercase tracking-[0.18em] text-(--ui-text-faint)">
+            <h3 class="text-sm font-bold text-foreground">
               识别结果
-            </div>
-            <div class="mt-1 text-sm text-(--ui-text-muted)">
+            </h3>
+            <p class="mt-1 text-[13px] leading-5 text-foreground-muted">
               只保留邮箱，重复项会自动去重，其余文本全部忽略。
-            </div>
+            </p>
           </div>
           <BaseButton
             variant="primary"
@@ -157,12 +156,12 @@ beta.two@example.com</div>
 
         <div
           v-if="parsedItems.length"
-          class="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto rounded-(--ui-radius-md) bg-(--ui-control) p-3"
+          class="grid min-h-0 flex-1 content-start gap-2 overflow-y-auto rounded-(--ui-radius-md) bg-control p-3 shadow-ui-inset"
         >
           <div
             v-for="item in parsedItems"
             :key="item.email"
-            class="rounded-(--ui-radius-sm) bg-(--ui-control-hover) px-3 py-2 font-mono text-xs leading-5 text-(--ui-text) shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+            class="rounded-(--ui-radius-sm) bg-surface px-3 py-2 font-mono text-xs leading-5 text-foreground shadow-ui-soft"
           >
             {{ item.email }}
           </div>
@@ -170,11 +169,15 @@ beta.two@example.com</div>
 
         <div
           v-else
-          class="flex min-h-0 flex-1 items-center justify-center rounded-(--ui-radius-md) bg-(--ui-control) px-6 text-center text-sm text-(--ui-text-muted)"
+          class="min-h-0 flex-1 rounded-(--ui-radius-md) bg-control shadow-ui-inset"
         >
-          粘贴文本后，这里会显示识别出的邮箱列表。
+          <AppEmptyState
+            title="等待粘贴邮箱"
+            description="识别出的邮箱会显示在这里。"
+            compact
+          />
         </div>
-      </BaseCard>
+      </section>
     </div>
   </BaseDialog>
 </template>

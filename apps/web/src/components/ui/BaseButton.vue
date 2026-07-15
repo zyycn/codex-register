@@ -3,13 +3,14 @@ import { computed } from "vue";
 
 const props = withDefaults(
   defineProps<{
-    variant?: "primary" | "ghost" | "outline";
+    variant?: "primary" | "danger" | "ghost" | "outline";
     size?: "sm" | "md" | "lg";
     full?: boolean;
     active?: boolean;
     type?: "button" | "submit" | "reset";
     disabled?: boolean;
     loading?: boolean;
+    iconOnly?: boolean;
   }>(),
   {
     variant: "ghost",
@@ -19,32 +20,36 @@ const props = withDefaults(
     type: "button",
     disabled: false,
     loading: false,
+    iconOnly: false,
   },
 );
 
-const base =
-  "inline-flex items-center justify-center gap-1.5 rounded-(--ui-radius-sm) border border-transparent cursor-pointer transition duration-200 ui-control-hoverable focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-(--ui-control-active)";
+const isDisabled = computed(() => props.disabled || props.loading);
+
 const sizeClass = computed(() =>
   props.size === "sm"
-    ? "px-3 py-1.5 text-xs"
+    ? props.iconOnly ? "h-8.5 w-8.5 p-0 text-xs" : "h-8.5 px-2.5 text-xs"
     : props.size === "lg"
-      ? "px-5 py-3 text-sm"
-      : "px-4 py-2 text-sm",
+      ? props.iconOnly ? "h-11 w-11 p-0 text-sm" : "h-11 px-4 text-sm"
+      : props.iconOnly ? "h-10 w-10 p-0 text-[13px]" : "h-10 px-3 text-[13px]",
 );
 
 const variantClass = computed(() => {
   if (props.variant === "primary") {
-    return "bg-[linear-gradient(135deg,var(--ui-primary-start),var(--ui-primary-end))] font-semibold text-white shadow-(--ui-shadow-raised) hover:-translate-y-0.5 active:shadow-(--ui-shadow-inset) active:translate-y-0";
+    return "bg-primary text-on-primary shadow-ui-raised hover:shadow-ui-float active:shadow-ui-pressed";
+  }
+  if (props.variant === "danger") {
+    return "bg-danger text-on-primary shadow-ui-raised hover:shadow-ui-float active:shadow-ui-pressed";
   }
   if (props.variant === "outline") {
     return props.active
-      ? "bg-(--ui-control-active) border-(--ui-border-strong) text-(--ui-text) shadow-none"
-      : "bg-(--ui-control) border-(--ui-border) text-(--ui-text-soft) shadow-none hover:bg-(--ui-control-hover)";
+      ? "bg-control-active text-foreground shadow-ui-inset"
+      : "bg-control text-foreground-soft shadow-ui-soft hover:bg-control-hover hover:text-foreground hover:shadow-ui-raised active:shadow-ui-pressed";
   }
-  return "ui-control text-(--ui-text-soft)";
+  return props.active
+    ? "bg-control text-foreground shadow-ui-inset"
+    : "bg-control text-foreground-soft shadow-ui-soft hover:bg-control-hover hover:text-foreground hover:shadow-ui-raised active:shadow-ui-pressed";
 });
-
-const isDisabled = computed(() => props.disabled || props.loading);
 </script>
 
 <template>
@@ -52,34 +57,14 @@ const isDisabled = computed(() => props.disabled || props.loading);
     :type="props.type"
     :disabled="isDisabled"
     :aria-busy="props.loading"
+    class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-(--ui-radius-sm) font-semibold transition-[color,background-color,box-shadow] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color-mix(in_srgb,var(--ui-primary-end)_45%,transparent)] disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-55 [@media(pointer:coarse)]:min-h-11"
     :class="[
-      base,
       sizeClass,
       variantClass,
       props.full ? 'w-full' : '',
-      isDisabled ? 'cursor-not-allowed opacity-60' : '',
-      props.active && props.variant !== 'outline' ? 'ui-control-pressed' : '',
     ]"
   >
-    <span v-if="props.loading" class="base-button__spinner" aria-hidden="true" />
+    <span v-if="props.loading" class="icon-[mdi--loading] animate-spin text-[1em]" aria-hidden="true" />
     <slot />
   </button>
 </template>
-
-<style scoped>
-.base-button__spinner {
-  width: 1em;
-  height: 1em;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 999px;
-  opacity: 0.8;
-  animation: base-button-spin 760ms linear infinite;
-}
-
-@keyframes base-button-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-</style>

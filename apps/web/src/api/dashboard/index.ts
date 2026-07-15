@@ -4,7 +4,6 @@ import { withAuthToken } from "@/lib/auth-url";
 import type {
   DashboardSnapshot,
   RuntimeCommandResponse,
-  RuntimeStartInput,
   TakeoverStartResponse,
 } from "./type";
 
@@ -23,14 +22,6 @@ export async function getDashboardSnapshot(signal?: AbortSignal): Promise<Dashbo
 
 export function createDashboardStream(): EventSource {
   return new EventSource(withAuthToken("/api/dashboard/stream"));
-}
-
-export async function startRuntime(input: RuntimeStartInput): Promise<RuntimeCommandResponse> {
-  return request<RuntimeCommandResponse>({
-    method: "post",
-    url: "/runtime/start",
-    data: input,
-  });
 }
 
 export async function stopRuntime(): Promise<RuntimeCommandResponse> {

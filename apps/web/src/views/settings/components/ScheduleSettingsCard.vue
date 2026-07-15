@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import AppFormField from "@/components/form/AppFormField.vue";
+import AppSection from "@/components/page/AppSection.vue";
+import AppSubsection from "@/components/page/AppSubsection.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
 import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
@@ -60,26 +62,25 @@ const isContinuousMode = computed(() => {
 </script>
 
 <template>
-  <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
-    <section class="space-y-3">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-            <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
-            <span>定时任务</span>
-          </div>
-          <div class="text-xs text-(--ui-text-muted)">
-            在时间范围内按固定频率自动创建任务批次。留空开始/结束时间表示全天生效。
-          </div>
-        </div>
+  <AppSection
+    class="w-full"
+    title="定时任务"
+    description="在设定时间窗内按固定频率创建任务；开始与结束时间留空表示全天生效。"
+    icon="icon-[mdi--calendar-clock-outline]"
+  >
+      <template #actions>
         <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-          保存定时任务
+          保存定时设置
         </BaseButton>
-      </div>
+      </template>
 
-      <div class="border-t border-(--ui-border) pt-3">
-        <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">触发开关</div>
-        <div class="grid gap-3 lg:grid-cols-4">
+      <div class="grid gap-3">
+        <AppSubsection
+          title="触发与检测"
+          description="3 类触发条件彼此独立；检测任务按各自周期运行。"
+          icon="icon-[mdi--toggle-switch-outline]"
+        >
+        <div class="grid gap-3 lg:grid-cols-3">
           <BaseCheckbox
             :model-value="props.modelValue.enabled"
             label="启用定时任务"
@@ -96,138 +97,107 @@ const isContinuousMode = computed(() => {
             @update:model-value="updateField('smsInventoryMonitorEnabled', Boolean($event))"
           />
         </div>
-        <div class="mt-2 text-xs text-(--ui-text-muted)">
+        <div class="mt-2 text-xs text-foreground-muted">
           异常号池自动恢复和短信抢到号即触发可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
         </div>
-        <div class="mt-3 grid gap-3 lg:grid-cols-4">
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">异常号池检测间隔（分钟）</label>
-            <div class="mt-2">
+        <div class="mt-3 grid gap-4 lg:grid-cols-2">
+          <AppFormField label="异常账号检测间隔（分钟）">
               <BaseInput
                 :model-value="props.modelValue.sub2apiErrorMonitorEveryMinutes"
                 type="number"
-                size="sm"
                 @update:model-value="updateField('sub2apiErrorMonitorEveryMinutes', Number($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">短信号池检测间隔（秒）</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="短信库存检测间隔（秒）">
               <BaseInput
                 :model-value="props.modelValue.smsInventoryMonitorIntervalSeconds"
                 type="number"
-                size="sm"
                 @update:model-value="updateField('smsInventoryMonitorIntervalSeconds', Number($event))"
               />
-            </div>
-          </div>
+          </AppFormField>
         </div>
-      </div>
+        </AppSubsection>
 
-      <div class="border-t border-(--ui-border) pt-3">
-        <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">恢复任务策略</div>
-        <div class="grid gap-3 lg:grid-cols-5">
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">每隔</label>
-            <div class="mt-2">
+        <AppSubsection
+          title="恢复任务策略"
+          description="控制任务创建频率、批量大小与队列执行方式。"
+          icon="icon-[mdi--calendar-sync-outline]"
+        >
+        <div class="grid gap-4 lg:grid-cols-5">
+          <AppFormField label="执行间隔">
               <BaseInput
                 :model-value="props.modelValue.every"
                 type="number"
-                size="sm"
                 @update:model-value="updateField('every', Number($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">单位</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="间隔单位">
               <BaseSelect
                 :model-value="props.modelValue.unit"
                 :options="scheduleUnitOptions"
-                size="sm"
                 @update:modelValue="updateField('unit', $event === 'hours' ? 'hours' : 'minutes')"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">每次任务数量</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="每批任务数">
               <BaseInput
                 :model-value="props.modelValue.count"
                 type="number"
-                size="sm"
                 @update:model-value="updateField('count', Number($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">顺序任务间隔（分钟）</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="顺序任务间隔（分钟）">
               <BaseInput
                 :model-value="props.modelValue.sequentialTaskIntervalMinutes"
                 type="number"
-                size="sm"
                 @update:model-value="updateField('sequentialTaskIntervalMinutes', Number($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">执行方式</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="执行方式">
               <BaseSelect
                 :model-value="props.modelValue.mode"
                 :options="scheduleModeOptions"
-                size="sm"
                 @update:modelValue="updateField('mode', normalizeMode($event))"
               />
-            </div>
-          </div>
+          </AppFormField>
         </div>
         <div
           v-if="isContinuousMode"
-          class="mt-3 rounded-xl border border-(--ui-border) bg-(--ui-surface-muted) px-3 py-2 text-xs text-(--ui-text-muted)"
+          class="mt-3 rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 text-xs text-foreground-muted shadow-ui-inset"
         >
           连续模式会在时间窗口内保持队列有任务：没有待执行或运行中任务时立即创建下一批。
         </div>
         <div
           v-if="shouldShowSequentialGuard"
-          class="mt-3 rounded-xl border px-3 py-2 text-xs"
+          class="mt-3 rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 text-xs shadow-ui-inset"
           :class="isBelowSequentialMinimum
-            ? 'border-(--ui-warning)/45 bg-(--ui-warning)/10 text-(--ui-text)'
-            : 'border-(--ui-border) bg-(--ui-surface-muted) text-(--ui-text-muted)'"
+            ? 'text-warning'
+            : 'text-foreground-muted'"
         >
           顺序执行会按每个任务预留 {{ sequentialTaskIntervalMinutes }} 分钟，当前 {{ props.modelValue.count }} 个任务的最小周期是
           {{ sequentialMinimumMinutes }} 分钟；保存时低于该值会自动上调。
         </div>
-      </div>
+        </AppSubsection>
 
-      <div class="border-t border-(--ui-border) pt-3">
-        <div class="mb-2 text-[11px] uppercase tracking-[0.18em] text-(--ui-text-faint)">时间窗口</div>
-        <div class="grid gap-3 lg:grid-cols-2">
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">开始时间</label>
-            <div class="mt-2">
+        <AppSubsection
+          title="生效时间窗口"
+          description="开始或结束时间留空时，调度在全天范围内生效。"
+          icon="icon-[mdi--clock-time-four-outline]"
+        >
+        <div class="grid gap-4 lg:grid-cols-2">
+          <AppFormField label="开始时间">
               <BaseTimeInput
                 :model-value="props.modelValue.windowStart"
-                size="sm"
                 @update:model-value="updateField('windowStart', String($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">结束时间</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="结束时间">
               <BaseTimeInput
                 :model-value="props.modelValue.windowEnd"
-                size="sm"
                 @update:model-value="updateField('windowEnd', String($event))"
               />
-            </div>
-          </div>
+          </AppFormField>
         </div>
+        </AppSubsection>
       </div>
-    </section>
-
-  </BaseCard>
+  </AppSection>
 </template>

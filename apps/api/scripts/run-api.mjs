@@ -14,12 +14,14 @@ const childEnv = {
 };
 
 const browserVisible = parseBoolean(childEnv.DEBUG_BROWSER_VISIBLE, false);
+const xvfbWidth = parseDimension(childEnv.XVFB_WIDTH, 1600);
+const xvfbHeight = parseDimension(childEnv.XVFB_HEIGHT, 900);
 const command = mode === "dev"
   ? ["nest", "start", "--watch"]
-  : ["node", "dist/main.js"];
+  : ["node", "dist/app/main.js"];
 const finalCommand = browserVisible
   ? command
-  : ["xvfb-run", "-a", ...command];
+  : ["xvfb-run", "-a", `--server-args=-screen 0 ${xvfbWidth}x${xvfbHeight}x24`, ...command];
 
 console.log(`[api] DEBUG_BROWSER_VISIBLE=${browserVisible ? "true" : "false"}; running: ${finalCommand.join(" ")}`);
 
@@ -100,4 +102,9 @@ function parseBoolean(value, fallback) {
     return false;
   }
   return fallback;
+}
+
+function parseDimension(value, fallback) {
+  const parsed = Number.parseInt(String(value ?? "").trim(), 10);
+  return Number.isFinite(parsed) && parsed >= 320 ? parsed : fallback;
 }

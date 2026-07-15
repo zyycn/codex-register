@@ -1,7 +1,7 @@
-import type { AutomationConfig } from "../../automation/automation.types";
+import type { AutomationConfig } from "../../registration/automation/automation.types";
 import { uploadGrokSsoToWebchat2Api } from "./webchat2api.service";
 
-export type GrokCredentialPublishStatus = "uploaded" | "failed";
+export type GrokCredentialPublishStatus = "uploaded" | "failed" | "skipped";
 
 export type GrokCredentialPublishResult = {
   target: string;

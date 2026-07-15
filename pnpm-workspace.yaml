@@ -1,7 +1,13 @@
 packages:
   - "apps/*"
 
-onlyBuiltDependencies:
-  - "@nestjs/core"
-  - better-sqlite3
-  - unrs-resolver
+autoInstallPeers: false
+
+allowBuilds:
+  "@nestjs/core": true
+  better-sqlite3: true
+  unrs-resolver: true
+
+minimumReleaseAgeExclude:
+  - pinia@4.0.2
+  - vue-router@5.2.0

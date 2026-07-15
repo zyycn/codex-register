@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
+import AppFormField from "@/components/form/AppFormField.vue";
+import AppSection from "@/components/page/AppSection.vue";
+import AppSubsection from "@/components/page/AppSubsection.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
@@ -51,85 +53,83 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
 </script>
 
 <template>
-  <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
-    <section class="space-y-3">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-            <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
-            <span>短信接码</span>
-          </div>
-          <div class="text-xs text-(--ui-text-muted)">
-            配置手机号接码供应商和轮询策略。
-          </div>
-        </div>
+  <AppSection
+    class="w-full"
+    title="短信通道"
+    description="配置手机号接码供应商、号码限制与验证码轮询策略。"
+    icon="icon-[mdi--message-processing-outline]"
+  >
+      <template #actions>
         <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-          保存短信配置
+          保存短信设置
         </BaseButton>
-      </div>
+      </template>
 
-      <div class="space-y-3 border-t border-(--ui-border) pt-3">
-        <div class="grid gap-3 lg:grid-cols-3">
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">短信供应商</label>
-            <div class="mt-2">
+      <div class="grid gap-3">
+        <AppSubsection
+          title="基础策略"
+          description="选择短信来源，并限制同一号码可成功绑定的账号数量。"
+          icon="icon-[mdi--tune-variant]"
+        >
+          <div class="grid gap-4 lg:grid-cols-2">
+          <AppFormField label="短信供应商">
               <BaseSelect
                 :model-value="props.modelValue.smsProvider"
                 :options="smsOptions"
-                size="sm"
                 @update:modelValue="updateSmsProvider(String($event))"
               />
-            </div>
-          </div>
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">号码最大绑定次数</label>
-            <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="号码最大绑定次数" help="达到次数后自动放弃当前号码。">
               <BaseInput
                 :model-value="props.modelValue.smsMaxSuccessfulTokenBindings"
                 type="number"
                 placeholder="3"
-                size="sm"
                 @update:model-value="updateField('smsMaxSuccessfulTokenBindings', Number($event))"
               />
-            </div>
+          </AppFormField>
           </div>
-        </div>
+        </AppSubsection>
 
-        <HeroSmsSettingsFields
-          v-if="props.modelValue.smsProvider === 'herosms'"
-          :model-value="props.modelValue"
-          :countries="props.heroSmsCountries"
-          :operators="props.heroSmsOperators"
-          :countries-loading="props.heroSmsCountriesLoading"
-          :operators-loading="props.heroSmsOperatorsLoading"
-          @update:model-value="updateSettings"
-        />
+        <AppSubsection
+          v-if="props.modelValue.smsProvider !== 'none'"
+          title="供应商参数"
+          description="以下连接、取号与轮询参数仅作用于当前短信供应商。"
+          icon="icon-[mdi--server-network-outline]"
+        >
+          <HeroSmsSettingsFields
+            v-if="props.modelValue.smsProvider === 'herosms'"
+            :model-value="props.modelValue"
+            :countries="props.heroSmsCountries"
+            :operators="props.heroSmsOperators"
+            :countries-loading="props.heroSmsCountriesLoading"
+            :operators-loading="props.heroSmsOperatorsLoading"
+            @update:model-value="updateSettings"
+          />
 
-        <SmsPoolSettingsFields
-          v-if="props.modelValue.smsProvider === 'sms-pool'"
-          :model-value="props.modelValue"
-          :countries="props.smsPoolCountries"
-          :services="props.smsPoolServices"
-          :pools="props.smsPoolPools"
-          :countries-loading="props.smsPoolCountriesLoading"
-          :services-loading="props.smsPoolServicesLoading"
-          :pools-loading="props.smsPoolPoolsLoading"
-          @update:model-value="updateSettings"
-        />
+          <SmsPoolSettingsFields
+            v-if="props.modelValue.smsProvider === 'sms-pool'"
+            :model-value="props.modelValue"
+            :countries="props.smsPoolCountries"
+            :services="props.smsPoolServices"
+            :pools="props.smsPoolPools"
+            :countries-loading="props.smsPoolCountriesLoading"
+            :services-loading="props.smsPoolServicesLoading"
+            :pools-loading="props.smsPoolPoolsLoading"
+            @update:model-value="updateSettings"
+          />
 
-        <SmsBowerSettingsFields
-          v-if="props.modelValue.smsProvider === 'smsbower'"
-          :model-value="props.modelValue"
-          :countries="props.smsBowerCountries"
-          :countries-loading="props.smsBowerCountriesLoading"
-          @update:model-value="updateSettings"
-        />
+          <SmsBowerSettingsFields
+            v-if="props.modelValue.smsProvider === 'smsbower'"
+            :model-value="props.modelValue"
+            :countries="props.smsBowerCountries"
+            :countries-loading="props.smsBowerCountriesLoading"
+            @update:model-value="updateSettings"
+          />
+        </AppSubsection>
 
-        <div v-if="props.modelValue.smsProvider === 'none'" class="text-xs text-(--ui-text-muted)">
+        <div v-if="props.modelValue.smsProvider === 'none'" class="rounded-(--ui-radius-md) bg-surface-soft px-3.5 py-3 text-xs text-foreground-muted shadow-ui-inset">
           不启用短信接码时，注册流程会继续使用现有邮箱验证路径。
         </div>
       </div>
-    </section>
-
-  </BaseCard>
+  </AppSection>
 </template>

@@ -1,0 +1,125 @@
+import { Injectable } from "@nestjs/common";
+import { existsSync } from "fs";
+
+import {
+  applyRuntimeOverrides,
+  loadConfigFromEnv,
+} from "../../../../platform/config/automation-config";
+import { Sub2ApiService } from "../../../../integrations/sub2api/sub2api.service";
+import {
+  defaultRuntimeNodeProxyConfig,
+  normalizeRuntimeNodeProxyConfig,
+  RUNTIME_NODE_PROXY_SETTINGS_KEY,
+  RuntimeSettingsService,
+} from "../../../../registration/configuration/runtime-settings.service";
+import type {
+  GrokReadinessCheck,
+  GrokReadinessFlow,
+  GrokReadinessPort,
+  GrokReadinessSnapshot,
+} from "../../application/ports/grok-readiness.port";
+import { GrokAccountRepository } from "../persistence/grok-account.repository";
+
+@Injectable()
+export class GrokReadinessAdapter implements GrokReadinessPort {
+  constructor(
+    private readonly settings: RuntimeSettingsService,
+    private readonly accounts: GrokAccountRepository,
+    private readonly sub2api: Sub2ApiService,
+  ) {}
+
+  async inspect(flow: GrokReadinessFlow): Promise<GrokReadinessSnapshot> {
+    const runtime = await this.settings.ensureRuntimeOverrides();
+    const config = applyRuntimeOverrides(loadConfigFromEnv(), runtime);
+    const proxy = normalizeRuntimeNodeProxyConfig(
+      await this.settings.getJson(
+        RUNTIME_NODE_PROXY_SETTINGS_KEY,
+        defaultRuntimeNodeProxyConfig(),
+      ),
+    );
+    const accountPage = await this.accounts.list({
+      page: 1,
+      pageSize: 1,
+      availability: "available",
+    });
+    const sub2api = this.sub2api.resolveConfig(runtime as Record<string, unknown>);
+    const fingerprintReady = await isFingerprintBrowserReady(config.browser.path);
+    const proxyReady = proxy.enabled
+      && proxy.nodes.some((node) => node.enabled && node.name.trim());
+    const mailReady = flow === "oauth-only" || config.mail.provider !== "none";
+    const checks: GrokReadinessCheck[] = [
+      {
+        id: "accounts",
+        label: "Grok 账号池",
+        ready: flow === "full" || accountPage.total > 0,
+        blocking: flow === "oauth-only",
+        detail: flow === "full"
+          ? "完整注册将创建新账号"
+          : `可领取账号 ${accountPage.total} 个`,
+      },
+      {
+        id: "browser",
+        label: "指纹浏览器",
+        ready: fingerprintReady,
+        blocking: true,
+        detail: fingerprintReady
+          ? "CloakBrowser Chromium 已就绪"
+          : "需要可用的 CloakBrowser Chromium",
+      },
+      {
+        id: "mail",
+        label: "邮箱资源",
+        ready: mailReady,
+        blocking: flow === "full",
+        detail: flow === "oauth-only"
+          ? "仅 OAuth 不申请新邮箱"
+          : `当前邮箱 provider: ${config.mail.provider}`,
+      },
+      {
+        id: "proxy",
+        label: "节点代理",
+        ready: proxyReady,
+        blocking: true,
+        detail: proxyReady ? "已启用并选择可用节点" : "Grok 强制要求启用节点代理",
+      },
+      {
+        id: "sub2api",
+        label: "Sub2API",
+        ready: Boolean(sub2api.apiUrl && sub2api.apiKey),
+        blocking: false,
+        detail: sub2api.apiUrl && sub2api.apiKey ? "可直接交付" : "可先入库，稍后再配置交付",
+      },
+    ];
+    const blockers = checks
+      .filter((check) => check.blocking && !check.ready)
+      .map((check) => check.detail);
+    return {
+      flow,
+      ready: blockers.length === 0,
+      checks,
+      blockers,
+    };
+  }
+}
+
+async function isFingerprintBrowserReady(configuredPath: string): Promise<boolean> {
+  const browserPath = String(configuredPath || "").trim();
+  if (browserPath) {
+    return existsSync(browserPath);
+  }
+  try {
+    const importer = new Function("modulePath", "return import(modulePath)") as (
+      modulePath: string,
+    ) => Promise<{
+      binaryInfo(): {
+        installed: boolean;
+        binaryPath: string;
+      };
+    }>;
+    const cloakbrowser = await importer("cloakbrowser");
+    const binary = cloakbrowser.binaryInfo();
+    return Boolean(binary.installed && binary.binaryPath && existsSync(binary.binaryPath));
+  } catch (error) {
+    return false;
+  }
+}

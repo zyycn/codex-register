@@ -7,7 +7,7 @@ import type { RuntimeRun } from "./types";
 const MAILBOX_POOL_EMPTY_WARNING = "邮箱池已空，请补充账号";
 
 type RuntimeStatusMeta = {
-  pillTone: "manual" | "warning" | "danger" | "neutral";
+  pillTone: "success" | "warning" | "danger" | "neutral";
   statusLabel: string;
   resultLabel: string | ((run: RuntimeRun) => string);
   resultIcon: string;
@@ -19,7 +19,7 @@ type RuntimeStatusMeta = {
 
 const RUNTIME_STATUS_META: Record<string, RuntimeStatusMeta> = {
   completed: {
-    pillTone: "manual",
+    pillTone: "success",
     statusLabel: "已完成",
     resultLabel: "顺利到站",
     resultIcon: "icon-[mdi--check-decagram-outline]",
@@ -81,8 +81,8 @@ const DEFAULT_RUNTIME_STATUS_META: RuntimeStatusMeta = {
   summaryIcon: "icon-[mdi--history]",
 };
 
-export function runtimeStatusPillClass(status: unknown): string {
-  return `runtime-error-pill runtime-error-pill--${getRuntimeStatusMeta(status).pillTone}`;
+export function runtimeStatusTone(status: unknown) {
+  return getRuntimeStatusMeta(status).pillTone;
 }
 
 export function runtimeStatusLabel(status: unknown): string {
@@ -111,16 +111,6 @@ export function summarizeLatestRun(run: RuntimeRun): string {
 
 export function summarizeLatestRunIcon(run: RuntimeRun): string {
   return getRuntimeStatusMeta(run?.status).summaryIcon;
-}
-
-export function logMessageClass(level: string | undefined): string {
-  if (level === "success")
-    return "text-(--ui-success)";
-  if (level === "warn")
-    return "text-(--ui-warning)";
-  if (level === "error")
-    return "text-(--ui-danger)";
-  return "text-(--ui-text)";
 }
 
 function getRuntimeStatusMeta(status: unknown): RuntimeStatusMeta {

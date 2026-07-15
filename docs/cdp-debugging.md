@@ -20,7 +20,7 @@ curl -s http://127.0.0.1:1455/health
 
 ```bash
 docker ps --format '{{.Names}} {{.Status}}' | grep codex-register || true
-ps -ef | grep -E 'dist/main|start:dev|nest' | grep -v grep || true
+ps -ef | grep -E 'dist/app/main|start:dev|nest' | grep -v grep || true
 ```
 
 4. 看当前是否有任务在跑。
@@ -88,7 +88,7 @@ curl -s http://127.0.0.1:1455/health
 
 常用入口：
 
-- 本地前端开发：`http://127.0.0.1:5173`
+- 本地前端开发：`http://127.0.0.1:5174`
 - API 和 Docker 前端：`http://127.0.0.1:1455`
 - 健康检查：`http://127.0.0.1:1455/health`
 
@@ -219,8 +219,8 @@ pnpm cdp eval --port=9222 --expr='() => ({ href: location.href, title: document.
 调试前端控制台：
 
 ```bash
-pnpm cdp launch --port=9223 --url=http://127.0.0.1:5173 --viewport=1440x900
-pnpm cdp goto --port=9223 --url=http://127.0.0.1:5173/settings
+pnpm cdp launch --port=9223 --url=http://127.0.0.1:5174 --viewport=1440x900
+pnpm cdp goto --port=9223 --url=http://127.0.0.1:5174/settings
 pnpm cdp snapshot --port=9223
 ```
 
@@ -331,14 +331,6 @@ async function post(path, body) {
 NODE
 ```
 
-查指定订单验证码：
-
-```bash
-pnpm smspool:status --orderid=填activationId
-```
-
-这个脚本会读取 `apps/api/.env` 里的 `SMS_POOL_API_KEY` / `SMS_POOL_BASE_URL`，同时输出 `/request/active` 和 `/sms/check` 的原始响应，以及 `activeFound`、`activeStatus`、`activeCode`、`checkStatus`、`checkCode` 摘要。
-
 判断规则：
 
 - `/request/active` 为空：平台没有 active order，通常表示订单已归档/释放。
@@ -358,7 +350,7 @@ const rows = db.prepare(`
     sum(case when status='completed' then 1 else 0 end) success,
     group_concat(status || ':' || token_present) statuses,
     max(updated_at) lastUpdatedAt
-  from sms_activation_bindings
+  from resource_sms_bindings
   group by activation_id, phone_number
   order by max(updated_at) desc
   limit 12
@@ -391,7 +383,7 @@ const Database = require('./apps/api/node_modules/better-sqlite3');
 const db = new Database('runtime/data/data.db', { readonly: true });
 const rows = db.prepare(`
   select email,status,note,cooldown_until cooldownUntil,last_used_at lastUsedAt,updated_at updatedAt
-  from mailbox_pool_entries
+  from resource_mailboxes
   order by updated_at desc
   limit 20
 `).all();
@@ -448,8 +440,8 @@ pnpm cdp html --port=9222 --url-match=about-you --selector='body'
 
 相关代码：
 
-- `apps/api/src/automation/oauth-flow.ts`
-- `apps/api/src/automation/signup-flow.ts`
+- `apps/api/src/providers/openai/automation/shared/oauth-flow.ts`
+- `apps/api/src/providers/openai/automation/shared/signup-flow.ts`
 
 ### about-you 返回 user_already_exists
 
@@ -473,12 +465,12 @@ pnpm cdp html --port=9222 --url-match=about-you --selector='body'
 3. 查 SMSPool `/request/active`。
 4. 查 SMSPool `/sms/check`。
 5. 对照本地日志是否有“短信验证码已获取”。
-6. 如果平台 `completed` 且本地长期轮询，重点看 `apps/api/src/automation/sms/sms-pool.ts` 的验证码边界判断、重发前快照和旧码过滤。
+6. 如果平台 `completed` 且本地长期轮询，重点看 `apps/api/src/registration/automation/sms/sms-pool.ts` 的验证码边界判断、重发前快照和旧码过滤。
 7. 如果 `SMSPool 验证码状态对账` 已经显示 `activeCodePresent=true`，但流程没有继续，优先查验证码提交页面、CDP DOM 和 `waitForVerificationCode` 返回后的调用链。
 
 ### 3 次复用后没有释放
 
-1. 查 `sms_activation_bindings` 是否同一 `activationId` 有 `success=3`。
+1. 查 `resource_sms_bindings` 是否同一 `activationId` 有 `success=3`。
 2. 查 SMSPool `/request/active` 是否还包含该 order。
 3. 如果 `/request/active` 为空，只是 `/sms/check` 能查历史码，这是正常历史查询，不代表 active。
 

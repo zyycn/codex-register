@@ -8,8 +8,8 @@ import {
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RuntimeNodeProxyConfig,
   RuntimeNodeProxyItem,
-  SettingsService,
-} from "../../settings/settings.service";
+  RuntimeSettingsService,
+} from "../../registration/configuration/runtime-settings.service";
 
 export type NodeProxySelection = {
   selector: string;
@@ -39,7 +39,7 @@ type NodeProxyRotationState = {
 
 @Injectable()
 export class NodeProxyService {
-  constructor(private readonly settings: SettingsService) {}
+  constructor(private readonly settings: RuntimeSettingsService) {}
 
   async activateRandomNode(): Promise<NodeProxySelection | null> {
     const config = await this.getConfig();

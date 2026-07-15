@@ -27,7 +27,7 @@ if [ -z "${BROWSER_PATH:-}" ]; then
   unset CLOAKBROWSER_BINARY_PATH
 fi
 
-node /app/apps/api/dist/main.js &
+node /app/apps/api/dist/app/main.js &
 APP_PID=$!
 
 wait "$APP_PID"

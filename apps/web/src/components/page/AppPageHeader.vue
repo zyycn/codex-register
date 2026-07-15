@@ -1,34 +1,30 @@
 <script setup lang="ts">
-import BaseCard from "@/components/ui/BaseCard.vue";
-
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   eyebrow?: string;
   title: string;
   description?: string;
-}>();
+}>(), {
+  eyebrow: "",
+  description: "",
+});
 </script>
 
 <template>
-  <BaseCard class="w-full" padding="md">
-    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-      <div class="min-w-0">
-        <div
-          v-if="props.eyebrow"
-          class="text-[11px] uppercase tracking-[0.22em] text-(--ui-text-faint)"
-        >
-          {{ props.eyebrow }}
-        </div>
-        <h2 class="mt-1 text-2xl font-semibold text-(--ui-text)">{{ props.title }}</h2>
-        <div
-          v-if="props.description"
-          class="mt-1 text-sm text-(--ui-text-muted)"
-        >
-          {{ props.description }}
-        </div>
+  <header class="relative flex w-full min-w-0 shrink-0 flex-col items-stretch gap-3 pb-4 md:flex-row md:items-end md:justify-between">
+    <div class="min-w-0">
+      <div v-if="props.eyebrow" class="mb-0.5 text-xs font-medium text-foreground-faint">
+        {{ props.eyebrow }}
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <slot />
-      </div>
+      <h1 class="m-0 text-xl leading-tight font-bold tracking-tight text-foreground">
+        {{ props.title }}
+      </h1>
+      <p v-if="props.description" class="mt-1 max-w-4xl text-[13px] leading-5 text-foreground-muted">
+        {{ props.description }}
+      </p>
     </div>
-  </BaseCard>
+    <div v-if="$slots.default" class="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
+      <slot />
+    </div>
+    <span class="absolute inset-x-0 bottom-0 h-1 rounded-full bg-surface-soft shadow-ui-inset" aria-hidden="true" />
+  </header>
 </template>

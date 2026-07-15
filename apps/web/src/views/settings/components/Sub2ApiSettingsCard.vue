@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
+import AppFormField from "@/components/form/AppFormField.vue";
+import AppSection from "@/components/page/AppSection.vue";
+import AppSubsection from "@/components/page/AppSubsection.vue";
 import BaseCheckbox from "@/components/ui/BaseCheckbox.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
-import BaseSelect from "@/components/ui/BaseSelect.vue";
-import BaseTextarea from "@/components/ui/BaseTextarea.vue";
-import type { AutomationSource, IntegrationSettings, OpenAiWorkspaceAction, Sub2ApiGroup } from "@/api/settings/type";
+import type { IntegrationSettings, Sub2ApiGroup } from "@/api/settings/type";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
@@ -27,53 +27,6 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
   });
 }
 
-const sourceOptions: Array<{ label: string; value: AutomationSource }> = [
-  { label: "OpenAI / Codex", value: "openai-codex" },
-  { label: "OpenAI / ChatGPT Session", value: "openai-chatgpt" },
-  { label: "Grok", value: "grok" },
-];
-
-const workspaceActionOptions: Array<{ label: string; value: OpenAiWorkspaceAction }> = [
-  { label: "Request", value: "request" },
-  { label: "Accept", value: "accept" },
-];
-
-const sourceCopy: Record<AutomationSource, {
-  badge: string;
-  title: string;
-  detail: string;
-  saveLabel: string;
-}> = {
-  "openai-codex": {
-    badge: "OpenAI",
-    title: "OpenAI / Codex",
-    detail: "注册完成后保存 refresh token，并可导入 CPR。",
-    saveLabel: "保存 OpenAI 来源",
-  },
-  "openai-chatgpt": {
-    badge: "OpenAI",
-    title: "OpenAI / ChatGPT Session",
-    detail: "注册完成后直接读取已登录 session access token，可按配置触发 workspace request/accept。",
-    saveLabel: "保存 ChatGPT 来源",
-  },
-  "grok": {
-    badge: "Grok",
-    title: "Grok",
-    detail: "注册 x.ai 后提取 SSO Cookie；外部发布目标在下方配置。",
-    saveLabel: "保存 Grok 来源",
-  },
-};
-
-function currentSource(): AutomationSource {
-  if (props.modelValue.automationSource === "grok") {
-    return "grok";
-  }
-  if (props.modelValue.automationSource === "openai-chatgpt") {
-    return "openai-chatgpt";
-  }
-  return "openai-codex";
-}
-
 function selectedGroupIds(): string[] {
   return props.modelValue.sub2apiGroupIds
     .split(",")
@@ -87,207 +40,140 @@ function updateGroup(id: number, enabled: boolean): void {
   const next = enabled
     ? [...current, idText]
     : current.filter(item => item !== idText);
-  updateField("sub2apiGroupIds", normalizeGroupIds(next));
-}
-
-function normalizeGroupIds(values: string[]): string {
-  const seen = new Set<string>();
-  return values
-    .map(value => String(value || "").trim())
-    .filter((value) => {
-      if (!value || seen.has(value)) {
-        return false;
-      }
-      seen.add(value);
-      return true;
-    })
-    .join(",");
+  updateField("sub2apiGroupIds", Array.from(new Set(next)).join(","));
 }
 </script>
 
 <template>
-  <BaseCard class="flex w-full break-inside-avoid flex-col gap-4" padding="md">
-    <section class="space-y-3">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="space-y-1">
-          <div class="flex items-center gap-2 text-xs font-semibold text-(--ui-text-soft)">
-            <span class="h-2 w-2 rounded-full bg-(--ui-success)"></span>
-            <span>{{ sourceCopy[currentSource()].badge }}</span>
-          </div>
-          <div class="text-sm font-semibold text-(--ui-text)">{{ sourceCopy[currentSource()].title }}</div>
-          <div class="text-xs text-(--ui-text-muted)">{{ sourceCopy[currentSource()].detail }}</div>
-        </div>
-        <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">
-          {{ sourceCopy[currentSource()].saveLabel }}
-        </BaseButton>
-      </div>
+  <AppSection
+    class="w-full"
+    title="凭据交付"
+    description="维护 Sub2API 与 CPR 的连接信息；任务是否交付由创建任务时选择。"
+    icon="icon-[mdi--tray-arrow-up]"
+  >
+    <template #actions>
+      <BaseButton variant="primary" :loading="props.saving" @click="emit('save')">保存交付配置</BaseButton>
+    </template>
 
-      <div class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
-        <div class="min-w-0 lg:col-span-3">
-          <label class="text-xs text-(--ui-text-muted)">账号来源</label>
-          <div class="mt-2 max-w-md">
-            <BaseSelect
-              :model-value="currentSource()"
-              :options="sourceOptions"
-              size="sm"
-              @update:model-value="updateField('automationSource', $event as AutomationSource)"
+    <div class="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.65fr)]">
+      <AppSubsection
+        class="h-full"
+        title="Sub2API"
+        description="接收 Grok OAuth 凭据，并为直接交付提供目标分组。"
+        icon="icon-[mdi--database-arrow-up-outline]"
+        tone="raised"
+        body-class="grid gap-4"
+      >
+        <template #actions>
+          <BaseCheckbox
+            :model-value="props.modelValue.sub2apiEnabled"
+            @update:model-value="updateField('sub2apiEnabled', Boolean($event))"
+          >启用 Sub2API</BaseCheckbox>
+        </template>
+
+        <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,0.58fr)]">
+          <AppFormField label="服务地址">
+            <BaseInput
+              :model-value="props.modelValue.sub2apiApiUrl"
+              placeholder="https://sub2api.example.com"
+              @update:model-value="updateField('sub2apiApiUrl', String($event))"
             />
+          </AppFormField>
+          <AppFormField label="管理密钥">
+            <BaseInput
+              type="password"
+              :model-value="props.modelValue.sub2apiApiKey"
+              placeholder="admin key"
+              @update:model-value="updateField('sub2apiApiKey', String($event))"
+            />
+          </AppFormField>
+
+        </div>
+
+        <div class="grid min-w-0 gap-3 lg:grid-cols-[10rem_minmax(0,1fr)]">
+          <AppFormField label="账号优先级" help="数值越小，交付优先级越高。">
+            <BaseInput
+              type="number"
+              :model-value="props.modelValue.sub2apiAccountPriority"
+              @update:model-value="updateField('sub2apiAccountPriority', Math.max(0, Math.round(Number($event) || 0)))"
+            />
+          </AppFormField>
+
+          <div class="min-w-0">
+            <div class="mb-2 flex min-w-0 items-center justify-between gap-3">
+              <div>
+                <div class="text-xs font-semibold text-foreground-soft">默认分组</div>
+                <div class="mt-0.5 text-[11px] text-foreground-muted">创建任务时仍可改选交付目标。</div>
+              </div>
+              <BaseButton size="sm" variant="outline" :loading="props.loadingGroups" @click="emit('loadGroups')">
+                拉取分组
+              </BaseButton>
+            </div>
+            <div class="min-h-24 min-w-0 rounded-(--ui-radius-sm) bg-surface p-2 shadow-ui-inset">
+              <div v-if="props.groups.length" class="grid gap-2 md:grid-cols-2">
+                <BaseCheckbox
+                  v-for="group in props.groups"
+                  :key="group.id"
+                  :model-value="selectedGroupIds().includes(String(group.id))"
+                  @update:model-value="updateGroup(group.id, Boolean($event))"
+                >
+                  <span class="min-w-0 text-xs">
+                    <span class="block truncate text-foreground" :title="group.name">{{ group.name }}</span>
+                    <span class="font-mono tabular-nums text-foreground-faint">#{{ group.id }} · {{ group.activeAccountCount }}/{{ group.accountCount }}</span>
+                  </span>
+                </BaseCheckbox>
+              </div>
+              <div v-else class="flex min-h-20 items-center justify-center text-xs text-foreground-faint">
+                {{ props.loadingGroups ? "正在读取分组…" : "保存地址和密钥后拉取分组" }}
+              </div>
+            </div>
           </div>
         </div>
-      </div>
+      </AppSubsection>
 
-      <div v-if="currentSource() !== 'grok'" class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-3">
-        <div class="min-w-0 lg:col-span-3">
-          <div class="text-xs font-semibold text-(--ui-text-muted)">CPR 导入</div>
-        </div>
-        <div class="min-w-0 lg:col-span-2">
-          <label class="text-xs text-(--ui-text-muted)">CPR Import URL</label>
-          <div class="mt-2">
+      <AppSubsection
+        class="h-full"
+        title="CPR 导入"
+        description="独立接收 OpenAI 凭据，不参与 Grok 的执行与交付链路。"
+        icon="icon-[mdi--api]"
+        tone="raised"
+        body-class="flex h-full flex-col gap-4"
+      >
+        <template #actions>
+          <BaseCheckbox
+            :model-value="props.modelValue.cprImportEnabled"
+            @update:model-value="updateField('cprImportEnabled', Boolean($event))"
+          >启用 CPR</BaseCheckbox>
+        </template>
+
+        <div class="grid gap-3">
+          <AppFormField label="导入地址">
             <BaseInput
               :model-value="props.modelValue.cprImportApiUrl"
               placeholder="https://relay.example.com/api/admin/accounts/import"
-              size="sm"
               @update:model-value="updateField('cprImportApiUrl', String($event))"
             />
-          </div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">CPR Admin Key</label>
-          <div class="mt-2">
+          </AppFormField>
+          <AppFormField label="管理密钥">
             <BaseInput
-              :model-value="props.modelValue.cprImportAdminKey"
               type="password"
-              placeholder="admin-..."
-              size="sm"
+              :model-value="props.modelValue.cprImportAdminKey"
               @update:model-value="updateField('cprImportAdminKey', String($event))"
             />
-          </div>
+          </AppFormField>
         </div>
-        <div class="min-w-0 lg:col-span-3 border-t border-(--ui-border) pt-3">
-          <div class="text-xs font-semibold text-(--ui-text-muted)">Sub2API</div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">Sub2API URL</label>
-          <div class="mt-2">
-            <BaseInput
-              :model-value="props.modelValue.sub2apiApiUrl"
-              placeholder="https://relay.example.com"
-              size="sm"
-              @update:model-value="updateField('sub2apiApiUrl', String($event))"
-            />
-          </div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">Sub2API Key</label>
-          <div class="mt-2">
-            <BaseInput
-              :model-value="props.modelValue.sub2apiApiKey"
-              type="password"
-              placeholder="admin-..."
-              size="sm"
-              @update:model-value="updateField('sub2apiApiKey', String($event))"
-            />
-          </div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">新增账号优先级</label>
-          <div class="mt-2">
-            <BaseInput
-              :model-value="props.modelValue.sub2apiAccountPriority"
-              type="number"
-              placeholder="1"
-              size="sm"
-              @update:model-value="updateField('sub2apiAccountPriority', Math.max(0, Math.round(Number($event) || 0)))"
-            />
-          </div>
-        </div>
-        <div class="min-w-0 lg:col-span-3">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <label class="text-xs text-(--ui-text-muted)">Sub2API 分组</label>
-            <BaseButton size="sm" variant="outline" :loading="props.loadingGroups" @click="emit('loadGroups')">
-              拉取分组
-            </BaseButton>
-          </div>
-          <div class="mt-2 min-h-28 rounded-(--ui-radius-sm) border border-(--ui-border) bg-(--ui-surface-muted) p-2">
-            <div v-if="props.groups.length" class="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-              <BaseCheckbox
-                v-for="group in props.groups"
-                :key="group.id"
-                :model-value="selectedGroupIds().includes(String(group.id))"
-                class="w-full"
-                @update:model-value="updateGroup(group.id, Boolean($event))"
-              >
-                <span class="block min-w-0 text-xs leading-snug">
-                  <span class="block truncate text-(--ui-text)">{{ group.name }}</span>
-                  <span class="block truncate text-(--ui-text-muted)">
-                    #{{ group.id }} · {{ group.platform || "any" }} · {{ group.status || "unknown" }} · {{ group.activeAccountCount }}/{{ group.accountCount }}
-                  </span>
-                </span>
-              </BaseCheckbox>
-            </div>
-            <div v-else class="flex h-24 items-center justify-center text-xs text-(--ui-text-faint)">
-              {{ props.loadingGroups ? "正在拉取分组..." : "保存 URL 和 Key 后拉取真实分组" }}
-            </div>
-          </div>
-        </div>
-        <template v-if="currentSource() === 'openai-chatgpt'">
-          <div class="min-w-0">
-            <label class="text-xs text-(--ui-text-muted)">Workspace 动作</label>
-            <div class="mt-2">
-              <BaseSelect
-                :model-value="props.modelValue.openaiChatgptWorkspaceAction"
-                :options="workspaceActionOptions"
-                size="sm"
-                @update:model-value="updateField('openaiChatgptWorkspaceAction', $event as OpenAiWorkspaceAction)"
-              />
-            </div>
-          </div>
-          <div class="min-w-0 lg:col-span-2">
-            <label class="text-xs text-(--ui-text-muted)">Workspace ID</label>
-            <div class="mt-2">
-              <BaseTextarea
-                :model-value="props.modelValue.openaiChatgptWorkspaceIds"
-                placeholder="多个 ID 用英文逗号或换行分隔"
-                :rows="4"
-                @update:model-value="updateField('openaiChatgptWorkspaceIds', String($event))"
-              />
-            </div>
-            <div class="mt-2 text-xs text-(--ui-text-faint)">
-              当前来源会在拿到 ChatGPT 登录态后，按这里的 ID 顺序执行 {{ props.modelValue.openaiChatgptWorkspaceAction }}。
-            </div>
-          </div>
-        </template>
-      </div>
 
-      <div v-else class="grid gap-3 border-t border-(--ui-border) pt-3 lg:grid-cols-2">
-        <div class="min-w-0 lg:col-span-2">
-          <div class="text-xs font-semibold text-(--ui-text-muted)">发布目标：webchat2api</div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">webchat2api URL</label>
-          <div class="mt-2">
-            <BaseInput
-              :model-value="props.modelValue.grokWebchat2ApiUrl"
-              placeholder="https://webchat2api.example.com"
-              size="sm"
-              @update:model-value="updateField('grokWebchat2ApiUrl', String($event))"
-            />
+        <dl class="mt-auto grid grid-cols-2 gap-2">
+          <div class="rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 shadow-ui-inset">
+            <dt class="text-[11px] font-medium text-foreground-faint">接收对象</dt>
+            <dd class="mt-1 text-xs font-semibold text-foreground">OpenAI 凭据</dd>
           </div>
-        </div>
-        <div class="min-w-0">
-          <label class="text-xs text-(--ui-text-muted)">webchat2api Admin Key</label>
-          <div class="mt-2">
-            <BaseInput
-              :model-value="props.modelValue.grokWebchat2ApiAdminKey"
-              type="password"
-              placeholder="admin-..."
-              size="sm"
-              @update:model-value="updateField('grokWebchat2ApiAdminKey', String($event))"
-            />
+          <div class="rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 shadow-ui-inset">
+            <dt class="text-[11px] font-medium text-foreground-faint">链路关系</dt>
+            <dd class="mt-1 text-xs font-semibold text-foreground">独立导入</dd>
           </div>
-        </div>
-      </div>
-    </section>
-
-  </BaseCard>
+        </dl>
+      </AppSubsection>
+    </div>
+  </AppSection>
 </template>

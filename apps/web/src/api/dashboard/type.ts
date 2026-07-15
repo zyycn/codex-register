@@ -31,11 +31,6 @@ export interface RuntimeStatsResponse {
   running: number;
 }
 
-export interface RuntimeStartInput {
-  count: number;
-  intervalMs: number;
-}
-
 export interface RuntimeCommandResponse {
   reachedActive?: boolean;
   reachedIdle?: boolean;

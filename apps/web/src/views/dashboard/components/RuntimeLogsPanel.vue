@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import AppIcon from "@/components/AppIcon.vue";
-import BaseButton from "@/components/ui/BaseButton.vue";
-import BaseCard from "@/components/ui/BaseCard.vue";
-import { formatChinaTime } from "@/lib/datetime";
-import { logMessageClass } from "../display";
+import { computed } from "vue";
+
+import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
+import AppSection from "@/components/page/AppSection.vue";
+import AppSegmentedControl from "@/components/page/AppSegmentedControl.vue";
+import AppRunTrace from "@/components/process/AppRunTrace.vue";
+import BaseScrollbar from "@/components/ui/BaseScrollbar.vue";
 import type { RuntimeLogEntry, RuntimeLogFilter } from "../types";
 
-defineProps<{
+const props = defineProps<{
   logs: RuntimeLogEntry[];
   logFilter: RuntimeLogFilter;
 }>();
@@ -14,43 +16,54 @@ defineProps<{
 const emit = defineEmits<{
   "update:logFilter": [RuntimeLogFilter];
 }>();
+
+const filterModel = computed<string>({
+  get: () => props.logFilter,
+  set: value => emit("update:logFilter", value as RuntimeLogFilter),
+});
+
+const filterOptions = [
+  { label: "全部", value: "all" },
+  { label: "成功", value: "success" },
+  { label: "警告", value: "warn" },
+  { label: "错误", value: "error" },
+] as const;
 </script>
 
 <template>
-  <div class="order-3 flex min-h-0 flex-col gap-2 md:order-0 md:gap-2 xl:flex-1 xl:overflow-hidden">
-    <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-(--ui-text-muted)">
-      <div class="flex items-center gap-2">
-        <AppIcon name="icon-[mdi--console-line]" :size="16" />
-        <span>运行日志</span>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <BaseButton variant="outline" size="sm" :active="logFilter === 'all'" @click="emit('update:logFilter', 'all')">全部</BaseButton>
-        <BaseButton variant="outline" size="sm" :active="logFilter === 'success'" @click="emit('update:logFilter', 'success')">成功</BaseButton>
-        <BaseButton variant="outline" size="sm" :active="logFilter === 'warn'" @click="emit('update:logFilter', 'warn')">警告</BaseButton>
-        <BaseButton variant="outline" size="sm" :active="logFilter === 'error'" @click="emit('update:logFilter', 'error')">错误</BaseButton>
-      </div>
+  <AppSection
+    class="flex h-[28rem] min-h-0 flex-col xl:h-full"
+    title="运行日志"
+    :description="`${props.logs.length} 条记录，最新事件在前。`"
+    icon="icon-[mdi--text-box-search-outline]"
+    padding="none"
+    body-class="flex min-h-0 flex-1 flex-col"
+    :stack-actions-on-mobile="false"
+  >
+    <template #actions>
+      <AppStatusBadge tone="info" mono>{{ props.logs.length }} 条</AppStatusBadge>
+    </template>
+
+    <div class="shrink-0 px-3 pt-3">
+      <AppSegmentedControl
+        v-model="filterModel"
+        fluid
+        :items="filterOptions"
+        mode="selection"
+        aria-label="日志级别筛选"
+      />
     </div>
-    <BaseCard class="flex min-h-56 max-h-[40dvh] flex-col overflow-hidden xl:min-h-0 xl:max-h-none xl:flex-1" padding="sm">
-      <div
-        v-if="logs.length === 0"
-        class="flex min-h-40 flex-1 items-center justify-center py-8 text-center text-sm text-(--ui-text-faint) xl:min-h-0 xl:py-0"
-      >
-        暂无日志
-      </div>
-      <div v-else class="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
-        <div
-          v-for="entry in logs"
-          :key="entry.timestamp + entry.message"
-          class="flex items-start gap-3 rounded-(--ui-radius-md) bg-(--ui-control) px-2.5 py-2 text-[11px] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
-        >
-          <span>{{ entry.displayEmoji || entry.emoji || "•" }}</span>
-          <div class="flex-1 space-y-1">
-            <div :class="logMessageClass(entry.displayLevel || entry.level)">{{ entry.displayMessage || entry.message }}</div>
-            <div v-if="entry.displayDetail" class="text-(--ui-text-muted)">{{ entry.displayDetail }}</div>
-            <div class="text-(--ui-text-faint)">{{ formatChinaTime(entry.timestamp) }}</div>
-          </div>
-        </div>
-      </div>
-    </BaseCard>
-  </div>
+
+    <div class="relative mx-3 mt-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-(--ui-radius-md) bg-surface shadow-ui-inset">
+      <BaseScrollbar track-inset="default" view-class="pr-2">
+        <AppRunTrace
+          :entries="props.logs"
+          compact
+          :show-raw-data="false"
+          empty-title="当前筛选下没有日志"
+          empty-description="运行产生匹配事件后会显示在这里。"
+        />
+      </BaseScrollbar>
+    </div>
+  </AppSection>
 </template>

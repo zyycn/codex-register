@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 
+import AppIcon from "@/components/AppIcon.vue";
+import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
+import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
+import AppFormField from "@/components/form/AppFormField.vue";
+import AppPageFrame from "@/components/page/AppPageFrame.vue";
 import AppPageHeader from "@/components/page/AppPageHeader.vue";
+import AppSegmentedControl from "@/components/page/AppSegmentedControl.vue";
+import AppToolbar from "@/components/page/AppToolbar.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BasePagination from "@/components/ui/BasePagination.vue";
@@ -34,7 +41,7 @@ const importDialogOpen = ref(false);
 const temporaryMailboxDialogOpen = ref(false);
 const mailboxActionId = ref<string | null>(null);
 const mailboxActionType = ref<"toggle" | "delete" | null>(null);
-const activePool = ref<"mailbox" | "oauth" | "sub2api-error">("mailbox");
+const activePool = ref("mailbox");
 const recoveringAccountId = ref<number | null>(null);
 const sub2ApiErrorActionId = ref<number | null>(null);
 const pageSizeOptions = [
@@ -42,6 +49,11 @@ const pageSizeOptions = [
   { label: "50 / 页", value: "50" },
   { label: "100 / 页", value: "100" },
 ];
+const poolOptions = [
+  { label: "注册邮箱", value: "mailbox", icon: "icon-[mdi--inbox-multiple-outline]" },
+  { label: "OAuth 邮箱", value: "oauth", icon: "icon-[mdi--email-lock-outline]" },
+  { label: "恢复队列", value: "sub2api-error", icon: "icon-[mdi--email-alert-outline]" },
+] as const;
 const {
   items: mailboxes,
   loading,
@@ -101,17 +113,17 @@ const activePageSize = computed(() => activePool.value === "sub2api-error" ? sub
 const activeTotal = computed(() => activePool.value === "sub2api-error" ? sub2ApiErrorTotal.value : activePool.value === "oauth" ? oauthTotal.value : total.value);
 const pageTitle = computed(() => {
   if (activePool.value === "sub2api-error") {
-    return "异常邮箱池";
+    return "恢复队列";
   }
-  return activePool.value === "oauth" ? "OAuth 邮箱池" : "邮箱池";
+  return activePool.value === "oauth" ? "OAuth 邮箱" : "注册邮箱";
 });
 const pageDescription = computed(() => {
   if (activePool.value === "sub2api-error") {
-    return "从 Sub2API 拉取错误状态账号，使用自建邮箱恢复 OAuth token。";
+    return "Sub2API 报错的账号会进这里；可发起恢复任务重新换取 token。";
   }
   return activePool.value === "oauth"
-    ? "维护已注册账号邮箱，运行时直接进入 OAuth 鉴权流程。"
-    : "统一维护可用邮箱资源，支持分页查看和批量智能导入。";
+    ? "已注册账号的邮箱。Grok「仅 OAuth」和恢复流程会从这里取号。"
+    : "新建账号用的邮箱库存。Grok/OpenAI 注册流程会从这里取号。";
 });
 const activeImporter = computed(() => activePool.value === "oauth" ? importOAuthMailboxEntries : importMailboxEntries);
 const isSub2ApiErrorPool = computed(() => activePool.value === "sub2api-error");
@@ -271,25 +283,20 @@ const mailboxStatusLabel = (item: MailboxEntryRecord) => {
   return "停用";
 };
 
-const statusPillClass = (item: MailboxEntryRecord) => {
+const mailboxStatusTone = (item: MailboxEntryRecord) => {
   if (isCoolingDown(item)) {
-    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-info)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-info) shadow-(--ui-shadow-soft)";
+    return "info" as const;
   }
   if (item.status === "active") {
-    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-success)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-success) shadow-(--ui-shadow-soft)";
+    return "success" as const;
   }
   if (item.status === "used") {
-    return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
+    return "warning" as const;
   }
-  return "inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
+  return "danger" as const;
 };
 
-const sub2ApiErrorStatusPillClass = (item: Sub2ApiErrorMailboxRecord) => {
-  if (item.disabled) {
-    return "inline-flex w-fit items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--ui-warning)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-warning) shadow-(--ui-shadow-soft)";
-  }
-  return "inline-flex w-fit items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)";
-};
+const sub2ApiErrorTone = (item: Sub2ApiErrorMailboxRecord) => item.disabled ? "warning" as const : "danger" as const;
 
 onMounted(() => {
   load();
@@ -304,116 +311,103 @@ watch(activePool, value => {
 </script>
 
 <template>
-  <div class="flex w-full flex-col gap-4 text-(--ui-text) xl:h-full">
-    <AppPageHeader
-      eyebrow="资源库存"
-      :title="pageTitle"
-      :description="pageDescription"
-    >
-      <div v-if="!isSub2ApiErrorPool" class="flex w-full flex-col gap-2 md:w-auto md:flex-row md:flex-wrap md:items-center">
-        <div class="w-full md:w-72 md:flex-none">
-          <BaseInput
-            v-model="mailboxDraft"
-            placeholder="pool@example.com"
-            size="sm"
-            @keyup.enter="createMailbox"
-          />
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <BaseButton variant="primary" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="creatingMailbox" @click="createMailbox">
-            添加邮箱
-          </BaseButton>
-          <BaseButton v-if="activePool === 'mailbox'" variant="outline" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="temporaryMailboxDialogOpen = true">
-            临时邮箱
-          </BaseButton>
-          <BaseButton variant="ghost" size="md" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="importDialogOpen = true">
-            智能识别
-          </BaseButton>
-        </div>
-      </div>
-    </AppPageHeader>
+  <AppPageFrame content-mode="fill">
+    <template #header>
+      <AppPageHeader
+        eyebrow="启动前准备"
+        :title="pageTitle"
+        :description="pageDescription"
+      >
+        <AppStatusBadge tone="info" mono>{{ activeTotal.toLocaleString() }} 条</AppStatusBadge>
+      </AppPageHeader>
 
-    <div class="flex flex-col gap-4 xl:min-h-0 xl:flex-1">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex rounded-(--ui-radius-md) bg-(--ui-control) p-1">
-          <button
-            type="button"
-            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
-            :class="activePool === 'mailbox' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
-            @click="activePool = 'mailbox'"
-          >
-            邮箱池
-          </button>
-          <button
-            type="button"
-            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
-            :class="activePool === 'oauth' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
-            @click="activePool = 'oauth'"
-          >
-            OAuth 邮箱池
-          </button>
-          <button
-            type="button"
-            class="cursor-pointer rounded-(--ui-radius-sm) px-3 py-1.5 text-sm transition"
-            :class="activePool === 'sub2api-error' ? 'bg-(--ui-control-hover) text-(--ui-text)' : 'text-(--ui-text-muted)'"
-            @click="activePool = 'sub2api-error'"
-          >
-            异常邮箱池
-          </button>
-        </div>
-        <div v-if="!isSub2ApiErrorPool" class="flex flex-wrap items-center justify-end gap-2">
-        <div class="w-72 flex-none">
-          <BaseInput
-            v-model="activeSearchDraft"
-            placeholder="搜索邮箱或备注"
-            size="sm"
-            @keyup.enter="applyActiveSearch"
-          />
-        </div>
-        <BaseButton variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="applyActiveSearch">
-          搜索
-        </BaseButton>
-        <BaseButton variant="ghost" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading || !activeSearchDraft" @click="resetActiveSearch">
-          重置
-        </BaseButton>
-        </div>
-        <BaseButton v-else variant="primary" size="sm" class="w-auto flex-none whitespace-nowrap" :disabled="activeLoading" @click="loadSub2ApiErrorMailboxes(activePage)">
-          刷新
-        </BaseButton>
-      </div>
+      <AppSegmentedControl v-model="activePool" :items="poolOptions" aria-label="邮箱资源类型" />
+    </template>
 
-      <BaseTable v-if="isSub2ApiErrorPool" class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
+    <AppToolbar aria-label="邮箱资源操作">
+      <template v-if="!isSub2ApiErrorPool">
+        <AppFormField label="添加邮箱" for="resource-new-email" class="min-w-0 flex-1 sm:max-w-sm">
+          <div class="flex min-w-0 gap-2">
+            <BaseInput id="resource-new-email" v-model="mailboxDraft" class="min-w-0" placeholder="pool@example.com" size="md" @keyup.enter="createMailbox" />
+            <BaseButton variant="primary" size="md" :loading="creatingMailbox" @click="createMailbox">
+              <AppIcon name="icon-[mdi--plus]" :size="16" />
+              添加
+            </BaseButton>
+          </div>
+        </AppFormField>
+        <AppFormField label="搜索资源" for="resource-search" class="min-w-0 flex-1 sm:max-w-sm">
+          <div class="flex min-w-0 gap-2">
+            <BaseInput id="resource-search" v-model="activeSearchDraft" class="min-w-0" placeholder="邮箱地址或备注" size="md" @keyup.enter="applyActiveSearch" />
+            <BaseButton variant="outline" size="md" :disabled="activeLoading" @click="applyActiveSearch">
+              <AppIcon name="icon-[mdi--magnify]" :size="16" />
+              搜索
+            </BaseButton>
+          </div>
+        </AppFormField>
+      </template>
+      <div v-else class="min-w-0">
+        <h2 class="text-[15px] font-bold text-foreground">异常账号恢复</h2>
+        <p class="mt-1 text-[13px] text-foreground-muted">重新获取凭据前可先检查禁用名单和最近错误。</p>
+      </div>
+      <template #actions>
+        <BaseButton v-if="!isSub2ApiErrorPool && activePool === 'mailbox'" variant="outline" size="md" :disabled="activeLoading" @click="temporaryMailboxDialogOpen = true">
+          <AppIcon name="icon-[mdi--email-plus-outline]" :size="16" />
+          生成临时邮箱
+        </BaseButton>
+        <BaseButton v-if="!isSub2ApiErrorPool" variant="outline" size="md" :disabled="activeLoading" @click="importDialogOpen = true">
+          <AppIcon name="icon-[mdi--file-import-outline]" :size="16" />
+          批量导入
+        </BaseButton>
+        <BaseButton v-if="!isSub2ApiErrorPool && activeSearchDraft" variant="ghost" size="md" :disabled="activeLoading" @click="resetActiveSearch">清除搜索</BaseButton>
+        <BaseButton v-if="isSub2ApiErrorPool" variant="primary" size="md" :disabled="activeLoading" @click="loadSub2ApiErrorMailboxes(activePage)">
+          <AppIcon name="icon-[mdi--refresh]" :size="16" />
+          刷新恢复队列
+        </BaseButton>
+      </template>
+    </AppToolbar>
+
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5">
+
+      <BaseTable
+        v-if="isSub2ApiErrorPool"
+        :loading="activeLoading"
+        caption="Sub2API 恢复队列"
+        fill
+        sticky-last-column
+      >
         <template #head>
           <th class="py-3">邮箱</th>
-          <th class="py-3">远端 ID</th>
-          <th class="py-3">状态</th>
-          <th class="py-3 w-32">禁用名单</th>
-          <th class="py-3">错误</th>
-          <th class="py-3">更新时间</th>
+          <th class="hidden py-3 md:table-cell">远端 ID</th>
+          <th class="hidden py-3 md:table-cell">状态</th>
+          <th class="hidden w-32 py-3 md:table-cell">禁用名单</th>
+          <th class="hidden py-3 md:table-cell">错误</th>
+          <th class="hidden py-3 md:table-cell">更新时间</th>
           <th class="py-3">操作</th>
         </template>
         <tr v-for="item in sub2ApiErrorMailboxes" :key="item.id">
-          <td class="py-3 break-all">{{ item.email }}</td>
-          <td class="py-3 whitespace-nowrap font-mono text-xs text-(--ui-text-muted)">#{{ item.id }}</td>
           <td class="py-3">
-            <span class="inline-flex items-center rounded-full bg-[color-mix(in_srgb,var(--ui-danger)_12%,transparent)] px-2.5 py-1 text-xs text-(--ui-danger) shadow-(--ui-shadow-soft)">
-              {{ item.status || "error" }}
-            </span>
+            <div class="max-w-64 truncate font-mono text-xs" :title="item.email">{{ item.email }}</div>
           </td>
-          <td class="py-3 w-32">
+          <td class="hidden py-3 whitespace-nowrap font-mono text-xs text-foreground-muted md:table-cell">#{{ item.id }}</td>
+          <td class="hidden py-3 md:table-cell">
+            <AppStatusBadge tone="danger">
+              {{ item.status || "error" }}
+            </AppStatusBadge>
+          </td>
+          <td class="hidden w-32 py-3 md:table-cell">
             <div class="flex flex-col items-start gap-1">
-              <span :class="sub2ApiErrorStatusPillClass(item)">
+              <AppStatusBadge :tone="sub2ApiErrorTone(item)">
                 {{ item.disabled ? "已禁用" : "可恢复" }}
-              </span>
-              <span v-if="item.disabledAt" class="text-xs text-(--ui-text-muted)">
+              </AppStatusBadge>
+              <span v-if="item.disabledAt" class="text-xs text-foreground-muted">
                 {{ formatChinaTime(item.disabledAt) }}
               </span>
             </div>
           </td>
-          <td class="py-3 max-w-[320px] truncate text-xs text-(--ui-text-muted)" :title="item.errorMessage">
+          <td class="hidden max-w-[320px] py-3 text-xs text-foreground-muted md:table-cell" :title="item.errorMessage">
             {{ item.errorMessage || "-" }}
           </td>
-          <td class="py-3 whitespace-nowrap text-xs text-(--ui-text-muted)">
+          <td class="hidden py-3 whitespace-nowrap text-xs text-foreground-muted md:table-cell">
             {{ item.updatedAt ? formatChinaTime(item.updatedAt) : "-" }}
           </td>
           <td class="py-3">
@@ -437,29 +431,44 @@ watch(activePool, value => {
             </div>
           </td>
         </tr>
+        <template v-if="!activeLoading && activeTotal === 0" #empty>
+          <AppEmptyState
+            icon="icon-[mdi--account-alert-outline]"
+            title="恢复队列为空"
+            description="当前没有需要重新获取凭据的异常账号。"
+          />
+        </template>
       </BaseTable>
 
-      <BaseTable v-else class="xl:min-h-0 xl:flex-1" maxHeightClass="xl:flex-1" :loading="activeLoading">
+      <BaseTable
+        v-else
+        :loading="activeLoading"
+        caption="邮箱资源池"
+        fill
+        sticky-last-column
+      >
         <template #head>
           <th class="py-3">邮箱</th>
           <th class="py-3">状态</th>
-          <th class="py-3">创建时间</th>
-          <th class="py-3">冷却至</th>
-          <th class="py-3">最近使用</th>
+          <th class="hidden py-3 md:table-cell">创建时间</th>
+          <th class="hidden py-3 md:table-cell">冷却至</th>
+          <th class="hidden py-3 md:table-cell">最近使用</th>
           <th class="py-3">操作</th>
         </template>
         <tr v-for="item in activeItems" :key="item.id">
-          <td class="py-3 break-all">{{ item.email }}</td>
           <td class="py-3">
-            <span :class="statusPillClass(item)">{{ mailboxStatusLabel(item) }}</span>
+            <div class="max-w-64 truncate font-mono text-xs" :title="item.email">{{ item.email }}</div>
           </td>
-          <td class="py-3 whitespace-nowrap text-xs text-(--ui-text-muted)">
+          <td class="py-3">
+            <AppStatusBadge :tone="mailboxStatusTone(item)">{{ mailboxStatusLabel(item) }}</AppStatusBadge>
+          </td>
+          <td class="hidden py-3 whitespace-nowrap text-xs text-foreground-muted md:table-cell">
             {{ formatChinaTime(item.createdAt) }}
           </td>
-          <td class="py-3 text-xs text-(--ui-text-muted)">
+          <td class="hidden py-3 text-xs text-foreground-muted md:table-cell">
             {{ item.cooldownUntil ? formatChinaTime(item.cooldownUntil) : "-" }}
           </td>
-          <td class="py-3 text-xs text-(--ui-text-muted)">
+          <td class="hidden py-3 text-xs text-foreground-muted md:table-cell">
             {{ item.lastUsedAt ? formatChinaTime(item.lastUsedAt) : "-" }}
           </td>
           <td class="py-3">
@@ -483,6 +492,13 @@ watch(activePool, value => {
             </div>
           </td>
         </tr>
+        <template v-if="!activeLoading && activeTotal === 0" #empty>
+          <AppEmptyState
+            icon="icon-[mdi--inbox-outline]"
+            title="邮箱资源为空"
+            description="添加或导入邮箱后会显示在这里。"
+          />
+        </template>
       </BaseTable>
 
       <BasePagination
@@ -508,5 +524,5 @@ watch(activePool, value => {
       @close="temporaryMailboxDialogOpen = false"
       @imported="handleImported"
     />
-  </div>
+  </AppPageFrame>
 </template>

@@ -1,5 +1,7 @@
 import type { RouteRecordRaw } from "vue-router";
 
+import { listProviderRoutes } from "@/app/providers/provider-registry";
+
 export const appRoutes: RouteRecordRaw[] = [
   {
     path: "/login",
@@ -26,15 +28,11 @@ export const appRoutes: RouteRecordRaw[] = [
         component: () => import("@/views/resources/index.vue"),
       },
       {
-        path: "accounts",
-        name: "accounts",
-        component: () => import("@/views/accounts/index.vue"),
-      },
-      {
         path: "runs",
         name: "runs",
         component: () => import("@/views/runs/index.vue"),
       },
+      ...listProviderRoutes(),
     ],
   },
 ];

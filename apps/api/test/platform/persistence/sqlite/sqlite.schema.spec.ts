@@ -1,0 +1,89 @@
+import { createInMemoryDb } from "../../../../src/platform/persistence/sqlite/sqlite";
+
+describe("sqlite schema", () => {
+  it("creates only the current snake_case tables and columns", () => {
+    const { sqlite } = createInMemoryDb();
+
+    const tables = (sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>)
+      .map((row) => row.name)
+      .filter((name) => name !== "sqlite_sequence");
+
+    expect(tables).toEqual([
+      "grok_account_imports",
+      "grok_account_runs",
+      "grok_accounts",
+      "grok_credential_deliveries",
+      "grok_login_credentials",
+      "grok_oauth_credentials",
+      "grok_sso_credentials",
+      "integration_sub2api_disabled_accounts",
+      "openai_accounts",
+      "openai_credential_deliveries",
+      "openai_oauth_credentials",
+      "registration_batches",
+      "registration_jobs",
+      "registration_run_events",
+      "registration_runs",
+      "resource_mailboxes",
+      "resource_oauth_mailboxes",
+      "resource_sms_bindings",
+      "system_settings",
+    ]);
+
+    for (const table of tables) {
+      const columns = (sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>)
+        .map((row) => row.name);
+      expect(columns.every((name) => !/[A-Z]/.test(name))).toBe(true);
+    }
+    const accountColumns = (sqlite.prepare("PRAGMA table_info(openai_accounts)").all() as Array<{ name: string }>)
+      .map((row) => row.name);
+    expect(accountColumns).toEqual(expect.arrayContaining([
+      "source",
+      "source_account_id",
+      "credential_type",
+      "credential_present",
+      "sub2api_status",
+      "sub2api_message",
+      "sub2api_updated_at",
+    ]));
+    const grokAccountColumns = (sqlite.prepare("PRAGMA table_info(grok_accounts)").all() as Array<{ name: string }>)
+      .map((row) => row.name);
+    expect(grokAccountColumns).toEqual(expect.arrayContaining([
+      "api_access_status",
+      "api_access_message",
+      "api_access_tested_at",
+    ]));
+
+    sqlite.close();
+  });
+
+  it("keeps uniqueness contracts explicit", () => {
+    const { sqlite } = createInMemoryDb();
+
+    expect(readUniqueIndexColumns(sqlite, "system_settings")).toContainEqual(["key"]);
+    expect(readUniqueIndexColumns(sqlite, "registration_runs")).not.toContainEqual(["job_id"]);
+    expect(readUniqueIndexColumns(sqlite, "registration_run_events")).toContainEqual(["run_id", "event_type", "sequence"]);
+    expect(readUniqueIndexColumns(sqlite, "openai_credential_deliveries")).toContainEqual(["account_id", "provider"]);
+    expect(readUniqueIndexColumns(sqlite, "openai_accounts")).toContainEqual(["run_id"]);
+    expect(readUniqueIndexColumns(sqlite, "openai_oauth_credentials")).toContainEqual(["run_id"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["run_id"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["activation_id", "email"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_mailboxes")).toContainEqual(["email"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_oauth_mailboxes")).not.toContainEqual(["email"]);
+    expect(readUniqueIndexColumns(sqlite, "grok_accounts")).toContainEqual(["email"]);
+    expect(readUniqueIndexColumns(sqlite, "grok_oauth_credentials")).toContainEqual(["run_id"]);
+
+    sqlite.close();
+  });
+});
+
+function readUniqueIndexColumns(sqlite: ReturnType<typeof createInMemoryDb>["sqlite"], table: string): string[][] {
+  const indexes = sqlite.prepare(`PRAGMA index_list(${table})`).all() as Array<{
+    name: string;
+    unique: number;
+  }>;
+  return indexes
+    .filter((index) => Number(index.unique) === 1)
+    .map((index) => sqlite.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{ name: string }>)
+    .map((columns) => columns.map((column) => column.name));
+}

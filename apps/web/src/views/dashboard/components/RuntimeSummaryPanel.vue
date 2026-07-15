@@ -1,48 +1,76 @@
 <script setup lang="ts">
-import AppIcon from "@/components/AppIcon.vue";
+import { computed } from "vue";
 
-defineProps<{
+const props = defineProps<{
   browserStatus: string;
   activeRuntimeCount: number;
   previewCount: number;
   successCount: number;
 }>();
+
+const browserTone = computed(() => {
+  if (props.browserStatus === "运行中") {
+    return "text-success";
+  }
+  if (props.browserStatus === "启动中" || props.browserStatus === "停止中") {
+    return "text-warning";
+  }
+  return "text-foreground-faint";
+});
+
+const metrics = computed(() => [
+  {
+    label: "浏览器",
+    value: props.browserStatus,
+    mono: false,
+    tone: browserTone.value,
+    dot: true,
+  },
+  {
+    label: "活跃运行",
+    value: String(props.activeRuntimeCount),
+    mono: true,
+    tone: "text-foreground",
+    dot: false,
+  },
+  {
+    label: "实时画面",
+    value: String(props.previewCount),
+    mono: true,
+    tone: "text-foreground",
+    dot: false,
+  },
+  {
+    label: "累计成功",
+    value: String(props.successCount),
+    mono: true,
+    tone: "text-success",
+    dot: false,
+  },
+]);
 </script>
 
 <template>
-  <section class="rounded-(--ui-radius-md) ui-control-sunken px-3 py-2">
-    <div class="flex items-center gap-2 text-xs text-(--ui-text-muted)">
-      <AppIcon name="icon-[mdi--view-dashboard-outline]" :size="14" />
-      <span>运行摘要</span>
-    </div>
-    <div class="mt-2 grid grid-cols-2 gap-2">
-      <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-3 py-2">
-        <div class="flex items-center gap-2 text-[11px] text-(--ui-text-muted)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-success)"></span>
-          <span>浏览器</span>
-        </div>
-        <div class="mt-1 text-sm font-semibold text-(--ui-text)">{{ browserStatus }}</div>
+  <section class="grid min-w-0 grid-cols-2 gap-2 lg:grid-cols-4" aria-label="运行摘要">
+    <div
+      v-for="metric in metrics"
+      :key="metric.label"
+      class="grid gap-1 rounded-(--ui-radius-md) bg-surface px-3.5 py-3 shadow-ui-inset"
+    >
+      <div class="flex items-center gap-1.5 text-xs text-foreground-muted">
+        <span
+          v-if="metric.dot"
+          class="h-1.5 w-1.5 rounded-full bg-current"
+          :class="metric.tone"
+          aria-hidden="true"
+        />
+        {{ metric.label }}
       </div>
-      <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-3 py-2">
-        <div class="flex items-center gap-2 text-[11px] text-(--ui-text-muted)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-primary-end)"></span>
-          <span>活跃运行</span>
-        </div>
-        <div class="mt-1 text-sm font-semibold text-(--ui-text)">{{ activeRuntimeCount }}</div>
-      </div>
-      <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-3 py-2">
-        <div class="flex items-center gap-2 text-[11px] text-(--ui-text-muted)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-info)"></span>
-          <span>实时画面</span>
-        </div>
-        <div class="mt-1 text-sm font-semibold text-(--ui-text)">{{ previewCount }}</div>
-      </div>
-      <div class="rounded-(--ui-radius-md) bg-(--ui-control) px-3 py-2">
-        <div class="flex items-center gap-2 text-[11px] text-(--ui-text-muted)">
-          <span class="h-2 w-2 rounded-full bg-(--ui-warning)"></span>
-          <span>成功数量</span>
-        </div>
-        <div class="mt-1 text-sm font-semibold text-(--ui-text)">{{ successCount }}</div>
+      <div
+        class="text-lg font-semibold tracking-tight"
+        :class="[metric.tone, metric.mono ? 'font-mono tabular-nums' : '']"
+      >
+        {{ metric.value }}
       </div>
     </div>
   </section>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { nextTick, onMounted, useTemplateRef, watch } from "vue";
 
 const model = defineModel<string | null>({ default: "" });
 
@@ -14,26 +14,15 @@ const props = withDefaults(
   {
     placeholder: "",
     disabled: false,
-    size: "sm",
+    size: "md",
     rows: 1,
     autoGrow: true,
   },
 );
 
-const textareaRef = ref<HTMLTextAreaElement | null>(null);
+const textareaRef = useTemplateRef<HTMLTextAreaElement>("textarea");
 
-const sizeClass = computed(() =>
-  props.size === "md"
-    ? "px-3 py-1.5 text-sm"
-    : "px-3 py-1.5 text-xs",
-);
-
-const baseClass = computed(
-  () =>
-    `w-full min-h-9 rounded-(--ui-radius-sm) ui-control-input ${sizeClass.value} text-(--ui-text) outline-hidden placeholder:text-(--ui-text-faint)`,
-);
-
-const resize = () => {
+function resize(): void {
   if (!props.autoGrow) {
     return;
   }
@@ -42,8 +31,10 @@ const resize = () => {
     return;
   }
   textarea.style.height = "auto";
-  textarea.style.height = `${textarea.scrollHeight}px`;
-};
+  const nextHeight = Math.min(textarea.scrollHeight, 320);
+  textarea.style.height = `${nextHeight}px`;
+  textarea.style.overflowY = textarea.scrollHeight > nextHeight ? "auto" : "hidden";
+}
 
 watch(
   model,
@@ -62,12 +53,18 @@ onMounted(async () => {
 
 <template>
   <textarea
-    ref="textareaRef"
+    ref="textarea"
     v-model="model"
     :rows="props.rows"
     :placeholder="props.placeholder"
     :disabled="props.disabled"
-    :class="[baseClass, props.autoGrow ? 'overflow-hidden' : 'resize-y', props.disabled ? 'cursor-not-allowed opacity-60' : '']"
+    class="w-full min-w-0 rounded-(--ui-radius-sm) bg-control text-foreground shadow-ui-inset outline-none transition-[background-color,box-shadow] duration-150 placeholder:text-foreground-faint enabled:hover:bg-control-hover focus:bg-surface-raised focus:shadow-ui-input-active disabled:cursor-not-allowed disabled:opacity-55"
+    :class="[
+      props.size === 'md'
+        ? 'min-h-10 px-3 py-2 text-sm leading-5'
+        : 'min-h-8.5 px-2.5 py-1.5 text-[13px] leading-5',
+      props.autoGrow ? 'resize-none' : 'resize-y',
+    ]"
     @input="resize"
   ></textarea>
 </template>
