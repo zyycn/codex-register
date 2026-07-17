@@ -21,17 +21,16 @@ export const RUNTIME_PROVIDER_SETTINGS_KEY = "runtime_provider_config";
 export const RUNTIME_AUTOMATION_SETTINGS_KEY = "runtime_automation_config";
 export const RUNTIME_SCHEDULE_SETTINGS_KEY = "runtime_schedule_config";
 export const RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_schedule_cursor";
-export const RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY = "runtime_sub2api_error_schedule_cursor";
 export const RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY = "runtime_sms_inventory_monitor_cursor";
 export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
 export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rotation";
 
 export type RuntimeScheduleConfig = {
   enabled: boolean;
-  sub2apiErrorMonitorEnabled: boolean;
-  sub2apiErrorMonitorEveryMinutes: number;
   smsInventoryMonitorEnabled: boolean;
   smsInventoryMonitorIntervalSeconds: number;
+  providerId: RuntimeScheduleProviderId;
+  providerFlow: RuntimeScheduleProviderFlow;
   unit: "minutes" | "hours";
   every: number;
   count: number;
@@ -40,6 +39,9 @@ export type RuntimeScheduleConfig = {
   windowStart: string;
   windowEnd: string;
 };
+
+export type RuntimeScheduleProviderId = "grok" | "openai";
+export type RuntimeScheduleProviderFlow = "oauth-only" | "full" | "codex-oauth";
 
 export type RuntimeScheduleCursor = {
   lastSlotKey: string;
@@ -93,10 +95,10 @@ export function normalizeRuntimeNodeProxyConfig(value: Partial<RuntimeNodeProxyC
 export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
   return {
     enabled: false,
-    sub2apiErrorMonitorEnabled: false,
-    sub2apiErrorMonitorEveryMinutes: 10,
     smsInventoryMonitorEnabled: false,
     smsInventoryMonitorIntervalSeconds: 2,
+    providerId: "grok",
+    providerFlow: "oauth-only",
     unit: "minutes",
     every: 60,
     count: 1,
@@ -109,6 +111,7 @@ export function defaultRuntimeScheduleConfig(): RuntimeScheduleConfig {
 
 export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleConfig> | null | undefined): RuntimeScheduleConfig {
   const fallback = defaultRuntimeScheduleConfig();
+  const target = normalizeRuntimeScheduleTarget(value?.providerId, value?.providerFlow);
   const mode = normalizeScheduleMode(value?.mode);
   const count = Math.max(1, Math.round(Number(value?.count ?? fallback.count) || fallback.count));
   const sequentialTaskIntervalMinutes = Math.max(
@@ -122,13 +125,10 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
   const requestedEvery = Math.max(1, Math.round(Number(value?.every ?? fallback.every) || fallback.every));
   return {
     enabled: Boolean(value?.enabled ?? fallback.enabled),
-    sub2apiErrorMonitorEnabled: Boolean(value?.sub2apiErrorMonitorEnabled ?? fallback.sub2apiErrorMonitorEnabled),
-    sub2apiErrorMonitorEveryMinutes: Math.max(
-      1,
-      Math.round(Number(value?.sub2apiErrorMonitorEveryMinutes ?? fallback.sub2apiErrorMonitorEveryMinutes) || fallback.sub2apiErrorMonitorEveryMinutes),
-    ),
     smsInventoryMonitorEnabled: Boolean(value?.smsInventoryMonitorEnabled ?? fallback.smsInventoryMonitorEnabled),
     smsInventoryMonitorIntervalSeconds: normalizeSmsInventoryMonitorIntervalSeconds(value, fallback.smsInventoryMonitorIntervalSeconds),
+    providerId: target.providerId,
+    providerFlow: target.providerFlow,
     unit,
     every: normalizeScheduleIntervalForMode(requestedEvery, unit, count, mode, sequentialTaskIntervalMinutes),
     count,
@@ -136,6 +136,23 @@ export function normalizeRuntimeScheduleConfig(value: Partial<RuntimeScheduleCon
     mode,
     windowStart: String(value?.windowStart ?? fallback.windowStart),
     windowEnd: String(value?.windowEnd ?? fallback.windowEnd),
+  };
+}
+
+export function normalizeRuntimeScheduleTarget(
+  providerId: unknown,
+  providerFlow: unknown,
+): Pick<RuntimeScheduleConfig, "providerId" | "providerFlow"> {
+  if (providerId === "openai") {
+    return {
+      providerId: "openai",
+      providerFlow: providerFlow === "oauth-only" ? "oauth-only" : "codex-oauth",
+    };
+  }
+
+  return {
+    providerId: "grok",
+    providerFlow: providerFlow === "full" ? "full" : "oauth-only",
   };
 }
 

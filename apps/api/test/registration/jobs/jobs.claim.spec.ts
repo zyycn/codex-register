@@ -14,12 +14,9 @@ const createDb = () => {
 };
 
 const createProviderRegistry = () => {
-  const resolveDriver = (config: any) => ({
+  const resolveDriver = (_config: any) => ({
     resolveJobMode: (_payload: unknown, _config: unknown, requestedMode: string) => requestedMode,
-    supportsJobPayload: (payload: any) => !(
-      config.providerId === "grok"
-      && payload.mailboxSource === "sub2api-error"
-    ),
+    supportsJobPayload: () => true,
   });
 
   return {
@@ -234,92 +231,6 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("creates Sub2API recovery jobs as oauth-only with the selected remote account", async () => {
-    const { sqlite, db } = createDb();
-    const service = createJobsService({ drizzle: { db } });
-
-    const job = await service.createJob({
-      oauthOnly: true,
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    } as any);
-
-    expect(job?.mode).toBe("oauth-only");
-    const [row] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, job!.id));
-    expect(JSON.parse(row!.payloadJson)).toEqual(expect.objectContaining({
-      oauthOnly: true,
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    }));
-
-    sqlite.close();
-  });
-
-  it("does not list Sub2API recovery accounts when the active source is Grok", async () => {
-    const resources = {
-      listSub2ApiErrorRecoveryAccounts: jest.fn(),
-    };
-    const sub2api = {
-      resolveConfig: jest.fn().mockReturnValue({
-        apiUrl: "https://sub2api.example.com",
-        apiKey: "secret",
-      }),
-    };
-    const settings = {
-      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
-        providerId: "grok",
-        providerFlow: "oauth-only",
-      }),
-    };
-    const service = createJobsService({
-      sub2api,
-      settings,
-      resources,
-    });
-
-    await expect(service.listSub2ApiErrorRecoveryAccounts(3)).resolves.toEqual([]);
-    expect(resources.listSub2ApiErrorRecoveryAccounts).not.toHaveBeenCalled();
-  });
-
-  it("fails fast before launching automation when Grok receives an OpenAI recovery payload", async () => {
-    const { sqlite, db } = createDb();
-    const automation = {
-      runOnce: jest.fn(),
-    };
-    const service = createJobsService({
-      drizzle: { db },
-      automation,
-      sub2api: {
-        resolveConfig: jest.fn().mockReturnValue({
-          apiUrl: "https://sub2api.example.com",
-          apiKey: "secret",
-        }),
-      },
-      settings: {
-        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
-          providerId: "grok",
-          providerFlow: "full",
-        }),
-      },
-    });
-
-    const result = await service.executeJob({
-      id: "job-grok-recovery",
-      mode: "oauth-only",
-      payloadJson: JSON.stringify({
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-        sub2apiAccountId: 42,
-      }),
-    });
-
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("Provider grok 不支持该任务类型: flow=full, mode=oauth-only");
-    expect(automation.runOnce).not.toHaveBeenCalled();
-
-    sqlite.close();
-  });
-
   it("does not force Grok jobs into oauth-only mode because of OpenAI mailbox providers", async () => {
     const { sqlite, db } = createDb();
     const automation = {
@@ -372,6 +283,75 @@ describe("JobsService.claimNextJob", () => {
     expect(result.status).toBe("completed");
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
     expect(automation.runOnce.mock.calls[0][0].oauthOnly).toBe(false);
+
+    sqlite.close();
+  });
+
+  it("uses OAuth mailbox inventory for scheduled OpenAI OAuth-only jobs", async () => {
+    const { sqlite, db } = createDb();
+    const automation = {
+      runOnce: jest.fn().mockImplementation(async (options: any) => {
+        await options.onStart({
+          runId: options.runId,
+          artifactsDir: options.artifactsDir,
+          email: "existing-openai@example.com",
+          browser: {},
+          startedAt: new Date().toISOString(),
+          finalUrl: "https://chatgpt.com/",
+          mode: options.oauthOnly ? "oauth-only" : "run",
+          logs: [],
+        });
+        return {
+          runId: options.runId,
+          status: "completed",
+          startedAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          artifactsDir: options.artifactsDir,
+          finalUrl: "https://chatgpt.com/",
+          email: "existing-openai@example.com",
+          browser: {},
+          logs: [],
+          tokenSnapshot: null,
+          accountSnapshot: null,
+        };
+      }),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      automation,
+      settings: {
+        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+          providerId: "grok",
+          providerFlow: "full",
+          mail: {
+            provider: "mailpool",
+          },
+        }),
+      },
+    });
+
+    const result = await service.executeJob({
+      id: "job-openai-oauth-only",
+      mode: "oauth-only",
+      payloadJson: JSON.stringify({
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+        oauthOnly: true,
+        oauthMailboxOnly: true,
+      }),
+    });
+
+    expect(result.status).toBe("completed");
+    expect(automation.runOnce).toHaveBeenCalledWith(expect.objectContaining({
+      oauthOnly: true,
+      config: expect.objectContaining({
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+        mail: expect.objectContaining({
+          provider: "oauth-mailpool",
+        }),
+      }),
+    }));
 
     sqlite.close();
   });
@@ -1584,366 +1564,6 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
-  it("adds failed Sub2API recovery accounts to the local disabled list", async () => {
-    const { sqlite, db } = createDb();
-    const now = new Date().toISOString();
-    const payload = {
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    };
-    const resources = {
-      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
-    };
-    const service = new (JobsService as any)(
-      { db },
-      {},
-      {},
-      {},
-      createProviderRegistry(),
-      undefined,
-      resources,
-    );
-    await db.insert(schema.jobs).values({
-      id: "job-sub2api-recovery-failed",
-      batchId: null,
-      sequenceIndex: null,
-      mode: "oauth-only",
-      status: "running",
-      payloadJson: JSON.stringify(payload),
-      createdAt: now,
-      startedAt: now,
-      finishedAt: null,
-      runId: null,
-      artifactsDir: null,
-      finalUrl: null,
-      errorText: null,
-    });
-    const result = {
-      runId: "run-sub2api-recovery-failed",
-      status: "failed" as const,
-      startedAt: now,
-      finishedAt: now,
-      artifactsDir: "/tmp/run-sub2api-recovery-failed",
-      finalUrl: "https://chatgpt.com/",
-      email: "recover@example.com",
-      browser: {
-        provider: "cloakbrowser",
-        requestedExecutablePath: "",
-        actualExecutablePath: "",
-        browserVersion: "",
-        headless: false,
-        fingerprintSeedUsed: "",
-      },
-      logs: [],
-      error: "429 Resource has been exhausted",
-      tokenSnapshot: null,
-      accountSnapshot: null,
-    };
-
-    await service.failJob(
-      {
-        id: "job-sub2api-recovery-failed",
-        batchId: null,
-        payloadJson: JSON.stringify(payload),
-      },
-      result as any,
-    );
-
-    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
-      accountId: 42,
-      email: "recover@example.com",
-      reason: "429 Resource has been exhausted",
-    });
-
-    sqlite.close();
-  });
-
-  it("adds phone-required Sub2API recovery accounts to the local disabled list when SMS is disabled", async () => {
-    const { sqlite, db } = createDb();
-    const now = new Date().toISOString();
-    const payload = {
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    };
-    const resources = {
-      markSub2ApiErrorAccountPhoneVerification: jest.fn().mockResolvedValue({ ok: true }),
-      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
-    };
-    const sub2api = {
-      resolveConfig: jest.fn().mockReturnValue({
-        apiUrl: "https://sub2api.example.com",
-        apiKey: "secret",
-      }),
-    };
-    const service = createJobsService({
-      drizzle: { db },
-      sub2api,
-      settings: {
-        ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "none" } }),
-      },
-      resources,
-    });
-    await db.insert(schema.jobs).values({
-      id: "job-sub2api-phone-required-sms-off",
-      batchId: null,
-      sequenceIndex: null,
-      mode: "oauth-only",
-      status: "running",
-      payloadJson: JSON.stringify(payload),
-      createdAt: now,
-      startedAt: now,
-      finishedAt: null,
-      runId: null,
-      artifactsDir: null,
-      finalUrl: null,
-      errorText: null,
-    });
-
-    await service.failJob(
-      {
-        id: "job-sub2api-phone-required-sms-off",
-        batchId: null,
-        payloadJson: JSON.stringify(payload),
-      },
-      {
-        runId: "run-sub2api-phone-required-sms-off",
-        status: "failed",
-        startedAt: now,
-        finishedAt: now,
-        artifactsDir: "/tmp/run-sub2api-phone-required-sms-off",
-        finalUrl: "https://auth.openai.com/phone-verification",
-        email: "recover@example.com",
-        browser: {
-          provider: "cloakbrowser",
-          requestedExecutablePath: "",
-          actualExecutablePath: "",
-          browserVersion: "",
-          headless: false,
-          fingerprintSeedUsed: "",
-        },
-        logs: [],
-        error: "OAuth 流程进入手机号验证",
-        tokenSnapshot: null,
-        accountSnapshot: null,
-      } as any,
-    );
-
-    expect(resources.markSub2ApiErrorAccountPhoneVerification).not.toHaveBeenCalled();
-    expect(sub2api.resolveConfig).not.toHaveBeenCalled();
-    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
-      accountId: 42,
-      email: "recover@example.com",
-      reason: "手机号验证",
-    });
-
-    sqlite.close();
-  });
-
-  it("marks phone-required Sub2API recovery accounts normal and unschedulable remotely when SMS is enabled", async () => {
-    const { sqlite, db } = createDb();
-    const now = new Date().toISOString();
-    const payload = {
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    };
-    const resources = {
-      markSub2ApiErrorAccountPhoneVerification: jest.fn().mockResolvedValue({ ok: true }),
-      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
-    };
-    const service = createJobsService({
-      drizzle: { db },
-      sub2api: {
-        resolveConfig: jest.fn().mockReturnValue({
-          apiUrl: "https://sub2api.example.com",
-          apiKey: "secret",
-        }),
-      },
-      settings: {
-        ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "sms-pool" } }),
-      },
-      resources,
-    });
-    await db.insert(schema.jobs).values({
-      id: "job-sub2api-phone-required",
-      batchId: null,
-      sequenceIndex: null,
-      mode: "oauth-only",
-      status: "running",
-      payloadJson: JSON.stringify(payload),
-      createdAt: now,
-      startedAt: now,
-      finishedAt: null,
-      runId: null,
-      artifactsDir: null,
-      finalUrl: null,
-      errorText: null,
-    });
-
-    await service.failJob(
-      {
-        id: "job-sub2api-phone-required",
-        batchId: null,
-        payloadJson: JSON.stringify(payload),
-      },
-      {
-        runId: "run-sub2api-phone-required",
-        status: "failed",
-        startedAt: now,
-        finishedAt: now,
-        artifactsDir: "/tmp/run-sub2api-phone-required",
-        finalUrl: "https://auth.openai.com/phone-verification",
-        email: "recover@example.com",
-        browser: {
-          provider: "cloakbrowser",
-          requestedExecutablePath: "",
-          actualExecutablePath: "",
-          browserVersion: "",
-          headless: false,
-          fingerprintSeedUsed: "",
-        },
-        logs: [],
-        error: "OAuth 流程进入手机号验证",
-        tokenSnapshot: null,
-        accountSnapshot: null,
-      } as any,
-    );
-
-    expect(resources.markSub2ApiErrorAccountPhoneVerification).toHaveBeenCalledWith({
-      apiUrl: "https://sub2api.example.com",
-      apiKey: "secret",
-      accountId: 42,
-      email: "recover@example.com",
-    });
-    expect(resources.markSub2ApiErrorAccountDisabled).not.toHaveBeenCalled();
-
-    sqlite.close();
-  });
-
-  it("does not pause runtime when a Sub2API recovery job cannot resolve its remote mailbox", async () => {
-    const { sqlite, db } = createDb();
-    const now = new Date().toISOString();
-    const payload = {
-      oauthOnly: true,
-      mailboxSource: "sub2api-error",
-      sub2apiAccountId: 42,
-    };
-    await db.insert(schema.jobBatches).values({
-      id: "b-sub2api-missing",
-      name: "Sub2API-Recovery",
-      mode: "sequential",
-      totalCount: 2,
-      completedCount: 0,
-      status: "running",
-      payloadTemplateJson: JSON.stringify({
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      }),
-      createdAt: now,
-      updatedAt: now,
-    });
-    await db.insert(schema.jobs).values([
-      {
-        id: "j-sub2api-missing-running",
-        batchId: "b-sub2api-missing",
-        sequenceIndex: 1,
-        mode: "oauth-only",
-        status: "running",
-        payloadJson: JSON.stringify(payload),
-        createdAt: now,
-        startedAt: now,
-        finishedAt: null,
-        runId: "r-sub2api-missing",
-        artifactsDir: "/tmp/r-sub2api-missing",
-        finalUrl: null,
-        errorText: null,
-      },
-      {
-        id: "j-sub2api-missing-pending",
-        batchId: "b-sub2api-missing",
-        sequenceIndex: 2,
-        mode: "oauth-only",
-        status: "pending",
-        payloadJson: JSON.stringify({
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 43,
-        }),
-        createdAt: now,
-        startedAt: null,
-        finishedAt: null,
-        runId: null,
-        artifactsDir: null,
-        finalUrl: null,
-        errorText: null,
-      },
-    ]);
-
-    const automation = {
-      stopAllActiveRuns: jest.fn().mockResolvedValue(0),
-    };
-    const settings = {
-      getJson: jest.fn(async (_key, fallback) => fallback),
-      setJson: jest.fn().mockResolvedValue(undefined),
-    };
-    const resources = {
-      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
-    };
-    const service = createJobsService({
-      drizzle: { db },
-      automation,
-      settings,
-      resources,
-    });
-
-    await service.failJob(
-      {
-        id: "j-sub2api-missing-running",
-        batchId: "b-sub2api-missing",
-        payloadJson: JSON.stringify(payload),
-      },
-      {
-        runId: "r-sub2api-missing",
-        status: "failed",
-        startedAt: now,
-        finishedAt: now,
-        artifactsDir: "/tmp/r-sub2api-missing",
-        finalUrl: "",
-        email: "recover@example.com",
-        browser: {
-          provider: "cloakbrowser",
-          requestedExecutablePath: "",
-          actualExecutablePath: "",
-          browserVersion: "",
-          headless: false,
-          fingerprintSeedUsed: "",
-        },
-        logs: [],
-        error: "MailPool 邮箱池已耗尽",
-        tokenSnapshot: null,
-        accountSnapshot: null,
-      } as any,
-    );
-
-    const jobRows = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
-    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-sub2api-missing"));
-    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-sub2api-missing"));
-
-    expect(automation.stopAllActiveRuns).not.toHaveBeenCalled();
-    expect(settings.setJson).not.toHaveBeenCalledWith(
-      "runtime_schedule_cursor",
-      expect.objectContaining({
-        skippedReason: "mailbox-pool-empty",
-      }),
-    );
-    expect(jobRows.map(job => job.status)).toEqual(["failed", "pending"]);
-    expect(jobRows.map(job => job.errorText)).toEqual(["MailPool 邮箱池已耗尽", null]);
-    expect(batch?.status).toBe("running");
-    expect(run?.status).toBe("failed");
-    expect(run?.errorText).toBe("MailPool 邮箱池已耗尽");
-
-    sqlite.close();
-  });
-
   it("does not persist accounts when a run fails after account data has been captured", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();
@@ -2478,92 +2098,6 @@ describe("JobsService.claimNextJob", () => {
     const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-stale-starting"));
     expect(job?.status).toBe("failed");
     expect(job?.errorText).toBe("浏览器未成功启动，任务状态已回收");
-
-    sqlite.close();
-  });
-
-  it("reconciles stale Sub2API recovery starts without stopping the remaining recovery batch", async () => {
-    const { sqlite, db } = createDb();
-    const startedAt = new Date(Date.now() - 181_000).toISOString();
-
-    await db.insert(schema.jobBatches).values({
-      id: "b-sub2api-stale-starting",
-      name: "Sub2API-Recovery",
-      mode: "sequential",
-      totalCount: 2,
-      completedCount: 0,
-      status: "running",
-      payloadTemplateJson: JSON.stringify({
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      }),
-      createdAt: startedAt,
-      updatedAt: startedAt,
-    });
-    await db.insert(schema.jobs).values([
-      {
-        id: "j-sub2api-stale-starting",
-        batchId: "b-sub2api-stale-starting",
-        sequenceIndex: 1,
-        mode: "oauth-only",
-        status: "starting",
-        payloadJson: JSON.stringify({
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 42,
-          sub2apiAccountEmail: "recover-stale@example.com",
-        }),
-        createdAt: startedAt,
-        startedAt,
-        finishedAt: null,
-        runId: null,
-        artifactsDir: null,
-        finalUrl: null,
-        errorText: null,
-      },
-      {
-        id: "j-sub2api-stale-pending",
-        batchId: "b-sub2api-stale-starting",
-        sequenceIndex: 2,
-        mode: "oauth-only",
-        status: "pending",
-        payloadJson: JSON.stringify({
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 43,
-        }),
-        createdAt: startedAt,
-        startedAt: null,
-        finishedAt: null,
-        runId: null,
-        artifactsDir: null,
-        finalUrl: null,
-        errorText: null,
-      },
-    ]);
-
-    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
-    const resources = {
-      markSub2ApiErrorAccountDisabled: jest.fn().mockResolvedValue(null),
-    };
-    const service = createJobsService({
-      drizzle: { db },
-      automation,
-      resources,
-    });
-
-    await service.reconcileRuntimeState();
-
-    const jobRows = await db.select().from(schema.jobs).orderBy(asc(schema.jobs.sequenceIndex));
-    const [batch] = await db.select().from(schema.jobBatches).where(eq(schema.jobBatches.id, "b-sub2api-stale-starting"));
-    expect(jobRows.map(job => job.status)).toEqual(["failed", "pending"]);
-    expect(jobRows.map(job => job.errorText)).toEqual(["浏览器未成功启动，任务状态已回收", null]);
-    expect(batch?.status).toBe("running");
-    expect(resources.markSub2ApiErrorAccountDisabled).toHaveBeenCalledWith({
-      accountId: 42,
-      email: "recover-stale@example.com",
-      reason: "浏览器未成功启动，任务状态已回收",
-    });
 
     sqlite.close();
   });

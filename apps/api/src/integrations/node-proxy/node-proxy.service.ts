@@ -48,7 +48,7 @@ export class NodeProxyService {
     }
     const candidates = config.nodes.filter((node) => node.enabled && node.name.trim());
     if (candidates.length === 0) {
-      throw new Error("节点代理已启用，但没有可用节点");
+      return null;
     }
     const availableNodes = await filterAvailableNodes(config, candidates);
     if (availableNodes.length === 0) {

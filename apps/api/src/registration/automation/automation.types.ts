@@ -359,11 +359,9 @@ export interface JobPayload {
   providerId?: AutomationSource;
   providerFlow?: string;
   oauthOnly?: boolean;
+  oauthMailboxOnly?: boolean;
   startUrl?: string;
   note?: string;
-  mailboxSource?: "sub2api-error";
-  sub2apiAccountId?: number;
-  sub2apiAccountEmail?: string;
   sourceAccountId?: string;
   deliveryPolicy?: "vault-only" | "sub2api";
   smsActivationReservation?: {

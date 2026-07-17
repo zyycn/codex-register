@@ -283,34 +283,6 @@ export class JobsService {
     return this.getBatch(id);
   }
 
-  async hasAvailableSub2ApiErrorRecoveryAccount(): Promise<boolean> {
-    return (await this.listSub2ApiErrorRecoveryAccounts(1)).length > 0;
-  }
-
-  async listSub2ApiErrorRecoveryAccounts(limit: number): Promise<Awaited<ReturnType<RegistrationResourcesService["listSub2ApiErrorRecoveryAccounts"]>>> {
-    if (!this.resources || typeof this.settings.ensureRuntimeOverrides !== "function") {
-      return [];
-    }
-    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
-    const automationConfig = applyRuntimeOverrides(loadConfigFromEnv(), runtimeOverrides);
-    const sourceDriver = this.providers.resolveDriver(automationConfig);
-    if (sourceDriver.supportsJobPayload?.({
-      oauthOnly: true,
-      mailboxSource: "sub2api-error",
-    }, "oauth-only") === false) {
-      return [];
-    }
-    const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
-    if (!config.apiUrl || !config.apiKey) {
-      return [];
-    }
-    return this.resources.listSub2ApiErrorRecoveryAccounts({
-      apiUrl: config.apiUrl,
-      apiKey: config.apiKey,
-      limit,
-    });
-  }
-
   async getSmsInventoryAvailability(): Promise<SmsInventoryAvailability> {
     let provider = "unknown";
     try {
@@ -332,6 +304,7 @@ export class JobsService {
 
   async createSmsActivationReservedBatch(params: {
     slotKey: string;
+    payload?: JobPayload;
     worker?: WorkerRuntimeSnapshot;
     completionTarget?: BatchCompletionTarget;
   }): Promise<SmsActivationReservedBatchResult> {
@@ -349,6 +322,7 @@ export class JobsService {
         mode: "sequential",
         count: 1,
         payload: {
+          ...params.payload,
           smsActivationReservation: {
             reservationId: reservation.reservationId,
             provider: reservation.provider,
@@ -379,17 +353,6 @@ export class JobsService {
     }
     if (!this.resources) {
       throw new Error(MAILBOX_POOL_EMPTY_WARNING);
-    }
-
-    if (provider === "sub2api-error-mailpool") {
-      const apiUrl = String(config.sub2apiApiUrl || "").trim();
-      const apiKey = String(config.sub2apiApiKey || "").trim();
-      const available = Boolean(apiUrl && apiKey)
-        && await this.resources.hasAvailableSub2ApiErrorRecoveryAccount({ apiUrl, apiKey });
-      if (!available) {
-        throw new Error(MAILBOX_POOL_EMPTY_WARNING);
-      }
-      return;
     }
 
     const available = await this.resources.hasAvailableMailboxPoolAccount(provider);
@@ -573,12 +536,11 @@ export class JobsService {
     if (payload.providerFlow) {
       config.providerFlow = normalizeProviderFlow(payload.providerFlow);
     }
+    if (payload.oauthMailboxOnly) {
+      config.mail.provider = "oauth-mailpool";
+    }
     if (explicitStartUrl) {
       config.startUrl = explicitStartUrl;
-    }
-    if (payload.mailboxSource === "sub2api-error") {
-      config.mail.provider = "sub2api-error-mailpool";
-      config.mail.mailPoolEmail = "";
     }
     const requestedMode: AutomationSourceMode = job.mode === "oauth-only" || payload.oauthOnly ? "oauth-only" : "run";
     let preflightRun: { runId: string; artifactsDir: string; startedAt: string } | undefined;
@@ -716,7 +678,6 @@ export class JobsService {
       const result = await this.automation.runOnce({
         config,
         oauthOnly,
-        sub2apiAccountId: payload.mailboxSource === "sub2api-error" ? payload.sub2apiAccountId : undefined,
         sourceAccountId: payload.sourceAccountId,
         smsActivationReservationId: payload.smsActivationReservation?.reservationId,
         runId: currentRun.runId,
@@ -983,8 +944,7 @@ export class JobsService {
     job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
     result: AutomationRunResult,
   ): Promise<void> {
-    const sub2ApiErrorRecovery = isSub2ApiErrorRecoveryJob(job);
-    const mailboxPoolExhausted = !sub2ApiErrorRecovery && isMailboxPoolExhausted(result.error);
+    const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
     const smsProviderNoBalance = isSmsProviderNoBalance(result.error);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
     const persistedErrorText = persistedResult.error ?? "";
@@ -1022,114 +982,15 @@ export class JobsService {
         finalUrl: persistedResult.finalUrl ?? null,
       },
     });
-    await this.disableFailedSub2ApiRecoveryAccount(job, persistedResult);
-    if (!sub2ApiErrorRecovery) {
-      await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
-        runId: persistedResult.runId,
-      });
-    }
+    await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
+      runId: persistedResult.runId,
+    });
     if (smsProviderNoBalance) {
       await this.pauseRuntimeForSmsProviderNoBalance(result.error, persistedResult.runId);
     }
     if (job.batchId && !smsProviderNoBalance) {
       await this.replenishSmsBindingBatch(job.batchId);
     }
-  }
-
-  private async disableFailedSub2ApiRecoveryAccount(
-    job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
-    result: AutomationRunResult,
-  ): Promise<void> {
-    if (!this.resources || !job.payloadJson) {
-      return;
-    }
-    const payload = parsePayload(job.payloadJson);
-    if (payload.mailboxSource !== "sub2api-error") {
-      return;
-    }
-    const accountId = Number(payload.sub2apiAccountId);
-    const email = String(result.email || payload.sub2apiAccountEmail || "").trim().toLowerCase();
-    if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
-      return;
-    }
-    const errorInfo = classifyAutomationError(result.error);
-    if (errorInfo?.code === "phone_required") {
-      if (!await this.isSmsDisabledForRecovery()) {
-        const handled = await this.markSub2ApiRecoveryAccountPhoneVerification(accountId, email, result);
-        if (handled) {
-          return;
-        }
-      }
-    }
-    const reason = errorInfo?.code === "phone_required"
-      ? "手机号验证"
-      : String(result.error || "").trim() || "recovery failed";
-
-    await this.resources.markSub2ApiErrorAccountDisabled({
-      accountId,
-      email,
-      reason,
-    });
-    await appendSequencedRunEvent(this.drizzle.db, {
-      runId: result.runId,
-      eventType: "integration",
-      timestamp: result.finishedAt,
-      level: "warn",
-      emoji: "⛔",
-      message: "Sub2API 异常账号已加入本地禁用名单",
-      meta: {
-        accountId,
-        email,
-        reason,
-      },
-    });
-  }
-
-  private async isSmsDisabledForRecovery(): Promise<boolean> {
-    if (typeof this.settings.ensureRuntimeOverrides !== "function") {
-      return true;
-    }
-    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
-    return String(runtimeOverrides?.sms?.provider || "none").trim().toLowerCase() === "none";
-  }
-
-  private async markSub2ApiRecoveryAccountPhoneVerification(
-    accountId: number,
-    email: string,
-    result: AutomationRunResult,
-  ): Promise<boolean> {
-    if (!this.resources || typeof this.settings.ensureRuntimeOverrides !== "function") {
-      return false;
-    }
-    const runtimeOverrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
-    const config = this.sub2api.resolveConfig(runtimeOverrides as Record<string, unknown> | null);
-    if (!config.apiUrl || !config.apiKey) {
-      return false;
-    }
-    const updateResult = await this.resources.markSub2ApiErrorAccountPhoneVerification({
-      apiUrl: config.apiUrl,
-      apiKey: config.apiKey,
-      accountId,
-      email,
-    });
-    if (!updateResult.ok) {
-      return false;
-    }
-
-    await appendSequencedRunEvent(this.drizzle.db, {
-      runId: result.runId,
-      eventType: "integration",
-      timestamp: result.finishedAt,
-      level: "warn",
-      emoji: "📵",
-      message: "Sub2API 异常账号已标记为手机号验证并设为不可调度",
-      meta: {
-        accountId,
-        email,
-        reason: "手机号验证",
-      },
-    });
-    return true;
   }
 
   async failJobPersistence(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult, error: unknown): Promise<void> {
@@ -1688,12 +1549,6 @@ export class JobsService {
       return;
     }
 
-    if (isSub2ApiErrorRecoveryJob(job)) {
-      await this.disableStaleSub2ApiRecoveryAccount(job, errorText, finishedAt);
-      this.updateBatchProgress(job.batchId);
-      return;
-    }
-
     const pendingBatchJobs = await this.drizzle.db
       .select({ payloadJson: jobs.payloadJson })
       .from(jobs)
@@ -2065,41 +1920,6 @@ export class JobsService {
     });
   }
 
-  private async disableStaleSub2ApiRecoveryAccount(job: JobRow, errorText: string, finishedAt: string): Promise<void> {
-    if (!this.resources) {
-      return;
-    }
-    const payload = parsePayload(job.payloadJson);
-    const accountId = Number(payload.sub2apiAccountId);
-    const email = String(payload.sub2apiAccountEmail || "").trim().toLowerCase();
-    if (!Number.isInteger(accountId) || accountId <= 0 || !email) {
-      return;
-    }
-
-    await this.resources.markSub2ApiErrorAccountDisabled({
-      accountId,
-      email,
-      reason: errorText,
-    });
-    const runId = String(job.runId || "").trim();
-    if (!runId) {
-      return;
-    }
-    await appendSequencedRunEvent(this.drizzle.db, {
-      runId,
-      eventType: "integration",
-      timestamp: finishedAt,
-      level: "warn",
-      emoji: "⛔",
-      message: "Sub2API 异常账号已加入本地禁用名单",
-      meta: {
-        accountId,
-        email,
-        reason: errorText,
-      },
-    });
-  }
-
   private buildFailedResult(
     job: Pick<JobRow, "id">,
     error: unknown,
@@ -2427,7 +2247,7 @@ function isMailboxPoolExhausted(errorText: unknown): boolean {
 }
 
 function isMailboxPoolProvider(provider: string): boolean {
-  return provider === "mailpool" || provider === "oauth-mailpool" || provider === "sub2api-error-mailpool";
+  return provider === "mailpool" || provider === "oauth-mailpool";
 }
 
 function isMailProviderConfigInvalid(errorText: unknown): boolean {
@@ -2446,10 +2266,6 @@ function buildMailboxPoolEmptyWarningResult(result: AutomationRunResult): Automa
     error: MAILBOX_POOL_EMPTY_WARNING,
     result: mergeErrorInfoIntoResult(result.result, MAILBOX_POOL_EMPTY_WARNING) ?? result.result,
   };
-}
-
-function isSub2ApiErrorRecoveryJob(job: Partial<Pick<JobRow, "payloadJson">>): boolean {
-  return parsePayload(job.payloadJson || "{}").mailboxSource === "sub2api-error";
 }
 
 function normalizeAccountSource(record: Pick<AccountSnapshot, "source">): AutomationSource {

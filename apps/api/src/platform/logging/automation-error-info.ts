@@ -154,6 +154,31 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
   }
 
   if (
+    detail.includes("account_deactivated")
+    || detail.includes("账号已被停用")
+    || detail.includes("账户已被删除或停用")
+  ) {
+    return {
+      code: "openai_account_deactivated",
+      category: "provider",
+      retryable: false,
+      detail,
+    };
+  }
+
+  if (
+    detail.includes("OAuth 验证码登录入口未稳定出现")
+    || detail.includes("OAuth 无法切到一次性验证码登录")
+  ) {
+    return {
+      code: "oauth_email_otp_entry_unavailable",
+      category: "ui",
+      retryable: false,
+      detail,
+    };
+  }
+
+  if (
     detail.includes("OAuth 切换一次性验证码登录后页面未进入验证码页")
     || detail.includes("OAuth 邮箱验证码提交未推进")
   ) {

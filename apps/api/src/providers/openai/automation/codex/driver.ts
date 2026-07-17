@@ -42,17 +42,10 @@ export const openAiCodexDriver: AutomationSourceDriver = {
       jobMode === "oauth-only"
       || payload.oauthOnly
       || config.mail.provider === "oauth-mailpool"
-      || config.mail.provider === "sub2api-error-mailpool"
     ) {
       return "oauth-only";
     }
     return "run";
-  },
-
-  configureIdentity({ config, identity, mode }): void {
-    identity.failFastOnPhoneVerification = mode === "oauth-only"
-      && config.mail.provider === "sub2api-error-mailpool"
-      && config.sms.provider === "none";
   },
 
   classifyError(error: Error) {

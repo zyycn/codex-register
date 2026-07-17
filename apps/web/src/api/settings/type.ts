@@ -1,6 +1,8 @@
 export type ProviderId = string;
 export type ProviderFlow = string;
 export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
+export type ScheduleProviderId = "grok" | "openai";
+export type ScheduleProviderFlow = "oauth-only" | "full" | "codex-oauth";
 
 export interface IntegrationSettings {
   providerId: ProviderId;
@@ -120,10 +122,10 @@ export interface SmsPoolPoolsResponse {
 
 export interface ScheduleSettings {
   enabled: boolean;
-  sub2apiErrorMonitorEnabled: boolean;
-  sub2apiErrorMonitorEveryMinutes: number;
   smsInventoryMonitorEnabled: boolean;
   smsInventoryMonitorIntervalSeconds: number;
+  providerId: ScheduleProviderId;
+  providerFlow: ScheduleProviderFlow;
   unit: "minutes" | "hours";
   every: number;
   count: number;

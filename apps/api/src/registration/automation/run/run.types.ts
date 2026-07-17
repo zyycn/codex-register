@@ -9,7 +9,6 @@ import type {
 export type AutomationRunOptions = {
   config: AutomationConfig;
   oauthOnly?: boolean;
-  sub2apiAccountId?: number;
   sourceAccountId?: string;
   smsActivationReservationId?: string;
   runId?: string;

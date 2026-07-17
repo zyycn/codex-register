@@ -8,19 +8,6 @@ export interface MailboxEntryRecord {
   createdAt: string;
 }
 
-export interface Sub2ApiErrorMailboxRecord {
-  id: number;
-  email: string;
-  platform: string;
-  type: string;
-  status: string;
-  errorMessage: string;
-  updatedAt: string;
-  disabled: boolean;
-  disabledReason?: string | null;
-  disabledAt?: string | null;
-}
-
 export interface MailboxImportInput {
   email: string;
 }

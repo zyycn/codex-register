@@ -29,24 +29,6 @@ export type Sub2ApiGroup = {
   sortOrder: number;
 };
 
-export type Sub2ApiAccountListItem = {
-  id: number;
-  email: string;
-  platform: string;
-  type: string;
-  status: string;
-  errorMessage: string;
-  updatedAt: string;
-};
-
-export type Sub2ApiAccountListPage = {
-  items: Sub2ApiAccountListItem[];
-  total: number;
-  page: number;
-  pageSize: number;
-  totalPages: number;
-};
-
 export type Sub2ApiUploadResult = {
   attempted: boolean;
   ok: boolean;
@@ -59,12 +41,6 @@ export type CprImportResult = Sub2ApiUploadResult & {
   imported?: number;
   skipped?: number;
   sourceFormat?: string;
-};
-
-export type Sub2ApiAccountMutationResult = {
-  ok: boolean;
-  message: string;
-  statusCode?: number;
 };
 
 export type Sub2ApiTokenSnapshot = {
@@ -183,43 +159,6 @@ export class Sub2ApiService {
         syncStatus: "failed",
       };
     }
-  }
-
-  async listErroredOAuthAccounts(config: Pick<Sub2ApiConfig, "apiUrl" | "apiKey"> & {
-    page?: number;
-    pageSize?: number;
-  }): Promise<Sub2ApiAccountListPage> {
-    if (!config.apiUrl || !config.apiKey) {
-      return emptyAccountListPage(config.page, config.pageSize);
-    }
-
-    const pageSize = clampAccountPageSize(config.pageSize);
-    const page = Math.max(1, Math.round(Number(config.page || 1)));
-    const baseUrl = config.apiUrl.replace(/\/+$/, "");
-    const search = new URLSearchParams({
-      page: String(page),
-      page_size: String(pageSize),
-      platform: "openai",
-      type: "oauth",
-      status: "error",
-      sort_by: "updated_at",
-      sort_order: "desc",
-    });
-    const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts?${search.toString()}`, {
-      method: "GET",
-      headers: {
-        Accept: "application/json, text/plain, */*",
-        Referer: `${baseUrl}/admin/accounts`,
-        "x-api-key": config.apiKey,
-      },
-    }, 30000);
-
-    if (!response.ok) {
-      const message = await extractResponseMessage(response, `读取异常账号失败: HTTP ${response.status}`);
-      throw new Error(message);
-    }
-
-    return parseAccountListPage(await readJsonResponse(response), page, pageSize);
   }
 
   async uploadAccount(params: {
@@ -388,101 +327,6 @@ export class Sub2ApiService {
     return { attempted: true, ok: false, message: "导入失败：重试次数耗尽", syncStatus: "failed" };
   }
 
-  async markAccountPhoneVerification(input: {
-    apiUrl: string;
-    apiKey: string;
-    accountId: number;
-  }): Promise<Sub2ApiAccountMutationResult> {
-    const account = await getSub2ApiAccount({
-      apiUrl: input.apiUrl,
-      apiKey: input.apiKey,
-      accountId: input.accountId,
-    });
-    if (!account.ok) {
-      return account;
-    }
-
-    const updateResult = await updateSub2ApiAccountStatus({
-      apiUrl: input.apiUrl,
-      apiKey: input.apiKey,
-      accountId: input.accountId,
-      account: account.data,
-      status: "active",
-    });
-    if (!updateResult.ok) {
-      return updateResult;
-    }
-
-    const scheduleResult = await setSub2ApiAccountSchedulable({
-      apiUrl: input.apiUrl,
-      apiKey: input.apiKey,
-      accountId: input.accountId,
-      schedulable: false,
-    });
-    if (!scheduleResult.ok) {
-      return scheduleResult;
-    }
-
-    return { ok: true, message: "已标记手机号验证", statusCode: scheduleResult.statusCode };
-  }
-}
-
-async function getSub2ApiAccount(input: {
-  apiUrl: string;
-  apiKey: string;
-  accountId: number;
-}): Promise<Sub2ApiAccountMutationResult & { data?: Record<string, unknown> }> {
-  const baseUrl = input.apiUrl.replace(/\/+$/, "");
-  const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}`, {
-    method: "GET",
-    headers: {
-      Accept: "application/json, text/plain, */*",
-      Referer: `${baseUrl}/admin/accounts`,
-      "x-api-key": input.apiKey,
-    },
-  }, 30000);
-
-  if (!response.ok) {
-    const message = await extractResponseMessage(response, `读取账号失败: HTTP ${response.status}`);
-    return { ok: false, message, statusCode: response.status };
-  }
-
-  const account = extractAccountObject(await readJsonResponse(response));
-  if (!account) {
-    return { ok: false, message: "读取账号失败: 响应缺少账号数据", statusCode: response.status };
-  }
-  return { ok: true, message: "已读取账号", statusCode: response.status, data: account };
-}
-
-async function updateSub2ApiAccountStatus(input: {
-  apiUrl: string;
-  apiKey: string;
-  accountId: number;
-  account?: Record<string, unknown>;
-  status: string;
-}): Promise<Sub2ApiAccountMutationResult> {
-  const baseUrl = input.apiUrl.replace(/\/+$/, "");
-  const payload = stripReadonlyAccountFields({
-    ...(input.account ?? {}),
-    status: input.status,
-  });
-  const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/${input.accountId}`, {
-    method: "PUT",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/plain, */*",
-      Referer: `${baseUrl}/admin/accounts`,
-      "x-api-key": input.apiKey,
-    },
-    body: JSON.stringify(payload),
-  }, 30000);
-
-  if (response.ok) {
-    return { ok: true, message: "已更新账号状态", statusCode: response.status };
-  }
-
-  const message = await extractResponseMessage(response, `更新账号状态失败: HTTP ${response.status}`);
-  return { ok: false, message, statusCode: response.status };
 }
 
 async function findExistingSub2ApiAccount(input: {
@@ -751,115 +595,10 @@ function normalizeAccountPriority(value: unknown): number {
   return Math.max(0, parsed);
 }
 
-function clampAccountPageSize(value: unknown): number {
-  const parsed = Math.round(Number(value || 20));
-  if (!Number.isFinite(parsed)) {
-    return 20;
-  }
-  return Math.max(1, Math.min(parsed, 100));
-}
-
 function parseGroups(payload: unknown): Sub2ApiGroup[] {
   return extractGroupItems(payload)
     .map(parseGroup)
     .filter((group): group is Sub2ApiGroup => Boolean(group));
-}
-
-function emptyAccountListPage(pageInput?: number, pageSizeInput?: number): Sub2ApiAccountListPage {
-  const pageSize = clampAccountPageSize(pageSizeInput);
-  const page = Math.max(1, Math.round(Number(pageInput || 1)));
-  return {
-    items: [],
-    total: 0,
-    page,
-    pageSize,
-    totalPages: 1,
-  };
-}
-
-function parseAccountListPage(payload: unknown, page: number, pageSize: number): Sub2ApiAccountListPage {
-  const object = readObject(payload);
-  const data = readObject(object?.data) ?? readObject(object?.result) ?? object;
-  const items = extractAccountItems(payload)
-    .map(parseAccountListItem)
-    .filter((item): item is Sub2ApiAccountListItem => Boolean(item));
-  const total = readNonNegativeInteger(
-    data?.total
-    ?? data?.total_count
-    ?? data?.totalCount
-    ?? object?.total
-    ?? items.length,
-  );
-
-  return {
-    items,
-    total,
-    page,
-    pageSize,
-    totalPages: Math.max(1, Math.ceil(total / pageSize)),
-  };
-}
-
-function extractAccountItems(payload: unknown): unknown[] {
-  if (Array.isArray(payload)) {
-    return payload;
-  }
-  const object = readObject(payload);
-  if (!object) {
-    return [];
-  }
-
-  for (const key of ["items", "accounts", "records", "rows", "list"]) {
-    if (Array.isArray(object[key])) {
-      return object[key] as unknown[];
-    }
-  }
-
-  for (const key of ["data", "result"]) {
-    const nested = extractAccountItems(object[key]);
-    if (nested.length) {
-      return nested;
-    }
-  }
-
-  return [];
-}
-
-function parseAccountListItem(value: unknown): Sub2ApiAccountListItem | null {
-  const source = readObject(value);
-  if (!source) {
-    return null;
-  }
-  const id = readPositiveInteger(source.id);
-  if (id === null) {
-    return null;
-  }
-  const email = String(source.email ?? source.name ?? readObject(source.extra)?.email ?? "").trim().toLowerCase();
-  if (!email) {
-    return null;
-  }
-  return {
-    id,
-    email,
-    platform: String(source.platform ?? "").trim(),
-    type: String(source.type ?? "").trim(),
-    status: String(source.status ?? "").trim(),
-    errorMessage: String(source.error_message ?? source.errorMessage ?? source.message ?? "").trim(),
-    updatedAt: String(source.updated_at ?? source.updatedAt ?? "").trim(),
-  };
-}
-
-function extractAccountObject(payload: unknown): Record<string, unknown> | null {
-  const object = readObject(payload);
-  if (!object) {
-    return null;
-  }
-  const data = readObject(object.data) ?? readObject(object.result) ?? object;
-  if (readPositiveInteger(data.id) !== null) {
-    return data;
-  }
-  const nested = readObject(data.account) ?? readObject(data.item);
-  return nested && readPositiveInteger(nested.id) !== null ? nested : null;
 }
 
 function extractGroupItems(payload: unknown): unknown[] {

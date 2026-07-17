@@ -201,6 +201,8 @@ function createService(params: {
     markMailboxCooldownOnTerminalError: jest.fn().mockResolvedValue(false),
     markMailboxDisabledOnVerificationTimeout: jest.fn().mockResolvedValue(false),
     markMailboxDisabledOnPhoneRequired: jest.fn().mockResolvedValue(false),
+    markMailboxDisabledOnOAuthEmailOtpEntryUnavailable: jest.fn().mockResolvedValue(false),
+    markMailboxDisabledOnOpenAiAccountDeactivated: jest.fn().mockResolvedValue(false),
     ...(params.mailProviderService ?? {}),
   };
 
@@ -606,45 +608,6 @@ describe("AutomationService.runOnce", () => {
     expect(browserService.launch).toHaveBeenCalledTimes(1);
   });
 
-  it("does not fail fast on phone verification for Sub2API recovery when SMS is enabled", async () => {
-    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
-    const config = buildConfig(baseDir);
-    config.mail.provider = "sub2api-error-mailpool";
-    config.sms.provider = "sms-pool";
-    config.sms.smsPoolApiKey = "key";
-
-    const page = { url: () => "about:blank", close: jest.fn().mockResolvedValue(undefined) };
-    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
-    const browserService = {
-      launch: jest.fn().mockResolvedValue({
-        browserContext,
-        page,
-        artifactsDir: path.join(baseDir, "artifacts", "run-sub2api-sms"),
-        runId: "run-sub2api-sms",
-        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
-      }),
-      saveScreenshot: jest.fn().mockResolvedValue(null),
-      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
-    };
-    const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
-      callbackUrl: "https://chatgpt.com/",
-      tokens: {
-        accessToken: "access",
-        refreshToken: "refresh",
-        idToken: "id",
-        expiresIn: 3600,
-        accountId: "acc",
-      },
-    } as any);
-
-    const service = createService({ browserService });
-    const result = await service.runOnce({ config, oauthOnly: true });
-
-    expect(result.status).toBe("completed");
-    expect(runOAuthFlowSpy).toHaveBeenCalledTimes(1);
-    expect(runOAuthFlowSpy.mock.calls[0]?.[0]?.context.failFastOnPhoneVerification).toBe(false);
-  });
-
   it("fails when the flow never reaches OAuth callback or stores tokens", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
@@ -1029,6 +992,102 @@ describe("AutomationService.runOnce", () => {
     const result = await service.runOnce({ config, oauthOnly: true });
     expect(result.status).toBe("failed");
     expect(markMailboxDisabledOnVerificationTimeout).toHaveBeenCalledWith(
+      config,
+      mailboxAccount,
+      expect.any(Error),
+      expect.any(Object),
+    );
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("disables the selected OAuth mailbox when its one-time-code entry is unavailable", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "oauth-mailpool";
+
+    const page = { url: () => "https://auth.openai.com/log-in/password" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "stuck@example.com", poolEntryId: "oauth-entry-stuck" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxDisabledOnOAuthEmailOtpEntryUnavailable = jest.fn().mockResolvedValue(true);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-oauth-entry-unavailable"),
+        runId: "run-oauth-entry-unavailable",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new Error("OAuth 验证码登录入口未稳定出现"),
+    );
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxDisabledOnOAuthEmailOtpEntryUnavailable,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(markMailboxDisabledOnOAuthEmailOtpEntryUnavailable).toHaveBeenCalledWith(
+      config,
+      mailboxAccount,
+      expect.any(Error),
+      expect.any(Object),
+    );
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
+  it("disables the selected OAuth mailbox when OpenAI reports account_deactivated", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "oauth-mailpool";
+
+    const page = { url: () => "https://auth.openai.com/email-verification" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "deactivated@example.com", poolEntryId: "oauth-entry-deactivated" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxDisabledOnOpenAiAccountDeactivated = jest.fn().mockResolvedValue(true);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-account-deactivated"),
+        runId: "run-account-deactivated",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockRejectedValue(
+      new Error("OpenAI 账号已被停用（account_deactivated）"),
+    );
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxDisabledOnOpenAiAccountDeactivated,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(markMailboxDisabledOnOpenAiAccountDeactivated).toHaveBeenCalledWith(
       config,
       mailboxAccount,
       expect.any(Error),

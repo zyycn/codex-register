@@ -44,7 +44,7 @@ ProviderCredentialVault {
       credentialVault: true,
       browserAutomation: true,
       fingerprintBrowser: true,
-      proxyPolicy: "required",
+      proxyPolicy: "optional",
       exportFormats: ["sub2api-data-v1"],
     },
   };

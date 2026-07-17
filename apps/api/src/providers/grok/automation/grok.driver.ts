@@ -52,8 +52,8 @@ export const grokDriver: AutomationSourceDriver = {
     return "run";
   },
 
-  supportsJobPayload(payload, mode): boolean {
-    return (mode === "run" || mode === "oauth-only") && !payload.mailboxSource;
+  supportsJobPayload(_payload, mode): boolean {
+    return mode === "run" || mode === "oauth-only";
   },
 
   async run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome> {

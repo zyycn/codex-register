@@ -115,37 +115,46 @@ describe("MailProviderService", () => {
     });
   });
 
-  it("does not mutate local mailbox pools for Sub2API recovery mailboxes", async () => {
+  it("disables the selected OAuth mailbox when the one-time-code entry is unavailable", async () => {
     const resources = {
       applyMailInventory: jest.fn(),
-      markOAuthMailboxPoolEntryUsedById: jest.fn(),
-      markOAuthMailboxPoolEntryDisabledById: jest.fn(),
-      markOAuthMailboxPoolEntryCooldownById: jest.fn(),
+      markOAuthMailboxPoolEntryDisabledById: jest.fn().mockResolvedValue(undefined),
     } as any;
     const service = new MailProviderService(resources);
-    const config = { mail: { provider: "sub2api-error-mailpool" } } as any;
-    const mailbox = { email: "recover@example.com", poolEntryId: "sub2api:42" };
 
-    await service.markMailboxUsed(config, mailbox);
-    await expect(service.markMailboxDisabledOnPhoneRequired(
-      config,
-      mailbox,
-      new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
-    )).resolves.toBe(false);
-    await expect(service.markMailboxDisabledOnVerificationTimeout(
-      config,
-      mailbox,
-      new Error("等待邮箱验证码超时: recover@example.com"),
-    )).resolves.toBe(false);
-    await expect(service.markMailboxCooldownOnTerminalError(
-      config,
-      mailbox,
-      new MailboxTerminalError("provider_policy_block", {}),
-    )).resolves.toBe(false);
+    await expect(service.markMailboxDisabledOnOAuthEmailOtpEntryUnavailable(
+      { mail: { provider: "oauth-mailpool" } } as any,
+      { email: "stuck@example.com", poolEntryId: "entry-stuck" },
+      new Error("OAuth 验证码登录入口未稳定出现"),
+    )).resolves.toBe(true);
 
-    expect(resources.markOAuthMailboxPoolEntryUsedById).not.toHaveBeenCalled();
-    expect(resources.markOAuthMailboxPoolEntryDisabledById).not.toHaveBeenCalled();
-    expect(resources.markOAuthMailboxPoolEntryCooldownById).not.toHaveBeenCalled();
+    expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-stuck", {
+      reason: "oauth_email_otp_entry_unavailable",
+    });
+  });
+
+  it("disables the selected OAuth mailbox when OpenAI reports account_deactivated", async () => {
+    const resources = {
+      applyMailInventory: jest.fn(),
+      markOAuthMailboxPoolEntryDisabledById: jest.fn().mockResolvedValue(null),
+      ensureOAuthMailboxPoolEntryDisabled: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new MailProviderService(resources);
+
+    await expect(service.markMailboxDisabledOnOpenAiAccountDeactivated(
+      { mail: { provider: "oauth-mailpool" } } as any,
+      { email: "deactivated@example.com", poolEntryId: "entry-deactivated" },
+      new Error("OpenAI 账号已被停用（account_deactivated）"),
+    )).resolves.toBe(true);
+
+    expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-deactivated", {
+      reason: "openai_account_deactivated",
+    });
+    expect(resources.ensureOAuthMailboxPoolEntryDisabled).toHaveBeenCalledWith({
+      id: "entry-deactivated",
+      email: "deactivated@example.com",
+      reason: "openai_account_deactivated",
+    });
   });
 
   it("disables a mailpool mailbox when verification code times out", async () => {

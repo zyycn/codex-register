@@ -124,6 +124,25 @@ describe("NodeProxyService", () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps a direct connection when no proxy node is selected", async () => {
+    const settings = createSettings({
+      enabled: true,
+      controllerUrl: "http://127.0.0.1:9090",
+      secret: "",
+      selector: "GLOBAL",
+      selectors: ["GLOBAL"],
+      nodes: [
+        { name: "HK 01", enabled: false },
+        { name: "US 01", enabled: false },
+      ],
+    });
+    const fetchMock = jest.spyOn(globalThis, "fetch");
+    const service = new NodeProxyService(settings as any);
+
+    await expect(service.activateRandomNode()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("reports whether a node is currently checked", async () => {
     const settings = createSettings({
       enabled: true,

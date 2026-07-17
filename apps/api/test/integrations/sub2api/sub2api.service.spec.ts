@@ -358,70 +358,6 @@ describe("Sub2ApiService", () => {
     }));
   });
 
-  it("marks an account active and unschedulable for phone verification recovery failures", async () => {
-    const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({
-          id: 42,
-          name: "user@example.com",
-          platform: "openai",
-          type: "oauth",
-          status: "error",
-          notes: "keep me",
-          credentials: {
-            access_token: "old-access",
-            refresh_token: "old-refresh",
-          },
-          updated_at: "2026-05-28T12:00:00Z",
-        }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-    const service = new Sub2ApiService();
-
-    const result = await service.markAccountPhoneVerification({
-      apiUrl: "https://sub2api.example.com",
-      apiKey: "secret",
-      accountId: 42,
-    });
-
-    expect(result).toEqual(expect.objectContaining({
-      ok: true,
-      message: "已标记手机号验证",
-    }));
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
-    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ method: "GET" }));
-    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42");
-    expect(fetchMock.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ method: "PUT" }));
-    const payload = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body || "{}"));
-    expect(payload).toEqual(expect.objectContaining({
-      name: "user@example.com",
-      status: "active",
-      notes: "keep me",
-    }));
-    expect(payload).not.toHaveProperty("id");
-    expect(payload).not.toHaveProperty("platform");
-    expect(payload).not.toHaveProperty("updated_at");
-    expect(fetchMock.mock.calls[2]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/42/schedulable");
-    expect(fetchMock.mock.calls[2]?.[1]).toEqual(expect.objectContaining({
-      method: "POST",
-      body: JSON.stringify({ schedulable: false }),
-    }));
-  });
-
   it("does not create a duplicate when an existing remote account has no returned id", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -456,60 +392,6 @@ describe("Sub2ApiService", () => {
       syncStatus: "failed",
     }));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("lists errored OpenAI OAuth accounts from Sub2API", async () => {
-    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({
-        data: {
-          items: [
-            {
-              id: 42,
-              name: "user@example.com",
-              platform: "openai",
-              type: "oauth",
-              status: "error",
-              error_message: "429 Resource has been exhausted",
-              updated_at: "2026-05-27T10:00:00Z",
-            },
-          ],
-          total: 1,
-        },
-      }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-    const service = new Sub2ApiService();
-
-    const result = await service.listErroredOAuthAccounts({
-      apiUrl: "https://sub2api.example.com/",
-      apiKey: "secret",
-      page: 2,
-      pageSize: 50,
-    });
-
-    expect(result.total).toBe(1);
-    expect(result.items).toEqual([
-      {
-        id: 42,
-        email: "user@example.com",
-        platform: "openai",
-        type: "oauth",
-        status: "error",
-        errorMessage: "429 Resource has been exhausted",
-        updatedAt: "2026-05-27T10:00:00Z",
-      },
-    ]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://sub2api.example.com/api/v1/admin/accounts?page=2&page_size=50&platform=openai&type=oauth&status=error&sort_by=updated_at&sort_order=desc",
-      expect.objectContaining({
-        method: "GET",
-        headers: expect.objectContaining({
-          "x-api-key": "secret",
-        }),
-      }),
-    );
   });
 
   it("reports failure when an existing Sub2API account cannot be restored to schedulable", async () => {

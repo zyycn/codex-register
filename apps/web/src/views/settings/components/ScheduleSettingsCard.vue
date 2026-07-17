@@ -10,6 +10,7 @@ import BaseSelect from "@/components/ui/BaseSelect.vue";
 import BaseTimeInput from "@/components/ui/BaseTimeInput.vue";
 import type { ScheduleSettings } from "@/api/settings/type";
 import { scheduleModeOptions, scheduleUnitOptions } from "../constants";
+import ScheduleTargetFields from "./ScheduleTargetFields.vue";
 
 const props = defineProps<{
   modelValue: ScheduleSettings;
@@ -33,6 +34,13 @@ function normalizeMode(value: unknown): ScheduleSettings["mode"] {
     return value;
   }
   return "random";
+}
+
+function updateTarget(target: Pick<ScheduleSettings, "providerId" | "providerFlow">): void {
+  emit("update:modelValue", {
+    ...props.modelValue,
+    ...target,
+  });
 }
 
 const sequentialTaskIntervalMinutes = computed(() => {
@@ -77,19 +85,14 @@ const isContinuousMode = computed(() => {
       <div class="grid gap-3">
         <AppSubsection
           title="触发与检测"
-          description="3 类触发条件彼此独立；检测任务按各自周期运行。"
+          description="定时创建与短信库存触发彼此独立。"
           icon="icon-[mdi--toggle-switch-outline]"
         >
-        <div class="grid gap-3 lg:grid-cols-3">
+        <div class="grid gap-3 lg:grid-cols-2">
           <BaseCheckbox
             :model-value="props.modelValue.enabled"
             label="启用定时任务"
             @update:model-value="updateField('enabled', Boolean($event))"
-          />
-          <BaseCheckbox
-            :model-value="props.modelValue.sub2apiErrorMonitorEnabled"
-            label="异常号池自动恢复"
-            @update:model-value="updateField('sub2apiErrorMonitorEnabled', Boolean($event))"
           />
           <BaseCheckbox
             :model-value="props.modelValue.smsInventoryMonitorEnabled"
@@ -98,16 +101,9 @@ const isContinuousMode = computed(() => {
           />
         </div>
         <div class="mt-2 text-xs text-foreground-muted">
-          异常号池自动恢复和短信抢到号即触发可在定时任务关闭时独立运行，检测间隔独立于下方恢复任务策略。
+          短信抢到号即触发可在定时任务关闭时独立运行，检测间隔独立于下方任务策略。
         </div>
         <div class="mt-3 grid gap-4 lg:grid-cols-2">
-          <AppFormField label="异常账号检测间隔（分钟）">
-              <BaseInput
-                :model-value="props.modelValue.sub2apiErrorMonitorEveryMinutes"
-                type="number"
-                @update:model-value="updateField('sub2apiErrorMonitorEveryMinutes', Number($event))"
-              />
-          </AppFormField>
           <AppFormField label="短信库存检测间隔（秒）">
               <BaseInput
                 :model-value="props.modelValue.smsInventoryMonitorIntervalSeconds"
@@ -119,10 +115,16 @@ const isContinuousMode = computed(() => {
         </AppSubsection>
 
         <AppSubsection
-          title="恢复任务策略"
+          title="任务策略"
           description="控制任务创建频率、批量大小与队列执行方式。"
           icon="icon-[mdi--calendar-sync-outline]"
         >
+        <ScheduleTargetFields
+          :provider-id="props.modelValue.providerId"
+          :provider-flow="props.modelValue.providerFlow"
+          class="mb-4"
+          @update:target="updateTarget"
+        />
         <div class="grid gap-4 lg:grid-cols-5">
           <AppFormField label="执行间隔">
               <BaseInput

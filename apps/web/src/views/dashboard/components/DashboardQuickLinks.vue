@@ -5,7 +5,7 @@ import AppIcon from "@/components/AppIcon.vue";
 import AppSection from "@/components/page/AppSection.vue";
 
 const links = [
-  { to: "/resources", icon: "icon-[mdi--email-multiple-outline]", title: "邮箱资源", detail: "注册邮箱、OAuth 邮箱和恢复队列" },
+  { to: "/resources", icon: "icon-[mdi--email-multiple-outline]", title: "邮箱资源", detail: "注册邮箱与 OAuth 邮箱" },
   { to: "/settings?section=mail", icon: "icon-[mdi--email-fast-outline]", title: "邮件设置", detail: "验证码邮箱接口与域名" },
   { to: "/settings?section=sms", icon: "icon-[mdi--message-processing-outline]", title: "短信设置", detail: "接码供应商、国家与服务" },
   { to: "/settings?section=delivery", icon: "icon-[mdi--tray-arrow-up]", title: "交付设置", detail: "Sub2API 与 CPR 连接" },

@@ -13,22 +13,12 @@ export class MailProviderService {
   async create(
     config: AutomationConfig,
     logger: RunLogger | undefined,
-    options: { sub2apiAccountId?: number } = {},
   ): Promise<MailProvider | null> {
-    const resolvedMail = await this.resources.applyMailInventory(config.mail, {
-      sub2api: {
-        apiUrl: config.sub2apiApiUrl,
-        apiKey: config.sub2apiApiKey,
-      },
-      sub2apiAccountId: options.sub2apiAccountId,
-    });
+    const resolvedMail = await this.resources.applyMailInventory(config.mail);
     return createMailProvider({ ...config, mail: resolvedMail }, logger);
   }
 
   async markMailboxUsed(config: AutomationConfig, mailboxAccount: MailboxAccount): Promise<void> {
-    if (config.mail.provider === "sub2api-error-mailpool") {
-      return;
-    }
     if (config.mail.provider === "oauth-mailpool") {
       const poolEntryId = String(mailboxAccount?.poolEntryId || "").trim();
       if (!poolEntryId) {
@@ -54,9 +44,6 @@ export class MailProviderService {
     error: unknown,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider === "sub2api-error-mailpool") {
-      return false;
-    }
     if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
@@ -131,6 +118,38 @@ export class MailProviderService {
     );
   }
 
+  async markMailboxDisabledOnOAuthEmailOtpEntryUnavailable(
+    config: AutomationConfig,
+    mailboxAccount: MailboxAccount,
+    error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    return this.markMailboxDisabledForErrorCode(
+      config,
+      mailboxAccount,
+      error,
+      "oauth_email_otp_entry_unavailable",
+      "OAuth 一次性验证码登录入口不可用，已停用邮箱池条目",
+      logger,
+    );
+  }
+
+  async markMailboxDisabledOnOpenAiAccountDeactivated(
+    config: AutomationConfig,
+    mailboxAccount: MailboxAccount,
+    error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    return this.markMailboxDisabledForErrorCode(
+      config,
+      mailboxAccount,
+      error,
+      "openai_account_deactivated",
+      "OpenAI 账号已停用，已停用邮箱池条目",
+      logger,
+    );
+  }
+
   private async markMailboxDisabledForErrorCode(
     config: AutomationConfig,
     mailboxAccount: MailboxAccount,
@@ -139,9 +158,6 @@ export class MailProviderService {
     logMessage: string,
     logger?: RunLogger,
   ): Promise<boolean> {
-    if (config.mail.provider === "sub2api-error-mailpool") {
-      return false;
-    }
     if (!isMailboxPoolProvider(config.mail.provider)) {
       return false;
     }
@@ -157,9 +173,16 @@ export class MailProviderService {
     }
 
     if (target.kind === "oauth-mailbox") {
-      await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
+      const updated = await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
         reason: errorInfo.code,
       });
+      if (updated === null) {
+        await this.resources.ensureOAuthMailboxPoolEntryDisabled({
+          id: target.id,
+          email: target.email,
+          reason: errorInfo.code,
+        });
+      }
     } else {
       await this.resources.markMailboxPoolEntryDisabledByEmail(target.email, {
         reason: errorInfo.code,
@@ -175,7 +198,7 @@ export class MailProviderService {
 }
 
 function isMailboxPoolProvider(provider: string): boolean {
-  return provider === "mailpool" || provider === "oauth-mailpool" || provider === "sub2api-error-mailpool";
+  return provider === "mailpool" || provider === "oauth-mailpool";
 }
 
 function resolveMailboxPoolTarget(
@@ -186,7 +209,7 @@ function resolveMailboxPoolTarget(
   if (!email) {
     return null;
   }
-  if (config.mail.provider === "oauth-mailpool" || config.mail.provider === "sub2api-error-mailpool") {
+  if (config.mail.provider === "oauth-mailpool") {
     const id = String(mailboxAccount?.poolEntryId || "").trim();
     return id ? { kind: "oauth-mailbox", email, id } : null;
   }

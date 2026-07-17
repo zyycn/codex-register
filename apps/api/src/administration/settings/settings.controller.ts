@@ -33,6 +33,7 @@ import {
   normalizeScheduleMode,
   normalizeScheduleIntervalForMode,
   normalizeRuntimeScheduleConfig,
+  normalizeRuntimeScheduleTarget,
   RUNTIME_AUTOMATION_SETTINGS_KEY,
   RUNTIME_CPR_IMPORT_SETTINGS_KEY,
   RUNTIME_MAIL_SETTINGS_KEY,
@@ -436,12 +437,13 @@ export class SettingsController {
       Math.round(Number(body.sequentialTaskIntervalMinutes || 5)),
     );
     const mode = normalizeScheduleMode(body.mode);
+    const target = normalizeRuntimeScheduleTarget(body.providerId, body.providerFlow);
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
-      sub2apiErrorMonitorEnabled: Boolean(body.sub2apiErrorMonitorEnabled),
-      sub2apiErrorMonitorEveryMinutes: Math.max(1, Math.round(Number(body.sub2apiErrorMonitorEveryMinutes || 10))),
       smsInventoryMonitorEnabled: Boolean(body.smsInventoryMonitorEnabled),
       smsInventoryMonitorIntervalSeconds: Math.max(2, Math.round(Number(body.smsInventoryMonitorIntervalSeconds || 2))),
+      providerId: target.providerId,
+      providerFlow: target.providerFlow,
       unit,
       every: normalizeScheduleIntervalForMode(
         Math.max(1, Math.round(Number(body.every || 1))),

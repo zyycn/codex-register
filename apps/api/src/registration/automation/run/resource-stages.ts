@@ -293,6 +293,28 @@ export async function markMailboxFailureStage(params: {
     ),
     logger,
   });
+  await markMailboxFailureDisposition({
+    label: "OAuth 登录入口异常邮箱停用标记失败",
+    mailboxAccount: identity.mailboxAccount,
+    execute: () => mailProviderService.markMailboxDisabledOnOAuthEmailOtpEntryUnavailable(
+      config,
+      identity.mailboxAccount as MailboxAccount,
+      error,
+      logger,
+    ),
+    logger,
+  });
+  await markMailboxFailureDisposition({
+    label: "OpenAI 账号停用邮箱标记失败",
+    mailboxAccount: identity.mailboxAccount,
+    execute: () => mailProviderService.markMailboxDisabledOnOpenAiAccountDeactivated(
+      config,
+      identity.mailboxAccount as MailboxAccount,
+      error,
+      logger,
+    ),
+    logger,
+  });
 }
 
 export async function releasePreparedResourcesStage(params: {

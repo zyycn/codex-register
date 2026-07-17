@@ -61,9 +61,7 @@ export class AutomationRunPipeline {
       ? this.smsProviderService.consumeActivationReservation(smsActivationReservationId, config, logger)
       : null;
     const mailProvider: MailProvider | null = hasRunStage(sourcePlan, "mailbox")
-      ? await this.mailProviderService.create(config, logger, {
-        sub2apiAccountId: options.sub2apiAccountId,
-      })
+      ? await this.mailProviderService.create(config, logger)
       : null;
     const smsActivationBroker: SmsActivationBroker | null = consumedSmsReservation?.broker ?? (!smsActivationReservationId && hasRunStage(sourcePlan, "sms-preflight")
       ? this.smsProviderService.create(config, logger)

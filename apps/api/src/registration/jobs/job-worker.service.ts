@@ -4,13 +4,13 @@ import {
   applyRuntimeOverrides,
   loadConfigFromEnv,
 } from "../../platform/config/automation-config";
+import type { JobPayload } from "../automation/automation.types";
 import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY,
-  RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
   RuntimeScheduleConfig,
   RuntimeScheduleCursor,
   RuntimeSettingsService,
@@ -104,15 +104,8 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         defaultRuntimeScheduleConfig(),
       ),
     );
-    if (!config.enabled && !config.sub2apiErrorMonitorEnabled && !config.smsInventoryMonitorEnabled) {
+    if (!config.enabled && !config.smsInventoryMonitorEnabled) {
       return;
-    }
-
-    if (config.sub2apiErrorMonitorEnabled) {
-      const dispatched = await this.processSub2ApiErrorMonitor(now, config);
-      if (dispatched) {
-        return;
-      }
     }
 
     if (config.smsInventoryMonitorEnabled) {
@@ -152,7 +145,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (slot.mode === "random") {
-      await this.processRandomScheduleSlot(now, slot, cursor);
+      await this.processRandomScheduleSlot(now, slot, cursor, config);
       return;
     }
 
@@ -191,6 +184,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       name: `Schedule-${slot.slotKey}`,
       mode: slot.mode === "sequential" ? "sequential" : slot.count > 1 ? "parallel" : "sequential",
       count: slot.count,
+      payload: buildScheduleJobPayload(config),
       worker: await this.jobs.getWorkerSnapshot(),
       ...(completionTarget ? { completionTarget } : {}),
     });
@@ -203,87 +197,6 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       updatedAt: now.toISOString(),
       skippedReason: "",
     });
-  }
-
-  private async processSub2ApiErrorMonitor(now: Date, config: RuntimeScheduleConfig): Promise<boolean> {
-    if (!isWithinScheduleWindow(now, config)) {
-      return false;
-    }
-
-    const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY,
-      {
-        lastSlotKey: "",
-        lastCheckedAt: "",
-        pendingSlotKey: "",
-        scheduledAt: "",
-        nextAdvanceMs: 0,
-        skippedReason: "",
-        updatedAt: "",
-      },
-    );
-    const lastCheckedAt = parseScheduleDate(cursor.lastCheckedAt);
-    const intervalMs = Math.max(1, Math.round(Number(config.sub2apiErrorMonitorEveryMinutes || 10))) * 60_000;
-    if (lastCheckedAt && now.getTime() - lastCheckedAt.getTime() < intervalMs) {
-      return false;
-    }
-
-    const activeOrPending = await this.jobs.countActiveOrPendingJobs();
-    if (activeOrPending > 0) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        ...cursor,
-        lastCheckedAt: cursor.lastCheckedAt || "",
-        updatedAt: now.toISOString(),
-        skippedReason: "active-or-pending-jobs",
-      });
-      return false;
-    }
-
-    const requestedCount = config.mode === "random" ? 1 : Math.max(1, Math.round(Number(config.count || 1)));
-    const accounts = typeof this.jobs.listSub2ApiErrorRecoveryAccounts === "function"
-      ? await this.jobs.listSub2ApiErrorRecoveryAccounts(requestedCount)
-      : [];
-    if (accounts.length === 0) {
-      await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-        ...cursor,
-        lastCheckedAt: now.toISOString(),
-        pendingSlotKey: "",
-        scheduledAt: now.toISOString(),
-        nextAdvanceMs: cursor.nextAdvanceMs ?? 0,
-        updatedAt: now.toISOString(),
-        skippedReason: "sub2api-error-empty",
-      });
-      return false;
-    }
-
-    const jobPayloads = accounts.map(account => ({
-      oauthOnly: true,
-      mailboxSource: "sub2api-error" as const,
-      sub2apiAccountId: account.id,
-      sub2apiAccountEmail: account.email,
-    }));
-    await this.jobs.createBatch({
-      name: `Sub2API-Recovery-${formatLocalSlotKey(now)}`,
-      mode: config.mode === "sequential" || config.mode === "random" ? "sequential" : config.count > 1 ? "parallel" : "sequential",
-      count: jobPayloads.length,
-      payload: {
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      },
-      jobPayloads,
-      worker: await this.jobs.getWorkerSnapshot(),
-    });
-
-    await this.settings.setJson(RUNTIME_SUB2API_ERROR_SCHEDULE_CURSOR_SETTINGS_KEY, {
-      ...cursor,
-      lastCheckedAt: now.toISOString(),
-      pendingSlotKey: "",
-      scheduledAt: now.toISOString(),
-      nextAdvanceMs: 0,
-      updatedAt: now.toISOString(),
-      skippedReason: "",
-    });
-    return true;
   }
 
   private async processSmsInventoryMonitor(now: Date, config: RuntimeScheduleConfig): Promise<boolean> {
@@ -326,6 +239,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     try {
       reservedBatch = await this.jobs.createSmsActivationReservedBatch({
         slotKey,
+        payload: buildScheduleJobPayload(config),
         worker: await this.jobs.getWorkerSnapshot(),
         ...(completionTarget ? { completionTarget } : {}),
       });
@@ -410,6 +324,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     now: Date,
     slot: ResolvedScheduleSlot,
     cursor: RuntimeScheduleCursor,
+    config: RuntimeScheduleConfig,
   ): Promise<void> {
     const dispatchedCount = cursor.pendingSlotKey === slot.slotKey
       ? clampScheduleCount(cursor.randomDispatchedCount, 0, slot.count)
@@ -453,6 +368,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       name: formatScheduleBatchName(slot, nextDispatchedCount),
       mode: "sequential",
       count: 1,
+      payload: buildScheduleJobPayload(config),
       worker: await this.jobs.getWorkerSnapshot(),
       ...(completionTarget ? { completionTarget } : {}),
     });
@@ -534,6 +450,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       name: `Continuous-${formatLocalSlotKey(now)}`,
       mode: config.count > 1 ? "parallel" : "sequential",
       count: config.count,
+      payload: buildScheduleJobPayload(config),
       worker: await this.jobs.getWorkerSnapshot(),
       ...(completionTarget ? { completionTarget } : {}),
     });
@@ -650,6 +567,25 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       count: Math.max(1, Math.round(Number(count || 1))),
     };
   }
+}
+
+function buildScheduleJobPayload(config: RuntimeScheduleConfig): JobPayload {
+  if (config.providerId === "openai" && config.providerFlow === "oauth-only") {
+    return {
+      providerId: "openai",
+      providerFlow: "codex-oauth",
+      oauthOnly: true,
+      oauthMailboxOnly: true,
+    };
+  }
+
+  return {
+    providerId: config.providerId,
+    providerFlow: config.providerFlow,
+    ...(config.providerId === "grok" && config.providerFlow === "oauth-only"
+      ? { oauthOnly: true }
+      : {}),
+  };
 }
 
 type ResolvedScheduleSlot = {

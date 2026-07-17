@@ -163,7 +163,7 @@ async function launchCloakBrowserContext({
       headless: false,
       args: launchArgs,
       geoip,
-      locale: geoip ? undefined : config.browser.locale,
+      locale: config.browser.locale,
       viewport: null,
       humanize: Boolean(config.package.cloakbrowser.humanize),
       humanPreset: config.package.cloakbrowser.humanPreset,

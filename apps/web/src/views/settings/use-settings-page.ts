@@ -99,10 +99,10 @@ export function useSettingsPage() {
   });
   const scheduleSettings = ref<ScheduleSettings>({
     enabled: false,
-    sub2apiErrorMonitorEnabled: false,
-    sub2apiErrorMonitorEveryMinutes: 10,
     smsInventoryMonitorEnabled: false,
     smsInventoryMonitorIntervalSeconds: 2,
+    providerId: "grok",
+    providerFlow: "oauth-only",
     unit: "minutes",
     every: 60,
     count: 1,
@@ -511,10 +511,10 @@ export function useSettingsPage() {
     try {
       const savedScheduleSettings = await updateScheduleSettings({
         enabled: scheduleSettings.value.enabled,
-        sub2apiErrorMonitorEnabled: scheduleSettings.value.sub2apiErrorMonitorEnabled,
-        sub2apiErrorMonitorEveryMinutes: Math.max(1, Math.round(Number(scheduleSettings.value.sub2apiErrorMonitorEveryMinutes || 10))),
         smsInventoryMonitorEnabled: scheduleSettings.value.smsInventoryMonitorEnabled,
         smsInventoryMonitorIntervalSeconds: Math.max(2, Math.round(Number(scheduleSettings.value.smsInventoryMonitorIntervalSeconds || 2))),
+        providerId: scheduleSettings.value.providerId,
+        providerFlow: scheduleSettings.value.providerFlow,
         unit: scheduleSettings.value.unit,
         every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
         count: Math.max(1, Math.round(Number(scheduleSettings.value.count || 1))),

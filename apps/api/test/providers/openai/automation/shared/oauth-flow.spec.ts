@@ -495,6 +495,22 @@ describe("detectOAuthPageState", () => {
       }),
     ).resolves.toBe("unsupported_country");
   });
+
+  it("detects account-deactivated OAuth pages before retrying the flow", async () => {
+    const page = buildPage("https://auth.openai.com/email-verification", [], {
+      evaluateResult: "身份验证错误\n该账户已被删除或停用。\n错误代码：account_deactivated",
+    });
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("account_deactivated");
+  });
 });
 
 describe("generateOAuthStart", () => {
@@ -1458,6 +1474,19 @@ describe("waitForOAuthOtpSubmissionTransition", () => {
       waitForOAuthOtpSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 100),
     ).rejects.toThrow("OAuth 邮箱验证码提交未推进");
   });
+
+  it("stops immediately when OTP submission reaches an account-deactivated page", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/email-verification"),
+      evaluate: jest.fn(async () => "身份验证错误\n该账户已被删除或停用。\n错误代码：account_deactivated"),
+      $: jest.fn(async () => null),
+    };
+
+    await expect(
+      waitForOAuthOtpSubmissionTransition(asOAuthPage(page), "/sign-in-with-chatgpt/codex/consent", 500),
+    ).rejects.toThrow("OpenAI 账号已被停用（account_deactivated）");
+  });
 });
 
 describe("waitForOAuthEmailSubmissionTransition", () => {
@@ -1506,6 +1535,35 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
     await expect(
       waitForOAuthPasswordOtpSwitchReady(asOAuthPage(page), 1200),
     ).resolves.toBe("switch_ready");
+  });
+
+  it("recognizes the live Log in with a one-time code entry", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      waitForLoadState: jest.fn(async () => undefined),
+      url: jest.fn(() => "https://auth.openai.com/log-in/password"),
+      evaluate: jest.fn(async (_callback: unknown, patterns?: string[]) => {
+        return Array.isArray(patterns) ? patterns.includes("one-time code") : "";
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (!["input[name='password']", "input[name='new-password']", "input[type='password']"].includes(selector)) {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 10, height: 10 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(
+      waitForOAuthPasswordOtpSwitchReady(asOAuthPage(page), 1200),
+    ).resolves.toBe("switch_ready");
+    expect(page.evaluate).toHaveBeenCalledWith(
+      expect.any(Function),
+      expect.arrayContaining(["one-time code"]),
+    );
   });
 
   it("skips the click when the page has already advanced into email_otp", async () => {

@@ -166,6 +166,26 @@ describe("automation error info", () => {
     );
   });
 
+  it("classifies an unavailable OAuth one-time-code entry as a mailbox-retirement failure", () => {
+    expect(classifyAutomationError("OAuth 验证码登录入口未稳定出现")).toEqual(
+      expect.objectContaining({
+        code: "oauth_email_otp_entry_unavailable",
+        category: "ui",
+        retryable: false,
+      }),
+    );
+  });
+
+  it("classifies account-deactivated OAuth pages as terminal provider failures", () => {
+    expect(classifyAutomationError("OpenAI 账号已被停用（account_deactivated）")).toEqual(
+      expect.objectContaining({
+        code: "openai_account_deactivated",
+        category: "provider",
+        retryable: false,
+      }),
+    );
+  });
+
   it("classifies OAuth phone OTP submission failures as retryable phone errors", () => {
     expect(classifyAutomationError("OAuth 手机验证码提交未通过: stalled")).toEqual(
       expect.objectContaining({

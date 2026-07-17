@@ -129,7 +129,7 @@ function delayLabel(name: string): string {
   <AppSection
     class="flex h-full min-h-0 w-full flex-col"
     title="节点代理"
-    description="连接 Clash 或 Mihomo 控制接口；每轮任务只从已启用节点中随机选择。"
+    description="连接 Clash 或 Mihomo 控制接口；有启用节点时随机选择，未启用或未选择时直接连接。"
     icon="icon-[mdi--transit-connection-variant]"
     body-class="flex min-h-0 flex-1 flex-col"
   >

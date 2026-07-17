@@ -622,10 +622,10 @@ describe("SettingsController", () => {
 
     await expect(controller.getSchedule()).resolves.toEqual({
       enabled: false,
-      sub2apiErrorMonitorEnabled: false,
-      sub2apiErrorMonitorEveryMinutes: 10,
       smsInventoryMonitorEnabled: false,
       smsInventoryMonitorIntervalSeconds: 2,
+      providerId: "grok",
+      providerFlow: "oauth-only",
       unit: "minutes",
       every: 60,
       count: 1,
@@ -644,10 +644,10 @@ describe("SettingsController", () => {
 
     const result = await controller.updateSchedule({
       enabled: true,
-      sub2apiErrorMonitorEnabled: true,
-      sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
       smsInventoryMonitorIntervalSeconds: 2,
+      providerId: "openai",
+      providerFlow: "codex-oauth",
       unit: "hours",
       every: 2,
       count: 3,
@@ -659,10 +659,10 @@ describe("SettingsController", () => {
 
     expect(result).toEqual({
       enabled: true,
-      sub2apiErrorMonitorEnabled: true,
-      sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
       smsInventoryMonitorIntervalSeconds: 2,
+      providerId: "openai",
+      providerFlow: "codex-oauth",
       unit: "hours",
       every: 2,
       count: 3,
@@ -673,10 +673,10 @@ describe("SettingsController", () => {
     });
     expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
       enabled: true,
-      sub2apiErrorMonitorEnabled: true,
-      sub2apiErrorMonitorEveryMinutes: 15,
       smsInventoryMonitorEnabled: true,
       smsInventoryMonitorIntervalSeconds: 2,
+      providerId: "openai",
+      providerFlow: "codex-oauth",
       unit: "hours",
       every: 2,
       count: 3,
@@ -708,6 +708,30 @@ describe("SettingsController", () => {
     expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
       smsInventoryMonitorEnabled: true,
       smsInventoryMonitorIntervalSeconds: 2,
+    }));
+  });
+
+  it("persists OpenAI OAuth-only schedules", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      setJson,
+    } as any);
+
+    const result = await controller.updateSchedule({
+      enabled: true,
+      providerId: "openai",
+      providerFlow: "oauth-only",
+      unit: "minutes",
+      every: 30,
+      count: 1,
+      mode: "random",
+      windowStart: "",
+      windowEnd: "",
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      providerId: "openai",
+      providerFlow: "oauth-only",
     }));
   });
 

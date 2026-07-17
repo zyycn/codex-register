@@ -6,21 +6,20 @@ export class UpdateScheduleDto {
 
   @IsOptional()
   @IsBoolean()
-  sub2apiErrorMonitorEnabled?: boolean;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  sub2apiErrorMonitorEveryMinutes?: number;
-
-  @IsOptional()
-  @IsBoolean()
   smsInventoryMonitorEnabled?: boolean;
 
   @IsOptional()
   @IsInt()
   @Min(2)
   smsInventoryMonitorIntervalSeconds?: number;
+
+  @IsOptional()
+  @IsIn(["grok", "openai"])
+  providerId?: "grok" | "openai";
+
+  @IsOptional()
+  @IsIn(["oauth-only", "full", "codex-oauth"])
+  providerFlow?: "oauth-only" | "full" | "codex-oauth";
 
   @IsIn(["minutes", "hours"])
   unit!: "minutes" | "hours";

@@ -403,10 +403,10 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
 
 export function normalizeMailProvider(value: unknown): string {
   const provider = String(value || "mailpool").trim().toLowerCase();
-  if (provider === "cfworker" || provider === "mailpool" || provider === "oauth-mailpool" || provider === "sub2api-error-mailpool" || provider === "memory") {
+  if (provider === "cfworker" || provider === "mailpool" || provider === "oauth-mailpool" || provider === "memory") {
     return provider;
   }
-  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / oauth-mailpool / sub2api-error-mailpool / memory。`);
+  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / oauth-mailpool / memory。`);
 }
 
 function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig {

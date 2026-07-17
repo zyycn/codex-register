@@ -208,6 +208,11 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:30-1/2",
       mode: "sequential",
       count: 1,
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
@@ -269,6 +274,11 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:30-2/2",
       mode: "sequential",
       count: 1,
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
@@ -395,6 +405,11 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:00",
       mode: "sequential",
       count: 1,
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
@@ -529,6 +544,11 @@ describe("JobWorkerService.execute", () => {
       name: "Continuous-2026-04-15T09:34",
       mode: "parallel",
       count: 2,
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
@@ -691,195 +711,17 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:30",
       mode: "sequential",
       count: 3,
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
     });
 
     (Math.random as jest.Mock).mockRestore();
-  });
-
-  it("creates Sub2API recovery batches when error monitoring is enabled even if regular schedule is disabled", async () => {
-    const jobs = {
-      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
-      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
-      createBatch: jest.fn().mockResolvedValue({ id: "batch-sub2api-error" }),
-      listSub2ApiErrorRecoveryAccounts: jest.fn().mockResolvedValue([
-        {
-          id: 101,
-          email: "first-error@example.com",
-          platform: "openai",
-          type: "oauth",
-          status: "error",
-          errorMessage: "token revoked",
-          updatedAt: "2026-04-15T01:00:00.000Z",
-        },
-        {
-          id: 102,
-          email: "second-error@example.com",
-          platform: "openai",
-          type: "oauth",
-          status: "error",
-          errorMessage: "429",
-          updatedAt: "2026-04-15T01:01:00.000Z",
-        },
-        {
-          id: 103,
-          email: "third-error@example.com",
-          platform: "openai",
-          type: "oauth",
-          status: "error",
-          errorMessage: "token refresh failed",
-          updatedAt: "2026-04-15T01:02:00.000Z",
-        },
-      ]),
-    };
-    const settings = {
-      getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
-          return {
-            enabled: false,
-            sub2apiErrorMonitorEnabled: true,
-            sub2apiErrorMonitorEveryMinutes: 10,
-            unit: "minutes",
-            every: 60,
-            count: 3,
-            mode: "sequential",
-            windowStart: "09:00",
-            windowEnd: "18:00",
-          };
-        }
-        if (key === "runtime_sub2api_error_schedule_cursor") {
-          return { lastSlotKey: "", lastCheckedAt: "" };
-        }
-        return fallback;
-      }),
-      setJson: jest.fn().mockResolvedValue(undefined),
-    };
-    const service = new JobWorkerService(jobs as any, settings as any);
-
-    await service.processScheduledRuntime(new Date("2026-04-15T09:10:00+08:00"));
-
-    expect(jobs.listSub2ApiErrorRecoveryAccounts).toHaveBeenCalledWith(3);
-    expect(jobs.createBatch).toHaveBeenCalledWith({
-      name: "Sub2API-Recovery-2026-04-15T09:10",
-      mode: "sequential",
-      count: 3,
-      payload: {
-        oauthOnly: true,
-        mailboxSource: "sub2api-error",
-      },
-      jobPayloads: [
-        {
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 101,
-          sub2apiAccountEmail: "first-error@example.com",
-        },
-        {
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 102,
-          sub2apiAccountEmail: "second-error@example.com",
-        },
-        {
-          oauthOnly: true,
-          mailboxSource: "sub2api-error",
-          sub2apiAccountId: 103,
-          sub2apiAccountEmail: "third-error@example.com",
-        },
-      ],
-      worker: {
-        intervalMs: 0,
-      },
-    });
-    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sub2api_error_schedule_cursor", expect.objectContaining({
-      lastCheckedAt: "2026-04-15T01:10:00.000Z",
-      skippedReason: "",
-    }));
-  });
-
-  it("does not create Sub2API recovery batches when the errored account pool has no available accounts", async () => {
-    const jobs = {
-      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
-      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
-      createBatch: jest.fn(),
-      listSub2ApiErrorRecoveryAccounts: jest.fn().mockResolvedValue([]),
-    };
-    const settings = {
-      getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
-          return {
-            enabled: false,
-            sub2apiErrorMonitorEnabled: true,
-            sub2apiErrorMonitorEveryMinutes: 10,
-            unit: "minutes",
-            every: 18,
-            count: 3,
-            mode: "sequential",
-            windowStart: "09:00",
-            windowEnd: "18:00",
-          };
-        }
-        if (key === "runtime_sub2api_error_schedule_cursor") {
-          return { lastSlotKey: "", lastCheckedAt: "" };
-        }
-        return fallback;
-      }),
-      setJson: jest.fn().mockResolvedValue(undefined),
-    };
-    const service = new JobWorkerService(jobs as any, settings as any);
-
-    await service.processScheduledRuntime(new Date("2026-04-15T09:18:00+08:00"));
-
-    expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sub2api_error_schedule_cursor", expect.objectContaining({
-      lastCheckedAt: "2026-04-15T01:18:00.000Z",
-      skippedReason: "sub2api-error-empty",
-    }));
-  });
-
-  it("does not check Sub2API error accounts before the monitor interval elapses", async () => {
-    const jobs = {
-      getWorkerSnapshot: jest.fn().mockResolvedValue({ intervalMs: 0 }),
-      countActiveOrPendingJobs: jest.fn().mockResolvedValue(0),
-      createBatch: jest.fn(),
-      listSub2ApiErrorRecoveryAccounts: jest.fn(),
-    };
-    const settings = {
-      getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
-          return {
-            enabled: false,
-            sub2apiErrorMonitorEnabled: true,
-            sub2apiErrorMonitorEveryMinutes: 10,
-            unit: "minutes",
-            every: 60,
-            count: 2,
-            mode: "sequential",
-            windowStart: "09:00",
-            windowEnd: "18:00",
-          };
-        }
-        if (key === "runtime_sub2api_error_schedule_cursor") {
-          return {
-            lastSlotKey: "",
-            lastCheckedAt: "2026-04-15T01:10:00.000Z",
-            skippedReason: "",
-            updatedAt: "2026-04-15T01:10:00.000Z",
-          };
-        }
-        return fallback;
-      }),
-      setJson: jest.fn().mockResolvedValue(undefined),
-    };
-    const service = new JobWorkerService(jobs as any, settings as any);
-
-    await service.processScheduledRuntime(new Date("2026-04-15T09:15:00+08:00"));
-
-    expect(jobs.listSub2ApiErrorRecoveryAccounts).not.toHaveBeenCalled();
-    expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).not.toHaveBeenCalled();
   });
 
   it("creates a runtime batch immediately after SMS inventory monitor reserves a number", async () => {
@@ -905,7 +747,6 @@ describe("JobWorkerService.execute", () => {
         if (key === "runtime_schedule_config") {
           return {
             enabled: false,
-            sub2apiErrorMonitorEnabled: false,
             smsInventoryMonitorEnabled: true,
             smsInventoryMonitorIntervalSeconds: 2,
             unit: "minutes",
@@ -929,6 +770,11 @@ describe("JobWorkerService.execute", () => {
 
     expect(jobs.createSmsActivationReservedBatch).toHaveBeenCalledWith({
       slotKey: "2026-04-15T09:18",
+      payload: {
+        providerId: "grok",
+        providerFlow: "oauth-only",
+        oauthOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },
@@ -954,7 +800,6 @@ describe("JobWorkerService.execute", () => {
         if (key === "runtime_schedule_config") {
           return {
             enabled: true,
-            sub2apiErrorMonitorEnabled: false,
             smsInventoryMonitorEnabled: true,
             smsInventoryMonitorIntervalSeconds: 2,
             unit: "minutes",
@@ -1017,6 +862,8 @@ describe("JobWorkerService.execute", () => {
         if (key === "runtime_schedule_config") {
           return {
             enabled: true,
+            providerId: "openai",
+            providerFlow: "oauth-only",
             unit: "minutes",
             every: 18,
             count: 3,
@@ -1041,6 +888,12 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:18",
       mode: "sequential",
       count: 3,
+      payload: {
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+        oauthOnly: true,
+        oauthMailboxOnly: true,
+      },
       worker: {
         intervalMs: 0,
       },

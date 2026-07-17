@@ -234,7 +234,11 @@ const OAUTH_OTP_LOGIN_TEXTS = [
   "一次性验证码登录",
   "one-time passcode",
   "one time passcode",
+  "one-time code",
+  "one time code",
   "email code",
+  "使用一次性代码登录",
+  "一次性代码登录",
   "验证码登录",
 ];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
@@ -509,6 +513,7 @@ type OAuthPageState =
   | "authorize_blocked"
   | "add_phone"
   | "phone_verification"
+  | "account_deactivated"
   | "unsupported_country"
   | "about_you"
   | "cloudflare"
@@ -560,6 +565,8 @@ async function handleOAuthState(params: OAuthStateHandlerParams & {
       return handleOAuthAddPhoneState(shared);
     case "phone_verification":
       return handleOAuthPhoneVerificationState(shared);
+    case "account_deactivated":
+      return handleOAuthAccountDeactivatedState(shared);
     case "unsupported_country":
       return handleOAuthUnsupportedCountryState(shared);
     case "about_you":
@@ -1451,6 +1458,25 @@ async function handleOAuthUnsupportedCountryState(params: OAuthStateHandlerParam
   throw new Error("OAuth 国家/地区不支持（unsupported_country_region_territory）");
 }
 
+async function handleOAuthAccountDeactivatedState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  const title = await params.oauthPage.title().catch(() => "");
+  const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
+  await recordPageSnapshot(params.oauthPage, {
+    label: "oauth-account-deactivated",
+    level: "error",
+    emoji: "⛔",
+    message: "OpenAI 账号已被停用",
+    meta: {
+      url: params.oauthPage.url(),
+      title,
+      body: summarizeDiagnosticText(body),
+      errorCode: "account_deactivated",
+    },
+  });
+  await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-account-deactivated-${params.stepIndex + 1}`).catch(() => {});
+  throw new Error("OpenAI 账号已被停用（account_deactivated）");
+}
+
 async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth AboutYou 填写", async () => {
     await completeAboutYou({
@@ -1815,6 +1841,12 @@ export async function detectOAuthPageState(
   }
 
   if (
+    isOAuthAccountDeactivatedText(pageText)
+  ) {
+    return "account_deactivated";
+  }
+
+  if (
     pageText.includes("unsupported_country_region_territory")
     || pageText.includes("country, region, or territory not supported")
   ) {
@@ -1880,6 +1912,9 @@ export async function waitForOAuthOtpSubmissionTransition(
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    if (isOAuthAccountDeactivatedText(await readOAuthPageText(page))) {
+      throw new Error("OpenAI 账号已被停用（account_deactivated）");
+    }
     const currentUrl = String(page.url?.() || "").trim();
 
     if (
@@ -2331,6 +2366,13 @@ async function readOAuthPageText(page: AutomationPage): Promise<string> {
     .evaluate(() => String(document.body?.innerText || ""))
     .catch(() => "");
   return String(value || "").toLowerCase();
+}
+
+function isOAuthAccountDeactivatedText(pageText: string): boolean {
+  return pageText.includes("account_deactivated")
+    || pageText.includes("该账户已被删除或停用")
+    || pageText.includes("账户已被删除或停用")
+    || pageText.includes("account has been deleted or deactivated");
 }
 
 async function isOAuthEmailOtpPage(page: AutomationPage, probeTimeoutMs: number): Promise<boolean> {

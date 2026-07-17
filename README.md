@@ -76,7 +76,7 @@ pnpm web:dev
 - `/providers/grok/accounts`：Grok 账号池
 - `/providers/grok/delivery`：Grok 凭据交付
 - `/providers/openai/codex-oauth`：OpenAI Codex OAuth
-- `/resources`：注册邮箱、OAuth 邮箱与恢复队列
+- `/resources`：注册邮箱与 OAuth 邮箱
 - `/settings`：邮件、短信、交付、节点代理与定时任务
 - `/runs`：运行档案与完整轨迹
 

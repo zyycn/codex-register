@@ -78,9 +78,9 @@ export class GrokReadinessAdapter implements GrokReadinessPort {
       {
         id: "proxy",
         label: "节点代理",
-        ready: proxyReady,
-        blocking: true,
-        detail: proxyReady ? "已启用并选择可用节点" : "Grok 强制要求启用节点代理",
+        ready: true,
+        blocking: false,
+        detail: proxyReady ? "已启用并选择可用节点" : "未启用节点，任务将直接连接",
       },
       {
         id: "sub2api",
