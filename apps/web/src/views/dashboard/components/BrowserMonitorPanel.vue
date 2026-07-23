@@ -116,9 +116,9 @@ watch(
               </div>
             </div>
             <BaseButton
-              variant="outline"
+              variant="primary"
               size="sm"
-              class="pointer-events-auto min-h-8 w-auto shrink-0 bg-black/40 px-2.5 text-xs text-white shadow-[4px_4px_9px_rgba(0,0,0,0.35),-3px_-3px_8px_rgba(255,255,255,0.12)] backdrop-blur-md hover:bg-black/50 active:shadow-[inset_4px_4px_8px_rgba(0,0,0,0.45),inset_-3px_-3px_7px_rgba(255,255,255,0.1)]"
+              class="pointer-events-auto min-h-8 w-auto shrink-0 px-2.5 text-xs"
               :loading="props.takeoverPending"
               @click.stop="openTakeover(preview)"
             >

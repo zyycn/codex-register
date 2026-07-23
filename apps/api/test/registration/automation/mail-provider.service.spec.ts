@@ -3,6 +3,7 @@ import { MailboxTerminalError } from "../../../src/registration/automation/mail/
 
 describe("MailProviderService", () => {
   const config = {
+    providerId: "openai",
     mail: {
       provider: "mailpool",
     },
@@ -30,7 +31,7 @@ describe("MailProviderService", () => {
     expect(resources.markMailboxPoolDomainCooldownByEmail).toHaveBeenCalledWith("alias@example.com", {
       cooldownMs: 30 * 60 * 1000,
       reason: "provider_policy_block",
-    });
+    }, "openai");
     expect(resources.markMailboxPoolEntryCooldownByEmail).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith("邮箱命中风控告警，已进入 30 分钟冷却", expect.objectContaining({
       email: "alias@example.com",
@@ -84,7 +85,7 @@ describe("MailProviderService", () => {
 
     expect(resources.markMailboxPoolEntryDisabledByEmail).toHaveBeenCalledWith("alias@example.com", {
       reason: "phone_required",
-    });
+    }, "openai");
     expect(logger.warn).toHaveBeenCalledWith("邮箱命中 add-phone，已停用邮箱池条目", expect.objectContaining({
       email: "alias@example.com",
       reason: "phone_required",
@@ -100,19 +101,20 @@ describe("MailProviderService", () => {
     const service = new MailProviderService(resources);
 
     await service.markMailboxUsed({
+      providerId: "openai",
       mail: { provider: "oauth-mailpool" },
     } as any, { email: "same@example.com", poolEntryId: "entry-a" });
 
     await expect(service.markMailboxDisabledOnPhoneRequired(
-      { mail: { provider: "oauth-mailpool" } } as any,
+      { providerId: "openai", mail: { provider: "oauth-mailpool" } } as any,
       { email: "same@example.com", poolEntryId: "entry-a" },
       new Error("OAuth 流程进入 add-phone（电话号码必填），当前实现未接入手机号验证"),
     )).resolves.toBe(true);
 
-    expect(resources.markOAuthMailboxPoolEntryUsedById).toHaveBeenCalledWith("entry-a");
+    expect(resources.markOAuthMailboxPoolEntryUsedById).toHaveBeenCalledWith("entry-a", "openai");
     expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-a", {
       reason: "phone_required",
-    });
+    }, "openai");
   });
 
   it("disables the selected OAuth mailbox when the one-time-code entry is unavailable", async () => {
@@ -123,14 +125,14 @@ describe("MailProviderService", () => {
     const service = new MailProviderService(resources);
 
     await expect(service.markMailboxDisabledOnOAuthEmailOtpEntryUnavailable(
-      { mail: { provider: "oauth-mailpool" } } as any,
+      { providerId: "openai", mail: { provider: "oauth-mailpool" } } as any,
       { email: "stuck@example.com", poolEntryId: "entry-stuck" },
       new Error("OAuth 验证码登录入口未稳定出现"),
     )).resolves.toBe(true);
 
     expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-stuck", {
       reason: "oauth_email_otp_entry_unavailable",
-    });
+    }, "openai");
   });
 
   it("disables the selected OAuth mailbox when OpenAI reports account_deactivated", async () => {
@@ -142,18 +144,19 @@ describe("MailProviderService", () => {
     const service = new MailProviderService(resources);
 
     await expect(service.markMailboxDisabledOnOpenAiAccountDeactivated(
-      { mail: { provider: "oauth-mailpool" } } as any,
+      { providerId: "openai", mail: { provider: "oauth-mailpool" } } as any,
       { email: "deactivated@example.com", poolEntryId: "entry-deactivated" },
       new Error("OpenAI 账号已被停用（account_deactivated）"),
     )).resolves.toBe(true);
 
     expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-deactivated", {
       reason: "openai_account_deactivated",
-    });
+    }, "openai");
     expect(resources.ensureOAuthMailboxPoolEntryDisabled).toHaveBeenCalledWith({
       id: "entry-deactivated",
       email: "deactivated@example.com",
       reason: "openai_account_deactivated",
+      providerId: "openai",
     });
   });
 
@@ -178,7 +181,7 @@ describe("MailProviderService", () => {
 
     expect(resources.markMailboxPoolEntryDisabledByEmail).toHaveBeenCalledWith("alias@example.com", {
       reason: "mailbox_code_timeout",
-    });
+    }, "openai");
     expect(logger.warn).toHaveBeenCalledWith("邮箱验证码持续未到，已停用邮箱池条目", expect.objectContaining({
       email: "alias@example.com",
       reason: "mailbox_code_timeout",

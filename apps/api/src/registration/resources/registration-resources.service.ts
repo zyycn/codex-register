@@ -15,6 +15,7 @@ export type PrivacyPortalGeneratedMailbox = {
 };
 
 type MailboxPoolEntryInput = {
+  providerId?: string;
   email: string;
   note?: string;
 };
@@ -51,6 +52,7 @@ export class RegistrationResourcesService {
   constructor(private readonly drizzle: DrizzleService) {}
 
   async listMailboxPoolEntries(options?: {
+    providerId?: string;
     page?: number;
     pageSize?: number;
     search?: string;
@@ -58,38 +60,31 @@ export class RegistrationResourcesService {
     const pageSize = clampPageSize(options?.pageSize);
     const page = Math.max(1, Math.round(Number(options?.page || 1)));
     const search = String(options?.search || "").trim().toLowerCase();
+    const providerId = normalizeProviderId(options?.providerId);
     const searchClause = search
-      ? or(
+      ? and(
+          eq(mailboxPoolEntries.providerId, providerId),
+          or(
           sql`lower(${mailboxPoolEntries.email}) like ${`%${search}%`}`,
           sql`lower(coalesce(${mailboxPoolEntries.note}, '')) like ${`%${search}%`}`,
+          ),
         )
-      : undefined;
-    const totalResult = searchClause
-      ? await this.drizzle.db
-          .select({ count: sql<number>`count(*)` })
-          .from(mailboxPoolEntries)
-          .where(searchClause)
-      : await this.drizzle.db
-          .select({ count: sql<number>`count(*)` })
-          .from(mailboxPoolEntries);
+      : eq(mailboxPoolEntries.providerId, providerId);
+    const totalResult = await this.drizzle.db
+      .select({ count: sql<number>`count(*)` })
+      .from(mailboxPoolEntries)
+      .where(searchClause);
     const total = Number(totalResult[0]?.count || 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * pageSize;
-    const items = searchClause
-      ? await this.drizzle.db
-        .select()
-        .from(mailboxPoolEntries)
-        .where(searchClause)
-        .orderBy(desc(mailboxPoolEntries.createdAt), desc(mailboxPoolEntries.updatedAt), asc(mailboxPoolEntries.email))
-        .limit(pageSize)
-        .offset(offset)
-      : await this.drizzle.db
-        .select()
-        .from(mailboxPoolEntries)
-        .orderBy(desc(mailboxPoolEntries.createdAt), desc(mailboxPoolEntries.updatedAt), asc(mailboxPoolEntries.email))
-        .limit(pageSize)
-        .offset(offset);
+    const items = await this.drizzle.db
+      .select()
+      .from(mailboxPoolEntries)
+      .where(searchClause)
+      .orderBy(desc(mailboxPoolEntries.createdAt), desc(mailboxPoolEntries.updatedAt), asc(mailboxPoolEntries.email))
+      .limit(pageSize)
+      .offset(offset);
 
     return {
       items,
@@ -101,6 +96,7 @@ export class RegistrationResourcesService {
   }
 
   async listOAuthMailboxPoolEntries(options?: {
+    providerId?: string;
     page?: number;
     pageSize?: number;
     search?: string;
@@ -108,38 +104,31 @@ export class RegistrationResourcesService {
     const pageSize = clampPageSize(options?.pageSize);
     const page = Math.max(1, Math.round(Number(options?.page || 1)));
     const search = String(options?.search || "").trim().toLowerCase();
+    const providerId = normalizeProviderId(options?.providerId);
     const searchClause = search
-      ? or(
+      ? and(
+          eq(oauthMailboxPoolEntries.providerId, providerId),
+          or(
           sql`lower(${oauthMailboxPoolEntries.email}) like ${`%${search}%`}`,
           sql`lower(coalesce(${oauthMailboxPoolEntries.note}, '')) like ${`%${search}%`}`,
+          ),
         )
-      : undefined;
-    const totalResult = searchClause
-      ? await this.drizzle.db
-          .select({ count: sql<number>`count(*)` })
-          .from(oauthMailboxPoolEntries)
-          .where(searchClause)
-      : await this.drizzle.db
-          .select({ count: sql<number>`count(*)` })
-          .from(oauthMailboxPoolEntries);
+      : eq(oauthMailboxPoolEntries.providerId, providerId);
+    const totalResult = await this.drizzle.db
+      .select({ count: sql<number>`count(*)` })
+      .from(oauthMailboxPoolEntries)
+      .where(searchClause);
     const total = Number(totalResult[0]?.count || 0);
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const currentPage = Math.min(page, totalPages);
     const offset = (currentPage - 1) * pageSize;
-    const items = searchClause
-      ? await this.drizzle.db
-        .select()
-        .from(oauthMailboxPoolEntries)
-        .where(searchClause)
-        .orderBy(desc(oauthMailboxPoolEntries.createdAt), desc(oauthMailboxPoolEntries.updatedAt), asc(oauthMailboxPoolEntries.email))
-        .limit(pageSize)
-        .offset(offset)
-      : await this.drizzle.db
-        .select()
-        .from(oauthMailboxPoolEntries)
-        .orderBy(desc(oauthMailboxPoolEntries.createdAt), desc(oauthMailboxPoolEntries.updatedAt), asc(oauthMailboxPoolEntries.email))
-        .limit(pageSize)
-        .offset(offset);
+    const items = await this.drizzle.db
+      .select()
+      .from(oauthMailboxPoolEntries)
+      .where(searchClause)
+      .orderBy(desc(oauthMailboxPoolEntries.createdAt), desc(oauthMailboxPoolEntries.updatedAt), asc(oauthMailboxPoolEntries.email))
+      .limit(pageSize)
+      .offset(offset);
 
     return {
       items,
@@ -150,14 +139,16 @@ export class RegistrationResourcesService {
     };
   }
 
-  async hasAvailableMailboxPoolAccount(provider: string): Promise<boolean> {
+  async hasAvailableMailboxPoolAccount(provider: string, providerId?: string): Promise<boolean> {
     const now = nowIso();
+    const scope = normalizeProviderId(providerId);
     if (provider === "oauth-mailpool") {
       const [entry] = await this.drizzle.db
         .select({ id: oauthMailboxPoolEntries.id })
         .from(oauthMailboxPoolEntries)
         .where(and(
           eq(oauthMailboxPoolEntries.status, "active"),
+          eq(oauthMailboxPoolEntries.providerId, scope),
           or(
             isNull(oauthMailboxPoolEntries.cooldownUntil),
             lte(oauthMailboxPoolEntries.cooldownUntil, now),
@@ -173,6 +164,7 @@ export class RegistrationResourcesService {
         .from(mailboxPoolEntries)
         .where(and(
           eq(mailboxPoolEntries.status, "active"),
+          eq(mailboxPoolEntries.providerId, scope),
           or(
             isNull(mailboxPoolEntries.cooldownUntil),
             lte(mailboxPoolEntries.cooldownUntil, now),
@@ -187,14 +179,16 @@ export class RegistrationResourcesService {
 
   async createMailboxPoolEntry(input: MailboxPoolEntryInput): Promise<MailboxPoolEntry> {
     const now = nowIso();
+    const providerId = normalizeProviderId(input.providerId);
     const email = normalizeEmail(input.email);
-    const existing = await this.findMailboxPoolEntryByEmail(email);
+    const existing = await this.findMailboxPoolEntryByEmail(email, providerId);
     if (existing) {
       return existing;
     }
     try {
       await this.drizzle.db.insert(mailboxPoolEntries).values({
         id: randomUUID(),
+        providerId,
         email,
         status: "active",
         note: normalizeOptionalText(input.note),
@@ -208,7 +202,7 @@ export class RegistrationResourcesService {
         throw error;
       }
     }
-    const entry = await this.findMailboxPoolEntryByEmail(email);
+    const entry = await this.findMailboxPoolEntryByEmail(email, providerId);
     if (!entry) {
       throw new Error("邮箱资源创建后未找到");
     }
@@ -223,6 +217,7 @@ export class RegistrationResourcesService {
         continue;
       }
       results.push(await this.createMailboxPoolEntry({
+        providerId: input.providerId,
         email,
         note: input?.note,
       }));
@@ -235,6 +230,7 @@ export class RegistrationResourcesService {
     const id = randomUUID();
     await this.drizzle.db.insert(oauthMailboxPoolEntries).values({
       id,
+      providerId: normalizeProviderId(input.providerId),
       email: normalizeEmail(input.email),
       status: "active",
       note: normalizeOptionalText(input.note),
@@ -243,7 +239,7 @@ export class RegistrationResourcesService {
       createdAt: now,
       updatedAt: now,
     });
-    const entry = await this.findOAuthMailboxPoolEntryById(id);
+    const entry = await this.findOAuthMailboxPoolEntryById(id, normalizeProviderId(input.providerId));
     if (!entry) {
       throw new Error("OAuth 邮箱资源创建后未找到");
     }
@@ -258,6 +254,7 @@ export class RegistrationResourcesService {
         continue;
       }
       results.push(await this.createOAuthMailboxPoolEntry({
+        providerId: input.providerId,
         email,
         note: input?.note,
       }));
@@ -296,7 +293,12 @@ export class RegistrationResourcesService {
     return items;
   }
 
-  async updateMailboxPoolEntry(id: string, patch: MailboxPoolEntryPatch): Promise<MailboxPoolEntry | null> {
+  async updateMailboxPoolEntry(
+    id: string,
+    patch: MailboxPoolEntryPatch,
+    providerId?: string,
+  ): Promise<MailboxPoolEntry | null> {
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     await this.drizzle.db
       .update(mailboxPoolEntries)
@@ -307,13 +309,22 @@ export class RegistrationResourcesService {
         ...(patch.cooldownUntil !== undefined ? { cooldownUntil: normalizeOptionalText(patch.cooldownUntil ?? "") } : {}),
         updatedAt: now,
       })
-      .where(eq(mailboxPoolEntries.id, id));
+      .where(and(eq(mailboxPoolEntries.id, id), eq(mailboxPoolEntries.providerId, scope)));
 
-    const [row] = await this.drizzle.db.select().from(mailboxPoolEntries).where(eq(mailboxPoolEntries.id, id)).limit(1);
+    const [row] = await this.drizzle.db
+      .select()
+      .from(mailboxPoolEntries)
+      .where(and(eq(mailboxPoolEntries.id, id), eq(mailboxPoolEntries.providerId, scope)))
+      .limit(1);
     return row ?? null;
   }
 
-  async updateOAuthMailboxPoolEntry(id: string, patch: MailboxPoolEntryPatch): Promise<OAuthMailboxPoolEntry | null> {
+  async updateOAuthMailboxPoolEntry(
+    id: string,
+    patch: MailboxPoolEntryPatch,
+    providerId?: string,
+  ): Promise<OAuthMailboxPoolEntry | null> {
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     await this.drizzle.db
       .update(oauthMailboxPoolEntries)
@@ -324,13 +335,14 @@ export class RegistrationResourcesService {
         ...(patch.cooldownUntil !== undefined ? { cooldownUntil: normalizeOptionalText(patch.cooldownUntil ?? "") } : {}),
         updatedAt: now,
       })
-      .where(eq(oauthMailboxPoolEntries.id, id));
+      .where(and(eq(oauthMailboxPoolEntries.id, id), eq(oauthMailboxPoolEntries.providerId, scope)));
 
-    return this.findOAuthMailboxPoolEntryById(id);
+    return this.findOAuthMailboxPoolEntryById(id, scope);
   }
 
-  async markMailboxPoolEntryUsedByEmail(emailInput: string): Promise<MailboxPoolEntry | null> {
+  async markMailboxPoolEntryUsedByEmail(emailInput: string, providerId?: string): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     await this.drizzle.db
       .update(mailboxPoolEntries)
@@ -340,16 +352,18 @@ export class RegistrationResourcesService {
         lastUsedAt: now,
         updatedAt: now,
       })
-      .where(eq(mailboxPoolEntries.email, email));
+      .where(and(eq(mailboxPoolEntries.email, email), eq(mailboxPoolEntries.providerId, scope)));
 
-    return this.findMailboxPoolEntryByEmail(email);
+    return this.findMailboxPoolEntryByEmail(email, scope);
   }
 
   async markMailboxPoolEntryCooldownByEmail(
     emailInput: string,
     options?: { cooldownMs?: number; reason?: string },
+    providerId?: string,
   ): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
+    const scope = normalizeProviderId(providerId);
     const now = Date.now();
     const cooldownMs = Math.max(Number(options?.cooldownMs || 30 * 60 * 1000), 1000);
     const cooldownUntil = addMsToIso(cooldownMs, now);
@@ -362,16 +376,18 @@ export class RegistrationResourcesService {
         cooldownUntil,
         updatedAt: toIso(now),
       })
-      .where(eq(mailboxPoolEntries.email, email));
+      .where(and(eq(mailboxPoolEntries.email, email), eq(mailboxPoolEntries.providerId, scope)));
 
-    return this.findMailboxPoolEntryByEmail(email);
+    return this.findMailboxPoolEntryByEmail(email, scope);
   }
 
   async markMailboxPoolDomainCooldownByEmail(
     emailInput: string,
     options?: { cooldownMs?: number; reason?: string },
+    providerId?: string,
   ): Promise<number> {
     const email = normalizeEmail(emailInput);
+    const scope = normalizeProviderId(providerId);
     const domain = email.split("@")[1] || "";
     const now = Date.now();
     const cooldownMs = Math.max(Number(options?.cooldownMs || 30 * 60 * 1000), 1000);
@@ -383,7 +399,10 @@ export class RegistrationResourcesService {
         cooldownUntil: addMsToIso(cooldownMs, now),
         updatedAt: toIso(now),
       })
-      .where(sql`lower(substr(${mailboxPoolEntries.email}, instr(${mailboxPoolEntries.email}, '@') + 1)) = ${domain}`)
+      .where(and(
+        eq(mailboxPoolEntries.providerId, scope),
+        sql`lower(substr(${mailboxPoolEntries.email}, instr(${mailboxPoolEntries.email}, '@') + 1)) = ${domain}`,
+      ))
       .run();
     return result.changes;
   }
@@ -391,8 +410,10 @@ export class RegistrationResourcesService {
   async markMailboxPoolEntryDisabledByEmail(
     emailInput: string,
     options?: { reason?: string },
+    providerId?: string,
   ): Promise<MailboxPoolEntry | null> {
     const email = normalizeEmail(emailInput);
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     const reason = String(options?.reason || "").trim();
     const nextNote = reason ? `disabled:${reason}` : "disabled";
@@ -404,13 +425,14 @@ export class RegistrationResourcesService {
         cooldownUntil: null,
         updatedAt: now,
       })
-      .where(eq(mailboxPoolEntries.email, email));
+      .where(and(eq(mailboxPoolEntries.email, email), eq(mailboxPoolEntries.providerId, scope)));
 
-    return this.findMailboxPoolEntryByEmail(email);
+    return this.findMailboxPoolEntryByEmail(email, scope);
   }
 
-  async markOAuthMailboxPoolEntryUsedById(id: string): Promise<OAuthMailboxPoolEntry | null> {
+  async markOAuthMailboxPoolEntryUsedById(id: string, providerId?: string): Promise<OAuthMailboxPoolEntry | null> {
     const normalizedId = normalizeId(id);
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     await this.drizzle.db
       .update(oauthMailboxPoolEntries)
@@ -420,16 +442,18 @@ export class RegistrationResourcesService {
         lastUsedAt: now,
         updatedAt: now,
       })
-      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+      .where(and(eq(oauthMailboxPoolEntries.id, normalizedId), eq(oauthMailboxPoolEntries.providerId, scope)));
 
-    return this.findOAuthMailboxPoolEntryById(normalizedId);
+    return this.findOAuthMailboxPoolEntryById(normalizedId, scope);
   }
 
   async markOAuthMailboxPoolEntryCooldownById(
     id: string,
     options?: { cooldownMs?: number; reason?: string },
+    providerId?: string,
   ): Promise<OAuthMailboxPoolEntry | null> {
     const normalizedId = normalizeId(id);
+    const scope = normalizeProviderId(providerId);
     const now = Date.now();
     const cooldownMs = Math.max(Number(options?.cooldownMs || 30 * 60 * 1000), 1000);
     const cooldownUntil = addMsToIso(cooldownMs, now);
@@ -442,16 +466,18 @@ export class RegistrationResourcesService {
         cooldownUntil,
         updatedAt: toIso(now),
       })
-      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+      .where(and(eq(oauthMailboxPoolEntries.id, normalizedId), eq(oauthMailboxPoolEntries.providerId, scope)));
 
-    return this.findOAuthMailboxPoolEntryById(normalizedId);
+    return this.findOAuthMailboxPoolEntryById(normalizedId, scope);
   }
 
   async markOAuthMailboxPoolEntryDisabledById(
     id: string,
     options?: { reason?: string },
+    providerId?: string,
   ): Promise<OAuthMailboxPoolEntry | null> {
     const normalizedId = normalizeId(id);
+    const scope = normalizeProviderId(providerId);
     const now = nowIso();
     const reason = String(options?.reason || "").trim();
     const nextNote = reason ? `disabled:${reason}` : "disabled";
@@ -463,22 +489,24 @@ export class RegistrationResourcesService {
         cooldownUntil: null,
         updatedAt: now,
       })
-      .where(eq(oauthMailboxPoolEntries.id, normalizedId));
+      .where(and(eq(oauthMailboxPoolEntries.id, normalizedId), eq(oauthMailboxPoolEntries.providerId, scope)));
 
-    return this.findOAuthMailboxPoolEntryById(normalizedId);
+    return this.findOAuthMailboxPoolEntryById(normalizedId, scope);
   }
 
   async ensureOAuthMailboxPoolEntryDisabled(input: {
     id: string;
     email: string;
     reason?: string;
+    providerId?: string;
   }): Promise<OAuthMailboxPoolEntry> {
     const id = normalizeId(input.id);
     const email = normalizeEmail(input.email);
+    const providerId = normalizeProviderId(input.providerId);
     const now = nowIso();
     const reason = String(input.reason || "").trim();
     const note = reason ? `disabled:${reason}` : "disabled";
-    const existing = await this.findOAuthMailboxPoolEntryById(id);
+    const existing = await this.findOAuthMailboxPoolEntryById(id, providerId);
     if (existing) {
       await this.drizzle.db
         .update(oauthMailboxPoolEntries)
@@ -489,10 +517,11 @@ export class RegistrationResourcesService {
           cooldownUntil: null,
           updatedAt: now,
         })
-        .where(eq(oauthMailboxPoolEntries.id, id));
+        .where(and(eq(oauthMailboxPoolEntries.id, id), eq(oauthMailboxPoolEntries.providerId, providerId)));
     } else {
       await this.drizzle.db.insert(oauthMailboxPoolEntries).values({
         id,
+        providerId,
         email,
         status: "disabled",
         note,
@@ -503,47 +532,55 @@ export class RegistrationResourcesService {
       });
     }
 
-    const entry = await this.findOAuthMailboxPoolEntryById(id);
+    const entry = await this.findOAuthMailboxPoolEntryById(id, providerId);
     if (!entry) {
       throw new Error("OAuth 邮箱停用条目创建后未找到");
     }
     return entry;
   }
 
-  async deleteMailboxPoolEntry(id: string): Promise<boolean> {
+  async deleteMailboxPoolEntry(id: string, providerId?: string): Promise<boolean> {
+    const scope = normalizeProviderId(providerId);
     const [existing] = await this.drizzle.db
       .select({ id: mailboxPoolEntries.id })
       .from(mailboxPoolEntries)
-      .where(eq(mailboxPoolEntries.id, id))
+      .where(and(eq(mailboxPoolEntries.id, id), eq(mailboxPoolEntries.providerId, scope)))
       .limit(1);
     if (!existing) {
       return false;
     }
-    await this.drizzle.db.delete(mailboxPoolEntries).where(eq(mailboxPoolEntries.id, id));
+    await this.drizzle.db
+      .delete(mailboxPoolEntries)
+      .where(and(eq(mailboxPoolEntries.id, id), eq(mailboxPoolEntries.providerId, scope)));
     return true;
   }
 
-  async deleteOAuthMailboxPoolEntry(id: string): Promise<boolean> {
+  async deleteOAuthMailboxPoolEntry(id: string, providerId?: string): Promise<boolean> {
+    const scope = normalizeProviderId(providerId);
     const [existing] = await this.drizzle.db
       .select({ id: oauthMailboxPoolEntries.id })
       .from(oauthMailboxPoolEntries)
-      .where(eq(oauthMailboxPoolEntries.id, id))
+      .where(and(eq(oauthMailboxPoolEntries.id, id), eq(oauthMailboxPoolEntries.providerId, scope)))
       .limit(1);
     if (!existing) {
       return false;
     }
-    await this.drizzle.db.delete(oauthMailboxPoolEntries).where(eq(oauthMailboxPoolEntries.id, id));
+    await this.drizzle.db
+      .delete(oauthMailboxPoolEntries)
+      .where(and(eq(oauthMailboxPoolEntries.id, id), eq(oauthMailboxPoolEntries.providerId, scope)));
     return true;
   }
 
-  async applyMailInventory(baseMail: MailConfig): Promise<MailConfig> {
+  async applyMailInventory(baseMail: MailConfig, providerId?: string): Promise<MailConfig> {
     const now = nowIso();
+    const scope = normalizeProviderId(providerId);
     if (baseMail.provider === "oauth-mailpool") {
       const mailboxes = await this.drizzle.db
         .select()
         .from(oauthMailboxPoolEntries)
         .where(and(
           eq(oauthMailboxPoolEntries.status, "active"),
+          eq(oauthMailboxPoolEntries.providerId, scope),
           or(
             isNull(oauthMailboxPoolEntries.cooldownUntil),
             lte(oauthMailboxPoolEntries.cooldownUntil, now),
@@ -567,6 +604,7 @@ export class RegistrationResourcesService {
       .from(mailboxPoolEntries)
       .where(and(
         eq(mailboxPoolEntries.status, "active"),
+        eq(mailboxPoolEntries.providerId, scope),
         or(
           isNull(mailboxPoolEntries.cooldownUntil),
           lte(mailboxPoolEntries.cooldownUntil, now),
@@ -580,20 +618,34 @@ export class RegistrationResourcesService {
     };
   }
 
-  private async findMailboxPoolEntryByEmail(email: string): Promise<MailboxPoolEntry | null> {
-    const rows = await this.drizzle.db.select().from(mailboxPoolEntries).where(eq(mailboxPoolEntries.email, email)).limit(1);
-    return rows[0] ?? null;
-  }
-
-  private async findOAuthMailboxPoolEntryById(id: string): Promise<OAuthMailboxPoolEntry | null> {
+  private async findMailboxPoolEntryByEmail(email: string, providerId?: string): Promise<MailboxPoolEntry | null> {
     const rows = await this.drizzle.db
       .select()
-      .from(oauthMailboxPoolEntries)
-      .where(eq(oauthMailboxPoolEntries.id, id))
+      .from(mailboxPoolEntries)
+      .where(and(
+        eq(mailboxPoolEntries.email, email),
+        eq(mailboxPoolEntries.providerId, normalizeProviderId(providerId)),
+      ))
       .limit(1);
     return rows[0] ?? null;
   }
 
+  private async findOAuthMailboxPoolEntryById(id: string, providerId?: string): Promise<OAuthMailboxPoolEntry | null> {
+    const rows = await this.drizzle.db
+      .select()
+      .from(oauthMailboxPoolEntries)
+      .where(and(
+        eq(oauthMailboxPoolEntries.id, id),
+        eq(oauthMailboxPoolEntries.providerId, normalizeProviderId(providerId)),
+      ))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+}
+
+function normalizeProviderId(value: unknown): "grok" | "openai" {
+  return String(value || "").trim().toLowerCase() === "grok" ? "grok" : "openai";
 }
 
 function normalizeEmail(value: string): string {
@@ -790,7 +842,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isUniqueEmailConstraint(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error || "");
-  return message.includes("UNIQUE constraint failed: resource_mailboxes.email");
+  return message.includes("UNIQUE constraint failed: resource_mailboxes.email")
+    || message.includes("UNIQUE constraint failed: resource_mailboxes.provider_id, resource_mailboxes.email");
 }
 
 function clampPageSize(value: unknown): number {

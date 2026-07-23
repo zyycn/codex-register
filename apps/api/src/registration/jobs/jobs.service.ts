@@ -14,8 +14,10 @@ import {
 import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
+  providerScopedSettingKey,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
+  RuntimeProviderScope,
   RuntimeSettingsService,
 } from "../configuration/runtime-settings.service";
 import type {
@@ -38,11 +40,11 @@ import type { AutomationSourceMode } from "../automation/sources/types";
 import { classifyAutomationError, mergeErrorInfoIntoResult } from "../../platform/logging/automation-error-info";
 import { buildFrontendLogEntries } from "../../platform/logging/logger.service";
 import { DrizzleService } from "../../platform/persistence/sqlite/drizzle.service";
-import { accounts, jobBatches, jobs, runs, smsActivationBindings } from "../../platform/persistence/sqlite/schema";
+import { accounts, jobBatches, jobs, runSyncRecords, runs, smsActivationBindings } from "../../platform/persistence/sqlite/schema";
 import { ensureRetainedRuntimeDirectory } from "../../platform/runtime/runtime-directory-retention";
 import { nowIso } from "../../platform/time/datetime";
 import { NodeProxyService } from "../../integrations/node-proxy/node-proxy.service";
-import { Sub2ApiService } from "../../integrations/sub2api/sub2api.service";
+import { Sub2ApiService, type Sub2ApiUploadResult } from "../../integrations/sub2api/sub2api.service";
 import type { NodeProxySelection } from "../../integrations/node-proxy/node-proxy.service";
 import { ProviderRegistryService } from "../providers/provider-registry.service";
 import { RegistrationResourcesService } from "../resources/registration-resources.service";
@@ -97,6 +99,12 @@ type JobPayloadWithConfig = JobPayload & {
 type BatchCompletionTarget = {
   kind: "jobs" | "sms-bindings";
   count: number;
+};
+
+type OpenAiDeliveryOutcome = {
+  provider: "sub2api" | "cpr";
+  status: string;
+  message: string;
 };
 
 @Injectable()
@@ -312,7 +320,7 @@ export class JobsService {
       throw new Error("SMS provider service 不可用，无法抢号触发任务");
     }
 
-    const config = await this.resolveAutomationConfig();
+    const config = await this.resolveAutomationConfig(params.payload?.providerId);
     await this.ensureSmsTriggerAccountPoolAvailable(config);
     const reservation = await this.smsProvider.reserveActivation(config);
     const providerLabel = normalizeProviderLabel(reservation.provider);
@@ -355,7 +363,7 @@ export class JobsService {
       throw new Error(MAILBOX_POOL_EMPTY_WARNING);
     }
 
-    const available = await this.resources.hasAvailableMailboxPoolAccount(provider);
+    const available = await this.resources.hasAvailableMailboxPoolAccount(provider, config.providerId);
     if (!available) {
       throw new Error(MAILBOX_POOL_EMPTY_WARNING);
     }
@@ -527,7 +535,7 @@ export class JobsService {
 
   async executeJob(job: Pick<JobRow, "id" | "mode" | "payloadJson">): Promise<AutomationRunResult> {
     const payload = parsePayload(job.payloadJson);
-    const config = await this.resolveAutomationConfig();
+    const config = await this.resolveAutomationConfig(payload.providerId);
     const explicitStartUrl = String(payload.startUrl || "").trim();
     let activeRunId = "";
     if (payload.providerId) {
@@ -659,7 +667,7 @@ export class JobsService {
       }
       if (this.nodeProxy && (proxyRequired || oauthOnly || config.sms.provider === "none")) {
         try {
-          const selection = await this.nodeProxy.activateRandomNode();
+          const selection = await this.nodeProxy.activateRandomNode(config.providerId);
           if (proxyRequired && !selection) {
             throw new Error("节点代理未启用或没有可选择节点");
           }
@@ -766,13 +774,13 @@ export class JobsService {
           }
           const existingNode = String(activation.existingNodeProxy || "").trim();
           try {
-            if (existingNode && await this.nodeProxy.isNodeSelected(existingNode)) {
-              const restored = await this.nodeProxy.activateNode(existingNode);
+            if (existingNode && await this.nodeProxy.isNodeSelected(existingNode, config.providerId)) {
+              const restored = await this.nodeProxy.activateNode(existingNode, config.providerId);
               await logSelectedProxy(restored, "reuse", "phone");
               return restored ? { ...restored, mode: "reuse" } : null;
             }
 
-            const next = await this.nodeProxy.activateRandomNode();
+            const next = await this.nodeProxy.activateRandomNode(config.providerId);
             if (next) {
               await activation.setNodeProxy(next.node);
               await logSelectedProxy(next, "new", "phone");
@@ -886,6 +894,10 @@ export class JobsService {
       },
     });
 
+    const sub2ApiStatus = await this.tryUploadSub2ApiAccount(result);
+    if (sub2ApiStatus) {
+      await this.persistUploadOutcome(result, sub2ApiStatus);
+    }
     const cprImportStatus = await this.tryImportCprAccount(result);
     if (cprImportStatus) {
       await this.persistUploadOutcome(result, cprImportStatus);
@@ -946,6 +958,7 @@ export class JobsService {
   ): Promise<void> {
     const mailboxPoolExhausted = isMailboxPoolExhausted(result.error);
     const smsProviderNoBalance = isSmsProviderNoBalance(result.error);
+    const providerId = providerScopeFromPayload(job.payloadJson);
     const persistedResult = mailboxPoolExhausted ? buildMailboxPoolEmptyWarningResult(result) : result;
     const persistedErrorText = persistedResult.error ?? "";
     this.drizzle.db.transaction((tx) => {
@@ -984,9 +997,10 @@ export class JobsService {
     });
     await this.pauseRuntimeForTerminalMailboxIssue(result.error, {
       runId: persistedResult.runId,
+      providerId,
     });
     if (smsProviderNoBalance) {
-      await this.pauseRuntimeForSmsProviderNoBalance(result.error, persistedResult.runId);
+      await this.pauseRuntimeForSmsProviderNoBalance(result.error, persistedResult.runId, providerId);
     }
     if (job.batchId && !smsProviderNoBalance) {
       await this.replenishSmsBindingBatch(job.batchId);
@@ -1044,24 +1058,28 @@ export class JobsService {
 
   private async pauseRuntimeForTerminalMailboxIssue(
     errorText: string | null | undefined,
-    options: { runId?: string } = {},
+    options: { runId?: string; providerId?: RuntimeProviderScope } = {},
   ): Promise<void> {
     const detail = String(errorText || "").trim();
+    const providerId = options.providerId ?? "openai";
     if (isMailboxPoolExhausted(detail)) {
-      await this.pauseRuntimeForMailboxPoolExhausted(detail);
+      await this.pauseRuntimeForMailboxPoolExhausted(detail, providerId);
       return;
     }
     if (isMailProviderConfigInvalid(detail)) {
-      await this.pauseRuntimeForMailProviderConfigInvalid(detail, options.runId);
+      await this.pauseRuntimeForMailProviderConfigInvalid(detail, options.runId, providerId);
       return;
     }
   }
 
-  private async pauseRuntimeForMailboxPoolExhausted(detail: string): Promise<void> {
+  private async pauseRuntimeForMailboxPoolExhausted(
+    detail: string,
+    providerId: RuntimeProviderScope,
+  ): Promise<void> {
     await this.automation.stopAllActiveRuns("mailpool-exhausted");
 
     const now = nowIso();
-    await this.disableRuntimeScheduleForMailboxPoolEmpty(now);
+    await this.disableRuntimeScheduleForMailboxPoolEmpty(now, providerId);
     const { runningRunIds } = await this.failOpenRuntimeRecords(MAILBOX_POOL_EMPTY_WARNING, now, {
       runStatus: "warning",
     });
@@ -1083,9 +1101,13 @@ export class JobsService {
     }
   }
 
-  private async pauseRuntimeForMailProviderConfigInvalid(detail: string, currentRunId?: string): Promise<void> {
+  private async pauseRuntimeForMailProviderConfigInvalid(
+    detail: string,
+    currentRunId: string | undefined,
+    providerId: RuntimeProviderScope,
+  ): Promise<void> {
     const now = nowIso();
-    await this.disableRuntimeScheduleForTerminalMailboxIssue("mail-provider-config-invalid", now);
+    await this.disableRuntimeScheduleForTerminalMailboxIssue("mail-provider-config-invalid", now, providerId);
     const { runningRunIds } = await this.failOpenRuntimeRecords(detail, now);
 
     const targetRunIds = Array.from(new Set([
@@ -1109,11 +1131,15 @@ export class JobsService {
     }
   }
 
-  private async pauseRuntimeForSmsProviderNoBalance(detail: string | null | undefined, currentRunId?: string): Promise<void> {
+  private async pauseRuntimeForSmsProviderNoBalance(
+    detail: string | null | undefined,
+    currentRunId: string | undefined,
+    providerId: RuntimeProviderScope,
+  ): Promise<void> {
     await this.automation.stopAllActiveRuns("sms-provider-no-balance");
 
     const now = nowIso();
-    await this.disableRuntimeScheduleForTerminalIssue("sms-provider-no-balance", now);
+    await this.disableRuntimeScheduleForTerminalIssue("sms-provider-no-balance", now, providerId);
     const { runningRunIds } = await this.failOpenRuntimeRecords(SMS_PROVIDER_NO_BALANCE_WARNING, now);
 
     const targetRunIds = Array.from(new Set([
@@ -1141,28 +1167,37 @@ export class JobsService {
   private async disableRuntimeScheduleForTerminalMailboxIssue(
     skippedReason: "mailbox-pool-empty" | "mail-provider-config-invalid",
     updatedAt: string,
+    providerId: RuntimeProviderScope,
   ): Promise<void> {
-    await this.disableRuntimeScheduleForTerminalIssue(skippedReason, updatedAt);
+    await this.disableRuntimeScheduleForTerminalIssue(skippedReason, updatedAt, providerId);
   }
 
   private async disableRuntimeScheduleForTerminalIssue(
     skippedReason: "mailbox-pool-empty" | "mail-provider-config-invalid" | "sms-provider-no-balance",
     updatedAt: string,
+    providerId: RuntimeProviderScope,
   ): Promise<void> {
+    const scheduleKey = providerScopedSettingKey(RUNTIME_SCHEDULE_SETTINGS_KEY, providerId);
+    const cursorKey = providerScopedSettingKey(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, providerId);
+    const fallback = {
+      ...defaultRuntimeScheduleConfig(),
+      providerId,
+      providerFlow: providerId === "openai" ? "codex-oauth" as const : "oauth-only" as const,
+    };
     const schedule = normalizeRuntimeScheduleConfig(
       await this.settings.getJson(
-        RUNTIME_SCHEDULE_SETTINGS_KEY,
-        defaultRuntimeScheduleConfig(),
+        scheduleKey,
+        fallback,
       ),
     );
     if (schedule.enabled) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, {
+      await this.settings.setJson(scheduleKey, {
         ...schedule,
         enabled: false,
       });
     }
     const cursor = await this.settings.getJson(
-      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      cursorKey,
       {
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -1172,7 +1207,7 @@ export class JobsService {
         updatedAt: "",
       },
     );
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(cursorKey, {
       ...cursor,
       pendingSlotKey: "",
       nextAdvanceMs: 0,
@@ -1181,8 +1216,11 @@ export class JobsService {
     });
   }
 
-  private async disableRuntimeScheduleForMailboxPoolEmpty(updatedAt: string): Promise<void> {
-    await this.disableRuntimeScheduleForTerminalMailboxIssue("mailbox-pool-empty", updatedAt);
+  private async disableRuntimeScheduleForMailboxPoolEmpty(
+    updatedAt: string,
+    providerId: RuntimeProviderScope,
+  ): Promise<void> {
+    await this.disableRuntimeScheduleForTerminalMailboxIssue("mailbox-pool-empty", updatedAt, providerId);
   }
 
   private async failOpenRuntimeRecords(
@@ -1655,7 +1693,7 @@ export class JobsService {
 
   private async tryImportCprAccount(
     result: AutomationRunResult,
-  ): Promise<{ status: string; message: string } | null> {
+  ): Promise<OpenAiDeliveryOutcome | null> {
     if (!result.tokenSnapshot) {
       return null;
     }
@@ -1663,7 +1701,7 @@ export class JobsService {
       return null;
     }
 
-    const rawConfig = await this.resolveAutomationConfig().catch(() => null);
+    const rawConfig = await this.resolveAutomationConfig("openai").catch(() => null);
     if (!rawConfig) {
       return null;
     }
@@ -1699,12 +1737,88 @@ export class JobsService {
       meta: { message, status },
     });
 
-    return { status, message };
+    return { provider: "cpr", status, message };
+  }
+
+  private async tryUploadSub2ApiAccount(
+    result: AutomationRunResult,
+  ): Promise<OpenAiDeliveryOutcome | null> {
+    const account = result.accountSnapshot;
+    if (!account || !isOpenAiAccountSource(normalizeAccountSource(account))) {
+      return null;
+    }
+
+    const rawConfig = await this.resolveAutomationConfig("openai").catch(() => null);
+    if (!rawConfig) {
+      return null;
+    }
+    const config = this.sub2api.resolveConfig({ ...rawConfig });
+    if (!config.enabled) {
+      return null;
+    }
+    let uploadResult: Sub2ApiUploadResult;
+    if (result.sourceCredentialSnapshot?.kind === "agent-identity") {
+      const payload = result.sourceCredentialSnapshot.payload;
+      uploadResult = await this.sub2api.uploadAgentIdentityAccount({
+        credential: {
+          agentRuntimeId: String(payload.agentRuntimeId || "").trim(),
+          agentPrivateKey: String(payload.agentPrivateKey || "").trim(),
+          accountId: String(payload.accountId || result.sourceCredentialSnapshot.sourceAccountId || "").trim(),
+          chatgptUserId: String(payload.chatgptUserId || "").trim(),
+          email: String(payload.email || result.sourceCredentialSnapshot.email || result.email || "").trim(),
+          planType: String(payload.planType || "free").trim() || "free",
+          chatgptAccountIsFedramp: Boolean(payload.chatgptAccountIsFedramp),
+          taskId: String(payload.taskId || "").trim(),
+        },
+        config,
+      });
+    } else if (result.tokenSnapshot) {
+      uploadResult = await this.sub2api.uploadAccount({
+        token: {
+          accessToken: result.tokenSnapshot.accessToken,
+          refreshToken: result.tokenSnapshot.refreshToken,
+          idToken: result.tokenSnapshot.idToken,
+          accountId: result.tokenSnapshot.accountId,
+          email: result.tokenSnapshot.email,
+        },
+        config,
+      });
+    } else {
+      return null;
+    }
+
+    if (!uploadResult.attempted) {
+      return null;
+    }
+    const status = uploadResult.syncStatus ?? (uploadResult.ok ? "uploaded" : "failed");
+    this.appendRunLog(result, {
+      level: uploadResult.ok ? "success" : "warn",
+      emoji: uploadResult.ok ? "✅" : "⚠️",
+      message: uploadResult.ok ? "Sub2API 交付成功" : "Sub2API 交付失败",
+      meta: {
+        credentialType: account.credentialType,
+        message: uploadResult.message,
+        status,
+      },
+    });
+    return {
+      provider: "sub2api",
+      status,
+      message: uploadResult.message,
+    };
   }
 
   private async confirmSmsBindingSuccess(result: AutomationRunResult): Promise<boolean> {
     const broker = result.identity?.smsActivationBroker;
-    if (!broker || !result.tokenSnapshot || !result.accountSnapshot) {
+    const account = result.accountSnapshot;
+    const credentialPresent = Boolean(
+      result.tokenSnapshot?.refreshToken
+      || (
+        result.sourceCredentialSnapshot?.kind === "agent-identity"
+        && account?.result.credentialPresent
+      ),
+    );
+    if (!broker || !account || !credentialPresent) {
       return false;
     }
     if (!result.smsBindingAttempted) {
@@ -1724,8 +1838,8 @@ export class JobsService {
       const confirmed = await broker.confirmAccountSuccess({
         runId: result.runId,
         email: result.email,
-        accountId: result.tokenSnapshot.accountId || result.accountSnapshot.id,
-        tokenPresent: Boolean(result.tokenSnapshot.refreshToken),
+        accountId: result.tokenSnapshot?.accountId || account.sourceAccountId || account.id,
+        tokenPresent: credentialPresent,
       });
       if (!confirmed) {
         this.appendRunLog(result, {
@@ -1880,7 +1994,7 @@ export class JobsService {
 
   private async persistUploadOutcome(
     result: AutomationRunResult,
-    cpr: { status: string; message: string },
+    outcome: OpenAiDeliveryOutcome,
   ): Promise<void> {
     await this.drizzle.db
       .update(runs)
@@ -1894,28 +2008,54 @@ export class JobsService {
     }
 
     const now = nowIso();
+    const accountId = result.accountSnapshot.id;
     await this.drizzle.db
-      .update(accounts)
-      .set({
-        sub2apiStatus: cpr.status,
-        sub2apiMessage: cpr.message,
-        sub2apiUpdatedAt: now,
+      .insert(runSyncRecords)
+      .values({
+        id: randomUUID(),
+        runId: result.runId,
+        accountId,
+        provider: outcome.provider,
+        status: outcome.status,
+        message: outcome.message,
+        createdAt: now,
         updatedAt: now,
       })
-      .where(eq(accounts.id, result.accountSnapshot.id));
+      .onConflictDoUpdate({
+        target: [runSyncRecords.accountId, runSyncRecords.provider],
+        set: {
+          runId: result.runId,
+          status: outcome.status,
+          message: outcome.message,
+          updatedAt: now,
+        },
+      });
 
+    if (outcome.provider === "sub2api") {
+      await this.drizzle.db
+        .update(accounts)
+        .set({
+          sub2apiStatus: outcome.status,
+          sub2apiMessage: outcome.message,
+          sub2apiUpdatedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(accounts.id, accountId));
+    }
+
+    const providerLabel = outcome.provider === "sub2api" ? "Sub2API" : "CPR";
     await appendSequencedRunEvent(this.drizzle.db, {
       runId: result.runId,
       eventType: "integration",
       timestamp: now,
-      level: isSuccessfulSub2ApiStatus(cpr.status) ? "success" : "warn",
-      emoji: isSuccessfulSub2ApiStatus(cpr.status) ? "🔗" : "⚠️",
-      message: isSuccessfulSub2ApiStatus(cpr.status) ? "CPR 同步成功" : "CPR 同步失败",
+      level: isSuccessfulSub2ApiStatus(outcome.status) ? "success" : "warn",
+      emoji: isSuccessfulSub2ApiStatus(outcome.status) ? "🔗" : "⚠️",
+      message: `${providerLabel} ${isSuccessfulSub2ApiStatus(outcome.status) ? "同步成功" : "同步失败"}`,
       meta: {
-        provider: "cpr",
-        status: cpr.status,
-        message: cpr.message,
-        accountId: result.accountSnapshot.id,
+        provider: outcome.provider,
+        status: outcome.status,
+        message: outcome.message,
+        accountId,
       },
     });
   }
@@ -1943,9 +2083,10 @@ export class JobsService {
     };
   }
 
-  private async resolveAutomationConfig(): Promise<AutomationConfig> {
+  private async resolveAutomationConfig(providerId?: string): Promise<AutomationConfig> {
     const config = loadConfigFromEnv();
-    const overrides = await this.settings.ensureRuntimeOverrides();
+    const normalizedProviderId = providerId ? normalizeProviderId(providerId) : config.providerId;
+    const overrides = await this.settings.ensureProviderRuntimeOverrides(normalizedProviderId as "grok" | "openai");
     return applyRuntimeOverrides(config, overrides);
   }
 }
@@ -2288,7 +2429,9 @@ function normalizeAccountCredentialType(
       ? "grok_sso_cookie"
       : "grok_oauth";
   }
-  return "oauth_refresh_token";
+  return String(record.credentialType || "").trim() === "agent_identity"
+    ? "agent_identity"
+    : "oauth_refresh_token";
 }
 
 function isOpenAiAccountSource(source: AutomationSource): boolean {
@@ -2302,6 +2445,10 @@ function parsePayload(raw: string): JobPayloadWithConfig {
   } catch (error) {
     return {};
   }
+}
+
+function providerScopeFromPayload(raw: string | null | undefined): RuntimeProviderScope {
+  return parsePayload(String(raw || "")).providerId === "grok" ? "grok" : "openai";
 }
 
 function parseBrowserInfo(raw: string | null | undefined): Partial<BrowserInfo> {

@@ -34,13 +34,13 @@ function checkLink(check: GrokReadinessCheck): string | null {
     return "/providers/grok/accounts";
   }
   if (check.id === "mail") {
-    return "/settings?section=mail";
+    return "/providers/grok/settings?section=mail";
   }
   if (check.id === "proxy") {
-    return "/settings?section=nodeProxy";
+    return "/providers/grok/settings?section=nodeProxy";
   }
   if (check.id === "sub2api") {
-    return "/settings?section=delivery";
+    return "/providers/grok/settings?section=delivery";
   }
   return null;
 }

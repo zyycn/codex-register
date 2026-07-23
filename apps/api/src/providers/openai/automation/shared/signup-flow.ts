@@ -16,6 +16,13 @@ import { MAIL_VERIFICATION_TIMEOUT_MS, waitForVerificationCodeWithResend } from 
 import { runChatgptPhoneSignupFlow } from "./phone-signup-flow";
 
 const CHATGPT_SIGNUP_BUTTON = ["[data-testid='signup-button']", "text=/免费注册|登录或注册/i"];
+const CHATGPT_SIGNUP_ENTRY_TEXTS = [
+  "免费注册",
+  "登录或注册",
+  "sign up",
+  "create account",
+  "log in or sign up",
+];
 const CHATGPT_EMAIL_LOGIN_BUTTON = [
   "text=/继续使用电子邮件地址|continue with email/i",
   "text=/继续使用电子邮件地址登录/i",
@@ -1474,7 +1481,7 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
       continue;
     }
 
-    if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+    if (await hasChatgptSignupEntry(page)) {
       if (
         lastEntryOpenAttemptAt > 0
         && Date.now() - lastEntryOpenAttemptAt < Math.min(timeoutMs, SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS)
@@ -1515,7 +1522,7 @@ async function ensureSignupEntryOpened(page: AutomationPage, timeoutMs: number):
 
     await dismissChatgptCookieBanner(page).catch(() => undefined);
 
-    if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)) {
+    if (await hasChatgptSignupEntry(page)) {
       if (
         lastEntryOpenAttemptAt > 0
         && Date.now() - lastEntryOpenAttemptAt < Math.min(timeoutMs, SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS)
@@ -1543,7 +1550,10 @@ async function ensureSignupEntryOpened(page: AutomationPage, timeoutMs: number):
 
 async function clickChatgptSignupEntryButton(page: AutomationPage, timeoutMs: number): Promise<void> {
   const clickedByDom = await clickVisibleElementInPage(page, "[data-testid='signup-button']");
-  if (clickedByDom) {
+  const clickedByText = clickedByDom
+    ? false
+    : await clickVisibleElementByTextInPage(page, CHATGPT_SIGNUP_ENTRY_TEXTS);
+  if (clickedByDom || clickedByText) {
     await delayWithPageStopCheck(page, SIGNUP_ENTRY_CLICK_TIMING.postSettleMs);
     return;
   }
@@ -1576,6 +1586,77 @@ async function clickVisibleElementInPage(page: AutomationPage, selector: string)
     element.click();
     return true;
   }, selector).catch(() => false));
+}
+
+async function hasChatgptSignupEntry(page: AutomationPage): Promise<boolean> {
+  return await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON)
+    || await hasVisibleElementByTextInPage(page, CHATGPT_SIGNUP_ENTRY_TEXTS);
+}
+
+async function hasVisibleElementByTextInPage(page: AutomationPage, patterns: string[]): Promise<boolean> {
+  if (typeof page.evaluate !== "function") {
+    return false;
+  }
+  return Boolean(await page.evaluate((values: string[]) => {
+    const normalizedValues = values
+      .map(value => String(value || "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean);
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link']"));
+    return candidates.some((element) => {
+      const target = element as HTMLButtonElement | HTMLAnchorElement;
+      const text = String([
+        target.textContent,
+        target.getAttribute("aria-label"),
+        target.getAttribute("title"),
+      ].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().toLowerCase();
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return Boolean(text)
+        && normalizedValues.some(value => text.includes(value))
+        && !target.hasAttribute("disabled")
+        && target.getAttribute("aria-disabled") !== "true"
+        && style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    });
+  }, patterns).catch(() => false));
+}
+
+async function clickVisibleElementByTextInPage(page: AutomationPage, patterns: string[]): Promise<boolean> {
+  if (typeof page.evaluate !== "function") {
+    return false;
+  }
+  return Boolean(await page.evaluate((values: string[]) => {
+    const normalizedValues = values
+      .map(value => String(value || "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean);
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link']"));
+    const target = candidates.find((element) => {
+      const candidate = element as HTMLButtonElement | HTMLAnchorElement;
+      const text = String([
+        candidate.textContent,
+        candidate.getAttribute("aria-label"),
+        candidate.getAttribute("title"),
+      ].filter(Boolean).join(" ")).replace(/\s+/g, " ").trim().toLowerCase();
+      const style = window.getComputedStyle(candidate);
+      const rect = candidate.getBoundingClientRect();
+      return Boolean(text)
+        && normalizedValues.some(value => text.includes(value))
+        && !candidate.hasAttribute("disabled")
+        && candidate.getAttribute("aria-disabled") !== "true"
+        && style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    }) as HTMLElement | undefined;
+    if (!target) {
+      return false;
+    }
+    target.scrollIntoView({ block: "center", inline: "center" });
+    target.click();
+    return true;
+  }, patterns).catch(() => false));
 }
 
 async function waitForSignupEntryTransition(page: AutomationPage, deadline: number): Promise<void> {
@@ -1872,7 +1953,7 @@ async function detectSignupPageState(page: AutomationPage): Promise<SignupPageSt
   if (await isChatgptSignupModalOpen(page)) {
     return "entry";
   }
-  if (await hasAnySelector(page, CHATGPT_SIGNUP_BUTTON) || await hasEmailLoginButton(page)) {
+  if (await hasChatgptSignupEntry(page) || await hasEmailLoginButton(page)) {
     return "entry";
   }
   return "unknown";

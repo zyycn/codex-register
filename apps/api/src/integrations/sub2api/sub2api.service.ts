@@ -51,6 +51,17 @@ export type Sub2ApiTokenSnapshot = {
   email: string;
 };
 
+export type Sub2ApiAgentIdentitySnapshot = {
+  agentRuntimeId: string;
+  agentPrivateKey: string;
+  accountId: string;
+  chatgptUserId: string;
+  email: string;
+  planType: string;
+  chatgptAccountIsFedramp: boolean;
+  taskId: string;
+};
+
 type JwtAuthClaim = {
   chatgpt_account_id?: unknown;
   chatgpt_user_id?: unknown;
@@ -260,6 +271,77 @@ export class Sub2ApiService {
     return { attempted: true, ok: false, message: "上传失败：重试次数耗尽", syncStatus: "failed" };
   }
 
+  async uploadAgentIdentityAccount(params: {
+    credential: Sub2ApiAgentIdentitySnapshot;
+    config: Sub2ApiConfig;
+    force?: boolean;
+  }): Promise<Sub2ApiUploadResult> {
+    const { credential, config, force = false } = params;
+    if (!force && !config.enabled) {
+      return { attempted: false, ok: false, message: "Sub2API 未启用" };
+    }
+    if (!config.apiUrl) {
+      return { attempted: true, ok: false, message: "Sub2API API URL 未配置", syncStatus: "failed" };
+    }
+    if (!config.apiKey) {
+      return { attempted: true, ok: false, message: "Sub2API API Key 未配置", syncStatus: "failed" };
+    }
+
+    const validationError = validateAgentIdentitySnapshot(credential);
+    if (validationError) {
+      return { attempted: true, ok: false, message: validationError, syncStatus: "failed" };
+    }
+
+    const baseUrl = config.apiUrl.replace(/\/+$/, "");
+    const payload = buildSub2ApiAgentIdentityImportPayload({
+      credential,
+      groupIds: parseGroupIds(config.groupIds),
+      priority: config.accountPriority,
+    });
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/plain, */*",
+      Referer: `${baseUrl}/admin/accounts`,
+      "x-api-key": config.apiKey,
+    };
+
+    for (let attempt = 1; attempt <= DEFAULT_UPLOAD_RETRY_ATTEMPTS; attempt += 1) {
+      try {
+        const response = await fetchWithTimeout(`${baseUrl}/api/v1/admin/accounts/import/codex-session`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        }, 30000);
+        if (!response.ok) {
+          const message = await extractResponseMessage(response, `Agent Identity 上传失败: HTTP ${response.status}`);
+          return { attempted: true, ok: false, message, syncStatus: "failed", statusCode: response.status };
+        }
+
+        const parsed = parseCodexSessionImportResponse(await readJsonResponse(response));
+        return {
+          attempted: true,
+          ok: parsed.ok,
+          message: parsed.message,
+          syncStatus: parsed.syncStatus,
+          statusCode: response.status,
+        };
+      } catch (error) {
+        if (isTransientTlsError(error) && attempt < DEFAULT_UPLOAD_RETRY_ATTEMPTS) {
+          await delay(DEFAULT_UPLOAD_RETRY_DELAY_MS);
+          continue;
+        }
+        return {
+          attempted: true,
+          ok: false,
+          message: `Agent Identity 上传异常: ${formatError(error)}`,
+          syncStatus: "failed",
+        };
+      }
+    }
+
+    return { attempted: true, ok: false, message: "Agent Identity 上传失败：重试次数耗尽", syncStatus: "failed" };
+  }
+
   async importCprAccount(params: {
     token: Sub2ApiTokenSnapshot;
     config: Sub2ApiConfig;
@@ -417,6 +499,44 @@ function buildCprSub2ApiImportPayload(params: {
     proxies: [],
     accounts: [account],
     sourceFormat: "sub2api",
+  };
+}
+
+function buildSub2ApiAgentIdentityImportPayload(params: {
+  credential: Sub2ApiAgentIdentitySnapshot;
+  groupIds: number[];
+  priority: number;
+}): Record<string, unknown> {
+  const identity: Record<string, unknown> = {
+    agent_runtime_id: params.credential.agentRuntimeId,
+    agent_private_key: params.credential.agentPrivateKey,
+    account_id: params.credential.accountId,
+    chatgpt_user_id: params.credential.chatgptUserId,
+    email: params.credential.email,
+    plan_type: params.credential.planType || DEFAULT_PLAN_TYPE,
+    chatgpt_account_is_fedramp: params.credential.chatgptAccountIsFedramp,
+  };
+  if (params.credential.taskId) {
+    identity.task_id = params.credential.taskId;
+  }
+
+  return {
+    content: JSON.stringify({
+      auth_mode: "agentIdentity",
+      agent_identity: identity,
+    }),
+    name: params.credential.email,
+    group_ids: params.groupIds,
+    concurrency: 10,
+    priority: normalizeAccountPriority(params.priority),
+    rate_multiplier: 1,
+    auto_pause_on_expired: true,
+    extra: {
+      openai_oauth_responses_websockets_v2_mode: "off",
+      openai_oauth_responses_websockets_v2_enabled: false,
+    },
+    update_existing: true,
+    skip_default_group_bind: true,
   };
 }
 
@@ -585,6 +705,58 @@ function parseCprImportResponse(payload: unknown): {
     sourceFormat,
     message: `已导入 ${imported} 个账号${skipped > 0 ? `，跳过 ${skipped} 个` : ""}`,
   };
+}
+
+function parseCodexSessionImportResponse(payload: unknown): {
+  ok: boolean;
+  syncStatus: "uploaded" | "updated" | "failed";
+  message: string;
+} {
+  const envelope = readObject(payload);
+  const data = readObject(envelope?.data) ?? envelope;
+  const created = readNonNegativeInteger(data?.created);
+  const updated = readNonNegativeInteger(data?.updated);
+  const skipped = readNonNegativeInteger(data?.skipped);
+  const failed = readNonNegativeInteger(data?.failed);
+  const successCount = created + updated;
+  const firstError = extractCodexImportMessage(data?.errors);
+
+  if (successCount <= 0 || failed > 0) {
+    return {
+      ok: false,
+      syncStatus: "failed",
+      message: firstError || `Agent Identity 导入未生效: created=${created}, updated=${updated}, skipped=${skipped}, failed=${failed}`,
+    };
+  }
+  if (updated > 0 && created === 0) {
+    return { ok: true, syncStatus: "updated", message: "Agent Identity 已更新到 Sub2API" };
+  }
+  return { ok: true, syncStatus: "uploaded", message: "Agent Identity 已上传到 Sub2API" };
+}
+
+function extractCodexImportMessage(value: unknown): string {
+  if (!Array.isArray(value)) {
+    return "";
+  }
+  for (const item of value) {
+    const message = String(readObject(item)?.message ?? "").trim();
+    if (message) {
+      return message;
+    }
+  }
+  return "";
+}
+
+function validateAgentIdentitySnapshot(value: Sub2ApiAgentIdentitySnapshot): string {
+  const required = [
+    ["agent_runtime_id", value.agentRuntimeId],
+    ["agent_private_key", value.agentPrivateKey],
+    ["chatgpt_account_id", value.accountId],
+    ["chatgpt_user_id", value.chatgptUserId],
+    ["email", value.email],
+  ] as const;
+  const missing = required.filter(([, item]) => !String(item || "").trim()).map(([key]) => key);
+  return missing.length ? `Agent Identity 凭据字段不完整: ${missing.join(", ")}` : "";
 }
 
 function normalizeAccountPriority(value: unknown): number {

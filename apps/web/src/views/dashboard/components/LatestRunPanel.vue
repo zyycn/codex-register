@@ -31,7 +31,7 @@ const runsPath = computed(() => ({
 </script>
 
 <template>
-  <AppSection class="h-full" title="最近运行" description="最后一次任务的结果与建议。" icon="icon-[mdi--history]" padding="compact">
+  <AppSection title="最近运行" description="最后一次任务的结果与建议。" icon="icon-[mdi--history]" padding="compact">
     <template #actions>
       <RouterLink
         to="/runs"

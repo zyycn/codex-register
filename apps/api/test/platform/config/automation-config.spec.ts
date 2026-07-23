@@ -33,6 +33,7 @@ describe("automation config env loading", () => {
       FINGERPRINT_CHROMIUM_EXTRA_ARGS: "--disable-blink-features=AutomationControlled,--test-flag=value",
       FLOW_DELAY_MS: "120",
       SIGNUP_SCENARIO: "chatgpt-phone-first",
+      OPENAI_AGENT_IDENTITY_ENABLED: "true",
       DEBUG_PORT: "9222",
       DEBUG_KEEP_BROWSER_OPEN: "true",
       DEBUG_BROWSER_VISIBLE: "true",
@@ -97,6 +98,7 @@ describe("automation config env loading", () => {
     expect(resolved.package.browserVisible).toBe(true);
     expect(resolved.oauth.clientId).toBe("client-id");
     expect(resolved.signupScenario).toBe("chatgpt-phone-first");
+    expect(resolved.agentIdentityEnabled).toBe(true);
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.sms).toEqual({
       provider: "herosms",
@@ -227,11 +229,13 @@ describe("automation config env loading", () => {
       WEBCHAT2API_URL: "https://webchat.example.com",
       WEBCHAT2API_ADMIN_KEY: "webchat-secret",
       SIGNUP_SCENARIO: "chatgpt-phone-first",
+      OPENAI_AGENT_IDENTITY_ENABLED: "true",
     });
 
     expect(defaults.providerId).toBe("grok");
     expect(defaults.providerFlow).toBe("full");
     expect(defaults.signupScenario).toBe("chatgpt-phone-first");
+    expect(defaults.agentIdentityEnabled).toBe(true);
     expect(defaults.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
     expect(defaults.grokWebchat2ApiAdminKey).toBe("webchat-secret");
   });
@@ -295,6 +299,7 @@ describe("automation config env loading", () => {
     expect(defaults.providerId).toBe("grok");
     expect(defaults.providerFlow).toBe("oauth-only");
     expect(defaults.signupScenario).toBe("chatgpt");
+    expect(defaults.agentIdentityEnabled).toBe(false);
     expect(defaults.grokWebchat2ApiUrl).toBe("");
     expect(defaults.grokWebchat2ApiAdminKey).toBe("");
   });
@@ -324,6 +329,7 @@ describe("automation config env loading", () => {
     overrides.providerId = "grok";
     overrides.providerFlow = "full";
     overrides.signupScenario = "chatgpt-phone-first";
+    overrides.agentIdentityEnabled = true;
     overrides.grokWebchat2ApiUrl = "https://webchat.example.com";
     overrides.grokWebchat2ApiAdminKey = "webchat-secret";
 
@@ -332,6 +338,7 @@ describe("automation config env loading", () => {
     expect(resolved.providerId).toBe("grok");
     expect(resolved.providerFlow).toBe("full");
     expect(resolved.signupScenario).toBe("chatgpt-phone-first");
+    expect(resolved.agentIdentityEnabled).toBe(true);
     expect(resolved.startUrl).toBe("");
     expect(resolved.mail.provider).toBe("mailpool");
     expect(resolved.package.cloakbrowser.humanPreset).toBe("careful");

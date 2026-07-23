@@ -1,4 +1,5 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
+ARG PNPM_VERSION=11.13.0
 FROM ${NODE_IMAGE} AS base
 
 ARG APT_MIRROR=mirrors.tuna.tsinghua.edu.cn
@@ -25,6 +26,8 @@ RUN set -eux; \
 
 FROM base AS builder-base
 
+ARG PNPM_VERSION
+
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 ENV XDG_CACHE_HOME=/pnpm/cache
@@ -35,11 +38,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   python3 \
   && rm -rf /var/lib/apt/lists/*
 
-RUN npm install -g pnpm@10.33.0 --registry="$NPM_CONFIG_REGISTRY"
+RUN npm install -g "pnpm@${PNPM_VERSION}" --registry="$NPM_CONFIG_REGISTRY"
 
 WORKDIR /app
 
-COPY pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 
 RUN --mount=type=cache,target=/pnpm/store \
   --mount=type=cache,target=/pnpm/cache \
@@ -110,7 +113,9 @@ RUN --mount=type=cache,target=/pnpm/store \
   --mount=type=cache,target=/pnpm/cache \
   pnpm --filter api build \
   && rm -rf /tmp/api-runtime \
-  && pnpm --filter api deploy --legacy --prod /tmp/api-runtime
+  && pnpm --filter api deploy --legacy --prod /tmp/api-runtime \
+  && cd /tmp/api-runtime \
+  && node -e "require('better-sqlite3')"
 
 FROM runtime-base AS runtime
 
@@ -124,7 +129,8 @@ COPY docker/cdp-debug.sh /usr/local/bin/start-codex-cdp-debug
 COPY docker/start.sh /usr/local/bin/start-codex-register
 COPY docker/novnc/codex-takeover.html /usr/share/novnc/codex-takeover.html
 
-RUN chmod +x /usr/local/bin/start-codex-register /usr/local/bin/start-codex-cdp-debug /app/docker/display-stack.sh
+RUN chmod +x /usr/local/bin/start-codex-register /usr/local/bin/start-codex-cdp-debug /app/docker/display-stack.sh \
+  && mkdir -p /app/runtime/browser /app/runtime/data /app/runtime/artifacts /app/runtime/profiles
 
 ARG APP_BUILD_TIME=""
 
@@ -132,5 +138,8 @@ ENV NODE_ENV=production
 ENV APP_BUILD_TIME=$APP_BUILD_TIME
 
 EXPOSE 1455 6080 9222 9223
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=5 \
+  CMD node -e "fetch('http://127.0.0.1:1455/health').then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"
 
 CMD ["start-codex-register"]

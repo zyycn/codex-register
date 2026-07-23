@@ -1,4 +1,10 @@
-import { createInMemoryDb } from "../../../../src/platform/persistence/sqlite/sqlite";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+import Database from "better-sqlite3";
+
+import { createInMemoryDb, createSqliteDb } from "../../../../src/platform/persistence/sqlite/sqlite";
 
 describe("sqlite schema", () => {
   it("creates only the current snake_case tables and columns", () => {
@@ -18,6 +24,7 @@ describe("sqlite schema", () => {
       "grok_sso_credentials",
       "integration_sub2api_disabled_accounts",
       "openai_accounts",
+      "openai_agent_identities",
       "openai_credential_deliveries",
       "openai_oauth_credentials",
       "registration_batches",
@@ -65,15 +72,72 @@ describe("sqlite schema", () => {
     expect(readUniqueIndexColumns(sqlite, "registration_run_events")).toContainEqual(["run_id", "event_type", "sequence"]);
     expect(readUniqueIndexColumns(sqlite, "openai_credential_deliveries")).toContainEqual(["account_id", "provider"]);
     expect(readUniqueIndexColumns(sqlite, "openai_accounts")).toContainEqual(["run_id"]);
+    expect(readUniqueIndexColumns(sqlite, "openai_agent_identities")).toContainEqual(["run_id"]);
+    expect(readUniqueIndexColumns(sqlite, "openai_agent_identities")).toContainEqual(["agent_runtime_id"]);
     expect(readUniqueIndexColumns(sqlite, "openai_oauth_credentials")).toContainEqual(["run_id"]);
     expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["run_id"]);
     expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["activation_id", "email"]);
-    expect(readUniqueIndexColumns(sqlite, "resource_mailboxes")).toContainEqual(["email"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_mailboxes")).toContainEqual(["provider_id", "email"]);
     expect(readUniqueIndexColumns(sqlite, "resource_oauth_mailboxes")).not.toContainEqual(["email"]);
     expect(readUniqueIndexColumns(sqlite, "grok_accounts")).toContainEqual(["email"]);
     expect(readUniqueIndexColumns(sqlite, "grok_oauth_credentials")).toContainEqual(["run_id"]);
 
     sqlite.close();
+  });
+
+  it("migrates legacy mailboxes into provider-scoped inventories", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "provider-mailbox-schema-"));
+    const filePath = path.join(directory, "data.db");
+    const legacy = new Database(filePath);
+    legacy.exec(`
+      CREATE TABLE resource_mailboxes (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL,
+        note TEXT,
+        cooldown_until TEXT,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE resource_oauth_mailboxes (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        status TEXT NOT NULL,
+        note TEXT,
+        cooldown_until TEXT,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO resource_mailboxes VALUES (
+        'mail-1', 'shared@example.com', 'active', NULL, NULL, NULL,
+        '2026-07-22T00:00:00.000Z', '2026-07-22T00:00:00.000Z'
+      );
+      INSERT INTO resource_oauth_mailboxes VALUES (
+        'oauth-1', 'oauth@example.com', 'active', NULL, NULL, NULL,
+        '2026-07-22T00:00:00.000Z', '2026-07-22T00:00:00.000Z'
+      );
+    `);
+    legacy.close();
+
+    const { sqlite } = createSqliteDb(filePath);
+    const mailboxes = sqlite.prepare(`
+      SELECT provider_id, email FROM resource_mailboxes ORDER BY provider_id
+    `).all();
+    const oauthMailboxes = sqlite.prepare(`
+      SELECT provider_id, email FROM resource_oauth_mailboxes
+    `).all();
+
+    expect(mailboxes).toEqual([
+      { provider_id: "grok", email: "shared@example.com" },
+      { provider_id: "openai", email: "shared@example.com" },
+    ]);
+    expect(oauthMailboxes).toEqual([
+      { provider_id: "openai", email: "oauth@example.com" },
+    ]);
+    sqlite.close();
+    fs.rmSync(directory, { recursive: true, force: true });
   });
 });
 

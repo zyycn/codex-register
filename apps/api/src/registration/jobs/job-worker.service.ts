@@ -8,9 +8,12 @@ import type { JobPayload } from "../automation/automation.types";
 import {
   defaultRuntimeScheduleConfig,
   normalizeRuntimeScheduleConfig,
+  normalizeRuntimeScheduleTarget,
+  providerScopedSettingKey,
   RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
   RUNTIME_SCHEDULE_SETTINGS_KEY,
   RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY,
+  RuntimeProviderScope,
   RuntimeScheduleConfig,
   RuntimeScheduleCursor,
   RuntimeSettingsService,
@@ -20,6 +23,7 @@ import { ApiJobRecord, JobsService } from "./jobs.service";
 const MIN_SCHEDULE_GAP_MS = 5 * 60_000;
 const SCHEDULE_ADVANCE_PER_TASK_MS = 3 * 60_000;
 const CONTINUOUS_SCHEDULE_FINISH_GAP_MS = 10_000;
+const SCHEDULE_PROVIDER_SCOPES: RuntimeProviderScope[] = ["openai", "grok"];
 
 @Injectable()
 export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
@@ -98,12 +102,20 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
   }
 
   async processScheduledRuntime(now = new Date()): Promise<void> {
-    const config = normalizeRuntimeScheduleConfig(
-      await this.settings.getJson<RuntimeScheduleConfig>(
-        RUNTIME_SCHEDULE_SETTINGS_KEY,
-        defaultRuntimeScheduleConfig(),
-      ),
-    );
+    for (const providerId of SCHEDULE_PROVIDER_SCOPES) {
+      await this.processProviderScheduledRuntime(now, providerId);
+    }
+  }
+
+  private async processProviderScheduledRuntime(
+    now: Date,
+    providerId: RuntimeProviderScope,
+  ): Promise<void> {
+    const keys = runtimeScheduleSettingKeys(providerId);
+    const fallback = providerScheduleFallback(providerId);
+    const stored = await this.settings.getJson<RuntimeScheduleConfig>(keys.config, fallback);
+    const target = normalizeRuntimeScheduleTarget(providerId, stored.providerFlow);
+    const config = normalizeRuntimeScheduleConfig({ ...stored, ...target });
     if (!config.enabled && !config.smsInventoryMonitorEnabled) {
       return;
     }
@@ -130,7 +142,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      keys.cursor,
       {
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -154,6 +166,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       now,
       slot,
       cursor,
+      keys.cursor,
     );
     if (cursorUpdated) {
       cursor.pendingSlotKey = slot.slotKey;
@@ -168,7 +181,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const activeJobs = await this.jobs.listActiveJobs(10);
     if (activeJobs.length > 0) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         lastSlotKey: slot.slotKey,
         pendingSlotKey: "",
         scheduledAt: scheduledAt.toISOString(),
@@ -179,7 +192,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const completionTarget = await this.resolveScheduleCompletionTarget(slot.count);
+    const completionTarget = await this.resolveScheduleCompletionTarget(slot.count, config.providerId);
     await this.jobs.createBatch({
       name: `Schedule-${slot.slotKey}`,
       mode: slot.mode === "sequential" ? "sequential" : slot.count > 1 ? "parallel" : "sequential",
@@ -189,7 +202,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       ...(completionTarget ? { completionTarget } : {}),
     });
 
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.cursor, {
       lastSlotKey: slot.slotKey,
       pendingSlotKey: "",
       scheduledAt: scheduledAt.toISOString(),
@@ -204,8 +217,9 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
 
+    const keys = runtimeScheduleSettingKeys(config.providerId);
     const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY,
+      keys.smsCursor,
       {
         lastSlotKey: "",
         lastCheckedAt: "",
@@ -224,7 +238,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const activeOrPending = await this.jobs.countActiveOrPendingJobs();
     if (activeOrPending > 0) {
-      await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.smsCursor, {
         ...cursor,
         lastCheckedAt: cursor.lastCheckedAt || "",
         updatedAt: now.toISOString(),
@@ -234,7 +248,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     const slotKey = formatLocalSlotKey(now);
-    const completionTarget = await this.resolveScheduleCompletionTarget(1);
+    const completionTarget = await this.resolveScheduleCompletionTarget(1, config.providerId);
     let reservedBatch: Awaited<ReturnType<JobsService["createSmsActivationReservedBatch"]>>;
     try {
       reservedBatch = await this.jobs.createSmsActivationReservedBatch({
@@ -249,7 +263,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         await this.disableSmsInventoryMonitorForMailboxPoolEmpty(config, cursor, now, errorText);
         return true;
       }
-      await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.smsCursor, {
         ...cursor,
         lastCheckedAt: now.toISOString(),
         pendingSlotKey: "",
@@ -261,7 +275,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return false;
     }
 
-    await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.smsCursor, {
       ...cursor,
       lastSlotKey: slotKey,
       lastCheckedAt: now.toISOString(),
@@ -283,14 +297,15 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     sourceError: string,
   ): Promise<void> {
     const updatedAt = now.toISOString();
-    await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, {
+    const keys = runtimeScheduleSettingKeys(config.providerId);
+    await this.settings.setJson(keys.config, {
       ...config,
       enabled: false,
       smsInventoryMonitorEnabled: false,
     });
 
     const scheduleCursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      keys.cursor,
       {
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -300,7 +315,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         updatedAt: "",
       },
     );
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.cursor, {
       ...scheduleCursor,
       pendingSlotKey: "",
       nextAdvanceMs: 0,
@@ -308,7 +323,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       updatedAt,
     });
 
-    await this.settings.setJson(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.smsCursor, {
       ...cursor,
       lastCheckedAt: updatedAt,
       pendingSlotKey: "",
@@ -326,6 +341,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     cursor: RuntimeScheduleCursor,
     config: RuntimeScheduleConfig,
   ): Promise<void> {
+    const keys = runtimeScheduleSettingKeys(config.providerId);
     const dispatchedCount = cursor.pendingSlotKey === slot.slotKey
       ? clampScheduleCount(cursor.randomDispatchedCount, 0, slot.count)
       : 0;
@@ -333,7 +349,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     if (!scheduledAt) {
       scheduledAt = pickRandomScheduledRuntimeAt(slot, dispatchedCount, slot.count, cursor.nextAdvanceMs);
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         lastSlotKey: cursor.lastSlotKey || "",
         pendingSlotKey: slot.slotKey,
         scheduledAt: scheduledAt.toISOString(),
@@ -350,7 +366,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const activeJobs = await this.jobs.listActiveJobs(10);
     if (activeJobs.length > 0) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         lastSlotKey: cursor.lastSlotKey || "",
         pendingSlotKey: slot.slotKey,
         scheduledAt: scheduledAt.toISOString(),
@@ -363,7 +379,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     const nextDispatchedCount = dispatchedCount + 1;
-    const completionTarget = await this.resolveScheduleCompletionTarget(1);
+    const completionTarget = await this.resolveScheduleCompletionTarget(1, config.providerId);
     await this.jobs.createBatch({
       name: formatScheduleBatchName(slot, nextDispatchedCount),
       mode: "sequential",
@@ -374,7 +390,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (nextDispatchedCount >= slot.count) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         lastSlotKey: slot.slotKey,
         pendingSlotKey: "",
         scheduledAt: scheduledAt.toISOString(),
@@ -387,7 +403,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     }
 
     const nextScheduledAt = pickRandomScheduledRuntimeAt(slot, nextDispatchedCount, slot.count);
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.cursor, {
       lastSlotKey: cursor.lastSlotKey || "",
       pendingSlotKey: slot.slotKey,
       scheduledAt: nextScheduledAt.toISOString(),
@@ -403,8 +419,9 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    const keys = runtimeScheduleSettingKeys(config.providerId);
     const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      keys.cursor,
       {
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -419,7 +436,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       Number.isFinite(lastFinishedAt.getTime())
       && now.getTime() - lastFinishedAt.getTime() < CONTINUOUS_SCHEDULE_FINISH_GAP_MS
     ) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         ...cursor,
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -433,7 +450,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     const activeOrPending = await this.jobs.countActiveOrPendingJobs();
     if (activeOrPending > 0) {
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         ...cursor,
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -445,7 +462,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const completionTarget = await this.resolveScheduleCompletionTarget(config.count);
+    const completionTarget = await this.resolveScheduleCompletionTarget(config.count, config.providerId);
     await this.jobs.createBatch({
       name: `Continuous-${formatLocalSlotKey(now)}`,
       mode: config.count > 1 ? "parallel" : "sequential",
@@ -455,7 +472,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       ...(completionTarget ? { completionTarget } : {}),
     });
 
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.cursor, {
       ...cursor,
       lastSlotKey: "",
       pendingSlotKey: "",
@@ -499,18 +516,22 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     if (!job.batchId) {
       return;
     }
-    const config = normalizeRuntimeScheduleConfig(
-      await this.settings.getJson<RuntimeScheduleConfig>(
-        RUNTIME_SCHEDULE_SETTINGS_KEY,
-        defaultRuntimeScheduleConfig(),
-      ),
+    const providerId = scheduleProviderFromJob(job);
+    const keys = runtimeScheduleSettingKeys(providerId);
+    const stored = await this.settings.getJson<RuntimeScheduleConfig>(
+      keys.config,
+      providerScheduleFallback(providerId),
     );
+    const config = normalizeRuntimeScheduleConfig({
+      ...stored,
+      ...normalizeRuntimeScheduleTarget(providerId, stored.providerFlow),
+    });
     if (!config.enabled) {
       return;
     }
     if (config.mode === "continuous") {
       const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-        RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+        keys.cursor,
         {
           lastSlotKey: "",
           pendingSlotKey: "",
@@ -521,7 +542,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         },
       );
       const now = new Date().toISOString();
-      await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+      await this.settings.setJson(keys.cursor, {
         ...cursor,
         nextAdvanceMs: 0,
         lastContinuousFinishedAt: now,
@@ -535,7 +556,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const cursor = await this.settings.getJson<RuntimeScheduleCursor>(
-      RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY,
+      keys.cursor,
       {
         lastSlotKey: "",
         pendingSlotKey: "",
@@ -545,7 +566,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
         updatedAt: "",
       },
     );
-    await this.settings.setJson(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, {
+    await this.settings.setJson(keys.cursor, {
       ...cursor,
       nextAdvanceMs: Math.max(0, Math.round(Number(config.count || 1))) * SCHEDULE_ADVANCE_PER_TASK_MS,
       updatedAt: new Date().toISOString(),
@@ -553,11 +574,14 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async resolveScheduleCompletionTarget(count: number): Promise<{ kind: "sms-bindings"; count: number } | undefined> {
-    if (typeof this.settings.ensureRuntimeOverrides !== "function") {
+  private async resolveScheduleCompletionTarget(
+    count: number,
+    providerId: RuntimeProviderScope,
+  ): Promise<{ kind: "sms-bindings"; count: number } | undefined> {
+    if (typeof this.settings.ensureProviderRuntimeOverrides !== "function") {
       return undefined;
     }
-    const overrides = await this.settings.ensureRuntimeOverrides().catch(() => null);
+    const overrides = await this.settings.ensureProviderRuntimeOverrides(providerId).catch(() => null);
     const config = applyRuntimeOverrides(loadConfigFromEnv(), overrides ?? undefined);
     if (config.sms.provider !== "herosms") {
       return undefined;
@@ -566,6 +590,37 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       kind: "sms-bindings",
       count: Math.max(1, Math.round(Number(count || 1))),
     };
+  }
+}
+
+function runtimeScheduleSettingKeys(providerId: RuntimeProviderScope): {
+  config: string;
+  cursor: string;
+  smsCursor: string;
+} {
+  return {
+    config: providerScopedSettingKey(RUNTIME_SCHEDULE_SETTINGS_KEY, providerId),
+    cursor: providerScopedSettingKey(RUNTIME_SCHEDULE_CURSOR_SETTINGS_KEY, providerId),
+    smsCursor: providerScopedSettingKey(RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY, providerId),
+  };
+}
+
+function providerScheduleFallback(providerId: RuntimeProviderScope): RuntimeScheduleConfig {
+  const fallback = defaultRuntimeScheduleConfig();
+  return {
+    ...fallback,
+    providerId,
+    providerFlow: providerId === "openai" ? "codex-oauth" : "oauth-only",
+  };
+}
+
+function scheduleProviderFromJob(job: Pick<ApiJobRecord, "payloadJson">): RuntimeProviderScope {
+  try {
+    const payload = JSON.parse(String(job.payloadJson || "{}")) as Record<string, unknown>;
+    return payload.providerId === "grok" ? "grok" : "openai";
+  }
+  catch {
+    return "openai";
   }
 }
 

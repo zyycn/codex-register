@@ -123,7 +123,6 @@ onBeforeUnmount(cancelScheduledSearch);
     <GrokAccountToolbar
       v-model:search="searchDraft"
       v-model:availability="availabilityDraft"
-      :total="accounts.total.value"
       :loading="accounts.loading.value"
       :selected-count="selectedAccountIds.length"
       :testing="accounts.testingAccountIds.value.length > 0"

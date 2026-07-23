@@ -8,7 +8,6 @@ import AppToolbar from "@/components/page/AppToolbar.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseNotification from "@/components/ui/BaseNotification.vue";
 import BrowserMonitorPanel from "./components/BrowserMonitorPanel.vue";
-import DashboardQuickLinks from "./components/DashboardQuickLinks.vue";
 import LatestRunPanel from "./components/LatestRunPanel.vue";
 import RuntimeLogsPanel from "./components/RuntimeLogsPanel.vue";
 import RuntimeSummaryPanel from "./components/RuntimeSummaryPanel.vue";
@@ -83,8 +82,6 @@ const {
       :success-count="successCount"
     />
 
-    <DashboardQuickLinks />
-
     <AppToolbar
       v-if="hasControllableJobs"
       align="center"
@@ -112,7 +109,7 @@ const {
       </template>
     </AppToolbar>
 
-    <div class="grid min-w-0 gap-3.5 xl:h-[clamp(22rem,42dvh,28rem)] xl:grid-cols-[minmax(0,1.6fr)_minmax(19rem,0.9fr)_minmax(17rem,0.65fr)]">
+    <div class="grid min-w-0 gap-3.5 xl:h-[clamp(40rem,72dvh,48rem)] xl:grid-cols-[minmax(0,1.9fr)_minmax(22rem,0.85fr)]">
       <BrowserMonitorPanel
         :previews="previews"
         :preview-open="previewOpen"
@@ -123,12 +120,14 @@ const {
         @open-preview="openPreview"
         @close-preview="closePreview"
       />
-      <RuntimeLogsPanel
-        :logs="logs"
-        :log-filter="logFilter"
-        @update:log-filter="setLogFilter"
-      />
-      <LatestRunPanel class="h-full" :latest-run="latestRun" />
+      <div class="grid min-h-0 min-w-0 gap-3.5 xl:grid-rows-[minmax(0,1fr)_max-content]">
+        <RuntimeLogsPanel
+          :logs="logs"
+          :log-filter="logFilter"
+          @update:log-filter="setLogFilter"
+        />
+        <LatestRunPanel :latest-run="latestRun" />
+      </div>
     </div>
 
     <BaseNotification

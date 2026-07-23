@@ -12,11 +12,13 @@ const props = withDefaults(
     label?: string;
     disabled?: boolean;
     bare?: boolean;
+    field?: boolean;
   }>(),
   {
     label: "",
     disabled: false,
     bare: false,
+    field: false,
   },
 );
 
@@ -24,7 +26,9 @@ const shellClass = computed(() => [
   "inline-flex max-w-full min-w-0 self-start items-center text-foreground",
   props.bare
     ? "min-h-6 min-w-6 justify-center gap-0 p-1"
-    : "min-h-8 gap-2 rounded-(--ui-radius-sm) bg-control px-2.5 py-1.5 shadow-ui-soft",
+    : props.field
+      ? "h-10 w-full justify-start gap-2 rounded-(--ui-radius-sm) bg-control px-3 shadow-ui-inset"
+      : "min-h-8 gap-2 rounded-(--ui-radius-sm) bg-control px-2.5 py-1.5 shadow-ui-soft",
   props.disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer",
 ]);
 

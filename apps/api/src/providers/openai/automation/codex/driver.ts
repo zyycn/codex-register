@@ -68,8 +68,8 @@ export const openAiCodexDriver: AutomationSourceDriver = {
 
   async run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome> {
     const flow = await runOpenAiCodexFlow(context);
-    if (!flow.tokenSnapshot || !flow.accountSnapshot) {
-      throw new Error(`OAuth 未完成，未拿到回调或令牌: ${flow.finalUrl}`);
+    if (!flow.accountSnapshot || (!flow.tokenSnapshot && !flow.sourceCredentialSnapshot)) {
+      throw new Error(`OpenAI 凭据流程未完成: ${flow.finalUrl}`);
     }
 
     return {
@@ -81,16 +81,18 @@ export const openAiCodexDriver: AutomationSourceDriver = {
         accountCompletion: flow.accountCompletion
           ? {
             aboutYou: flow.accountCompletion.aboutYou,
+            credentialMode: flow.accountCompletion.credentialMode,
             oauth: flow.accountCompletion.oauth,
+            agentIdentity: flow.accountCompletion.agentIdentity,
           }
           : null,
         tokenFilePath: "",
         accountFilePath: "",
       },
       tokenSnapshot: flow.tokenSnapshot,
-      sourceCredentialSnapshot: buildOpenAiCredentialSnapshot({
+      sourceCredentialSnapshot: flow.sourceCredentialSnapshot ?? buildOpenAiCredentialSnapshot({
         flowId: "codex-oauth",
-        token: flow.tokenSnapshot,
+        token: flow.tokenSnapshot as NonNullable<typeof flow.tokenSnapshot>,
         account: flow.accountSnapshot,
       }),
       accountSnapshot: flow.accountSnapshot,

@@ -9,6 +9,7 @@ import { Sub2ApiService } from "../../../../integrations/sub2api/sub2api.service
 import {
   defaultRuntimeNodeProxyConfig,
   normalizeRuntimeNodeProxyConfig,
+  providerScopedSettingKey,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RuntimeSettingsService,
 } from "../../../../registration/configuration/runtime-settings.service";
@@ -29,11 +30,11 @@ export class GrokReadinessAdapter implements GrokReadinessPort {
   ) {}
 
   async inspect(flow: GrokReadinessFlow): Promise<GrokReadinessSnapshot> {
-    const runtime = await this.settings.ensureRuntimeOverrides();
+    const runtime = await this.settings.ensureProviderRuntimeOverrides("grok");
     const config = applyRuntimeOverrides(loadConfigFromEnv(), runtime);
     const proxy = normalizeRuntimeNodeProxyConfig(
       await this.settings.getJson(
-        RUNTIME_NODE_PROXY_SETTINGS_KEY,
+        providerScopedSettingKey(RUNTIME_NODE_PROXY_SETTINGS_KEY, "grok"),
         defaultRuntimeNodeProxyConfig(),
       ),
     );

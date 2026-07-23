@@ -27,9 +27,9 @@ export class OpenAiProviderPlugin implements RegistrationProviderPlugin {
     flows: [
       {
         id: "codex-oauth",
-        label: "Codex OAuth",
-        description: "注册账号并获取 OAuth refresh token",
-        credentialKind: "oauth-refresh-token",
+        label: "OpenAI 凭据",
+        description: "注册账号并获取 Codex OAuth 或 Agent Identity 凭据",
+        credentialKind: "oauth-or-agent-identity",
       },
     ],
     capabilities: {

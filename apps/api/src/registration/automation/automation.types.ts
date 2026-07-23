@@ -24,7 +24,7 @@ export type BrowserProfile = "default" | "fingerprint-chromium";
 export type SignupScenario = "chatgpt" | "chatgpt-phone-first";
 export type HumanPreset = "default" | "careful";
 export type AutomationSource = string;
-export type AutomationCredentialType = "oauth_refresh_token" | "grok_oauth" | "grok_sso_cookie";
+export type AutomationCredentialType = "oauth_refresh_token" | "agent_identity" | "grok_oauth" | "grok_sso_cookie";
 export type ProviderFlowId = string;
 
 export type JsonObject = Record<string, unknown>;
@@ -68,6 +68,8 @@ interface PackageConfig {
 export interface MailConfig {
   provider: string;
   apiBase: string;
+  catchmailApiBase?: string;
+  catchmailDomains?: string[];
   adminEmail: string;
   adminPassword: string;
   adminToken: string;
@@ -127,6 +129,7 @@ export interface AutomationConfig {
   browser: BrowserConfig;
   package: PackageConfig;
   signupScenario: SignupScenario;
+  agentIdentityEnabled?: boolean;
   startUrl: string;
   mail: MailConfig;
   sms: SmsConfig;

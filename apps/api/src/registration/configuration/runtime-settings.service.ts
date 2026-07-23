@@ -25,6 +25,16 @@ export const RUNTIME_SMS_INVENTORY_MONITOR_CURSOR_SETTINGS_KEY = "runtime_sms_in
 export const RUNTIME_NODE_PROXY_SETTINGS_KEY = "runtime_node_proxy_config";
 export const RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY = "runtime_node_proxy_rotation";
 
+export type RuntimeProviderScope = "grok" | "openai";
+
+export function normalizeRuntimeProviderScope(value: unknown): RuntimeProviderScope {
+  return value === "grok" ? "grok" : "openai";
+}
+
+export function providerScopedSettingKey(baseKey: string, providerId: unknown): string {
+  return `${baseKey}:${normalizeRuntimeProviderScope(providerId)}`;
+}
+
 export type RuntimeScheduleConfig = {
   enabled: boolean;
   smsInventoryMonitorEnabled: boolean;
@@ -317,6 +327,7 @@ export class RuntimeSettingsService {
       RUNTIME_AUTOMATION_SETTINGS_KEY,
       {
         signupScenario: fallback.signupScenario ?? "chatgpt",
+        agentIdentityEnabled: fallback.agentIdentityEnabled ?? false,
       },
     );
 
@@ -326,6 +337,79 @@ export class RuntimeSettingsService {
       providerId: normalizeProviderId(provider.providerId),
       providerFlow: normalizeProviderFlow(provider.providerFlow),
       signupScenario: normalizeSignupScenario(automation.signupScenario),
+      agentIdentityEnabled: Boolean(automation.agentIdentityEnabled),
+      sub2apiEnabled: sub2api.sub2apiEnabled,
+      sub2apiApiUrl: sub2api.sub2apiApiUrl,
+      sub2apiApiKey: sub2api.sub2apiApiKey,
+      sub2apiGroupIds: sub2api.sub2apiGroupIds,
+      sub2apiAccountPriority: sub2api.sub2apiAccountPriority,
+      cprImportEnabled: cprImport.cprImportEnabled,
+      cprImportApiUrl: cprImport.cprImportApiUrl,
+      cprImportAdminKey: cprImport.cprImportAdminKey,
+      grokWebchat2ApiUrl: String(provider.grokWebchat2ApiUrl ?? "").trim(),
+      grokWebchat2ApiAdminKey: String(provider.grokWebchat2ApiAdminKey ?? "").trim(),
+    };
+  }
+
+  async ensureProviderRuntimeOverrides(
+    providerId: RuntimeProviderScope,
+    fallback: RuntimeConfigOverrides = defaultRuntimeOverridesFromEnv(),
+  ): Promise<RuntimeConfigOverrides> {
+    const scope = normalizeRuntimeProviderScope(providerId);
+    const legacy = await this.ensureRuntimeOverrides(fallback);
+    const mail = await this.ensureJson<RuntimeMailOverrides>(
+      providerScopedSettingKey(RUNTIME_MAIL_SETTINGS_KEY, scope),
+      legacy.mail ?? fallback.mail ?? {},
+    );
+    const sms = await this.ensureJson<RuntimeSmsOverrides>(
+      providerScopedSettingKey(RUNTIME_SMS_SETTINGS_KEY, scope),
+      legacy.sms ?? fallback.sms ?? {},
+    );
+    const sub2api = await this.ensureJson<Pick<RuntimeConfigOverrides, "sub2apiEnabled" | "sub2apiApiUrl" | "sub2apiApiKey" | "sub2apiGroupIds" | "sub2apiAccountPriority">>(
+      providerScopedSettingKey(RUNTIME_SUB2API_SETTINGS_KEY, scope),
+      {
+        sub2apiEnabled: legacy.sub2apiEnabled ?? fallback.sub2apiEnabled ?? false,
+        sub2apiApiUrl: legacy.sub2apiApiUrl ?? fallback.sub2apiApiUrl ?? "",
+        sub2apiApiKey: legacy.sub2apiApiKey ?? fallback.sub2apiApiKey ?? "",
+        sub2apiGroupIds: legacy.sub2apiGroupIds ?? fallback.sub2apiGroupIds ?? "",
+        sub2apiAccountPriority: legacy.sub2apiAccountPriority ?? fallback.sub2apiAccountPriority ?? 1,
+      },
+    );
+    const cprImport = await this.ensureJson<Pick<RuntimeConfigOverrides, "cprImportEnabled" | "cprImportApiUrl" | "cprImportAdminKey">>(
+      providerScopedSettingKey(RUNTIME_CPR_IMPORT_SETTINGS_KEY, scope),
+      {
+        cprImportEnabled: legacy.cprImportEnabled ?? fallback.cprImportEnabled ?? false,
+        cprImportApiUrl: legacy.cprImportApiUrl ?? fallback.cprImportApiUrl ?? "",
+        cprImportAdminKey: legacy.cprImportAdminKey ?? fallback.cprImportAdminKey ?? "",
+      },
+    );
+    const provider = await this.ensureJson<Pick<RuntimeConfigOverrides, "providerFlow" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
+      providerScopedSettingKey(RUNTIME_PROVIDER_SETTINGS_KEY, scope),
+      {
+        providerFlow: scope === "grok"
+          ? (legacy.providerId === "grok" ? legacy.providerFlow : "oauth-only")
+          : (legacy.providerId === "openai" ? legacy.providerFlow : "codex-oauth"),
+        grokWebchat2ApiUrl: legacy.grokWebchat2ApiUrl ?? fallback.grokWebchat2ApiUrl ?? "",
+        grokWebchat2ApiAdminKey: legacy.grokWebchat2ApiAdminKey ?? fallback.grokWebchat2ApiAdminKey ?? "",
+      },
+    );
+    const automation = await this.ensureJson<RuntimeAutomationOverrides>(
+      providerScopedSettingKey(RUNTIME_AUTOMATION_SETTINGS_KEY, scope),
+      {
+        signupScenario: legacy.signupScenario ?? fallback.signupScenario ?? "chatgpt",
+        agentIdentityEnabled: legacy.agentIdentityEnabled ?? fallback.agentIdentityEnabled ?? false,
+      },
+    );
+
+    return {
+      mail,
+      sms,
+      providerId: scope,
+      providerFlow: scope === "grok"
+        ? (provider.providerFlow === "full" ? "full" : "oauth-only")
+        : "codex-oauth",
+      signupScenario: normalizeSignupScenario(automation.signupScenario),
+      agentIdentityEnabled: Boolean(automation.agentIdentityEnabled),
       sub2apiEnabled: sub2api.sub2apiEnabled,
       sub2apiApiUrl: sub2api.sub2apiApiUrl,
       sub2apiApiKey: sub2api.sub2apiApiKey,

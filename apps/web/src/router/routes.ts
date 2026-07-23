@@ -19,13 +19,11 @@ export const appRoutes: RouteRecordRaw[] = [
       },
       {
         path: "settings",
-        name: "settings",
-        component: () => import("@/views/settings/index.vue"),
+        redirect: "/providers/openai/settings",
       },
       {
         path: "resources",
-        name: "resources",
-        component: () => import("@/views/resources/index.vue"),
+        redirect: "/providers/openai/mailboxes",
       },
       {
         path: "runs",

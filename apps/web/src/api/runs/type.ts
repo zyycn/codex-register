@@ -11,6 +11,9 @@ export interface RunRecord {
   errorText?: string;
   retryable?: boolean;
   startUrl?: string;
+  resultJson?: string | null;
+  providerId?: "openai" | "grok";
+  providerFlow?: string;
 }
 
 export interface RunLogEntry {
@@ -23,6 +26,18 @@ export interface RunLogEntry {
   displayLevel?: string;
   displayDetail?: string;
   meta?: Record<string, unknown>;
+}
+
+export interface RunEvent {
+  id: string;
+  runId: string;
+  eventType: "log" | "browser" | "status" | "step" | "artifact" | "page" | "integration" | "network";
+  sequence: number;
+  timestamp: string;
+  level: string;
+  emoji: string;
+  message: string;
+  meta: Record<string, unknown>;
 }
 
 export interface RuntimeErrorLike {

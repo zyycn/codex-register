@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 
+import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
 import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
 import AppSection from "@/components/page/AppSection.vue";
 import AppSegmentedControl from "@/components/page/AppSegmentedControl.vue";
@@ -54,7 +55,7 @@ const filterOptions = [
       />
     </div>
 
-    <div class="relative mx-3 mt-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-(--ui-radius-md) bg-surface shadow-ui-inset">
+    <div v-if="props.logs.length" class="relative mx-3 mt-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-(--ui-radius-md) bg-surface shadow-ui-inset">
       <BaseScrollbar track-inset="default" view-class="pr-2">
         <AppRunTrace
           :entries="props.logs"
@@ -64,6 +65,14 @@ const filterOptions = [
           empty-description="运行产生匹配事件后会显示在这里。"
         />
       </BaseScrollbar>
+    </div>
+    <div v-else class="mx-3 mt-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-(--ui-radius-md) bg-surface shadow-ui-inset">
+      <AppEmptyState
+        compact
+        icon="icon-[mdi--timeline-alert-outline]"
+        title="当前筛选下没有日志"
+        description="运行产生匹配事件后会显示在这里。"
+      />
     </div>
   </AppSection>
 </template>

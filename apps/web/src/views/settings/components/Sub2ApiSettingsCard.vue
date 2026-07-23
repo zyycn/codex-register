@@ -8,6 +8,7 @@ import BaseInput from "@/components/ui/BaseInput.vue";
 import type { IntegrationSettings, Sub2ApiGroup } from "@/api/settings/type";
 
 const props = defineProps<{
+  providerId?: "openai" | "grok";
   modelValue: IntegrationSettings;
   saving: boolean;
   groups: Sub2ApiGroup[];
@@ -48,21 +49,29 @@ function updateGroup(id: number, enabled: boolean): void {
   <AppSection
     class="w-full"
     title="凭据交付"
-    description="维护 Sub2API 与 CPR 的连接信息；任务是否交付由创建任务时选择。"
+    :description="props.providerId === 'openai'
+      ? '配置 OpenAI 的 Sub2API 与 CPR 交付目标，启用后任务完成即自动推送。'
+      : '维护 Sub2API 与 CPR 的连接信息；任务是否交付由创建任务时选择。'"
     icon="icon-[mdi--tray-arrow-up]"
+    padding="spacious"
   >
     <template #actions>
       <BaseButton variant="primary" :loading="props.saving" @click="emit('save')">保存交付配置</BaseButton>
     </template>
 
-    <div class="grid items-stretch gap-3 xl:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.65fr)]">
+    <div
+      class="grid items-stretch gap-4"
+      :class="props.providerId ? 'grid-cols-1' : 'xl:grid-cols-[minmax(0,1.35fr)_minmax(22rem,0.65fr)]'"
+    >
       <AppSubsection
         class="h-full"
         title="Sub2API"
-        description="接收 Grok OAuth 凭据，并为直接交付提供目标分组。"
+        :description="props.providerId === 'openai'
+          ? '接收 Codex OAuth 与 Agent Identity，重复账号自动更新。'
+          : '接收 Grok OAuth 凭据，并为直接交付提供目标分组。'"
         icon="icon-[mdi--database-arrow-up-outline]"
         tone="raised"
-        body-class="grid gap-4"
+        body-class="grid gap-5"
       >
         <template #actions>
           <BaseCheckbox
@@ -71,7 +80,7 @@ function updateGroup(id: number, enabled: boolean): void {
           >启用 Sub2API</BaseCheckbox>
         </template>
 
-        <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,0.58fr)]">
+        <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(15rem,0.72fr)_9rem]">
           <AppFormField label="服务地址">
             <BaseInput
               :model-value="props.modelValue.sub2apiApiUrl"
@@ -87,57 +96,57 @@ function updateGroup(id: number, enabled: boolean): void {
               @update:model-value="updateField('sub2apiApiKey', String($event))"
             />
           </AppFormField>
-
-        </div>
-
-        <div class="grid min-w-0 gap-3 lg:grid-cols-[10rem_minmax(0,1fr)]">
-          <AppFormField label="账号优先级" help="数值越小，交付优先级越高。">
+          <AppFormField label="账号优先级">
             <BaseInput
               type="number"
               :model-value="props.modelValue.sub2apiAccountPriority"
               @update:model-value="updateField('sub2apiAccountPriority', Math.max(0, Math.round(Number($event) || 0)))"
             />
           </AppFormField>
+        </div>
 
-          <div class="min-w-0">
-            <div class="mb-2 flex min-w-0 items-center justify-between gap-3">
-              <div>
-                <div class="text-xs font-semibold text-foreground-soft">默认分组</div>
-                <div class="mt-0.5 text-[11px] text-foreground-muted">创建任务时仍可改选交付目标。</div>
+        <div class="min-w-0">
+          <div class="mb-2.5 flex min-w-0 flex-wrap items-end justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-foreground-soft">默认分组</div>
+              <div class="mt-0.5 text-[11px] leading-4 text-foreground-muted">
+                {{ props.providerId === "openai" ? "OAuth 与 Agent Identity 共用，创建任务时可调整。" : "创建任务时仍可改选交付目标。" }}
               </div>
-              <BaseButton size="sm" variant="outline" :loading="props.loadingGroups" @click="emit('loadGroups')">
-                拉取分组
-              </BaseButton>
             </div>
-            <div class="min-h-24 min-w-0 rounded-(--ui-radius-sm) bg-surface p-2 shadow-ui-inset">
-              <div v-if="props.groups.length" class="grid gap-2 md:grid-cols-2">
-                <BaseCheckbox
-                  v-for="group in props.groups"
-                  :key="group.id"
-                  :model-value="selectedGroupIds().includes(String(group.id))"
-                  @update:model-value="updateGroup(group.id, Boolean($event))"
-                >
-                  <span class="min-w-0 text-xs">
-                    <span class="block truncate text-foreground" :title="group.name">{{ group.name }}</span>
-                    <span class="font-mono tabular-nums text-foreground-faint">#{{ group.id }} · {{ group.activeAccountCount }}/{{ group.accountCount }}</span>
-                  </span>
-                </BaseCheckbox>
-              </div>
-              <div v-else class="flex min-h-20 items-center justify-center text-xs text-foreground-faint">
-                {{ props.loadingGroups ? "正在读取分组…" : "保存地址和密钥后拉取分组" }}
-              </div>
+            <BaseButton size="sm" variant="outline" :loading="props.loadingGroups" @click="emit('loadGroups')">
+              拉取分组
+            </BaseButton>
+          </div>
+          <div class="min-w-0 rounded-(--ui-radius-sm) bg-surface p-2.5 shadow-ui-inset">
+            <div v-if="props.groups.length" class="flex min-w-0 flex-wrap gap-2">
+              <BaseCheckbox
+                v-for="group in props.groups"
+                :key="group.id"
+                class="w-full sm:w-56"
+                :model-value="selectedGroupIds().includes(String(group.id))"
+                @update:model-value="updateGroup(group.id, Boolean($event))"
+              >
+                <span class="min-w-0 text-xs">
+                  <span class="block truncate text-foreground" :title="group.name">{{ group.name }}</span>
+                  <span class="font-mono tabular-nums text-foreground-faint">#{{ group.id }} · {{ group.activeAccountCount }}/{{ group.accountCount }}</span>
+                </span>
+              </BaseCheckbox>
+            </div>
+            <div v-else class="flex min-h-15 items-center justify-center text-xs text-foreground-faint">
+              {{ props.loadingGroups ? "正在读取分组…" : "保存地址和密钥后拉取分组" }}
             </div>
           </div>
         </div>
       </AppSubsection>
 
       <AppSubsection
+        v-if="!props.providerId || props.providerId === 'openai'"
         class="h-full"
         title="CPR 导入"
-        description="独立接收 OpenAI 凭据，不参与 Grok 的执行与交付链路。"
+        description="独立接收 OpenAI OAuth 凭据。"
         icon="icon-[mdi--api]"
         tone="raised"
-        body-class="flex h-full flex-col gap-4"
+        body-class="grid gap-4"
       >
         <template #actions>
           <BaseCheckbox
@@ -146,7 +155,7 @@ function updateGroup(id: number, enabled: boolean): void {
           >启用 CPR</BaseCheckbox>
         </template>
 
-        <div class="grid gap-3">
+        <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(15rem,0.72fr)]">
           <AppFormField label="导入地址">
             <BaseInput
               :model-value="props.modelValue.cprImportApiUrl"
@@ -162,17 +171,6 @@ function updateGroup(id: number, enabled: boolean): void {
             />
           </AppFormField>
         </div>
-
-        <dl class="mt-auto grid grid-cols-2 gap-2">
-          <div class="rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 shadow-ui-inset">
-            <dt class="text-[11px] font-medium text-foreground-faint">接收对象</dt>
-            <dd class="mt-1 text-xs font-semibold text-foreground">OpenAI 凭据</dd>
-          </div>
-          <div class="rounded-(--ui-radius-sm) bg-surface px-3 py-2.5 shadow-ui-inset">
-            <dt class="text-[11px] font-medium text-foreground-faint">链路关系</dt>
-            <dd class="mt-1 text-xs font-semibold text-foreground">独立导入</dd>
-          </div>
-        </dl>
       </AppSubsection>
     </div>
   </AppSection>

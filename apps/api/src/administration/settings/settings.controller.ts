@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put, Query } from "@nestjs/common";
+import { Body, Controller, Get, Param, Put, Query } from "@nestjs/common";
 
 import {
   getHeroSmsCountries as fetchHeroSmsCountries,
@@ -21,6 +21,7 @@ import {
   normalizeSmsMaxSuccessfulTokenBindings,
   normalizeProviderFlow,
   normalizeProviderId,
+  normalizeMailDomains,
   normalizeMailProvider,
   normalizeSignupScenario,
   normalizeSmsProvider,
@@ -42,6 +43,9 @@ import {
   RUNTIME_PROVIDER_SETTINGS_KEY,
   RUNTIME_SMS_SETTINGS_KEY,
   RUNTIME_SUB2API_SETTINGS_KEY,
+  normalizeRuntimeProviderScope,
+  providerScopedSettingKey,
+  RuntimeProviderScope,
   RuntimeNodeProxyConfig,
   RuntimeScheduleConfig,
   RuntimeSettingsService,
@@ -49,7 +53,7 @@ import {
 import { UpdateConfigDto } from "./dto/update-config.dto";
 import { UpdateScheduleDto } from "./dto/update-schedule.dto";
 
-@Controller("settings")
+@Controller(["settings", "providers/:providerId/settings"])
 export class SettingsController {
   constructor(
     private readonly settings: RuntimeSettingsService,
@@ -58,16 +62,19 @@ export class SettingsController {
   ) {}
 
   @Get("integrations")
-  async getIntegrations(): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async getIntegrations(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeMail = runtimeOverrides.mail ?? {};
     const runtimeSms = runtimeOverrides.sms ?? {};
     return {
       providerId: normalizeProviderId(runtimeOverrides.providerId),
       providerFlow: normalizeProviderFlow(runtimeOverrides.providerFlow),
       signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
+      agentIdentityEnabled: Boolean(runtimeOverrides.agentIdentityEnabled),
       mailProvider: normalizeMailProvider(runtimeMail.provider),
       mailApiBase: String(runtimeMail.apiBase ?? ""),
+      mailCatchmailApiBase: String(runtimeMail.catchmailApiBase ?? "https://api.catchmail.io"),
+      mailCatchmailDomains: normalizeMailDomains(runtimeMail.catchmailDomains),
       mailAdminEmail: String(runtimeMail.adminEmail ?? ""),
       mailAdminPassword: String(runtimeMail.adminPassword ?? ""),
       mailDomain: String(runtimeMail.domain ?? ""),
@@ -115,11 +122,11 @@ export class SettingsController {
   }
 
   @Get("sub2api/groups")
-  async getSub2ApiGroups(): Promise<Record<string, unknown>> {
+  async getSub2ApiGroups(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
     if (!this.sub2api) {
       return { groups: [] };
     }
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const groups = await this.sub2api.listGroups({
       apiUrl: String(runtimeOverrides.sub2apiApiUrl ?? "").trim(),
       apiKey: String(runtimeOverrides.sub2apiApiKey ?? "").trim(),
@@ -133,8 +140,8 @@ export class SettingsController {
   }
 
   @Get("hero-sms/countries")
-  async getHeroSmsCountries(): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async getHeroSmsCountries(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     if (normalizeSmsProvider(runtimeSms.provider) !== "herosms") {
       return { countries: [] };
@@ -162,8 +169,9 @@ export class SettingsController {
   async getHeroSmsOperators(
     @Query("service") serviceQuery?: string,
     @Query("country") countryQuery?: string,
+    @Param("providerId") providerId?: string,
   ): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     const provider = normalizeSmsProvider(runtimeSms.provider);
     if (provider !== "herosms") {
@@ -186,8 +194,8 @@ export class SettingsController {
   }
 
   @Get("sms-pool/countries")
-  async getSmsPoolCountries(): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async getSmsPoolCountries(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     const countries = await fetchSmsPoolCountries({
       baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
@@ -198,8 +206,9 @@ export class SettingsController {
   @Get("sms-pool/services")
   async getSmsPoolServices(
     @Query("country") countryQuery?: string,
+    @Param("providerId") providerId?: string,
   ): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     const country = normalizePositiveNumber(countryQuery, Number(runtimeSms.smsPoolCountry ?? 1));
     const services = await fetchSmsPoolServices({
@@ -211,8 +220,8 @@ export class SettingsController {
   }
 
   @Get("sms-pool/pools")
-  async getSmsPoolPools(): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async getSmsPoolPools(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     const pools = await fetchSmsPoolPools({
       baseUrl: String(runtimeSms.smsPoolBaseUrl ?? "https://api.smspool.net"),
@@ -221,8 +230,8 @@ export class SettingsController {
   }
 
   @Get("smsbower/countries")
-  async getSmsBowerCountries(): Promise<Record<string, unknown>> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async getSmsBowerCountries(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
     const runtimeSms = runtimeOverrides.sms ?? {};
     if (normalizeSmsProvider(runtimeSms.provider) !== "smsbower") {
       return { countries: [] };
@@ -239,8 +248,12 @@ export class SettingsController {
   }
 
   @Put("integrations")
-  async updateIntegrations(@Body() body: UpdateConfigDto): Promise<{ ok: boolean }> {
-    const runtimeOverrides = await this.loadRuntimeOverrides();
+  async updateIntegrations(
+    @Body() body: UpdateConfigDto,
+    @Param("providerId") providerId?: string,
+  ): Promise<{ ok: boolean }> {
+    const scope = resolveProviderScope(providerId || body.providerId);
+    const runtimeOverrides = await this.loadRuntimeOverrides(scope ?? undefined);
     const runtimeMail = { ...(runtimeOverrides.mail ?? {}) };
     const runtimeSms = { ...(runtimeOverrides.sms ?? {}) };
     const runtimeProvider: RuntimeProviderOverrides = {
@@ -251,6 +264,7 @@ export class SettingsController {
     };
     const runtimeAutomation: RuntimeAutomationOverrides = {
       signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
+      agentIdentityEnabled: Boolean(runtimeOverrides.agentIdentityEnabled),
     };
 
     if (body.providerId !== undefined) {
@@ -261,6 +275,9 @@ export class SettingsController {
     }
     if (body.signupScenario !== undefined) {
       runtimeAutomation.signupScenario = normalizeSignupScenario(body.signupScenario);
+    }
+    if (body.agentIdentityEnabled !== undefined) {
+      runtimeAutomation.agentIdentityEnabled = Boolean(body.agentIdentityEnabled);
     }
     if (body.grokWebchat2ApiUrl !== undefined) {
       runtimeProvider.grokWebchat2ApiUrl = String(body.grokWebchat2ApiUrl ?? "").trim();
@@ -273,6 +290,12 @@ export class SettingsController {
     }
     if (body.mailApiBase !== undefined) {
       runtimeMail.apiBase = body.mailApiBase;
+    }
+    if (body.mailCatchmailApiBase !== undefined) {
+      runtimeMail.catchmailApiBase = String(body.mailCatchmailApiBase || "https://api.catchmail.io").trim() || "https://api.catchmail.io";
+    }
+    if (body.mailCatchmailDomains !== undefined) {
+      runtimeMail.catchmailDomains = normalizeMailDomains(body.mailCatchmailDomains);
     }
     if (body.mailAdminEmail !== undefined) {
       runtimeMail.adminEmail = body.mailAdminEmail;
@@ -385,51 +408,74 @@ export class SettingsController {
     const nextSub2ApiAccountPriority = body.sub2apiAccountPriority !== undefined
       ? body.sub2apiAccountPriority
       : runtimeOverrides.sub2apiAccountPriority;
+    const nextSub2ApiEnabled = body.sub2apiEnabled !== undefined
+      ? body.sub2apiEnabled
+      : body.sub2apiApiUrl !== undefined || body.sub2apiApiKey !== undefined
+        ? true
+        : Boolean(runtimeOverrides.sub2apiEnabled);
     const nextCprImportApiUrl = body.cprImportApiUrl !== undefined
       ? body.cprImportApiUrl
       : runtimeOverrides.cprImportApiUrl;
     const nextCprImportAdminKey = body.cprImportAdminKey !== undefined
       ? body.cprImportAdminKey
       : runtimeOverrides.cprImportAdminKey;
+    const nextCprImportEnabled = body.cprImportEnabled !== undefined
+      ? body.cprImportEnabled
+      : body.cprImportApiUrl !== undefined || body.cprImportAdminKey !== undefined
+        ? true
+        : Boolean(runtimeOverrides.cprImportEnabled);
 
-    await this.settings.setJson(RUNTIME_MAIL_SETTINGS_KEY, runtimeMail);
-    await this.settings.setJson(RUNTIME_SMS_SETTINGS_KEY, runtimeSms);
-    await this.settings.setJson(RUNTIME_SUB2API_SETTINGS_KEY, {
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_MAIL_SETTINGS_KEY, scope), runtimeMail);
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_SMS_SETTINGS_KEY, scope), runtimeSms);
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_SUB2API_SETTINGS_KEY, scope), {
       sub2apiApiUrl: String(nextSub2ApiUrl ?? "").trim(),
       sub2apiApiKey: String(nextSub2ApiKey ?? "").trim(),
       sub2apiGroupIds: String(nextSub2ApiGroupIds ?? "").trim(),
       sub2apiAccountPriority: normalizeNonNegativeInteger(nextSub2ApiAccountPriority, 1),
-      sub2apiEnabled: Boolean(String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
+      sub2apiEnabled: Boolean(nextSub2ApiEnabled && String(nextSub2ApiUrl ?? "").trim() && String(nextSub2ApiKey ?? "").trim()),
     });
-    await this.settings.setJson(RUNTIME_CPR_IMPORT_SETTINGS_KEY, {
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_CPR_IMPORT_SETTINGS_KEY, scope), {
       cprImportApiUrl: String(nextCprImportApiUrl ?? "").trim(),
       cprImportAdminKey: String(nextCprImportAdminKey ?? "").trim(),
-      cprImportEnabled: Boolean(String(nextCprImportApiUrl ?? "").trim() && String(nextCprImportAdminKey ?? "").trim()),
+      cprImportEnabled: Boolean(nextCprImportEnabled && String(nextCprImportApiUrl ?? "").trim() && String(nextCprImportAdminKey ?? "").trim()),
     });
-    await this.settings.setJson(RUNTIME_PROVIDER_SETTINGS_KEY, {
-      providerId: normalizeProviderId(runtimeProvider.providerId),
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_PROVIDER_SETTINGS_KEY, scope), {
+      providerId: scope ?? normalizeProviderId(runtimeProvider.providerId),
       providerFlow: normalizeProviderFlow(runtimeProvider.providerFlow),
       grokWebchat2ApiUrl: String(runtimeProvider.grokWebchat2ApiUrl ?? "").trim(),
       grokWebchat2ApiAdminKey: String(runtimeProvider.grokWebchat2ApiAdminKey ?? "").trim(),
     });
-    await this.settings.setJson(RUNTIME_AUTOMATION_SETTINGS_KEY, {
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_AUTOMATION_SETTINGS_KEY, scope), {
       signupScenario: normalizeSignupScenario(runtimeAutomation.signupScenario),
+      agentIdentityEnabled: Boolean(runtimeAutomation.agentIdentityEnabled),
     });
 
     return { ok: true };
   }
 
   @Get("schedule")
-  async getSchedule(): Promise<RuntimeScheduleConfig> {
+  async getSchedule(@Param("providerId") providerId?: string): Promise<RuntimeScheduleConfig> {
+    const scope = resolveProviderScope(providerId);
+    const fallback = defaultRuntimeScheduleConfig();
+    if (scope) {
+      fallback.providerId = scope;
+      fallback.providerFlow = scope === "grok" ? "oauth-only" : "codex-oauth";
+    }
     const config = await this.settings.getJson<RuntimeScheduleConfig>(
-      RUNTIME_SCHEDULE_SETTINGS_KEY,
-      defaultRuntimeScheduleConfig(),
+      this.resolveSettingKey(RUNTIME_SCHEDULE_SETTINGS_KEY, scope),
+      fallback,
     );
-    return normalizeRuntimeScheduleConfig(config);
+    const normalized = normalizeRuntimeScheduleConfig(config);
+    return scope
+      ? { ...normalized, ...normalizeRuntimeScheduleTarget(scope, normalized.providerFlow) }
+      : normalized;
   }
 
   @Put("schedule")
-  async updateSchedule(@Body() body: UpdateScheduleDto): Promise<RuntimeScheduleConfig> {
+  async updateSchedule(
+    @Body() body: UpdateScheduleDto,
+    @Param("providerId") providerId?: string,
+  ): Promise<RuntimeScheduleConfig> {
     const unit: RuntimeScheduleConfig["unit"] = body.unit === "hours" ? "hours" : "minutes";
     const count = Math.max(1, Math.round(Number(body.count || 1)));
     const sequentialTaskIntervalMinutes = Math.max(
@@ -437,7 +483,8 @@ export class SettingsController {
       Math.round(Number(body.sequentialTaskIntervalMinutes || 5)),
     );
     const mode = normalizeScheduleMode(body.mode);
-    const target = normalizeRuntimeScheduleTarget(body.providerId, body.providerFlow);
+    const scope = resolveProviderScope(providerId || body.providerId);
+    const target = normalizeRuntimeScheduleTarget(scope ?? body.providerId, body.providerFlow);
     const nextConfig: RuntimeScheduleConfig = {
       enabled: Boolean(body.enabled),
       smsInventoryMonitorEnabled: Boolean(body.smsInventoryMonitorEnabled),
@@ -458,23 +505,28 @@ export class SettingsController {
       windowStart: normalizeScheduleTime(body.windowStart),
       windowEnd: normalizeScheduleTime(body.windowEnd),
     };
-    await this.settings.setJson(RUNTIME_SCHEDULE_SETTINGS_KEY, nextConfig);
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_SCHEDULE_SETTINGS_KEY, scope), nextConfig);
     return nextConfig;
   }
 
   @Get("node-proxy")
-  async getNodeProxy(): Promise<RuntimeNodeProxyConfig> {
+  async getNodeProxy(@Param("providerId") providerId?: string): Promise<RuntimeNodeProxyConfig> {
+    const scope = resolveProviderScope(providerId);
     const config = await this.settings.getJson<RuntimeNodeProxyConfig>(
-      RUNTIME_NODE_PROXY_SETTINGS_KEY,
+      this.resolveSettingKey(RUNTIME_NODE_PROXY_SETTINGS_KEY, scope),
       defaultRuntimeNodeProxyConfig(),
     );
     return normalizeRuntimeNodeProxyConfig(config);
   }
 
   @Put("node-proxy")
-  async updateNodeProxy(@Body() body: Partial<RuntimeNodeProxyConfig>): Promise<RuntimeNodeProxyConfig> {
+  async updateNodeProxy(
+    @Body() body: Partial<RuntimeNodeProxyConfig>,
+    @Param("providerId") providerId?: string,
+  ): Promise<RuntimeNodeProxyConfig> {
+    const scope = resolveProviderScope(providerId);
     const nextConfig = normalizeRuntimeNodeProxyConfig(body);
-    await this.settings.setJson(RUNTIME_NODE_PROXY_SETTINGS_KEY, nextConfig);
+    await this.settings.setJson(this.resolveSettingKey(RUNTIME_NODE_PROXY_SETTINGS_KEY, scope), nextConfig);
     return nextConfig;
   }
 
@@ -482,8 +534,9 @@ export class SettingsController {
   async getNodeProxySelectors(
     @Query("controllerUrl") controllerUrl?: string,
     @Query("secret") secret?: string,
+    @Param("providerId") providerId?: string,
   ): Promise<{ selectors: { name: string; now: string; type: string }[] }> {
-    const current = await this.getNodeProxy();
+    const current = await this.getNodeProxy(providerId);
     if (!this.nodeProxy) {
       return { selectors: [] };
     }
@@ -499,8 +552,9 @@ export class SettingsController {
     @Query("controllerUrl") controllerUrl?: string,
     @Query("secret") secret?: string,
     @Query("selector") selector?: string,
+    @Param("providerId") providerId?: string,
   ): Promise<{ nodes: { name: string; enabled: boolean }[] }> {
-    const current = await this.getNodeProxy();
+    const current = await this.getNodeProxy(providerId);
     if (!this.nodeProxy) {
       return { nodes: [] };
     }
@@ -517,8 +571,9 @@ export class SettingsController {
     @Query("name") name?: string,
     @Query("controllerUrl") controllerUrl?: string,
     @Query("secret") secret?: string,
+    @Param("providerId") providerId?: string,
   ): Promise<{ name: string; delayMs: number | null; ok: boolean }> {
-    const current = await this.getNodeProxy();
+    const current = await this.getNodeProxy(providerId);
     if (!this.nodeProxy) {
       return { name: String(name || ""), delayMs: null, ok: false };
     }
@@ -529,8 +584,11 @@ export class SettingsController {
     });
   }
 
-  private async loadRuntimeOverrides(): Promise<RuntimeConfigOverrides> {
-    const overrides = await this.settings.ensureRuntimeOverrides();
+  private async loadRuntimeOverrides(providerId?: string): Promise<RuntimeConfigOverrides> {
+    const scope = resolveProviderScope(providerId);
+    const overrides = scope
+      ? await this.settings.ensureProviderRuntimeOverrides(scope)
+      : await this.settings.ensureRuntimeOverrides();
     return {
       ...overrides,
       providerId: normalizeProviderId(overrides.providerId),
@@ -542,6 +600,17 @@ export class SettingsController {
       ...pickKnownAutomationOverrides(overrides),
     };
   }
+
+  private resolveSettingKey(baseKey: string, providerId: RuntimeProviderScope | null): string {
+    return providerId ? providerScopedSettingKey(baseKey, providerId) : baseKey;
+  }
+}
+
+function resolveProviderScope(value: unknown): RuntimeProviderScope | null {
+  const normalized = String(value || "").trim().toLowerCase();
+  return normalized === "grok" || normalized === "openai"
+    ? normalizeRuntimeProviderScope(normalized)
+    : null;
 }
 
 function normalizeScheduleTime(value: unknown): string {

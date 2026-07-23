@@ -156,6 +156,30 @@ describe("RegistrationResourcesService", () => {
     expect(mailboxes.items[0]?.email).toBe("pool-a@example.com");
   });
 
+  it("keeps the same mailbox address isolated between providers", async () => {
+    const { resources } = createService();
+    const openAiMailbox = await resources.createMailboxPoolEntry({
+      providerId: "openai",
+      email: "shared@example.com",
+    });
+    const grokMailbox = await resources.createMailboxPoolEntry({
+      providerId: "grok",
+      email: "shared@example.com",
+    });
+
+    expect(openAiMailbox.id).not.toBe(grokMailbox.id);
+    await resources.markMailboxPoolEntryUsedByEmail("shared@example.com", "openai");
+
+    await expect(resources.listMailboxPoolEntries({ providerId: "openai" })).resolves.toEqual(expect.objectContaining({
+      items: [expect.objectContaining({ providerId: "openai", status: "used" })],
+      total: 1,
+    }));
+    await expect(resources.listMailboxPoolEntries({ providerId: "grok" })).resolves.toEqual(expect.objectContaining({
+      items: [expect.objectContaining({ providerId: "grok", status: "active" })],
+      total: 1,
+    }));
+  });
+
   it("keeps duplicate OAuth mailbox entries and exports entry ids to runtime inventory", async () => {
     const { resources } = createService();
 

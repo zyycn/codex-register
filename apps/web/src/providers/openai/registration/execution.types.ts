@@ -7,6 +7,7 @@ export interface OpenAiExecutionCommand {
 
 export interface OpenAiSettingsCommand {
   signupScenario: SignupScenario;
+  agentIdentityEnabled: boolean;
 }
 
 export interface OpenAiSubmissionCommand extends OpenAiSettingsCommand {

@@ -27,7 +27,7 @@ export class GrokSub2ApiDeliveryAdapter implements GrokCredentialDeliveryPort {
     if (rows.length === 0) {
       throw new Error("没有可交付的 Grok OAuth 凭据");
     }
-    const runtime = await this.settings.ensureRuntimeOverrides();
+    const runtime = await this.settings.ensureProviderRuntimeOverrides("grok");
     const config = this.sub2api.resolveConfig(runtime as Record<string, unknown>);
     return serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
       priority: config.accountPriority,
@@ -39,7 +39,7 @@ export class GrokSub2ApiDeliveryAdapter implements GrokCredentialDeliveryPort {
     if (rows.length === 0) {
       return { ok: false, count: 0, message: "没有可交付的 Grok OAuth 凭据" };
     }
-    const runtime = await this.settings.ensureRuntimeOverrides();
+    const runtime = await this.settings.ensureProviderRuntimeOverrides("grok");
     const config = this.sub2api.resolveConfig(runtime as Record<string, unknown>);
     const payload = serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
       priority: config.accountPriority,

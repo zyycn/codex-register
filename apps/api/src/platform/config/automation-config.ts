@@ -16,6 +16,8 @@ import type {
 export const DB_BACKED_MAIL_FIELDS = [
   "provider",
   "apiBase",
+  "catchmailApiBase",
+  "catchmailDomains",
   "adminEmail",
   "adminPassword",
   "adminToken",
@@ -65,6 +67,7 @@ export const DB_BACKED_PROVIDER_FIELDS = [
 ] as const;
 export const DB_BACKED_AUTOMATION_FIELDS = [
   "signupScenario",
+  "agentIdentityEnabled",
 ] as const;
 
 type DbBackedMailField = (typeof DB_BACKED_MAIL_FIELDS)[number];
@@ -80,6 +83,7 @@ export type RuntimeConfigOverrides = {
   providerId?: AutomationSource;
   providerFlow?: string;
   signupScenario?: SignupScenario;
+  agentIdentityEnabled?: boolean;
   mail?: RuntimeMailOverrides;
   sms?: RuntimeSmsOverrides;
   sub2apiEnabled?: boolean;
@@ -103,9 +107,12 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     providerId: "grok",
     providerFlow: "oauth-only",
     signupScenario: "chatgpt",
+    agentIdentityEnabled: false,
     mail: {
       provider: "mailpool",
       apiBase: "",
+      catchmailApiBase: "https://api.catchmail.io",
+      catchmailDomains: [],
       adminEmail: "",
       adminPassword: "",
       adminToken: "",
@@ -171,6 +178,7 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
     providerId: normalizeProviderId(raw.providerId),
     providerFlow: normalizeProviderFlow(raw.providerFlow),
     signupScenario: normalizeSignupScenario(raw.signupScenario),
+    agentIdentityEnabled: Boolean(raw.agentIdentityEnabled),
     sms: pickRuntimeSmsOverrides(normalizeSmsConfig(readObject(raw.sms))),
     sub2apiEnabled: Boolean(sub2apiApiUrl && sub2apiApiKey),
     sub2apiApiUrl,
@@ -249,6 +257,7 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
       cloakbrowser: normalizeCloakBrowserConfig(readObject(source.cloakbrowser)),
     },
     signupScenario: normalizeSignupScenario(source.signupScenario),
+    agentIdentityEnabled: Boolean(source.agentIdentityEnabled ?? false),
     startUrl: String(source.startUrl ?? "").trim(),
     mail: normalizeMailConfig(readObject(source.mail)),
     sms: normalizeSmsConfig(readObject(source.sms)),
@@ -306,6 +315,9 @@ export function applyRuntimeOverrides(
   }
   if (overrides.signupScenario !== undefined) {
     config.signupScenario = normalizeSignupScenario(overrides.signupScenario);
+  }
+  if (overrides.agentIdentityEnabled !== undefined) {
+    config.agentIdentityEnabled = Boolean(overrides.agentIdentityEnabled);
   }
 
   if (overrides.sub2apiEnabled !== undefined) {
@@ -388,6 +400,8 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
   return {
     provider,
     apiBase: String(source.apiBase ?? "https://unitach.cc").trim(),
+    catchmailApiBase: String(source.catchmailApiBase ?? "https://api.catchmail.io").trim(),
+    catchmailDomains: normalizeMailDomains(source.catchmailDomains),
     adminEmail: String(source.adminEmail ?? "").trim(),
     adminPassword: String(source.adminPassword ?? "").trim(),
     adminToken: String(source.adminToken ?? "").trim(),
@@ -403,10 +417,34 @@ function normalizeMailConfig(mail: Record<string, unknown> | undefined): MailCon
 
 export function normalizeMailProvider(value: unknown): string {
   const provider = String(value || "mailpool").trim().toLowerCase();
-  if (provider === "cfworker" || provider === "mailpool" || provider === "oauth-mailpool" || provider === "memory") {
+  if (provider === "cfworker" || provider === "catchmail" || provider === "mailpool" || provider === "oauth-mailpool" || provider === "memory") {
     return provider;
   }
-  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / mailpool / oauth-mailpool / memory。`);
+  throw new Error(`Unsupported mail provider: ${value}. 当前仅支持 cfworker / catchmail / mailpool / oauth-mailpool / memory。`);
+}
+
+export function normalizeMailDomains(value: unknown): string[] {
+  const source = Array.isArray(value) ? value : String(value || "").split(/[\s,，]+/);
+  const domains: string[] = [];
+  const seen = new Set<string>();
+  for (const item of source) {
+    const domain = String(item || "")
+      .trim()
+      .replace(/^@/, "")
+      .replace(/\.+$/, "")
+      .toLowerCase();
+    if (!domain || seen.has(domain) || !isMailDomain(domain)) {
+      continue;
+    }
+    seen.add(domain);
+    domains.push(domain);
+  }
+  return domains;
+}
+
+function isMailDomain(value: string): boolean {
+  return value.length <= 253
+    && value.split(".").every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 }
 
 function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig {
@@ -549,6 +587,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     browserPath: source.BROWSER_PATH ?? "",
     slowMo: resolveNumberEnv(source.SLOW_MO, 0),
     signupScenario: source.SIGNUP_SCENARIO ?? "chatgpt",
+    agentIdentityEnabled: resolveBooleanEnv(source.OPENAI_AGENT_IDENTITY_ENABLED, false),
     startUrl: source.START_URL ?? "",
     locale: source.LOCALE ?? "zh-CN",
     acceptLanguage: source.ACCEPT_LANGUAGE ?? "zh-CN,zh;q=0.9,en;q=0.8",

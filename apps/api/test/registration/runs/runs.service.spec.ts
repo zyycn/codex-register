@@ -444,4 +444,78 @@ describe("RunsService", () => {
     expect(listed.errorCategory).toBe("phone");
     expect(listed.retryable).toBe(false);
   });
+
+  it("lists only runs owned by the requested provider and exposes their flow", async () => {
+    const { db } = createInMemoryDb();
+    await db.insert(schema.jobs).values([
+      {
+        id: "job-openai",
+        batchId: null,
+        sequenceIndex: null,
+        mode: "run",
+        status: "completed",
+        payloadJson: JSON.stringify({ providerId: "openai", providerFlow: "codex-oauth" }),
+        createdAt: "2026-07-22T00:00:00.000Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: "run-openai",
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+      {
+        id: "job-grok",
+        batchId: null,
+        sequenceIndex: null,
+        mode: "oauth-only",
+        status: "completed",
+        payloadJson: JSON.stringify({ providerId: "grok", providerFlow: "oauth-only" }),
+        createdAt: "2026-07-22T00:00:01.000Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: "run-grok",
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      },
+    ]);
+    await db.insert(schema.runs).values([
+      runRecord("run-openai", "job-openai", "2026-07-22T00:00:00.000Z"),
+      runRecord("run-grok", "job-grok", "2026-07-22T00:00:01.000Z"),
+    ]);
+
+    const service = new RunsService({ db } as any);
+
+    await expect(service.listByProvider("grok")).resolves.toEqual([
+      expect.objectContaining({
+        id: "run-grok",
+        providerId: "grok",
+        providerFlow: "oauth-only",
+      }),
+    ]);
+    await expect(service.listByProvider("openai")).resolves.toEqual([
+      expect.objectContaining({
+        id: "run-openai",
+        providerId: "openai",
+        providerFlow: "codex-oauth",
+      }),
+    ]);
+  });
 });
+
+function runRecord(id: string, jobId: string, startedAt: string) {
+  return {
+    id,
+    jobId,
+    status: "completed",
+    startedAt,
+    finishedAt: startedAt,
+    email: `${id}@example.com`,
+    finalUrl: null,
+    artifactsDir: `/tmp/${id}`,
+    browserJson: "{}",
+    resultJson: "{}",
+    errorText: null,
+    logsJson: "[]",
+  };
+}

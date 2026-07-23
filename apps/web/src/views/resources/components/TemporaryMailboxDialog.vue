@@ -18,6 +18,7 @@ const PRIVACY_PORTAL_REFRESH_TOKEN_STORAGE_KEY = "privacy_portal_refresh_token";
 
 const props = defineProps<{
   open: boolean;
+  providerId?: "openai" | "grok";
 }>();
 
 const emit = defineEmits<{
@@ -88,7 +89,7 @@ async function generateMailboxes(): Promise<void> {
       authorization: authorization.value,
       refreshToken: refreshToken.value,
       count: normalizedCount.value,
-    });
+    }, props.providerId);
     generatedItems.value = Array.isArray(result.items) ? result.items : [];
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : String(error || "临时邮箱生成失败");
@@ -104,7 +105,7 @@ async function submitImport(): Promise<void> {
   importing.value = true;
   errorMessage.value = "";
   try {
-    const result = await importMailboxEntries(generatedItems.value);
+    const result = await importMailboxEntries(generatedItems.value, props.providerId);
     emit("imported", { count: Array.isArray(result.items) ? result.items.length : 0 });
     close();
   } catch (error) {

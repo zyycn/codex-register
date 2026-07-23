@@ -1,17 +1,29 @@
 <script setup lang="ts">
-import { RouterView } from "vue-router";
+import { computed } from "vue";
+import { RouterView, useRoute } from "vue-router";
 
 import AppPageFrame from "@/components/page/AppPageFrame.vue";
-import AppPageHeader from "@/components/page/AppPageHeader.vue";
+import ProviderWorkspaceHeader from "@/components/provider/ProviderWorkspaceHeader.vue";
+import { openAiManifest } from "../manifest";
+import { openAiWorkspaceNavigation } from "../navigation";
+
+const route = useRoute();
+const fillRoutes = new Set(["openai-delivery", "openai-mailboxes", "openai-stages"]);
+const contentMode = computed(() =>
+  fillRoutes.has(String(route.name))
+  || (route.name === "openai-settings" && route.query.section === "nodeProxy")
+    ? "fill"
+    : "scroll",
+);
 </script>
 
 <template>
-  <AppPageFrame>
+  <AppPageFrame :content-mode="contentMode">
     <template #header>
-      <AppPageHeader
-        eyebrow="OpenAI 工作区"
-        title="OpenAI 自动化"
-        description="注册 OpenAI 账号并完成 Codex OAuth 授权。运行中的浏览器和日志统一在工作台查看。"
+      <ProviderWorkspaceHeader
+        :label="openAiManifest.label"
+        :icon="openAiManifest.icon"
+        :navigation="openAiWorkspaceNavigation"
       />
     </template>
 

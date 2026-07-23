@@ -107,7 +107,7 @@ const selectionMissing = computed(() =>
         <RouterLink
           v-if="!props.sub2apiReady"
           class="rounded-(--ui-radius-xs) bg-surface px-2 py-1 text-xs font-semibold text-primary shadow-ui-soft transition-[background-color,box-shadow] duration-150 hover:bg-control-hover hover:shadow-ui-raised active:shadow-ui-pressed"
-          to="/settings?section=delivery"
+          to="/providers/grok/settings?section=delivery"
         >配置连接</RouterLink>
       </div>
     </template>

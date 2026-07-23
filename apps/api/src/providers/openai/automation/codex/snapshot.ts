@@ -31,14 +31,19 @@ export function buildOpenAiAccountSnapshot(params: {
   finalUrl: string;
   artifactsDir: string;
   refreshTokenPresent?: boolean;
+  credentialType?: AccountSnapshot["credentialType"];
+  credentialPresent?: boolean;
+  sourceAccountId?: string;
   error?: string;
 }): AccountSnapshot {
   const refreshTokenPresent = Boolean(params.refreshTokenPresent ?? true);
+  const credentialPresent = Boolean(params.credentialPresent ?? refreshTokenPresent);
   return {
     id: params.runId,
     createdAt: nowIso(),
     source: "openai",
-    credentialType: "oauth_refresh_token",
+    credentialType: params.credentialType ?? "oauth_refresh_token",
+    sourceAccountId: String(params.sourceAccountId || "").trim() || undefined,
     input: {
       email: params.identity.email,
       password: params.identity.password,
@@ -48,7 +53,7 @@ export function buildOpenAiAccountSnapshot(params: {
     result: {
       finalUrl: params.finalUrl,
       refreshTokenPresent,
-      credentialPresent: refreshTokenPresent,
+      credentialPresent,
     },
     error: String(params.error || ""),
     artifacts: {

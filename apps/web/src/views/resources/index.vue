@@ -231,9 +231,7 @@ onMounted(() => {
         eyebrow="启动前准备"
         :title="pageTitle"
         :description="pageDescription"
-      >
-        <AppStatusBadge tone="info" mono>{{ activeTotal.toLocaleString() }} 条</AppStatusBadge>
-      </AppPageHeader>
+      />
 
       <AppSegmentedControl v-model="activePool" :items="poolOptions" aria-label="邮箱资源类型" />
     </template>
@@ -278,15 +276,15 @@ onMounted(() => {
         sticky-last-column
       >
         <template #head>
-          <th class="py-3">邮箱</th>
+          <th class="w-72 min-w-72 py-3">邮箱</th>
           <th class="py-3">状态</th>
           <th class="hidden py-3 md:table-cell">创建时间</th>
           <th class="hidden py-3 md:table-cell">冷却至</th>
           <th class="hidden py-3 md:table-cell">最近使用</th>
-          <th class="py-3">操作</th>
+          <th class="w-40 min-w-40 max-w-40 py-3">操作</th>
         </template>
         <tr v-for="item in activeItems" :key="item.id">
-          <td class="py-3">
+          <td class="w-72 min-w-72 py-3">
             <div class="max-w-64 truncate font-mono text-xs" :title="item.email">{{ item.email }}</div>
           </td>
           <td class="py-3">
@@ -301,7 +299,7 @@ onMounted(() => {
           <td class="hidden py-3 text-xs text-foreground-muted md:table-cell">
             {{ item.lastUsedAt ? formatChinaTime(item.lastUsedAt) : "-" }}
           </td>
-          <td class="py-3">
+          <td class="w-40 min-w-40 max-w-40 py-3">
             <div class="flex flex-wrap gap-2">
               <BaseButton
                 variant="ghost"

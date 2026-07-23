@@ -12,24 +12,38 @@ import type {
   AutomationIdentity,
   AutomationPage,
   TokenSnapshot,
+  SourceCredentialSnapshot,
 } from "../../../../registration/automation/automation.types";
 import type { AutomationSourceDriverContext } from "../../../../registration/automation/sources/types";
 import {
   buildOpenAiAccountSnapshot,
   buildOpenAiTokenSnapshot,
 } from "./snapshot";
+import {
+  fetchOpenAiChatGptSession,
+  registerOpenAiAgentIdentity,
+} from "../agent-identity";
+import { buildOpenAiAgentIdentityCredentialSnapshot } from "../credential-snapshot";
 
 export type OpenAiCodexFlowResult = {
   finalUrl: string;
   stepResults: Array<{ name: string; skipped: boolean }>;
   accountCompletion: OpenAiAccountCompletion | null;
   tokenSnapshot: TokenSnapshot | null;
+  sourceCredentialSnapshot: SourceCredentialSnapshot | null;
   accountSnapshot: AccountSnapshot | null;
 };
 
 export type OpenAiAccountCompletion = {
   aboutYou: Awaited<ReturnType<typeof completeAboutYou>> | null;
-  oauth: Awaited<ReturnType<typeof runOAuthFlow>>;
+  credentialMode: "oauth" | "agent-identity";
+  oauth: Awaited<ReturnType<typeof runOAuthFlow>> | null;
+  agentIdentity: {
+    agentRuntimeId: string;
+    taskId: string;
+    accountId: string;
+    planType: string;
+  } | null;
 };
 
 export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext): Promise<OpenAiCodexFlowResult> {
@@ -43,6 +57,7 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
   };
   let accountCompletion: OpenAiAccountCompletion | null = null;
   let tokenSnapshot: TokenSnapshot | null = null;
+  let sourceCredentialSnapshot: SourceCredentialSnapshot | null = null;
   let accountSnapshot: AccountSnapshot | null = null;
 
   if (context.mode === "oauth-only" || context.replayMode === "oauth-restart") {
@@ -70,7 +85,9 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
     });
     accountCompletion = {
       aboutYou: null,
+      credentialMode: "oauth",
       oauth,
+      agentIdentity: null,
     };
     flowResult.finalUrl = oauth.callbackUrl;
     tokenSnapshot = buildOpenAiTokenSnapshot(context.runId, identity, oauth.tokens);
@@ -90,28 +107,48 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
       logger,
     });
 
-    if (shouldFinalizeOpenAiWithOAuth(flowResult)) {
+    if (shouldFinalizeOpenAiAccount(flowResult)) {
       identity.oauthRestartReplayEligible = true;
       logger.info("注册页面阶段结束，准备处理 AboutYou", {
         finalUrl: flowResult.finalUrl,
+        credentialMode: config.agentIdentityEnabled ? "agent-identity" : "oauth",
       });
-      accountCompletion = await finalizeOpenAiAccountRegistration({
-        page,
-        context: identity,
-        oauthConfig: config.oauth,
-        flowDelayMs: config.package.flowDelayMs,
-        artifactsDir: context.artifactsDir,
-        timeoutMs: context.timeoutMs,
-        logger,
-        onPreviewPage: context.setPreviewPage,
-      });
-      tokenSnapshot = buildOpenAiTokenSnapshot(context.runId, identity, accountCompletion.oauth.tokens);
-      accountSnapshot = buildOpenAiAccountSnapshot({
-        runId: context.runId,
-        identity,
-        finalUrl: accountCompletion.oauth.callbackUrl,
-        artifactsDir: context.artifactsDir,
-      });
+      if (config.agentIdentityEnabled) {
+        const result = await finalizeOpenAiAgentIdentityRegistration({
+          page,
+          context: identity,
+          artifactsDir: context.artifactsDir,
+          timeoutMs: context.timeoutMs,
+          logger,
+          runId: context.runId,
+        });
+        accountCompletion = result.accountCompletion;
+        sourceCredentialSnapshot = result.sourceCredentialSnapshot;
+        accountSnapshot = result.accountSnapshot;
+        flowResult.finalUrl = result.finalUrl;
+      } else {
+        accountCompletion = await finalizeOpenAiAccountRegistration({
+          page,
+          context: identity,
+          oauthConfig: config.oauth,
+          flowDelayMs: config.package.flowDelayMs,
+          artifactsDir: context.artifactsDir,
+          timeoutMs: context.timeoutMs,
+          logger,
+          onPreviewPage: context.setPreviewPage,
+        });
+        const oauth = accountCompletion.oauth;
+        if (!oauth) {
+          throw new Error("OpenAI OAuth 完成结果缺失");
+        }
+        tokenSnapshot = buildOpenAiTokenSnapshot(context.runId, identity, oauth.tokens);
+        accountSnapshot = buildOpenAiAccountSnapshot({
+          runId: context.runId,
+          identity,
+          finalUrl: oauth.callbackUrl,
+          artifactsDir: context.artifactsDir,
+        });
+      }
     }
   }
 
@@ -120,11 +157,12 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
     stepResults: flowResult.stepResults,
     accountCompletion,
     tokenSnapshot,
+    sourceCredentialSnapshot,
     accountSnapshot,
   };
 }
 
-function shouldFinalizeOpenAiWithOAuth(flowResult: { finalUrl: string; stepResults?: Array<{ name: string; skipped: boolean }> }): boolean {
+function shouldFinalizeOpenAiAccount(flowResult: { finalUrl: string; stepResults?: Array<{ name: string; skipped: boolean }> }): boolean {
   const url = String(flowResult.finalUrl || "");
   if (isSignupOAuthContinuationUrl(url)) {
     return true;
@@ -179,6 +217,79 @@ async function finalizeOpenAiAccountRegistration(
 
   return {
     aboutYou,
+    credentialMode: "oauth",
     oauth,
+    agentIdentity: null,
+  };
+}
+
+async function finalizeOpenAiAgentIdentityRegistration(params: {
+  page: AutomationPage;
+  context: AutomationIdentity;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: AutomationSourceDriverContext["logger"];
+  runId: string;
+}): Promise<{
+  finalUrl: string;
+  accountCompletion: OpenAiAccountCompletion;
+  sourceCredentialSnapshot: SourceCredentialSnapshot;
+  accountSnapshot: AccountSnapshot;
+}> {
+  const aboutYou = await completeAboutYou({
+    page: params.page,
+    context: params.context,
+    artifactsDir: params.artifactsDir,
+    timeoutMs: params.timeoutMs,
+    logger: params.logger,
+  });
+
+  const session = await fetchOpenAiChatGptSession({
+    page: params.page,
+    timeoutMs: Math.max(params.timeoutMs, 60000),
+    logger: params.logger,
+  });
+  params.logger.action("开始注册 OpenAI Agent Identity");
+  const agentIdentity = await registerOpenAiAgentIdentity({ session });
+  params.logger.success("OpenAI Agent Identity 注册完成", {
+    accountId: agentIdentity.accountId,
+    agentRuntimeId: agentIdentity.agentRuntimeId,
+    taskId: agentIdentity.taskId || null,
+    planType: agentIdentity.planType,
+  });
+
+  const sourceCredentialSnapshot = buildOpenAiAgentIdentityCredentialSnapshot({
+    runId: params.runId,
+    flowId: "codex-oauth",
+    identity: params.context,
+    agentIdentity,
+  });
+  const finalUrl = params.page.url();
+  const accountSnapshot = buildOpenAiAccountSnapshot({
+    runId: params.runId,
+    identity: params.context,
+    finalUrl,
+    artifactsDir: params.artifactsDir,
+    refreshTokenPresent: false,
+    credentialType: "agent_identity",
+    credentialPresent: true,
+    sourceAccountId: agentIdentity.accountId,
+  });
+
+  return {
+    finalUrl,
+    sourceCredentialSnapshot,
+    accountSnapshot,
+    accountCompletion: {
+      aboutYou,
+      credentialMode: "agent-identity",
+      oauth: null,
+      agentIdentity: {
+        agentRuntimeId: agentIdentity.agentRuntimeId,
+        taskId: agentIdentity.taskId,
+        accountId: agentIdentity.accountId,
+        planType: agentIdentity.planType,
+      },
+    },
   };
 }

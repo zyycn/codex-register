@@ -34,21 +34,9 @@ const navigationGroups: NavigationGroup[] = [
     items: listProviderNavigation(),
   },
   {
-    label: "准备资源",
-    items: [
-      { label: "邮箱库存", to: "/resources", exact: true, icon: "icon-[mdi--email-multiple-outline]" },
-    ],
-  },
-  {
     label: "事后排查",
     items: [
       { label: "运行档案", to: "/runs", exact: true, icon: "icon-[mdi--history]" },
-    ],
-  },
-  {
-    label: "配置",
-    items: [
-      { label: "通道与调度", to: "/settings", exact: true, icon: "icon-[mdi--tune-variant]" },
     ],
   },
 ];

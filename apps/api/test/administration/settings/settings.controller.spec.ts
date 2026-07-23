@@ -51,6 +51,7 @@ describe("SettingsController", () => {
         providerId: "openai",
         providerFlow: "codex-oauth",
         signupScenario: "chatgpt",
+        agentIdentityEnabled: true,
         mail: { provider: "mailpool" },
         sub2apiEnabled: false,
         sub2apiApiUrl: "",
@@ -71,27 +72,31 @@ describe("SettingsController", () => {
     expect(config).toHaveProperty("providerId", "openai");
     expect(config).toHaveProperty("providerFlow", "codex-oauth");
     expect(config).toHaveProperty("signupScenario", "chatgpt");
+    expect(config).toHaveProperty("agentIdentityEnabled", true);
     expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
     expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
   });
 
   it("persists runtime integrations in DB", async () => {
     const setJson = jest.fn().mockResolvedValue(undefined);
+    const runtimeOverrides = {
+      mail: { provider: "mailpool" },
+      sms: { provider: "none" },
+      providerId: "openai",
+      providerFlow: "codex-oauth",
+      signupScenario: "chatgpt",
+      agentIdentityEnabled: false,
+      sub2apiEnabled: false,
+      sub2apiApiUrl: "",
+      sub2apiApiKey: "",
+      sub2apiGroupIds: "",
+      sub2apiAccountPriority: 1,
+      grokWebchat2ApiUrl: "",
+      grokWebchat2ApiAdminKey: "",
+    };
     const controller = new SettingsController({
-      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
-        mail: { provider: "mailpool" },
-        sms: { provider: "none" },
-        providerId: "openai",
-        providerFlow: "codex-oauth",
-        signupScenario: "chatgpt",
-        sub2apiEnabled: false,
-        sub2apiApiUrl: "",
-        sub2apiApiKey: "",
-        sub2apiGroupIds: "",
-        sub2apiAccountPriority: 1,
-        grokWebchat2ApiUrl: "",
-        grokWebchat2ApiAdminKey: "",
-      }),
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue(runtimeOverrides),
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue(runtimeOverrides),
       setJson,
     } as any);
 
@@ -99,6 +104,7 @@ describe("SettingsController", () => {
       providerId: "grok",
       providerFlow: "full",
       signupScenario: "chatgpt-phone-first",
+      agentIdentityEnabled: true,
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
@@ -110,32 +116,72 @@ describe("SettingsController", () => {
     });
 
     expect(result).toEqual({ ok: true });
-    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config:grok", {
       provider: "mailpool",
     });
-    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config:grok", {
       provider: "none",
     });
-    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config:grok", {
       sub2apiApiUrl: "https://sub2api.example.com",
       sub2apiApiKey: "secret",
       sub2apiGroupIds: "1,2",
       sub2apiAccountPriority: 7,
       sub2apiEnabled: true,
     });
-    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_cpr_import_config", {
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_cpr_import_config:grok", {
       cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
       cprImportAdminKey: "cpr-secret",
       cprImportEnabled: true,
     });
-    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_provider_config", {
+    expect(setJson).toHaveBeenNthCalledWith(5, "runtime_provider_config:grok", {
       providerId: "grok",
       providerFlow: "full",
       grokWebchat2ApiUrl: "https://webchat.example.com/admin",
       grokWebchat2ApiAdminKey: "webchat-secret",
     });
-    expect(setJson).toHaveBeenNthCalledWith(6, "runtime_automation_config", {
+    expect(setJson).toHaveBeenNthCalledWith(6, "runtime_automation_config:grok", {
       signupScenario: "chatgpt-phone-first",
+      agentIdentityEnabled: true,
+    });
+  });
+
+  it("keeps delivery credentials while explicitly disabling Sub2API and CPR", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const runtimeOverrides = {
+      mail: { provider: "mailpool" },
+      sms: { provider: "none" },
+      sub2apiEnabled: true,
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "sub2-secret",
+      sub2apiGroupIds: "3",
+      sub2apiAccountPriority: 5,
+      cprImportEnabled: true,
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
+    };
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue(runtimeOverrides),
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue(runtimeOverrides),
+      setJson,
+    } as any);
+
+    await controller.updateIntegrations({
+      sub2apiEnabled: false,
+      cprImportEnabled: false,
+    });
+
+    expect(setJson).toHaveBeenNthCalledWith(3, "runtime_sub2api_config", {
+      sub2apiApiUrl: "https://sub2api.example.com",
+      sub2apiApiKey: "sub2-secret",
+      sub2apiGroupIds: "3",
+      sub2apiAccountPriority: 5,
+      sub2apiEnabled: false,
+    });
+    expect(setJson).toHaveBeenNthCalledWith(4, "runtime_cpr_import_config", {
+      cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
+      cprImportAdminKey: "cpr-secret",
+      cprImportEnabled: false,
     });
   });
 
@@ -572,6 +618,38 @@ describe("SettingsController", () => {
     });
   });
 
+  it("persists normalized CatchMail settings independently from CFWorker", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: {
+          provider: "mailpool",
+          apiBase: "https://mail.example.com",
+          catchmailApiBase: "https://api.catchmail.io",
+          catchmailDomains: [],
+        },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    await controller.updateIntegrations({
+      mailProvider: "catchmail",
+      mailCatchmailApiBase: "https://api.catchmail.io/",
+      mailCatchmailDomains: ["YAHOOMAILX.EU.CC", "@protonmailz.eu.cc", "yahoomailx.eu.cc"],
+    });
+
+    expect(setJson).toHaveBeenNthCalledWith(1, "runtime_mail_config", {
+      provider: "catchmail",
+      apiBase: "https://mail.example.com",
+      catchmailApiBase: "https://api.catchmail.io/",
+      catchmailDomains: ["yahoomailx.eu.cc", "protonmailz.eu.cc"],
+    });
+  });
+
   it("keeps cfworker config unchanged for self-built mail", async () => {
     const setJson = jest.fn().mockResolvedValue(undefined);
     const controller = new SettingsController({
@@ -671,7 +749,7 @@ describe("SettingsController", () => {
       windowStart: "09:30",
       windowEnd: "18:00",
     });
-    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config", {
+    expect(setJson).toHaveBeenCalledWith("runtime_schedule_config:openai", {
       enabled: true,
       smsInventoryMonitorEnabled: true,
       smsInventoryMonitorIntervalSeconds: 2,

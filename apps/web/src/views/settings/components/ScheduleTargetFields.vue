@@ -8,6 +8,7 @@ import { scheduleProviderFlowOptions, scheduleProviderOptions } from "../constan
 const props = defineProps<{
   providerId: ScheduleProviderId;
   providerFlow: ScheduleProviderFlow;
+  lockedProvider?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -17,12 +18,15 @@ const emit = defineEmits<{
 const flowOptions = computed(() => scheduleProviderFlowOptions[props.providerId]);
 const targetHint = computed(() => {
   if (props.providerId === "openai" && props.providerFlow === "oauth-only") {
-    return "OpenAI 仅 OAuth 固定从 OAuth 邮箱池领取已注册邮箱，不会注册新账号。";
+    return "从 OAuth 邮箱池领取已注册邮箱并完成授权，不会注册新账号。";
   }
   if (props.providerId === "grok" && props.providerFlow === "oauth-only") {
-    return "Grok 仅 OAuth 从独立的 Grok 账号池领取登录凭据。";
+    return "从账号库领取已有账号并完成 OAuth 授权。";
   }
-  return "平台与流程会写入新创建的任务，不会因全局 Provider 配置变化而切换。";
+  if (props.providerId === "openai") {
+    return "注册新账号并完成 Codex OAuth 授权。";
+  }
+  return "注册新账号并完成 OAuth 授权。";
 });
 
 function updateProvider(value: unknown): void {
@@ -46,15 +50,18 @@ function updateFlow(value: unknown): void {
 
 <template>
   <div>
-    <div class="grid gap-4 lg:grid-cols-2">
-      <AppFormField label="任务平台">
+    <div
+      class="grid gap-3"
+      :class="props.lockedProvider ? 'max-w-md' : 'max-w-4xl sm:grid-cols-2'"
+    >
+      <AppFormField v-if="!props.lockedProvider" label="任务平台">
         <BaseSelect
           :model-value="props.providerId"
           :options="scheduleProviderOptions"
           @update:model-value="updateProvider"
         />
       </AppFormField>
-      <AppFormField label="任务流程">
+      <AppFormField label="流程">
         <BaseSelect
           :model-value="props.providerFlow"
           :options="flowOptions"

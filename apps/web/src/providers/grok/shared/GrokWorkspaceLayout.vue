@@ -3,25 +3,28 @@ import { computed } from "vue";
 import { RouterView, useRoute } from "vue-router";
 
 import AppPageFrame from "@/components/page/AppPageFrame.vue";
-import AppPageHeader from "@/components/page/AppPageHeader.vue";
-import AppWorkspaceNav from "@/components/page/AppWorkspaceNav.vue";
+import ProviderWorkspaceHeader from "@/components/provider/ProviderWorkspaceHeader.vue";
+import { grokManifest } from "../manifest";
 import { grokWorkspaceNavigation } from "./navigation";
 
 const route = useRoute();
+const fillRoutes = new Set(["grok-accounts", "grok-delivery", "grok-mailboxes", "grok-stages"]);
 const contentMode = computed(() =>
-  route.name === "grok-accounts" || route.name === "grok-delivery" ? "fill" : "scroll",
+  fillRoutes.has(String(route.name))
+  || (route.name === "grok-settings" && route.query.section === "nodeProxy")
+    ? "fill"
+    : "scroll",
 );
 </script>
 
 <template>
   <AppPageFrame :content-mode="contentMode">
     <template #header>
-      <AppPageHeader
-        eyebrow="Grok 工作区"
-        title="Grok 自动化"
-        description="创建账号、为已有账号授权，并管理与交付 OAuth 凭据。运行中的浏览器和日志统一在工作台查看。"
+      <ProviderWorkspaceHeader
+        :label="grokManifest.label"
+        :icon="grokManifest.icon"
+        :navigation="grokWorkspaceNavigation"
       />
-      <AppWorkspaceNav :items="grokWorkspaceNavigation" aria-label="Grok 工作区" />
     </template>
 
     <RouterView />

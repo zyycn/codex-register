@@ -131,6 +131,7 @@ function delayLabel(name: string): string {
     title="节点代理"
     description="连接 Clash 或 Mihomo 控制接口；有启用节点时随机选择，未启用或未选择时直接连接。"
     icon="icon-[mdi--transit-connection-variant]"
+    padding="spacious"
     body-class="flex min-h-0 flex-1 flex-col"
   >
     <template #actions>

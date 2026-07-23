@@ -57,6 +57,132 @@ describe("Sub2ApiService", () => {
     expect(payload).not.toHaveProperty("plan_type");
   });
 
+  it("uploads Agent Identity through the native Codex session import endpoint", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        code: 0,
+        message: "success",
+        data: {
+          total: 1,
+          created: 1,
+          updated: 0,
+          skipped: 0,
+          failed: 0,
+        },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const service = new Sub2ApiService();
+
+    const result = await service.uploadAgentIdentityAccount({
+      credential: {
+        agentRuntimeId: "runtime-agent",
+        agentPrivateKey: "private-key-base64",
+        accountId: "account-agent",
+        chatgptUserId: "user-agent",
+        email: "agent@example.com",
+        planType: "free",
+        chatgptAccountIsFedramp: false,
+        taskId: "task-agent",
+      },
+      config: {
+        enabled: true,
+        apiUrl: "https://sub2api.example.com/",
+        apiKey: "secret",
+        groupIds: "3,7",
+        accountPriority: 9,
+        clientId: "unused-for-agent-identity",
+      },
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      attempted: true,
+      ok: true,
+      syncStatus: "uploaded",
+      message: "Agent Identity 已上传到 Sub2API",
+    }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://sub2api.example.com/api/v1/admin/accounts/import/codex-session");
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({
+        "x-api-key": "secret",
+      }),
+    }));
+
+    const payload = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body || "{}"));
+    const content = JSON.parse(payload.content);
+    expect(payload).toEqual(expect.objectContaining({
+      name: "agent@example.com",
+      group_ids: [3, 7],
+      concurrency: 10,
+      priority: 9,
+      rate_multiplier: 1,
+      auto_pause_on_expired: true,
+      update_existing: true,
+      skip_default_group_bind: true,
+      extra: {
+        openai_oauth_responses_websockets_v2_mode: "off",
+        openai_oauth_responses_websockets_v2_enabled: false,
+      },
+    }));
+    expect(content).toEqual({
+      auth_mode: "agentIdentity",
+      agent_identity: {
+        agent_runtime_id: "runtime-agent",
+        agent_private_key: "private-key-base64",
+        account_id: "account-agent",
+        chatgpt_user_id: "user-agent",
+        email: "agent@example.com",
+        plan_type: "free",
+        chatgpt_account_is_fedramp: false,
+        task_id: "task-agent",
+      },
+    });
+  });
+
+  it("reports Agent Identity updates without creating duplicates", async () => {
+    jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        code: 0,
+        data: { total: 1, created: 0, updated: 1, skipped: 0, failed: 0 },
+      }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const service = new Sub2ApiService();
+
+    const result = await service.uploadAgentIdentityAccount({
+      credential: {
+        agentRuntimeId: "runtime-agent",
+        agentPrivateKey: "private-key-base64",
+        accountId: "account-agent",
+        chatgptUserId: "user-agent",
+        email: "agent@example.com",
+        planType: "free",
+        chatgptAccountIsFedramp: false,
+        taskId: "",
+      },
+      config: {
+        enabled: true,
+        apiUrl: "https://sub2api.example.com",
+        apiKey: "secret",
+        groupIds: "2",
+        accountPriority: 1,
+        clientId: "",
+      },
+    });
+
+    expect(result).toEqual(expect.objectContaining({
+      ok: true,
+      syncStatus: "updated",
+      message: "Agent Identity 已更新到 Sub2API",
+    }));
+  });
+
   it("imports accounts through the CPR admin import endpoint using Sub2API-compatible payloads", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({

@@ -14,127 +14,134 @@ import type {
   SmsPoolServicesResponse,
 } from "./type";
 
-export async function getIntegrationSettings(): Promise<IntegrationSettings> {
+export async function getIntegrationSettings(providerId?: string): Promise<IntegrationSettings> {
   return request<IntegrationSettings>({
     method: "get",
-    url: "/settings/integrations",
+    url: settingsPath(providerId, "integrations"),
   });
 }
 
-export async function updateIntegrationSettings(input: IntegrationSettings): Promise<void> {
+export async function updateIntegrationSettings(input: IntegrationSettings, providerId?: string): Promise<void> {
   await request<void>({
     method: "put",
-    url: "/settings/integrations",
+    url: settingsPath(providerId, "integrations"),
     data: input,
   });
 }
 
-export async function getSub2ApiGroups(): Promise<Sub2ApiGroupsResponse> {
+export async function getSub2ApiGroups(providerId?: string): Promise<Sub2ApiGroupsResponse> {
   return request<Sub2ApiGroupsResponse>({
     method: "get",
-    url: "/settings/sub2api/groups",
+    url: settingsPath(providerId, "sub2api/groups"),
   });
 }
 
-export async function getHeroSmsCountries(): Promise<SmsCountriesResponse> {
+export async function getHeroSmsCountries(providerId?: string): Promise<SmsCountriesResponse> {
   return request<SmsCountriesResponse>({
     method: "get",
-    url: "/settings/hero-sms/countries",
+    url: settingsPath(providerId, "hero-sms/countries"),
   });
 }
 
 export async function getHeroSmsOperators(input: {
   service: string;
   country: number;
-}): Promise<SmsOperatorsResponse> {
+}, providerId?: string): Promise<SmsOperatorsResponse> {
   return request<SmsOperatorsResponse>({
     method: "get",
-    url: "/settings/hero-sms/operators",
+    url: settingsPath(providerId, "hero-sms/operators"),
     params: input,
   });
 }
 
-export async function getSmsPoolCountries(): Promise<SmsCountriesResponse> {
+export async function getSmsPoolCountries(providerId?: string): Promise<SmsCountriesResponse> {
   return request<SmsCountriesResponse>({
     method: "get",
-    url: "/settings/sms-pool/countries",
+    url: settingsPath(providerId, "sms-pool/countries"),
   });
 }
 
 export async function getSmsPoolServices(input: {
   country: number;
-}): Promise<SmsPoolServicesResponse> {
+}, providerId?: string): Promise<SmsPoolServicesResponse> {
   return request<SmsPoolServicesResponse>({
     method: "get",
-    url: "/settings/sms-pool/services",
+    url: settingsPath(providerId, "sms-pool/services"),
     params: input,
   });
 }
 
-export async function getSmsPoolPools(): Promise<SmsPoolPoolsResponse> {
+export async function getSmsPoolPools(providerId?: string): Promise<SmsPoolPoolsResponse> {
   return request<SmsPoolPoolsResponse>({
     method: "get",
-    url: "/settings/sms-pool/pools",
+    url: settingsPath(providerId, "sms-pool/pools"),
   });
 }
 
-export async function getSmsBowerCountries(): Promise<SmsCountriesResponse> {
+export async function getSmsBowerCountries(providerId?: string): Promise<SmsCountriesResponse> {
   return request<SmsCountriesResponse>({
     method: "get",
-    url: "/settings/smsbower/countries",
+    url: settingsPath(providerId, "smsbower/countries"),
   });
 }
 
-export async function getScheduleSettings(): Promise<ScheduleSettings> {
+export async function getScheduleSettings(providerId?: string): Promise<ScheduleSettings> {
   return request<ScheduleSettings>({
     method: "get",
-    url: "/settings/schedule",
+    url: settingsPath(providerId, "schedule"),
   });
 }
 
-export async function updateScheduleSettings(input: ScheduleSettings): Promise<ScheduleSettings> {
+export async function updateScheduleSettings(input: ScheduleSettings, providerId?: string): Promise<ScheduleSettings> {
   return request<ScheduleSettings>({
     method: "put",
-    url: "/settings/schedule",
+    url: settingsPath(providerId, "schedule"),
     data: input,
   });
 }
 
-export async function getNodeProxySettings(): Promise<NodeProxySettings> {
+export async function getNodeProxySettings(providerId?: string): Promise<NodeProxySettings> {
   return request<NodeProxySettings>({
     method: "get",
-    url: "/settings/node-proxy",
+    url: settingsPath(providerId, "node-proxy"),
   });
 }
 
-export async function updateNodeProxySettings(input: NodeProxySettings): Promise<NodeProxySettings> {
+export async function updateNodeProxySettings(input: NodeProxySettings, providerId?: string): Promise<NodeProxySettings> {
   return request<NodeProxySettings>({
     method: "put",
-    url: "/settings/node-proxy",
+    url: settingsPath(providerId, "node-proxy"),
     data: input,
   });
 }
 
-export async function getNodeProxySelectors(input: Pick<NodeProxySettings, "controllerUrl" | "secret">): Promise<NodeProxySelectorsResponse> {
+export async function getNodeProxySelectors(input: Pick<NodeProxySettings, "controllerUrl" | "secret">, providerId?: string): Promise<NodeProxySelectorsResponse> {
   return request<NodeProxySelectorsResponse>({
     method: "get",
-    url: "/settings/node-proxy/selectors",
+    url: settingsPath(providerId, "node-proxy/selectors"),
     params: input,
   });
 }
 
-export async function getNodeProxyNodes(input: Pick<NodeProxySettings, "controllerUrl" | "secret" | "selector">): Promise<NodeProxyNodesResponse> {
+export async function getNodeProxyNodes(input: Pick<NodeProxySettings, "controllerUrl" | "secret" | "selector">, providerId?: string): Promise<NodeProxyNodesResponse> {
   return request<NodeProxyNodesResponse>({
     method: "get",
-    url: "/settings/node-proxy/nodes",
+    url: settingsPath(providerId, "node-proxy/nodes"),
     params: input,
   });
 }
 
-export async function getNodeProxyDelay(input: Pick<NodeProxySettings, "controllerUrl" | "secret"> & { name: string }): Promise<NodeProxyDelayResponse> {
+export async function getNodeProxyDelay(input: Pick<NodeProxySettings, "controllerUrl" | "secret"> & { name: string }, providerId?: string): Promise<NodeProxyDelayResponse> {
   return request<NodeProxyDelayResponse>({
     method: "get",
-    url: "/settings/node-proxy/delay",
+    url: settingsPath(providerId, "node-proxy/delay"),
     params: input,
   });
+}
+
+function settingsPath(providerId: string | undefined, suffix: string): string {
+  const scope = String(providerId || "").trim().toLowerCase();
+  return scope === "openai" || scope === "grok"
+    ? `/providers/${scope}/settings/${suffix}`
+    : `/settings/${suffix}`;
 }

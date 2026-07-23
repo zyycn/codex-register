@@ -20,7 +20,7 @@ import {
 } from "@/api/settings";
 import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService, Sub2ApiGroup } from "@/api/settings/type";
 
-export function useSettingsPage() {
+export function useSettingsPage(providerId?: "openai" | "grok") {
   const savingMail = ref(false);
   const savingSms = ref(false);
   const savingSub2Api = ref(false);
@@ -51,8 +51,11 @@ export function useSettingsPage() {
     providerId: "grok",
     providerFlow: "oauth-only",
     signupScenario: "chatgpt",
+    agentIdentityEnabled: false,
     mailProvider: "mailpool",
     mailApiBase: "",
+    mailCatchmailApiBase: "https://api.catchmail.io",
+    mailCatchmailDomains: [],
     mailAdminEmail: "",
     mailAdminPassword: "",
     mailDomain: "",
@@ -127,16 +130,17 @@ export function useSettingsPage() {
   const router = useRouter();
   const activeSection = shallowRef<SettingsCardKey>("mail");
   const sectionOptions = [
-    { key: "mail", label: "邮件通道", icon: "icon-[mdi--email-fast-outline]" },
-    { key: "sms", label: "短信通道", icon: "icon-[mdi--message-processing-outline]" },
-    { key: "delivery", label: "凭据交付", icon: "icon-[mdi--tray-arrow-up]" },
-    { key: "nodeProxy", label: "节点代理", icon: "icon-[mdi--transit-connection-variant]" },
-    { key: "schedule", label: "定时任务", icon: "icon-[mdi--calendar-clock-outline]" },
+    { key: "mail", label: "邮件", description: "验证码收件", icon: "icon-[mdi--email-fast-outline]" },
+    { key: "sms", label: "短信", description: "接码服务", icon: "icon-[mdi--message-processing-outline]" },
+    { key: "delivery", label: "交付", description: "凭据去向", icon: "icon-[mdi--tray-arrow-up]" },
+    { key: "nodeProxy", label: "代理", description: "节点选择", icon: "icon-[mdi--transit-connection-variant]" },
+    { key: "schedule", label: "定时", description: "任务调度", icon: "icon-[mdi--calendar-clock-outline]" },
   ] as const;
   const sectionTabs = sectionOptions.map(option => ({
     label: option.label,
     value: option.key,
     icon: option.icon,
+    description: option.description,
   }));
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
   let heroSmsOperatorsRequestId = 0;
@@ -197,9 +201,9 @@ export function useSettingsPage() {
 
   async function loadSettings(): Promise<void> {
     const [nextIntegrationSettings, nextScheduleSettings, nextNodeProxySettings] = await Promise.all([
-      getIntegrationSettings(),
-      getScheduleSettings(),
-      getNodeProxySettings(),
+      getIntegrationSettings(providerId),
+      getScheduleSettings(providerId),
+      getNodeProxySettings(providerId),
     ]);
     integrationSettings.value = nextIntegrationSettings;
     scheduleSettings.value = nextScheduleSettings;
@@ -221,7 +225,7 @@ export function useSettingsPage() {
     }
     sub2ApiGroupsLoading.value = true;
     try {
-      const response = await getSub2ApiGroups();
+      const response = await getSub2ApiGroups(providerId);
       sub2ApiGroups.value = response.groups;
       if (!options.silent) {
         showNotice("success", "Sub2API 分组已更新", `已拉取 ${response.groups.length} 个分组。`);
@@ -256,7 +260,7 @@ export function useSettingsPage() {
     }
     heroSmsCountriesLoading.value = true;
     try {
-      const response = await getHeroSmsCountries();
+      const response = await getHeroSmsCountries(providerId);
       heroSmsCountries.value = response.countries;
     }
     catch {
@@ -279,7 +283,7 @@ export function useSettingsPage() {
       const response = await getHeroSmsOperators({
         service: integrationSettings.value.heroSmsService || "dr",
         country: Number(integrationSettings.value.heroSmsCountry || 182),
-      });
+      }, providerId);
       if (requestId !== heroSmsOperatorsRequestId) {
         return;
       }
@@ -304,7 +308,7 @@ export function useSettingsPage() {
     }
     smsPoolCountriesLoading.value = true;
     try {
-      const response = await getSmsPoolCountries();
+      const response = await getSmsPoolCountries(providerId);
       smsPoolCountries.value = response.countries;
     }
     catch {
@@ -326,7 +330,7 @@ export function useSettingsPage() {
     try {
       const response = await getSmsPoolServices({
         country: Number(integrationSettings.value.smsPoolCountry || 1),
-      });
+      }, providerId);
       if (requestId !== smsPoolServicesRequestId) {
         return;
       }
@@ -351,7 +355,7 @@ export function useSettingsPage() {
     }
     smsPoolPoolsLoading.value = true;
     try {
-      const response = await getSmsPoolPools();
+      const response = await getSmsPoolPools(providerId);
       smsPoolPools.value = response.pools;
     }
     catch {
@@ -369,7 +373,7 @@ export function useSettingsPage() {
     }
     smsBowerCountriesLoading.value = true;
     try {
-      const response = await getSmsBowerCountries();
+      const response = await getSmsBowerCountries(providerId);
       smsBowerCountries.value = response.countries;
     }
     catch {
@@ -465,7 +469,10 @@ export function useSettingsPage() {
     }
     savingRef.value = true;
     try {
-      await updateIntegrationSettings(integrationSettings.value);
+      await updateIntegrationSettings({
+        ...integrationSettings.value,
+        ...(providerId ? { providerId } : {}),
+      }, providerId);
       showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
       if (section === "delivery") {
         await loadSub2ApiGroups({ silent: true });
@@ -513,7 +520,7 @@ export function useSettingsPage() {
         enabled: scheduleSettings.value.enabled,
         smsInventoryMonitorEnabled: scheduleSettings.value.smsInventoryMonitorEnabled,
         smsInventoryMonitorIntervalSeconds: Math.max(2, Math.round(Number(scheduleSettings.value.smsInventoryMonitorIntervalSeconds || 2))),
-        providerId: scheduleSettings.value.providerId,
+        providerId: providerId ?? scheduleSettings.value.providerId,
         providerFlow: scheduleSettings.value.providerFlow,
         unit: scheduleSettings.value.unit,
         every: Math.max(1, Math.round(Number(scheduleSettings.value.every || 1))),
@@ -525,7 +532,7 @@ export function useSettingsPage() {
         mode: normalizeScheduleMode(scheduleSettings.value.mode),
         windowStart: String(scheduleSettings.value.windowStart || "").trim(),
         windowEnd: String(scheduleSettings.value.windowEnd || "").trim(),
-      });
+      }, providerId);
       scheduleSettings.value = savedScheduleSettings;
       showNotice("success", "定时任务已保存", "新的时间窗和执行频率已同步到服务端。");
     }
@@ -543,7 +550,10 @@ export function useSettingsPage() {
     }
     savingNodeProxy.value = true;
     try {
-      nodeProxySettings.value = await updateNodeProxySettings(normalizeNodeProxySettings(nodeProxySettings.value));
+      nodeProxySettings.value = await updateNodeProxySettings(
+        normalizeNodeProxySettings(nodeProxySettings.value),
+        providerId,
+      );
       showNotice("success", "节点代理已保存", "节点代理配置已同步到服务端。");
     }
     catch {
@@ -563,7 +573,7 @@ export function useSettingsPage() {
       const response = await getNodeProxySelectors({
         controllerUrl: nodeProxySettings.value.controllerUrl,
         secret: nodeProxySettings.value.secret,
-      });
+      }, providerId);
       nodeProxySelectors.value = response.selectors;
       if (
         nodeProxySettings.value.selector
@@ -615,7 +625,7 @@ export function useSettingsPage() {
         controllerUrl: nodeProxySettings.value.controllerUrl,
         secret: nodeProxySettings.value.secret,
         selector: nodeProxySettings.value.selector,
-      });
+      }, providerId);
       const currentState = new Map(nodeProxySettings.value.nodes.map(node => [node.name, node.enabled]));
       nodeProxySettings.value = {
         ...nodeProxySettings.value,
@@ -651,7 +661,7 @@ export function useSettingsPage() {
         name,
         controllerUrl: nodeProxySettings.value.controllerUrl,
         secret: nodeProxySettings.value.secret,
-      });
+      }, providerId);
       nodeProxyDelays.value = {
         ...nodeProxyDelays.value,
         [name]: result.ok ? result.delayMs : null,
@@ -693,7 +703,7 @@ export function useSettingsPage() {
             name,
             controllerUrl: nodeProxySettings.value.controllerUrl,
             secret: nodeProxySettings.value.secret,
-          });
+          }, providerId);
           nextDelays[name] = result.ok ? result.delayMs : null;
         }
         catch {

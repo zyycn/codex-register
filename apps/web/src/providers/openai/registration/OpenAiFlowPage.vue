@@ -17,12 +17,16 @@ const execution = useOpenAiExecution();
 const settings = useOpenAiSettings();
 
 const visibleError = computed(() => execution.error.value || settings.error.value);
+const credentialLabel = computed(() => settings.settings.value?.agentIdentityEnabled
+  ? "Agent Identity"
+  : "Codex OAuth");
 
 async function submit(command: OpenAiSubmissionCommand): Promise<void> {
   execution.reset();
   try {
     await settings.save({
       signupScenario: command.signupScenario,
+      agentIdentityEnabled: command.agentIdentityEnabled,
     });
   }
   catch {
@@ -40,8 +44,8 @@ async function submit(command: OpenAiSubmissionCommand): Promise<void> {
     <AppToolbar align="center" aria-label="OpenAI 任务说明">
       <div class="min-w-0">
         <div class="text-xs font-semibold text-primary">创建任务</div>
-        <h2 class="mt-1 text-[15px] font-bold text-foreground">Codex 授权</h2>
-        <p class="mt-0.5 text-[13px] text-foreground-muted">注册 OpenAI 账号并获取 Codex OAuth 凭据。创建后可在工作台观察进度。</p>
+        <h2 class="mt-1 text-[15px] font-bold text-foreground">{{ credentialLabel }}</h2>
+        <p class="mt-0.5 text-[13px] text-foreground-muted">注册 OpenAI 账号并获取 {{ credentialLabel }} 凭据。创建后可在工作台观察进度。</p>
       </div>
       <template #actions>
         <RouterLink
@@ -72,7 +76,9 @@ async function submit(command: OpenAiSubmissionCommand): Promise<void> {
         :submitting="execution.submitting.value"
         @submit="submit"
       />
-      <OpenAiFlowOverview />
+      <OpenAiFlowOverview
+        :agent-identity-enabled="Boolean(settings.settings.value?.agentIdentityEnabled)"
+      />
     </div>
     <AppExecutionReceipt
       :id="execution.receipt.value?.id"

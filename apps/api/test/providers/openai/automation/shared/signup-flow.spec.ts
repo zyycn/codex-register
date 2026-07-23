@@ -948,6 +948,38 @@ describe("signup flow password step gating", () => {
     expect(opened).toBe(true);
   });
 
+  it("opens the signup entry by visible button text when selectors no longer match", async () => {
+    let opened = false;
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://chatgpt.com/",
+      $: async (selector: string) => {
+        if (opened && selector === "input[name='email']") {
+          return {
+            boundingBox: async () => ({ width: 240, height: 40 }),
+            isVisible: async () => true,
+            dispose: async () => undefined,
+          };
+        }
+        return null;
+      },
+      evaluate: async (fn: Function) => {
+        const source = String(fn);
+        if (!source.includes("querySelectorAll")) {
+          return false;
+        }
+        if (source.includes("scrollIntoView")) {
+          opened = true;
+          return true;
+        }
+        return !opened;
+      },
+    };
+
+    await expect(signupFlowTestExports.ensureSignupEntryOpened(asSignupPage(page), 3000)).resolves.toBeUndefined();
+    expect(opened).toBe(true);
+  });
+
   it("retries the signup button when the first click does not reveal the email form", async () => {
     let clickCount = 0;
     const page = {

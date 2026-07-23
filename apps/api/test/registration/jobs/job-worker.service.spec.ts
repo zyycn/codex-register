@@ -66,7 +66,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -77,7 +77,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "2026-04-15T09:18",
             pendingSlotKey: "",
@@ -93,10 +93,14 @@ describe("JobWorkerService.execute", () => {
     };
     const service = new JobWorkerService(jobs as any, settings as any);
 
-    await (service as any).execute({ id: "job-1", batchId: "batch-1" });
+    await (service as any).execute({
+      id: "job-1",
+      batchId: "batch-1",
+      payloadJson: JSON.stringify({ providerId: "grok" }),
+    });
 
     expect(jobs.failJob).toHaveBeenCalledTimes(1);
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       nextAdvanceMs: 9 * 60_000,
       skippedReason: "batch-failed",
     }));
@@ -134,7 +138,7 @@ describe("JobWorkerService.execute", () => {
       };
       const settings = {
         getJson: jest.fn(async (key: string, fallback: unknown) => {
-          if (key === "runtime_schedule_config") {
+          if (key === "runtime_schedule_config:grok") {
             return {
               enabled: true,
               unit: "minutes",
@@ -145,7 +149,7 @@ describe("JobWorkerService.execute", () => {
               windowEnd: "",
             };
           }
-          if (key === "runtime_schedule_cursor") {
+          if (key === "runtime_schedule_cursor:grok") {
             return {
               lastSlotKey: "",
               pendingSlotKey: "",
@@ -161,10 +165,14 @@ describe("JobWorkerService.execute", () => {
       };
       const service = new JobWorkerService(jobs as any, settings as any);
 
-      await (service as any).execute({ id: "job-1", batchId: "batch-1" });
+      await (service as any).execute({
+        id: "job-1",
+        batchId: "batch-1",
+        payloadJson: JSON.stringify({ providerId: "grok" }),
+      });
 
       expect(jobs.warnJob).toHaveBeenCalledTimes(1);
-      expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+      expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
         lastContinuousFinishedAt: "2026-04-15T01:34:05.000Z",
         skippedReason: "",
       }));
@@ -182,7 +190,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -193,7 +201,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;
@@ -217,12 +225,12 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor:grok", expect.objectContaining({
       pendingSlotKey: "2026-04-15T09:30",
       scheduledAt: "2026-04-15T01:35:00.000Z",
       randomDispatchedCount: 0,
     }));
-    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor:grok", expect.objectContaining({
       lastSlotKey: "",
       pendingSlotKey: "2026-04-15T09:30",
       scheduledAt: "2026-04-15T01:50:00.000Z",
@@ -241,7 +249,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -252,7 +260,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "",
             pendingSlotKey: "2026-04-15T09:30",
@@ -283,7 +291,7 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       lastSlotKey: "2026-04-15T09:30",
       pendingSlotKey: "",
       scheduledAt: "2026-04-15T01:50:00.000Z",
@@ -301,7 +309,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "hours",
@@ -312,7 +320,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;
@@ -324,11 +332,11 @@ describe("JobWorkerService.execute", () => {
     await service.processScheduledRuntime(new Date("2026-04-15T10:30:00+08:00"));
 
     expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor:grok", expect.objectContaining({
       pendingSlotKey: "2026-04-15T10:00",
       scheduledAt: "2026-04-15T02:27:30.000Z",
     }));
-    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(2, "runtime_schedule_cursor:grok", expect.objectContaining({
       lastSlotKey: "",
       pendingSlotKey: "2026-04-15T10:00",
       skippedReason: "active-jobs",
@@ -346,7 +354,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -357,7 +365,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "", pendingSlotKey: "", scheduledAt: "", skippedReason: "", updatedAt: "" };
         }
         return fallback;
@@ -370,13 +378,13 @@ describe("JobWorkerService.execute", () => {
 
     expect(jobs.createBatch).not.toHaveBeenCalled();
     expect(settings.setJson).toHaveBeenCalledTimes(1);
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       pendingSlotKey: "2026-04-15T09:00",
       scheduledAt: "2026-04-15T01:05:00.000Z",
     }));
 
     settings.getJson = jest.fn(async (key: string, fallback: unknown) => {
-      if (key === "runtime_schedule_config") {
+      if (key === "runtime_schedule_config:grok") {
         return {
           enabled: true,
           unit: "minutes",
@@ -387,7 +395,7 @@ describe("JobWorkerService.execute", () => {
           windowEnd: "18:00",
         };
       }
-      if (key === "runtime_schedule_cursor") {
+      if (key === "runtime_schedule_cursor:grok") {
         return {
           lastSlotKey: "",
           pendingSlotKey: "2026-04-15T09:00",
@@ -427,7 +435,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -438,7 +446,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "",
             pendingSlotKey: "",
@@ -460,12 +468,12 @@ describe("JobWorkerService.execute", () => {
       name: "Schedule-2026-04-15T09:30",
       count: 3,
     }));
-    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenNthCalledWith(1, "runtime_schedule_cursor:grok", expect.objectContaining({
       pendingSlotKey: "2026-04-15T09:30",
       scheduledAt: "2026-04-15T01:33:30.000Z",
       nextAdvanceMs: 9 * 60_000,
     }));
-    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       lastSlotKey: "2026-04-15T09:30",
       nextAdvanceMs: 0,
     }));
@@ -480,7 +488,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -491,7 +499,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "2026-04-15T09:30",
             pendingSlotKey: "",
@@ -521,7 +529,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -553,7 +561,7 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       scheduledAt: "2026-04-15T01:34:00.000Z",
       skippedReason: "",
     }));
@@ -566,7 +574,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -586,7 +594,7 @@ describe("JobWorkerService.execute", () => {
     await service.processScheduledRuntime(new Date("2026-04-15T09:34:00+08:00"));
 
     expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       skippedReason: "active-or-pending-jobs",
     }));
   });
@@ -599,7 +607,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -610,7 +618,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "",
             pendingSlotKey: "",
@@ -631,14 +639,14 @@ describe("JobWorkerService.execute", () => {
 
     expect(jobs.countActiveOrPendingJobs).not.toHaveBeenCalled();
     expect(jobs.createBatch).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       skippedReason: "continuous-finish-gap",
       lastContinuousFinishedAt: "2026-04-15T01:34:00.000Z",
     }));
 
     settings.setJson.mockClear();
     settings.getJson = jest.fn(async (key: string, fallback: unknown) => {
-      if (key === "runtime_schedule_config") {
+      if (key === "runtime_schedule_config:grok") {
         return {
           enabled: true,
           unit: "minutes",
@@ -649,7 +657,7 @@ describe("JobWorkerService.execute", () => {
           windowEnd: "18:00",
         };
       }
-      if (key === "runtime_schedule_cursor") {
+      if (key === "runtime_schedule_cursor:grok") {
         return {
           lastSlotKey: "",
           pendingSlotKey: "",
@@ -670,7 +678,7 @@ describe("JobWorkerService.execute", () => {
       mode: "sequential",
       count: 1,
     }));
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       skippedReason: "",
       lastContinuousFinishedAt: "2026-04-15T01:34:00.000Z",
     }));
@@ -685,7 +693,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -696,7 +704,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;
@@ -744,7 +752,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: false,
             smsInventoryMonitorEnabled: true,
@@ -757,7 +765,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_sms_inventory_monitor_cursor") {
+        if (key === "runtime_sms_inventory_monitor_cursor:grok") {
           return { lastSlotKey: "", lastCheckedAt: "" };
         }
         return fallback;
@@ -779,7 +787,7 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sms_inventory_monitor_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_sms_inventory_monitor_cursor:grok", expect.objectContaining({
       lastCheckedAt: "2026-04-15T01:18:00.000Z",
       skippedReason: "",
       reservedActivationId: "order-1",
@@ -797,7 +805,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             smsInventoryMonitorEnabled: true,
@@ -810,10 +818,10 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_sms_inventory_monitor_cursor") {
+        if (key === "runtime_sms_inventory_monitor_cursor:grok") {
           return { lastSlotKey: "", lastCheckedAt: "" };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return {
             lastSlotKey: "",
             pendingSlotKey: "2026-04-15T09:18",
@@ -834,16 +842,16 @@ describe("JobWorkerService.execute", () => {
     expect(jobs.createSmsActivationReservedBatch).toHaveBeenCalledTimes(1);
     expect(jobs.createBatch).not.toHaveBeenCalled();
     expect(jobs.listActiveJobs).not.toHaveBeenCalled();
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_config", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_config:grok", expect.objectContaining({
       enabled: false,
       smsInventoryMonitorEnabled: false,
     }));
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_schedule_cursor:grok", expect.objectContaining({
       pendingSlotKey: "",
       nextAdvanceMs: 0,
       skippedReason: "mailbox-pool-empty",
     }));
-    expect(settings.setJson).toHaveBeenCalledWith("runtime_sms_inventory_monitor_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenCalledWith("runtime_sms_inventory_monitor_cursor:grok", expect.objectContaining({
       lastCheckedAt: "2026-04-15T01:18:00.000Z",
       skippedReason: "mailbox-pool-empty",
       sourceError: "邮箱池已空，请补充账号",
@@ -859,7 +867,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:openai") {
           return {
             enabled: true,
             providerId: "openai",
@@ -872,7 +880,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:openai") {
           return { lastSlotKey: "" };
         }
         return fallback;
@@ -898,7 +906,7 @@ describe("JobWorkerService.execute", () => {
         intervalMs: 0,
       },
     });
-    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_schedule_cursor", expect.objectContaining({
+    expect(settings.setJson).toHaveBeenLastCalledWith("runtime_schedule_cursor:openai", expect.objectContaining({
       lastSlotKey: "2026-04-15T09:18",
       skippedReason: "",
     }));
@@ -915,7 +923,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -926,13 +934,13 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;
       }),
       setJson: jest.fn().mockResolvedValue(undefined),
-      ensureRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "herosms" } }),
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({ sms: { provider: "herosms" } }),
     };
     const service = new JobWorkerService(jobs as any, settings as any);
 
@@ -960,7 +968,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -971,7 +979,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;
@@ -1000,7 +1008,7 @@ describe("JobWorkerService.execute", () => {
     };
     const settings = {
       getJson: jest.fn(async (key: string, fallback: unknown) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:grok") {
           return {
             enabled: true,
             unit: "minutes",
@@ -1012,7 +1020,7 @@ describe("JobWorkerService.execute", () => {
             windowEnd: "18:00",
           };
         }
-        if (key === "runtime_schedule_cursor") {
+        if (key === "runtime_schedule_cursor:grok") {
           return { lastSlotKey: "" };
         }
         return fallback;

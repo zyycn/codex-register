@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import {
   defaultRuntimeNodeProxyConfig,
   normalizeRuntimeNodeProxyConfig,
+  providerScopedSettingKey,
   RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
   RUNTIME_NODE_PROXY_SETTINGS_KEY,
   RuntimeNodeProxyConfig,
@@ -41,8 +42,8 @@ type NodeProxyRotationState = {
 export class NodeProxyService {
   constructor(private readonly settings: RuntimeSettingsService) {}
 
-  async activateRandomNode(): Promise<NodeProxySelection | null> {
-    const config = await this.getConfig();
+  async activateRandomNode(providerId?: string): Promise<NodeProxySelection | null> {
+    const config = await this.getConfig(providerId);
     if (!config.enabled) {
       return null;
     }
@@ -55,7 +56,7 @@ export class NodeProxyService {
       throw new Error("节点代理已启用，但已勾选节点测速全部不可用");
     }
     const before = await getClashSelectorNow(config);
-    const selected = await this.selectEvenlyDistributedNode(config, availableNodes, before, candidates);
+    const selected = await this.selectEvenlyDistributedNode(config, availableNodes, before, candidates, providerId);
     return switchAndVerifyClashNode(config, selected.node, {
       delayMs: selected.delayMs,
       testedNodes: candidates.length,
@@ -63,8 +64,8 @@ export class NodeProxyService {
     });
   }
 
-  async activateNode(nodeName: string): Promise<NodeProxySelection | null> {
-    const config = await this.getConfig();
+  async activateNode(nodeName: string, providerId?: string): Promise<NodeProxySelection | null> {
+    const config = await this.getConfig(providerId);
     if (!config.enabled) {
       return null;
     }
@@ -83,12 +84,12 @@ export class NodeProxyService {
     });
   }
 
-  async isNodeSelected(nodeName: string): Promise<boolean> {
+  async isNodeSelected(nodeName: string, providerId?: string): Promise<boolean> {
     const name = String(nodeName || "").trim();
     if (!name) {
       return false;
     }
-    const config = await this.getConfig();
+    const config = await this.getConfig(providerId);
     if (!config.enabled) {
       return false;
     }
@@ -160,10 +161,12 @@ export class NodeProxyService {
     return testNodeDelayWithConfig(config, name);
   }
 
-  private async getConfig(): Promise<RuntimeNodeProxyConfig> {
+  private async getConfig(providerId?: string): Promise<RuntimeNodeProxyConfig> {
     return normalizeRuntimeNodeProxyConfig(
       await this.settings.getJson<RuntimeNodeProxyConfig>(
-        RUNTIME_NODE_PROXY_SETTINGS_KEY,
+        providerId
+          ? providerScopedSettingKey(RUNTIME_NODE_PROXY_SETTINGS_KEY, providerId)
+          : RUNTIME_NODE_PROXY_SETTINGS_KEY,
         defaultRuntimeNodeProxyConfig(),
       ),
     );
@@ -174,12 +177,15 @@ export class NodeProxyService {
     availableNodes: AvailableNodeProxy[],
     currentNode: string,
     checkedNodes: RuntimeNodeProxyItem[],
+    providerId?: string,
   ): Promise<AvailableNodeProxy> {
     const names = availableNodes.map(item => item.node.name);
     const signature = buildNodeRotationSignature(config, checkedNodes.map(node => node.name));
     const state = normalizeNodeProxyRotationState(
       await this.settings.getJson<NodeProxyRotationState>(
-        RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
+        providerId
+          ? providerScopedSettingKey(RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY, providerId)
+          : RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
         { signature: "", queue: [] },
       ),
     );
@@ -191,10 +197,15 @@ export class NodeProxyService {
     }
 
     const selected = selectFromRotationQueue(queue, availableNodes, currentNode);
-    await this.settings.setJson(RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY, {
+    await this.settings.setJson(
+      providerId
+        ? providerScopedSettingKey(RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY, providerId)
+        : RUNTIME_NODE_PROXY_ROTATION_SETTINGS_KEY,
+      {
       signature,
       queue: selected.remainingQueue,
-    });
+      },
+    );
     return selected.node;
   }
 }

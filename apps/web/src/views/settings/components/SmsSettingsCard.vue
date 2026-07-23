@@ -58,6 +58,7 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
     title="短信通道"
     description="配置手机号接码供应商、号码限制与验证码轮询策略。"
     icon="icon-[mdi--message-processing-outline]"
+    padding="spacious"
   >
       <template #actions>
         <BaseButton variant="primary" :disabled="props.saving" @click="emit('save')">

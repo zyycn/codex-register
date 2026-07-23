@@ -14,7 +14,7 @@ export class MailProviderService {
     config: AutomationConfig,
     logger: RunLogger | undefined,
   ): Promise<MailProvider | null> {
-    const resolvedMail = await this.resources.applyMailInventory(config.mail);
+    const resolvedMail = await this.resources.applyMailInventory(config.mail, config.providerId);
     return createMailProvider({ ...config, mail: resolvedMail }, logger);
   }
 
@@ -24,7 +24,7 @@ export class MailProviderService {
       if (!poolEntryId) {
         return;
       }
-      await this.resources.markOAuthMailboxPoolEntryUsedById(poolEntryId);
+      await this.resources.markOAuthMailboxPoolEntryUsedById(poolEntryId, config.providerId);
       return;
     }
     if (config.mail.provider !== "mailpool") {
@@ -35,7 +35,7 @@ export class MailProviderService {
     if (!email) {
       return;
     }
-    await this.resources.markMailboxPoolEntryUsedByEmail(email);
+    await this.resources.markMailboxPoolEntryUsedByEmail(email, config.providerId);
   }
 
   async markMailboxCooldownOnTerminalError(
@@ -64,17 +64,17 @@ export class MailProviderService {
       await this.resources.markOAuthMailboxPoolEntryCooldownById(target.id, {
         cooldownMs: disposition.cooldownMs,
         reason: error.reason,
-      });
+      }, config.providerId);
     } else if (error.reason === "provider_policy_block") {
       await this.resources.markMailboxPoolDomainCooldownByEmail(target.email, {
         cooldownMs: disposition.cooldownMs,
         reason: error.reason,
-      });
+      }, config.providerId);
     } else {
       await this.resources.markMailboxPoolEntryCooldownByEmail(target.email, {
         cooldownMs: disposition.cooldownMs,
         reason: error.reason,
-      });
+      }, config.providerId);
     }
     logger?.warn("邮箱命中风控告警，已进入 30 分钟冷却", {
       email: target.email,
@@ -175,18 +175,19 @@ export class MailProviderService {
     if (target.kind === "oauth-mailbox") {
       const updated = await this.resources.markOAuthMailboxPoolEntryDisabledById(target.id, {
         reason: errorInfo.code,
-      });
+      }, config.providerId);
       if (updated === null) {
         await this.resources.ensureOAuthMailboxPoolEntryDisabled({
           id: target.id,
           email: target.email,
           reason: errorInfo.code,
+          providerId: config.providerId,
         });
       }
     } else {
       await this.resources.markMailboxPoolEntryDisabledByEmail(target.email, {
         reason: errorInfo.code,
-      });
+      }, config.providerId);
     }
     logger?.warn(logMessage, {
       email: target.email,

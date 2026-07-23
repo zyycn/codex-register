@@ -47,11 +47,25 @@ const createJobsService = (params: {
   smsProvider?: object;
   providers?: object;
 } = {}) => {
+  const settings = (params.settings ?? {}) as Record<string, unknown>;
+  const ensureRuntimeOverrides = settings.ensureRuntimeOverrides;
+  const resolvedSettings = {
+    ...settings,
+    ensureProviderRuntimeOverrides: settings.ensureProviderRuntimeOverrides
+      ?? (typeof ensureRuntimeOverrides === "function" ? ensureRuntimeOverrides : jest.fn().mockResolvedValue({})),
+  };
+  const sub2api = {
+    resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+    uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "Sub2API 未启用" }),
+    uploadAgentIdentityAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "Sub2API 未启用" }),
+    importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
+    ...((params.sub2api ?? {}) as Record<string, unknown>),
+  };
   return new JobsService(
     (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
     (params.automation ?? {}) as ConstructorParameters<typeof JobsService>[1],
-    (params.sub2api ?? {}) as ConstructorParameters<typeof JobsService>[2],
-    (params.settings ?? {}) as ConstructorParameters<typeof JobsService>[3],
+    sub2api as unknown as ConstructorParameters<typeof JobsService>[2],
+    resolvedSettings as ConstructorParameters<typeof JobsService>[3],
     (params.providers ?? createProviderRegistry()) as ConstructorParameters<typeof JobsService>[4],
     params.nodeProxy as ConstructorParameters<typeof JobsService>[5],
     params.resources as ConstructorParameters<typeof JobsService>[6],
@@ -481,7 +495,7 @@ describe("JobsService.claimNextJob", () => {
       worker: { intervalMs: 0 },
     })).rejects.toThrow("邮箱池已空，请补充账号");
 
-    expect(resources.hasAvailableMailboxPoolAccount).toHaveBeenCalledWith("mailpool");
+    expect(resources.hasAvailableMailboxPoolAccount).toHaveBeenCalledWith("mailpool", "grok");
     expect(smsProvider.reserveActivation).not.toHaveBeenCalled();
     expect(smsProvider.cancelActivationReservation).not.toHaveBeenCalled();
 
@@ -1095,7 +1109,7 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01");
+    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01", "grok");
     expect(nodeProxy.activateRandomNode).not.toHaveBeenCalled();
     expect(setNodeProxy).not.toHaveBeenCalled();
     const eventRows = await db.select().from(schema.runEvents).orderBy(asc(schema.runEvents.createdAt));
@@ -1156,7 +1170,7 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    expect(nodeProxy.isNodeSelected).toHaveBeenCalledWith("DE 01");
+    expect(nodeProxy.isNodeSelected).toHaveBeenCalledWith("DE 01", "grok");
     expect(nodeProxy.activateNode).not.toHaveBeenCalled();
     expect(nodeProxy.activateRandomNode).toHaveBeenCalledTimes(1);
     expect(setNodeProxy).toHaveBeenCalledWith("HK 01");
@@ -1222,7 +1236,7 @@ describe("JobsService.claimNextJob", () => {
       payloadJson: "{}",
     });
 
-    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01");
+    expect(nodeProxy.activateNode).toHaveBeenCalledWith("HK 01", "grok");
     expect(nodeProxy.activateRandomNode).not.toHaveBeenCalled();
     expect(automation.runOnce).toHaveBeenCalledTimes(1);
     expect(result.status).toBe("completed");
@@ -1692,7 +1706,7 @@ describe("JobsService.claimNextJob", () => {
     const settings = {
       setNumber: jest.fn().mockResolvedValue(undefined),
       getJson: jest.fn(async (key, fallback) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:openai") {
           return {
             enabled: true,
             timezone: "Asia/Shanghai",
@@ -1744,7 +1758,7 @@ describe("JobsService.claimNextJob", () => {
     expect(run?.status).toBe("warning");
     expect(run?.errorText).toBe("邮箱池已空，请补充账号");
     expect(settings.setJson).toHaveBeenCalledWith(
-      "runtime_schedule_cursor",
+      "runtime_schedule_cursor:openai",
       expect.objectContaining({
         pendingSlotKey: "",
         nextAdvanceMs: 0,
@@ -1833,7 +1847,7 @@ describe("JobsService.claimNextJob", () => {
     const settings = {
       setNumber: jest.fn().mockResolvedValue(undefined),
       getJson: jest.fn(async (key, fallback) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:openai") {
           return {
             enabled: true,
             timezone: "Asia/Shanghai",
@@ -1888,7 +1902,7 @@ describe("JobsService.claimNextJob", () => {
     expect(run?.status).toBe("failed");
     expect(run?.errorText).toBe("MailPool 配置不完整，需要 mailPoolEmail");
     expect(settings.setJson).toHaveBeenCalledWith(
-      "runtime_schedule_cursor",
+      "runtime_schedule_cursor:openai",
       expect.objectContaining({
         pendingSlotKey: "",
         nextAdvanceMs: 0,
@@ -1896,7 +1910,7 @@ describe("JobsService.claimNextJob", () => {
       }),
     );
     expect(settings.setJson).toHaveBeenCalledWith(
-      "runtime_schedule_config",
+      "runtime_schedule_config:openai",
       expect.objectContaining({
         enabled: false,
       }),
@@ -1988,7 +2002,7 @@ describe("JobsService.claimNextJob", () => {
     const settings = {
       setNumber: jest.fn().mockResolvedValue(undefined),
       getJson: jest.fn(async (key, fallback) => {
-        if (key === "runtime_schedule_config") {
+        if (key === "runtime_schedule_config:openai") {
           return {
             enabled: true,
             timezone: "Asia/Shanghai",
@@ -2045,13 +2059,13 @@ describe("JobsService.claimNextJob", () => {
     expect(run?.status).toBe("failed");
     expect(run?.errorText).toBe(error);
     expect(settings.setJson).toHaveBeenCalledWith(
-      "runtime_schedule_config",
+      "runtime_schedule_config:openai",
       expect.objectContaining({
         enabled: false,
       }),
     );
     expect(settings.setJson).toHaveBeenCalledWith(
-      "runtime_schedule_cursor",
+      "runtime_schedule_cursor:openai",
       expect.objectContaining({
         pendingSlotKey: "",
         nextAdvanceMs: 0,
@@ -2436,21 +2450,23 @@ describe("JobsService.claimNextJob", () => {
 
     const sub2api = {
       resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
-      importCprAccount: jest.fn().mockResolvedValue({
+      uploadAccount: jest.fn().mockResolvedValue({
         attempted: true,
         ok: false,
         message: "upstream down",
+        syncStatus: "failed",
       }),
+      importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
     };
     const service = new JobsService(
       { db } as any,
       {} as any,
       sub2api as any,
       {
-        ensureRuntimeOverrides: jest.fn().mockResolvedValue({
-          cprImportEnabled: true,
-          cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
-          cprImportAdminKey: "secret",
+        ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
+          sub2apiEnabled: true,
+          sub2apiApiUrl: "https://sub2api.example.com",
+          sub2apiApiKey: "secret",
         }),
       } as any,
       createProviderRegistry() as any,
@@ -2523,9 +2539,19 @@ describe("JobsService.claimNextJob", () => {
     expect(account?.sub2apiStatus).toBe("failed");
     expect(account?.sub2apiMessage).toBe("upstream down");
     expect(account?.sub2apiUpdatedAt).toBeTruthy();
-    expect(syncRecords).toEqual([]);
-    expect(logs.some((entry: any) => entry.message === "CPR 导入失败")).toBe(true);
-    expect(events.some((event) => event.eventType === "integration" && event.message === "CPR 同步失败")).toBe(true);
+    expect(syncRecords).toEqual([
+      expect.objectContaining({
+        runId: "r-sub2api",
+        provider: "sub2api",
+        status: "failed",
+        message: "upstream down",
+      }),
+    ]);
+    expect(logs.some((entry: any) => entry.message === "Sub2API 交付失败")).toBe(true);
+    expect(events.some((event) => event.eventType === "integration" && event.message === "Sub2API 同步失败")).toBe(true);
+    expect(sub2api.uploadAccount).toHaveBeenCalledWith(expect.objectContaining({
+      token: expect.objectContaining({ email: "user@example.com" }),
+    }));
 
     sqlite.close();
   });
@@ -2618,6 +2644,143 @@ describe("JobsService.claimNextJob", () => {
     expect(account?.refreshTokenPresent).toBe(false);
     expect(tokenRows).toEqual([]);
     expect(sub2api.importCprAccount).not.toHaveBeenCalled();
+
+    sqlite.close();
+  });
+
+  it("persists OpenAI Agent Identity as the account credential type", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobs).values({
+      id: "j-agent-identity",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+    const providers = createProviderRegistry();
+    const sub2api = {
+      resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
+      uploadAgentIdentityAccount: jest.fn().mockResolvedValue({
+        attempted: true,
+        ok: true,
+        message: "Agent Identity 已上传到 Sub2API",
+        syncStatus: "uploaded",
+      }),
+    };
+    const service = createJobsService({
+      drizzle: { db },
+      providers,
+      sub2api,
+      settings: {
+        ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
+          sub2apiEnabled: true,
+          sub2apiApiUrl: "https://sub2api.example.com",
+          sub2apiApiKey: "secret",
+        }),
+      },
+    });
+
+    await service.completeJob(
+      { id: "j-agent-identity", batchId: null },
+      {
+        runId: "r-agent-identity",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-agent-identity",
+        finalUrl: "https://chatgpt.com/api/auth/session",
+        email: "agent@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        accountSnapshot: {
+          id: "r-agent-identity",
+          createdAt: now,
+          source: "openai",
+          credentialType: "agent_identity",
+          sourceAccountId: "account-agent",
+          input: {
+            email: "agent@example.com",
+            password: "pw",
+            name: "Agent User",
+            birthdate: "1990-01-01",
+          },
+          result: {
+            finalUrl: "https://chatgpt.com/api/auth/session",
+            refreshTokenPresent: false,
+            credentialPresent: true,
+          },
+          error: "",
+          artifacts: {
+            runJson: "/tmp/run-agent-identity/run.json",
+            directory: "/tmp/run-agent-identity",
+          },
+        },
+        tokenSnapshot: null,
+        sourceCredentialSnapshot: {
+          source: "openai",
+          kind: "agent-identity",
+          flowId: "codex-oauth",
+          sourceAccountId: "account-agent",
+          runId: "r-agent-identity",
+          email: "agent@example.com",
+          payload: {
+            accountId: "account-agent",
+            agentRuntimeId: "runtime-agent",
+            agentPrivateKey: "private-key",
+            chatgptUserId: "user-agent",
+          },
+        },
+      } as any,
+    );
+
+    const [account] = await db
+      .select()
+      .from(schema.accounts)
+      .where(eq(schema.accounts.id, "r-agent-identity"));
+    expect(account).toMatchObject({
+      sourceAccountId: "account-agent",
+      credentialType: "agent_identity",
+      credentialPresent: true,
+      refreshTokenPresent: false,
+    });
+    expect(providers.saveCredential).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "agent-identity",
+    }));
+    expect(sub2api.uploadAgentIdentityAccount).toHaveBeenCalledWith(expect.objectContaining({
+      credential: expect.objectContaining({
+        agentRuntimeId: "runtime-agent",
+        agentPrivateKey: "private-key",
+        accountId: "account-agent",
+        chatgptUserId: "user-agent",
+        email: "agent@example.com",
+      }),
+    }));
+    expect(account?.sub2apiStatus).toBe("uploaded");
+    const [delivery] = await db
+      .select()
+      .from(schema.runSyncRecords)
+      .where(eq(schema.runSyncRecords.accountId, "r-agent-identity"));
+    expect(delivery).toMatchObject({
+      provider: "sub2api",
+      status: "uploaded",
+      message: "Agent Identity 已上传到 Sub2API",
+    });
 
     sqlite.close();
   });

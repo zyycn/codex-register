@@ -21,7 +21,7 @@ export function useOpenAiSettings() {
     loading.value = true;
     error.value = "";
     try {
-      settings.value = await getIntegrationSettings();
+      settings.value = await getIntegrationSettings("openai");
     }
     catch (cause) {
       error.value = cause instanceof Error ? cause.message : "OpenAI 设置读取失败";
@@ -47,9 +47,10 @@ export function useOpenAiSettings() {
     const next: IntegrationSettings = {
       ...settings.value,
       signupScenario: command.signupScenario,
+      agentIdentityEnabled: command.agentIdentityEnabled,
     };
     try {
-      await updateIntegrationSettings(next);
+      await updateIntegrationSettings({ ...next, providerId: "openai" }, "openai");
       settings.value = next;
     }
     catch (cause) {

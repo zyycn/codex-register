@@ -8,10 +8,10 @@ import type {
 } from "./type";
 import type { PaginatedResult, PaginationParams } from "@/types/pagination";
 
-export async function listMailboxEntries(params: PaginationParams = {}): Promise<PaginatedResult<MailboxEntryRecord>> {
+export async function listMailboxEntries(params: PaginationParams = {}, providerId?: string): Promise<PaginatedResult<MailboxEntryRecord>> {
   return request<PaginatedResult<MailboxEntryRecord>>({
     method: "get",
-    url: "/resources/mailboxes",
+    url: resourcesPath(providerId, "mailboxes"),
     params: {
       page: params.page,
       pageSize: params.pageSize,
@@ -20,51 +20,52 @@ export async function listMailboxEntries(params: PaginationParams = {}): Promise
   });
 }
 
-export async function createMailboxEntry(email: string, note?: string): Promise<void> {
+export async function createMailboxEntry(email: string, note?: string, providerId?: string): Promise<void> {
   await request<void>({
     method: "post",
-    url: "/resources/mailboxes",
+    url: resourcesPath(providerId, "mailboxes"),
     data: { email, note },
   });
 }
 
-export async function importMailboxEntries(items: MailboxImportInput[]): Promise<{ items?: MailboxEntryRecord[] }> {
+export async function importMailboxEntries(items: MailboxImportInput[], providerId?: string): Promise<{ items?: MailboxEntryRecord[] }> {
   return request<{ items?: MailboxEntryRecord[] }>({
     method: "post",
-    url: "/resources/mailboxes/import",
+    url: resourcesPath(providerId, "mailboxes/import"),
     data: { items },
   });
 }
 
 export async function generatePrivacyPortalMailboxEntries(
   input: PrivacyPortalMailboxGenerateInput,
+  providerId?: string,
 ): Promise<PrivacyPortalMailboxGenerateResult> {
   return request<PrivacyPortalMailboxGenerateResult>({
     method: "post",
-    url: "/resources/mailboxes/privacy-portal/generate",
+    url: resourcesPath(providerId, "mailboxes/privacy-portal/generate"),
     data: input,
   });
 }
 
-export async function updateMailboxEntryStatus(id: string, status: MailboxEntryRecord["status"]): Promise<void> {
+export async function updateMailboxEntryStatus(id: string, status: MailboxEntryRecord["status"], providerId?: string): Promise<void> {
   await request<void>({
     method: "patch",
-    url: `/resources/mailboxes/${id}`,
+    url: `${resourcesPath(providerId, "mailboxes")}/${id}`,
     data: { status },
   });
 }
 
-export async function deleteMailboxEntry(id: string): Promise<void> {
+export async function deleteMailboxEntry(id: string, providerId?: string): Promise<void> {
   await request<void>({
     method: "delete",
-    url: `/resources/mailboxes/${id}`,
+    url: `${resourcesPath(providerId, "mailboxes")}/${id}`,
   });
 }
 
-export async function listOAuthMailboxEntries(params: PaginationParams = {}): Promise<PaginatedResult<MailboxEntryRecord>> {
+export async function listOAuthMailboxEntries(params: PaginationParams = {}, providerId?: string): Promise<PaginatedResult<MailboxEntryRecord>> {
   return request<PaginatedResult<MailboxEntryRecord>>({
     method: "get",
-    url: "/resources/oauth-mailboxes",
+    url: resourcesPath(providerId, "oauth-mailboxes"),
     params: {
       page: params.page,
       pageSize: params.pageSize,
@@ -73,33 +74,40 @@ export async function listOAuthMailboxEntries(params: PaginationParams = {}): Pr
   });
 }
 
-export async function createOAuthMailboxEntry(email: string, note?: string): Promise<void> {
+export async function createOAuthMailboxEntry(email: string, note?: string, providerId?: string): Promise<void> {
   await request<void>({
     method: "post",
-    url: "/resources/oauth-mailboxes",
+    url: resourcesPath(providerId, "oauth-mailboxes"),
     data: { email, note },
   });
 }
 
-export async function importOAuthMailboxEntries(items: MailboxImportInput[]): Promise<{ items?: MailboxEntryRecord[] }> {
+export async function importOAuthMailboxEntries(items: MailboxImportInput[], providerId?: string): Promise<{ items?: MailboxEntryRecord[] }> {
   return request<{ items?: MailboxEntryRecord[] }>({
     method: "post",
-    url: "/resources/oauth-mailboxes/import",
+    url: resourcesPath(providerId, "oauth-mailboxes/import"),
     data: { items },
   });
 }
 
-export async function updateOAuthMailboxEntryStatus(id: string, status: MailboxEntryRecord["status"]): Promise<void> {
+export async function updateOAuthMailboxEntryStatus(id: string, status: MailboxEntryRecord["status"], providerId?: string): Promise<void> {
   await request<void>({
     method: "patch",
-    url: `/resources/oauth-mailboxes/${id}`,
+    url: `${resourcesPath(providerId, "oauth-mailboxes")}/${id}`,
     data: { status },
   });
 }
 
-export async function deleteOAuthMailboxEntry(id: string): Promise<void> {
+export async function deleteOAuthMailboxEntry(id: string, providerId?: string): Promise<void> {
   await request<void>({
     method: "delete",
-    url: `/resources/oauth-mailboxes/${id}`,
+    url: `${resourcesPath(providerId, "oauth-mailboxes")}/${id}`,
   });
+}
+
+function resourcesPath(providerId: string | undefined, suffix: string): string {
+  const scope = String(providerId || "").trim().toLowerCase();
+  return scope === "openai" || scope === "grok"
+    ? `/providers/${scope}/resources/${suffix}`
+    : `/resources/${suffix}`;
 }

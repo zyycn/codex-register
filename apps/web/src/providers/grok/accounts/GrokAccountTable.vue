@@ -59,18 +59,18 @@ function apiAccessTitle(account: GrokAccount): string {
           @update:model-value="emit('togglePageSelection', Boolean($event))"
         />
       </th>
-      <th class="py-3">账号</th>
+      <th class="w-72 min-w-72 py-3">账号</th>
       <th class="py-3">可用性</th>
       <th class="hidden py-3 md:table-cell">凭据状态</th>
       <th class="py-3">接口权限</th>
       <th class="hidden py-3 md:table-cell">凭据组成</th>
       <th class="hidden py-3 md:table-cell">OAuth 到期</th>
       <th class="hidden py-3 md:table-cell">最近使用</th>
-      <th class="w-31 min-w-31 py-3 text-center">操作</th>
+      <th class="w-40 min-w-40 max-w-40 py-3">操作</th>
     </template>
 
     <tr v-for="account in props.items" :key="account.id">
-      <td class="py-3">
+      <td class="w-10 min-w-10 max-w-10 py-3">
         <BaseCheckbox
           bare
           :aria-label="`选择 ${account.email}`"
@@ -79,7 +79,7 @@ function apiAccessTitle(account: GrokAccount): string {
           @update:model-value="emit('toggleSelection', account.id)"
         />
       </td>
-      <td class="py-3">
+      <td class="w-72 min-w-72 py-3">
         <div class="max-w-72 truncate text-[13px] font-semibold text-foreground" :title="account.email">{{ account.email }}</div>
         <div class="mt-0.5 max-w-72 truncate font-mono text-[10.5px] text-foreground-faint" :title="account.id">{{ account.id }}</div>
       </td>
@@ -107,8 +107,8 @@ function apiAccessTitle(account: GrokAccount): string {
       </td>
       <td class="hidden py-3 font-mono text-xs tabular-nums md:table-cell" :title="account.oauthExpiresAt || ''">{{ formatTime(account.oauthExpiresAt) }}</td>
       <td class="hidden py-3 font-mono text-xs tabular-nums md:table-cell" :title="account.lastUsedAt || ''">{{ formatTime(account.lastUsedAt) }}</td>
-      <td class="py-3">
-        <div class="flex items-center justify-center gap-1.5">
+      <td class="w-40 min-w-40 max-w-40 py-3">
+        <div class="flex items-center justify-start gap-1.5">
           <BaseButton
             v-if="account.availability === 'disabled'"
             size="sm"

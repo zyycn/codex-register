@@ -127,15 +127,15 @@ onMounted(async () => {
         sticky-last-column
       >
       <template #head>
-        <th class="py-3">运行标识</th>
+        <th class="min-w-52 py-3">运行标识</th>
         <th class="py-3">状态</th>
         <th class="hidden py-3 md:table-cell">账号</th>
         <th class="hidden py-3 md:table-cell">异常摘要</th>
         <th class="hidden py-3 md:table-cell">开始时间</th>
-        <th class="py-3 text-right">调查</th>
+        <th class="w-40 min-w-40 max-w-40 py-3">调查</th>
       </template>
       <tr v-for="run in runs" :key="run.id">
-        <td class="py-3">
+        <td class="min-w-52 py-3">
           <div class="max-w-36 truncate font-mono text-xs font-semibold tabular-nums text-foreground md:max-w-none" :title="run.id">{{ run.id }}</div>
           <div class="mt-1 text-xs text-foreground-faint">自动化运行</div>
         </td>
@@ -153,7 +153,7 @@ onMounted(async () => {
           <AppStatusBadge v-else tone="success" dot>无异常</AppStatusBadge>
         </td>
         <td class="hidden py-3 font-mono text-xs whitespace-nowrap tabular-nums text-foreground-muted md:table-cell">{{ formatChinaTime(run.startedAt) }}</td>
-        <td class="py-3 text-right">
+        <td class="w-40 min-w-40 max-w-40 py-3">
           <BaseButton variant="outline" size="sm" :disabled="loadingLogs" @click="openRunLogs(run)">
             <AppIcon name="icon-[mdi--timeline-text-outline]" :size="15" />
             查看轨迹

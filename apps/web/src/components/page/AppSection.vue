@@ -8,11 +8,12 @@ const props = withDefaults(defineProps<{
   description?: string;
   eyebrow?: string;
   icon?: string;
-  padding?: "none" | "compact" | "default";
+  padding?: "none" | "compact" | "default" | "spacious";
   tone?: "default" | "quiet" | "inset";
   busy?: boolean;
   bodyClass?: string;
   stackActionsOnMobile?: boolean;
+  separated?: boolean;
 }>(), {
   title: "",
   description: "",
@@ -23,6 +24,7 @@ const props = withDefaults(defineProps<{
   busy: false,
   bodyClass: "",
   stackActionsOnMobile: true,
+  separated: true,
 });
 
 const sectionClass = computed(() => [
@@ -42,16 +44,24 @@ const resolvedBodyClass = computed(() => [
     ? "p-0"
     : props.padding === "compact"
       ? "px-3 pb-3"
-      : "px-4.5 pb-4.5 max-sm:px-3.5 max-sm:pb-3.5",
+      : props.padding === "spacious"
+        ? "px-6 pb-6 max-sm:px-4 max-sm:pb-4"
+        : "px-4.5 pb-4.5 max-sm:px-3.5 max-sm:pb-3.5",
   hasHeader.value
     ? props.padding === "none"
-      ? "shadow-[inset_0_1px_0_var(--ui-divider)]"
-      : "pt-4 shadow-[inset_0_1px_0_var(--ui-divider)]"
+      ? props.separated ? "shadow-[inset_0_1px_0_var(--ui-divider)]" : ""
+      : props.padding === "spacious"
+        ? props.separated ? "pt-5 shadow-[inset_0_1px_0_var(--ui-divider)]" : "pt-2"
+        : props.separated ? "pt-4 shadow-[inset_0_1px_0_var(--ui-divider)]" : "pt-1"
     : props.padding === "none"
       ? ""
-      : "pt-4",
+      : props.padding === "spacious" ? "pt-5" : "pt-4",
   props.bodyClass,
 ]);
+
+const headerClass = computed(() => props.padding === "spacious"
+  ? "px-6 py-5 max-sm:px-4 max-sm:py-4"
+  : "px-4.5 py-4 max-sm:px-3.5 max-sm:py-3.5");
 </script>
 
 <template>
@@ -62,8 +72,8 @@ const resolvedBodyClass = computed(() => [
   >
     <header
       v-if="hasHeader || $slots.actions"
-      class="flex min-w-0 items-start justify-between gap-4 px-4.5 py-4 max-sm:px-3.5 max-sm:py-3.5"
-      :class="props.stackActionsOnMobile ? 'max-sm:flex-col' : 'max-sm:items-center'"
+      class="flex min-w-0 items-start justify-between gap-4"
+      :class="[headerClass, props.stackActionsOnMobile ? 'max-sm:flex-col' : 'max-sm:items-center']"
     >
       <div class="flex min-w-0 items-start gap-3">
         <span

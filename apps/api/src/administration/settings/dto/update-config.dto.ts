@@ -1,4 +1,4 @@
-import { IsOptional, IsString } from "class-validator";
+import { IsArray, IsBoolean, IsOptional, IsString } from "class-validator";
 
 export class UpdateConfigDto {
   @IsOptional()
@@ -14,12 +14,25 @@ export class UpdateConfigDto {
   signupScenario?: string;
 
   @IsOptional()
+  @IsBoolean()
+  agentIdentityEnabled?: boolean;
+
+  @IsOptional()
   @IsString()
   mailProvider?: string;
 
   @IsOptional()
   @IsString()
   mailApiBase?: string;
+
+  @IsOptional()
+  @IsString()
+  mailCatchmailApiBase?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  mailCatchmailDomains?: string[];
 
   @IsOptional()
   @IsString()
@@ -138,6 +151,10 @@ export class UpdateConfigDto {
   smsBowerPollIntervalMs?: number | string;
 
   @IsOptional()
+  @IsBoolean()
+  sub2apiEnabled?: boolean;
+
+  @IsOptional()
   @IsString()
   sub2apiApiUrl?: string;
 
@@ -151,6 +168,10 @@ export class UpdateConfigDto {
 
   @IsOptional()
   sub2apiAccountPriority?: number | string;
+
+  @IsOptional()
+  @IsBoolean()
+  cprImportEnabled?: boolean;
 
   @IsOptional()
   @IsString()

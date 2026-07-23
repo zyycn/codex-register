@@ -11,6 +11,8 @@ import {
   watch,
 } from "vue";
 
+import BaseScrollbar from "./BaseScrollbar.vue";
+
 defineOptions({ inheritAttrs: false });
 
 interface BaseSelectOption {
@@ -79,6 +81,9 @@ const filteredOptions = computed(() => {
 const activeOptionId = computed(() =>
   highlightedIndex.value >= 0 ? `${instanceId}-option-${highlightedIndex.value}` : undefined,
 );
+const optionListMaxHeight = computed(() => props.searchable
+  ? `calc(${maxMenuHeight.value} - 3rem)`
+  : maxMenuHeight.value);
 
 function optionId(index: number): string {
   return `${instanceId}-option-${index}`;
@@ -247,6 +252,13 @@ watch(searchQuery, () => {
   highlightedIndex.value = filteredOptions.value.findIndex(option => !option.disabled);
   void nextTick(updatePlacement);
 });
+
+watch(highlightedIndex, async () => {
+  await nextTick();
+  if (activeOptionId.value) {
+    document.getElementById(activeOptionId.value)?.scrollIntoView({ block: "nearest" });
+  }
+});
 </script>
 
 <template>
@@ -291,11 +303,11 @@ watch(searchQuery, () => {
       <div
         v-if="open"
         ref="menu"
-        class="fixed z-(--ui-z-popover) overflow-auto rounded-(--ui-radius-sm) bg-surface-raised p-1 shadow-ui-float"
+        class="fixed z-(--ui-z-popover) flex min-h-0 flex-col overflow-hidden rounded-(--ui-radius-sm) bg-surface-raised p-1 shadow-ui-float"
         :data-placement="placement"
         :style="menuStyle"
       >
-        <div v-if="props.searchable" class="sticky top-0 z-10 bg-surface-raised p-1">
+        <div v-if="props.searchable" class="relative z-10 shrink-0 bg-surface-raised pb-1">
           <input
             ref="search"
             v-model="searchQuery"
@@ -314,41 +326,48 @@ watch(searchQuery, () => {
             @keydown="handleSearchKeydown"
           />
         </div>
-        <div
-          :id="listboxId"
-          role="listbox"
-          :aria-labelledby="triggerId"
+        <BaseScrollbar
+          class="min-h-0"
+          :max-height="optionListMaxHeight"
+          track-inset="default"
+          view-class="pr-2"
         >
-          <button
-            v-for="(option, index) in filteredOptions"
-            :id="optionId(index)"
-            :key="option.value"
-            role="option"
-            :aria-selected="option.value === model"
-            type="button"
-            class="flex min-h-8.5 w-full cursor-pointer items-center justify-between gap-2 rounded-(--ui-radius-xs) bg-transparent px-2.5 py-1.5 text-left text-[13px] text-foreground-soft transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 enabled:hover:bg-control-hover enabled:hover:text-foreground"
-            :class="[
-              option.value === model ? 'bg-primary-soft font-semibold text-foreground' : '',
-              index === highlightedIndex ? 'bg-control-hover text-foreground' : '',
-            ]"
-            :disabled="option.disabled"
-            @mouseenter="highlightedIndex = index"
-            @click="selectOption(option.value)"
+          <div
+            :id="listboxId"
+            role="listbox"
+            :aria-labelledby="triggerId"
           >
-            <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
-            <svg
-              v-if="option.value === model"
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-              class="h-4 w-4 shrink-0 fill-current text-primary"
+            <button
+              v-for="(option, index) in filteredOptions"
+              :id="optionId(index)"
+              :key="option.value"
+              role="option"
+              :aria-selected="option.value === model"
+              type="button"
+              class="flex min-h-8.5 w-full cursor-pointer items-center justify-between gap-2 rounded-(--ui-radius-xs) bg-transparent px-2.5 py-1.5 text-left text-[13px] text-foreground-soft transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-45 enabled:hover:bg-control-hover enabled:hover:text-foreground"
+              :class="[
+                option.value === model ? 'bg-primary-soft font-semibold text-foreground' : '',
+                index === highlightedIndex ? 'bg-control-hover text-foreground' : '',
+              ]"
+              :disabled="option.disabled"
+              @mouseenter="highlightedIndex = index"
+              @click="selectOption(option.value)"
             >
-              <path d="m7.9 13.4-3.3-3.3-1.4 1.4 4.7 4.7L17 7l-1.4-1.4z" />
-            </svg>
-          </button>
-          <div v-if="filteredOptions.length === 0" class="grid min-h-20 place-items-center p-3 text-xs text-foreground-muted">
-            没有匹配项
+              <span class="min-w-0 flex-1 truncate">{{ option.label }}</span>
+              <svg
+                v-if="option.value === model"
+                viewBox="0 0 20 20"
+                aria-hidden="true"
+                class="h-4 w-4 shrink-0 fill-current text-primary"
+              >
+                <path d="m7.9 13.4-3.3-3.3-1.4 1.4 4.7 4.7L17 7l-1.4-1.4z" />
+              </svg>
+            </button>
+            <div v-if="filteredOptions.length === 0" class="grid min-h-20 place-items-center p-3 text-xs text-foreground-muted">
+              没有匹配项
+            </div>
           </div>
-        </div>
+        </BaseScrollbar>
       </div>
     </Teleport>
   </div>

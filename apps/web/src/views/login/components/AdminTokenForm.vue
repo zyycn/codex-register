@@ -25,14 +25,14 @@ const emit = defineEmits<{
     novalidate
     @submit.prevent="emit('submit')"
   >
-    <header class="ui-groove-bottom flex items-start justify-between gap-4 px-5 py-5 sm:px-6">
+    <header class="flex items-start justify-between gap-4 px-5 pt-5 sm:px-6 sm:pt-6">
       <div class="min-w-0">
-        <div class="text-xs font-semibold text-primary">管理端入口</div>
-        <h2 class="mt-1.5 text-xl font-bold tracking-[-0.025em] text-foreground">验证管理令牌</h2>
-        <p class="mt-1.5 text-[13px] leading-5 text-foreground-muted">令牌只保存在当前浏览器，用于访问本部署的管理接口。</p>
+        <div class="text-xs font-semibold text-primary">登录</div>
+        <h2 class="mt-1.5 text-xl font-bold tracking-[-0.025em] text-foreground">管理令牌</h2>
+        <p class="mt-1.5 text-[13px] leading-5 text-foreground-muted">进入工作区，继续管理任务、资源与凭据。</p>
       </div>
       <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-(--ui-radius-sm) bg-primary-soft text-primary shadow-ui-soft">
-        <AppIcon name="icon-[mdi--shield-key-outline]" :size="19" aria-hidden="true" />
+        <AppIcon name="icon-[mdi--view-dashboard-variant-outline]" :size="19" aria-hidden="true" />
       </span>
     </header>
 
@@ -40,11 +40,10 @@ const emit = defineEmits<{
       <AppFormField
         label="管理令牌"
         for="admin-token"
-        help="对应服务端 ADMIN_TOKEN 配置。"
         :error="props.error"
         required
       >
-        <template #default="{ helpId, errorId }">
+        <template #default="{ errorId }">
           <BaseInput
             id="admin-token"
             v-model="token"
@@ -54,7 +53,7 @@ const emit = defineEmits<{
             autocomplete="current-password"
             autocapitalize="off"
             spellcheck="false"
-            :aria-describedby="props.error ? errorId : helpId"
+            :aria-describedby="props.error ? errorId : undefined"
             placeholder="输入 ADMIN_TOKEN"
             :disabled="props.loading"
           />
@@ -69,14 +68,14 @@ const emit = defineEmits<{
         :loading="props.loading"
         :disabled="!token.trim()"
       >
-        验证并进入
+        进入工作区
         <AppIcon name="icon-[mdi--arrow-right]" :size="17" aria-hidden="true" />
       </BaseButton>
+
+      <p class="mx-auto max-w-sm text-center text-xs leading-5 text-foreground-faint">
+        统一查看任务进度、资源状态与凭据交付，随时掌握当前运行情况。
+      </p>
     </div>
 
-    <footer class="ui-groove-top flex items-center gap-2 px-5 py-3 text-xs text-foreground-muted sm:px-6">
-      <AppIcon name="icon-[mdi--lock-outline]" :size="14" aria-hidden="true" />
-      <span>验证成功后进入当前部署环境</span>
-    </footer>
   </form>
 </template>

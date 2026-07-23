@@ -18,6 +18,11 @@ export const grokRoutes: RouteRecordRaw[] = [
         component: () => import("./registration/GrokOAuthPage.vue"),
       },
       {
+        path: "stages",
+        name: "grok-stages",
+        component: () => import("./stages/GrokStagesPage.vue"),
+      },
+      {
         path: "accounts",
         name: "grok-accounts",
         component: () => import("./accounts/GrokAccountsPage.vue"),
@@ -26,6 +31,16 @@ export const grokRoutes: RouteRecordRaw[] = [
         path: "delivery",
         name: "grok-delivery",
         component: () => import("./delivery/GrokDeliveryPage.vue"),
+      },
+      {
+        path: "mailboxes",
+        name: "grok-mailboxes",
+        component: () => import("./resources/GrokMailboxesPage.vue"),
+      },
+      {
+        path: "settings",
+        name: "grok-settings",
+        component: () => import("./settings/GrokSettingsPage.vue"),
       },
     ],
   },

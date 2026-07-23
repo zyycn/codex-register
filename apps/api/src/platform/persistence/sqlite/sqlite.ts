@@ -261,6 +261,22 @@ function ensureSchema(sqlite: Database.Database): void {
       account_id TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS openai_agent_identities (
+      id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL UNIQUE,
+      account_id TEXT NOT NULL,
+      chatgpt_user_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      plan_type TEXT NOT NULL,
+      chatgpt_account_is_fedramp INTEGER NOT NULL,
+      agent_runtime_id TEXT NOT NULL UNIQUE,
+      agent_private_key TEXT NOT NULL,
+      task_id TEXT,
+      auth_json TEXT NOT NULL,
+      session_expires_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS resource_sms_bindings (
       id TEXT PRIMARY KEY,
       provider TEXT NOT NULL,
@@ -283,7 +299,8 @@ function ensureSchema(sqlite: Database.Database): void {
       ON resource_sms_bindings(activation_id, email);
     CREATE TABLE IF NOT EXISTS resource_mailboxes (
       id TEXT PRIMARY KEY,
-      email TEXT NOT NULL UNIQUE,
+      provider_id TEXT NOT NULL,
+      email TEXT NOT NULL,
       status TEXT NOT NULL,
       note TEXT,
       cooldown_until TEXT,
@@ -293,6 +310,7 @@ function ensureSchema(sqlite: Database.Database): void {
     );
     CREATE TABLE IF NOT EXISTS resource_oauth_mailboxes (
       id TEXT PRIMARY KEY,
+      provider_id TEXT NOT NULL,
       email TEXT NOT NULL,
       status TEXT NOT NULL,
       note TEXT,
@@ -309,4 +327,102 @@ function ensureSchema(sqlite: Database.Database): void {
       updated_at TEXT NOT NULL
     );
   `);
+
+  ensureProviderMailboxSchema(sqlite);
+  ensureOpenAiAgentIdentityAuthJson(sqlite);
+}
+
+function ensureProviderMailboxSchema(sqlite: Database.Database): void {
+  if (!hasColumn(sqlite, "resource_mailboxes", "provider_id")) {
+    sqlite.exec(`
+      ALTER TABLE resource_mailboxes RENAME TO resource_mailboxes_legacy;
+      CREATE TABLE resource_mailboxes (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        status TEXT NOT NULL,
+        note TEXT,
+        cooldown_until TEXT,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO resource_mailboxes (
+        id, provider_id, email, status, note, cooldown_until, last_used_at, created_at, updated_at
+      )
+      SELECT id, 'openai', email, status, note, cooldown_until, last_used_at, created_at, updated_at
+      FROM resource_mailboxes_legacy;
+      INSERT INTO resource_mailboxes (
+        id, provider_id, email, status, note, cooldown_until, last_used_at, created_at, updated_at
+      )
+      SELECT lower(hex(randomblob(16))), 'grok', email, status, note, cooldown_until, last_used_at, created_at, updated_at
+      FROM resource_mailboxes_legacy;
+      DROP TABLE resource_mailboxes_legacy;
+    `);
+  }
+
+  if (!hasColumn(sqlite, "resource_oauth_mailboxes", "provider_id")) {
+    sqlite.exec("ALTER TABLE resource_oauth_mailboxes ADD COLUMN provider_id TEXT NOT NULL DEFAULT 'openai'");
+  }
+
+  sqlite.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS resource_mailboxes_provider_email_key
+      ON resource_mailboxes(provider_id, email);
+    CREATE INDEX IF NOT EXISTS resource_oauth_mailboxes_provider_index
+      ON resource_oauth_mailboxes(provider_id, created_at);
+  `);
+}
+
+function ensureOpenAiAgentIdentityAuthJson(sqlite: Database.Database): void {
+  if (!hasColumn(sqlite, "openai_agent_identities", "auth_json")) {
+    sqlite.exec("ALTER TABLE openai_agent_identities ADD COLUMN auth_json TEXT NOT NULL DEFAULT '{}'");
+  }
+
+  const rows = sqlite.prepare(`
+    SELECT id, account_id, chatgpt_user_id, email, plan_type,
+      chatgpt_account_is_fedramp, agent_runtime_id, agent_private_key, task_id
+    FROM openai_agent_identities
+    WHERE auth_json = '' OR auth_json = '{}'
+  `).all() as Array<{
+    id: string;
+    account_id: string;
+    chatgpt_user_id: string;
+    email: string;
+    plan_type: string;
+    chatgpt_account_is_fedramp: number;
+    agent_runtime_id: string;
+    agent_private_key: string;
+    task_id: string | null;
+  }>;
+  if (rows.length === 0) {
+    return;
+  }
+
+  const update = sqlite.prepare("UPDATE openai_agent_identities SET auth_json = ? WHERE id = ?");
+  const backfill = sqlite.transaction(() => {
+    for (const row of rows) {
+      const agentIdentity: Record<string, unknown> = {
+        agent_runtime_id: row.agent_runtime_id,
+        agent_private_key: row.agent_private_key,
+        account_id: row.account_id,
+        chatgpt_user_id: row.chatgpt_user_id,
+        email: row.email,
+        plan_type: row.plan_type,
+        chatgpt_account_is_fedramp: Boolean(row.chatgpt_account_is_fedramp),
+      };
+      if (row.task_id) {
+        agentIdentity.task_id = row.task_id;
+      }
+      update.run(`${JSON.stringify({
+        auth_mode: "agentIdentity",
+        agent_identity: agentIdentity,
+      }, null, 2)}\n`, row.id);
+    }
+  });
+  backfill();
+}
+
+function hasColumn(sqlite: Database.Database, tableName: string, columnName: string): boolean {
+  const rows = sqlite.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: string }>;
+  return rows.some(row => row.name === columnName);
 }

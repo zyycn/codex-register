@@ -234,6 +234,26 @@ export const tokens = sqliteTable("openai_oauth_credentials", {
   runIdIndex: uniqueIndex("openai_oauth_credentials_run_id_unique").on(table.runId),
 }));
 
+export const openAiAgentIdentities = sqliteTable("openai_agent_identities", {
+  id: text("id").primaryKey(),
+  runId: text("run_id").notNull(),
+  accountId: text("account_id").notNull(),
+  chatgptUserId: text("chatgpt_user_id").notNull(),
+  email: text("email").notNull(),
+  planType: text("plan_type").notNull(),
+  chatgptAccountIsFedramp: integer("chatgpt_account_is_fedramp", { mode: "boolean" }).notNull(),
+  agentRuntimeId: text("agent_runtime_id").notNull(),
+  agentPrivateKey: text("agent_private_key").notNull(),
+  taskId: text("task_id"),
+  authJson: text("auth_json").notNull(),
+  sessionExpiresAt: text("session_expires_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  runIdIndex: uniqueIndex("openai_agent_identities_run_id_unique").on(table.runId),
+  agentRuntimeIdIndex: uniqueIndex("openai_agent_identities_runtime_id_unique").on(table.agentRuntimeId),
+}));
+
 export const smsActivationBindings = sqliteTable("resource_sms_bindings", {
   id: text("id").primaryKey(),
   provider: text("provider").notNull(),
@@ -259,6 +279,7 @@ export const smsActivationBindings = sqliteTable("resource_sms_bindings", {
 
 export const mailboxPoolEntries = sqliteTable("resource_mailboxes", {
   id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull(),
   email: text("email").notNull(),
   status: text("status").notNull(),
   note: text("note"),
@@ -267,11 +288,12 @@ export const mailboxPoolEntries = sqliteTable("resource_mailboxes", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 }, (table) => ({
-  emailKey: uniqueIndex("resource_mailboxes_email_key").on(table.email),
+  providerEmailKey: uniqueIndex("resource_mailboxes_provider_email_key").on(table.providerId, table.email),
 }));
 
 export const oauthMailboxPoolEntries = sqliteTable("resource_oauth_mailboxes", {
   id: text("id").primaryKey(),
+  providerId: text("provider_id").notNull(),
   email: text("email").notNull(),
   status: text("status").notNull(),
   note: text("note"),
@@ -279,7 +301,9 @@ export const oauthMailboxPoolEntries = sqliteTable("resource_oauth_mailboxes", {
   lastUsedAt: text("last_used_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
-});
+}, (table) => ({
+  providerIndex: index("resource_oauth_mailboxes_provider_index").on(table.providerId, table.createdAt),
+}));
 
 export const sub2ApiDisabledAccounts = sqliteTable("integration_sub2api_disabled_accounts", {
   accountId: integer("account_id").primaryKey(),

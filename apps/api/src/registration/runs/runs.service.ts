@@ -8,7 +8,7 @@ import type { LoggerEntry } from "../automation/automation.types";
 import { readErrorInfoFromResult } from "../../platform/logging/automation-error-info";
 import { buildFrontendLogEntries } from "../../platform/logging/logger.service";
 import { DrizzleService } from "../../platform/persistence/sqlite/drizzle.service";
-import { runs } from "../../platform/persistence/sqlite/schema";
+import { jobs, runs } from "../../platform/persistence/sqlite/schema";
 import { listRunEvents, listRunLogEntries } from "./run-events";
 
 @Injectable()
@@ -81,6 +81,31 @@ export class RunsService {
     const normalizedLimit = Math.max(1, Math.round(limit || 50));
     const rows = await this.drizzle.db.select().from(runs).orderBy(desc(runs.startedAt)).limit(normalizedLimit);
     return Promise.all(rows.map((run) => hydrateRunForApi(this.drizzle.db, run)));
+  }
+
+  async listByProvider(providerIdInput: string, limit = 12): Promise<ApiRunRecord[]> {
+    const providerId = normalizeRunProviderId(providerIdInput);
+    const normalizedLimit = Math.max(1, Math.min(Math.round(limit || 12), 50));
+    const candidates = await this.drizzle.db
+      .select({
+        run: runs,
+        jobMode: jobs.mode,
+        jobPayloadJson: jobs.payloadJson,
+      })
+      .from(runs)
+      .leftJoin(jobs, eq(jobs.id, runs.jobId))
+      .orderBy(desc(runs.startedAt), desc(runs.id))
+      .limit(Math.max(normalizedLimit * 8, 100));
+
+    const selected = candidates
+      .map((candidate) => ({
+        ...candidate,
+        target: readProviderTarget(candidate.jobPayloadJson, candidate.jobMode),
+      }))
+      .filter(candidate => candidate.target.providerId === providerId)
+      .slice(0, normalizedLimit);
+
+    return Promise.all(selected.map(candidate => hydrateRunForApi(this.drizzle.db, candidate.run, candidate.target)));
   }
 
   async getStats(): Promise<{ total: number; completed: number; failed: number; running: number }> {
@@ -185,6 +210,8 @@ export type ApiRunRecord = Omit<RunRow, "finishedAt"> & {
   startUrl?: string;
   signupScenario?: string;
   mode?: string;
+  providerId?: "openai" | "grok";
+  providerFlow?: string;
 };
 
 function hydrateRunSummaryForDashboard(run: RunRow): DashboardRunSummary {
@@ -206,7 +233,11 @@ function hydrateRunSummaryForDashboard(run: RunRow): DashboardRunSummary {
   };
 }
 
-async function hydrateRunForApi(db: DrizzleService["db"], run: RunRow): Promise<ApiRunRecord> {
+async function hydrateRunForApi(
+  db: DrizzleService["db"],
+  run: RunRow,
+  providerTarget?: { providerId: "openai" | "grok"; providerFlow: string },
+): Promise<ApiRunRecord> {
   const eventLogs = await listRunLogEntries(db, run.id);
   const liveLogs = eventLogs.length
     ? buildFrontendLogEntries(eventLogs)
@@ -222,7 +253,33 @@ async function hydrateRunForApi(db: DrizzleService["db"], run: RunRow): Promise<
     errorCategory: errorInfo?.category ?? null,
     retryable: errorInfo?.retryable ?? null,
     ...readRunMeta(run?.artifactsDir ?? null),
+    ...(providerTarget ?? {}),
   };
+}
+
+function readProviderTarget(
+  payloadJson: string | null,
+  jobMode: string | null,
+): { providerId: "openai" | "grok"; providerFlow: string } {
+  const payload = safeParseObject(payloadJson);
+  const providerId = normalizeRunProviderId(payload?.providerId);
+  const requestedFlow = String(payload?.providerFlow || "").trim();
+  if (providerId === "grok") {
+    return {
+      providerId,
+      providerFlow: requestedFlow === "full" ? "full" : "oauth-only",
+    };
+  }
+  return {
+    providerId,
+    providerFlow: requestedFlow === "oauth-only" || jobMode === "oauth-only"
+      ? "oauth-only"
+      : "codex-oauth",
+  };
+}
+
+function normalizeRunProviderId(value: unknown): "openai" | "grok" {
+  return String(value || "").trim().toLowerCase() === "grok" ? "grok" : "openai";
 }
 
 function readLogsFromRunFile(artifactsDir: string | null): LoggerEntry[] {

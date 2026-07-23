@@ -8,8 +8,11 @@ export interface IntegrationSettings {
   providerId: ProviderId;
   providerFlow: ProviderFlow;
   signupScenario: SignupScenario;
+  agentIdentityEnabled: boolean;
   mailProvider: string;
   mailApiBase: string;
+  mailCatchmailApiBase: string;
+  mailCatchmailDomains: string[];
   mailAdminEmail: string;
   mailAdminPassword: string;
   mailDomain: string;

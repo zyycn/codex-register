@@ -19,6 +19,7 @@
     "arch:cycles": "pnpm dlx madge apps/api/src --extensions ts --ts-config apps/api/tsconfig.json --circular && pnpm dlx madge apps/web/src --extensions ts,vue --ts-config apps/web/tsconfig.json --circular",
     "cdp": "node ./scripts/cdp-browser.mjs",
     "docker:test": "node --test ./docker/cdp-debug.test.mjs",
+    "docker:build": "docker build -f docker/Dockerfile -t codex-register:local .",
     "docker:up": "node ./docker/up.mjs",
     "docker:up:arm": "node ./docker/up.mjs --arm",
     "docker:publish": "node ./docker/publish.mjs"
