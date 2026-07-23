@@ -12,6 +12,6 @@ import { RegistrationResourcesModule } from "../resources/registration-resources
   imports: [AutomationModule, Sub2ApiModule, RuntimeSettingsModule, RegistrationResourcesModule],
   controllers: [JobsController],
   providers: [JobsService, JobWorkerService],
-  exports: [JobsService],
+  exports: [JobsService, JobWorkerService],
 })
 export class JobsModule {}

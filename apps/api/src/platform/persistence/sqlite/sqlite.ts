@@ -97,7 +97,9 @@ function ensureSchema(sqlite: Database.Database): void {
       run_id TEXT,
       artifacts_dir TEXT,
       final_url TEXT,
-      error_text TEXT
+      error_text TEXT,
+      worker_instance_id TEXT,
+      heartbeat_at TEXT
     );
     CREATE TABLE IF NOT EXISTS registration_runs (
       id TEXT PRIMARY KEY,
@@ -328,8 +330,22 @@ function ensureSchema(sqlite: Database.Database): void {
     );
   `);
 
+  ensureJobWorkerLeaseSchema(sqlite);
   ensureProviderMailboxSchema(sqlite);
   ensureOpenAiAgentIdentityAuthJson(sqlite);
+}
+
+function ensureJobWorkerLeaseSchema(sqlite: Database.Database): void {
+  if (!hasColumn(sqlite, "registration_jobs", "worker_instance_id")) {
+    sqlite.exec("ALTER TABLE registration_jobs ADD COLUMN worker_instance_id TEXT");
+  }
+  if (!hasColumn(sqlite, "registration_jobs", "heartbeat_at")) {
+    sqlite.exec("ALTER TABLE registration_jobs ADD COLUMN heartbeat_at TEXT");
+  }
+  sqlite.exec(`
+    CREATE INDEX IF NOT EXISTS registration_jobs_worker_heartbeat_index
+      ON registration_jobs(worker_instance_id, heartbeat_at)
+  `);
 }
 
 function ensureProviderMailboxSchema(sqlite: Database.Database): void {

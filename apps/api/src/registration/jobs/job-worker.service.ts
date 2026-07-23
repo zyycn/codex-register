@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { Injectable, OnModuleDestroy } from "@nestjs/common";
 
 import {
   applyRuntimeOverrides,
@@ -26,10 +26,11 @@ const CONTINUOUS_SCHEDULE_FINISH_GAP_MS = 10_000;
 const SCHEDULE_PROVIDER_SCOPES: RuntimeProviderScope[] = ["openai", "grok"];
 
 @Injectable()
-export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
+export class JobWorkerService implements OnModuleDestroy {
   private running = false;
   private timer: NodeJS.Timeout | null = null;
   private inFlight = 0;
+  private readonly inFlightJobIds = new Set<string>();
   private ticking = false;
   private lastTickAt = 0;
 
@@ -38,7 +39,10 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
     private readonly settings: RuntimeSettingsService,
   ) {}
 
-  onModuleInit(): void {
+  start(): void {
+    if (this.running) {
+      return;
+    }
     this.running = true;
     this.timer = setInterval(() => {
       this.tick().catch(() => {});
@@ -64,7 +68,8 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
 
     this.ticking = true;
     try {
-      await this.jobs.reconcileRuntimeState();
+      await this.jobs.heartbeatOwnedJobs(this.inFlightJobIds);
+      await this.jobs.reconcileRuntimeState(this.inFlightJobIds);
       await this.processScheduledRuntime(new Date());
 
       const { intervalMs } = await this.jobs.getWorkerSnapshot();
@@ -85,6 +90,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
       const job = await this.jobs.claimNextJob();
       if (job) {
         this.inFlight += 1;
+        this.inFlightJobIds.add(job.id);
         this.execute(job)
           .catch((error) => {
             console.error("job execution failed", {
@@ -94,6 +100,7 @@ export class JobWorkerService implements OnModuleInit, OnModuleDestroy {
           })
           .finally(() => {
             this.inFlight -= 1;
+            this.inFlightJobIds.delete(job.id);
           });
       }
     } finally {

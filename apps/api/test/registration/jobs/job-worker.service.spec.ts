@@ -1,5 +1,26 @@
 import { JobWorkerService } from "../../../src/registration/jobs/job-worker.service";
 
+describe("JobWorkerService lifecycle", () => {
+  it("starts polling only when explicitly started", () => {
+    jest.useFakeTimers();
+    try {
+      const service = new JobWorkerService({} as any, {} as any);
+
+      expect(jest.getTimerCount()).toBe(0);
+      service.start();
+      expect(jest.getTimerCount()).toBe(1);
+
+      service.start();
+      expect(jest.getTimerCount()).toBe(1);
+
+      service.onModuleDestroy();
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
 describe("JobWorkerService.execute", () => {
   it("falls back to persistence failure handling when completion storage throws", async () => {
     const jobs = {

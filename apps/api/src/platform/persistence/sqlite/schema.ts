@@ -35,7 +35,14 @@ export const jobs = sqliteTable("registration_jobs", {
   artifactsDir: text("artifacts_dir"),
   finalUrl: text("final_url"),
   errorText: text("error_text"),
-});
+  workerInstanceId: text("worker_instance_id"),
+  heartbeatAt: text("heartbeat_at"),
+}, (table) => ({
+  workerHeartbeatIndex: index("registration_jobs_worker_heartbeat_index").on(
+    table.workerInstanceId,
+    table.heartbeatAt,
+  ),
+}));
 
 export const runs = sqliteTable("registration_runs", {
   id: text("id").primaryKey(),

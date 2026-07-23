@@ -60,6 +60,12 @@ describe("sqlite schema", () => {
       "api_access_message",
       "api_access_tested_at",
     ]));
+    const jobColumns = (sqlite.prepare("PRAGMA table_info(registration_jobs)").all() as Array<{ name: string }>)
+      .map((row) => row.name);
+    expect(jobColumns).toEqual(expect.arrayContaining([
+      "worker_instance_id",
+      "heartbeat_at",
+    ]));
 
     sqlite.close();
   });
@@ -136,6 +142,41 @@ describe("sqlite schema", () => {
     expect(oauthMailboxes).toEqual([
       { provider_id: "openai", email: "oauth@example.com" },
     ]);
+    sqlite.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("adds worker lease columns to an existing jobs table", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "job-worker-lease-schema-"));
+    const filePath = path.join(directory, "data.db");
+    const legacy = new Database(filePath);
+    legacy.exec(`
+      CREATE TABLE registration_jobs (
+        id TEXT PRIMARY KEY,
+        batch_id TEXT,
+        sequence_index INTEGER,
+        mode TEXT NOT NULL,
+        status TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT,
+        run_id TEXT,
+        artifacts_dir TEXT,
+        final_url TEXT,
+        error_text TEXT
+      );
+    `);
+    legacy.close();
+
+    const { sqlite } = createSqliteDb(filePath);
+    const columns = (sqlite.prepare("PRAGMA table_info(registration_jobs)").all() as Array<{ name: string }>)
+      .map(row => row.name);
+    const indexes = (sqlite.prepare("PRAGMA index_list(registration_jobs)").all() as Array<{ name: string }>)
+      .map(row => row.name);
+
+    expect(columns).toEqual(expect.arrayContaining(["worker_instance_id", "heartbeat_at"]));
+    expect(indexes).toContain("registration_jobs_worker_heartbeat_index");
     sqlite.close();
     fs.rmSync(directory, { recursive: true, force: true });
   });

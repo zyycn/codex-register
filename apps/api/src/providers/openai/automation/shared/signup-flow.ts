@@ -46,7 +46,42 @@ const CHATGPT_EMAIL_INPUT = [
   "input[placeholder='Email address']",
   "input[autocomplete='email']",
 ];
-const CHATGPT_PRIMARY_SUBMIT = "button[type='submit']";
+const CHATGPT_PRIMARY_SUBMIT = [
+  "button[type='submit']:not([data-composer-submit]):has-text('继续')",
+  "button[type='submit']:not([data-composer-submit]):has-text('Continue')",
+  "button[type='submit']:not([data-composer-submit]):has-text('创建')",
+  "button[type='submit']:not([data-composer-submit]):visible",
+];
+const SIGNUP_FORM_SUBMIT_LABELS = [
+  "继续",
+  "continue",
+  "创建账号",
+  "create account",
+  "注册",
+  "sign up",
+  "登录",
+  "log in",
+  "下一步",
+  "next",
+];
+const SIGNUP_SOCIAL_PROVIDER_MARKERS = [
+  "google",
+  "谷歌",
+  "apple",
+  "苹果",
+  "microsoft",
+  "微软",
+  "phone",
+  "手机",
+  "电话",
+];
+const SIGNUP_EXTERNAL_AUTH_HOSTS = [
+  "accounts.google.com",
+  "appleid.apple.com",
+  "idmsa.apple.com",
+  "login.microsoftonline.com",
+  "login.live.com",
+];
 const CHATGPT_PASSWORD_INPUT = "input[name='new-password']";
 const CHATGPT_PASSWORD_SELECTORS = [
   CHATGPT_PASSWORD_INPUT,
@@ -66,12 +101,13 @@ const CHATGPT_AUTHORIZE_TRANSITION_URL_MARKERS = [
 const CHATGPT_OTP_SUBMIT = "button[type='submit'][name='intent'][value='validate']";
 const CHATGPT_CONTINUE_SUBMIT_BUTTONS = [
   CHATGPT_OTP_SUBMIT,
-  "button[type='submit']:not([name='intent'][value='resend'])",
-  "button:not([name='intent'][value='resend'])",
+  ...CHATGPT_PRIMARY_SUBMIT,
+  "button[type='submit']:not([name='intent'][value='resend']):not([data-composer-submit]):visible",
+  "button:not([name='intent'][value='resend']):not([data-composer-submit])",
 ];
 const CHATGPT_SUBMIT_SELECTORS = [
   CHATGPT_OTP_SUBMIT,
-  CHATGPT_PRIMARY_SUBMIT,
+  ...CHATGPT_PRIMARY_SUBMIT,
 ];
 const CHATGPT_NAME_INPUT = [
   "input[name='name']",
@@ -121,6 +157,8 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
 const SIGNUP_AUTHORIZE_TRANSITION_STABLE_MS = 30000;
 const SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS = 60000;
 const SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
+const SIGNUP_EMAIL_STALL_RECOVERY_MS = 5000;
+const SIGNUP_EMAIL_STALL_MAX_RECOVERIES = 2;
 const SIGNUP_MODAL_CHECK_INTERVAL_MS = 1000;
 const SIGNUP_MODAL_RETRY_CLICK_INTERVAL_MS = 5000;
 const SIGNUP_URL_SUCCESS_STABLE_MS = 1200;
@@ -320,19 +358,24 @@ function buildChatgptSignupSteps(params: {
       isAlreadyComplete: async () => isSignupEmailStepAlreadyComplete(page),
       reloadOnRetry: false,
       execute: async () => {
-        if (await isSignupEmailStepAlreadyComplete(page)) {
-          return;
-        }
-        await ensureSignupEmailForm(page, timeoutMs);
-        await ensureSignupEmailEntered(page, context.email, timeoutMs);
-        context.mailVerificationRequestedAtMs = Date.now();
-        await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+        const submitEmail = async (): Promise<void> => {
+          if (await isSignupEmailStepAlreadyComplete(page)) {
+            return;
+          }
+          await ensureSignupEmailForm(page, timeoutMs);
+          await ensureSignupEmailEntered(page, context.email, timeoutMs);
+          context.mailVerificationRequestedAtMs = Date.now();
+          await clickSignupFormSubmit(page, CHATGPT_EMAIL_INPUT, timeoutMs, SIGNUP_ENTRY_CLICK_TIMING);
+        };
+
+        await submitEmail();
         await waitForAnySuccess({
           page,
           timeoutMs: Math.max(timeoutMs, SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS),
           selectors: [CHATGPT_PASSWORD_INPUT, "input[name='current-password']", CHATGPT_OTP_INPUT],
           urls: ["/create-account/password", "/log-in/password", "/email-verification", "/email-otp", "/oauth/authorize", "/api/accounts/authorize"],
           logger,
+          recoverEmailSubmission: submitEmail,
         });
       },
     },
@@ -361,7 +404,7 @@ function buildChatgptSignupSteps(params: {
         await ensureSignupPasswordEntered(page, context.password, timeoutMs);
         const registerResponse = observeSignupRegisterResponse(page);
         context.mailVerificationRequestedAtMs = Date.now();
-        await clickSelector(page, CHATGPT_PRIMARY_SUBMIT, timeoutMs);
+        await clickSignupFormSubmit(page, CHATGPT_PASSWORD_SELECTORS, timeoutMs);
         try {
           await waitForAnySuccess({
             page,
@@ -846,6 +889,105 @@ async function clickSelector(
   );
 }
 
+async function clickSignupFormSubmit(
+  page: AutomationPage,
+  inputSelectors: string[],
+  timeoutMs: number,
+  timing: InteractionTimingOptions = {},
+): Promise<void> {
+  await assertPageNotStopped(page);
+  const externalAuthHost = resolveExternalSignupAuthHost(page.url());
+  if (externalAuthHost) {
+    throw new Error(`注册流程误入第三方登录页面: ${externalAuthHost}`);
+  }
+  await delayWithPageStopCheck(page, timing.preSettleMs ?? 0);
+
+  const clicked = Boolean(await page.evaluate((params: {
+    selectors: string[];
+    submitLabels: string[];
+    providerMarkers: string[];
+  }) => {
+    const { selectors, submitLabels, providerMarkers } = params;
+    const normalize = (value: unknown): string => String(value || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    const isVisible = (element: Element): boolean => {
+      const target = element as HTMLElement;
+      const rect = target.getBoundingClientRect();
+      const style = window.getComputedStyle(target);
+      return rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const isEnabled = (element: Element): boolean => {
+      const target = element as HTMLButtonElement;
+      return !target.disabled
+        && !target.matches(":disabled")
+        && target.getAttribute("aria-disabled") !== "true";
+    };
+    const describeControl = (element: Element): string => normalize([
+      element.textContent,
+      element.getAttribute("value"),
+      element.getAttribute("aria-label"),
+      element.getAttribute("title"),
+      element.getAttribute("name"),
+      element.getAttribute("id"),
+      element.getAttribute("data-testid"),
+      element.getAttribute("data-provider"),
+      element.getAttribute("formaction"),
+    ].filter(Boolean).join(" "));
+    const isSocialProviderControl = (element: Element): boolean => {
+      const descriptor = describeControl(element);
+      return providerMarkers.some(marker => descriptor.includes(marker));
+    };
+    const inputs = selectors.flatMap(selector => Array.from(document.querySelectorAll(selector)));
+    const input = inputs.find(isVisible) as HTMLInputElement | undefined;
+    if (!input) {
+      return false;
+    }
+
+    const scopes: ParentNode[] = [];
+    const form = input.form || input.closest("form");
+    const dialog = input.closest("[role='dialog'], #modal-no-auth-login, [data-testid='login-form']");
+    const addScope = (scope: ParentNode | null | undefined): void => {
+      if (scope && !scopes.includes(scope)) {
+        scopes.push(scope);
+      }
+    };
+    addScope(form);
+    addScope(dialog);
+    addScope(input.parentElement);
+
+    const candidates = scopes.flatMap(scope => Array.from(scope.querySelectorAll(
+      "button[type='submit']:not([data-composer-submit]), input[type='submit']",
+    )))
+      .filter((control, index, controls) => controls.indexOf(control) === index)
+      .filter(control => isVisible(control) && isEnabled(control) && !isSocialProviderControl(control));
+    const target = candidates.find(control => submitLabels.includes(describeControl(control)))
+      || candidates[0];
+    if (!target) {
+      return false;
+    }
+    (target as HTMLElement).click();
+    return true;
+  }, {
+    selectors: inputSelectors,
+    submitLabels: SIGNUP_FORM_SUBMIT_LABELS,
+    providerMarkers: SIGNUP_SOCIAL_PROVIDER_MARKERS,
+  }).catch(() => false));
+
+  if (!clicked) {
+    throw new Error("未找到当前注册表单的可提交按钮");
+  }
+
+  await waitForPageSettled(page, timeoutMs, {
+    timeoutMs: Math.min(5000, timeoutMs),
+    postIdleDelayMs: timing.postSettleMs ?? 0,
+  }).catch(() => undefined);
+}
+
 async function clickByText(page: AutomationPage, text: string | string[], timeoutMs: number): Promise<void> {
   const candidates = Array.isArray(text) ? text : [text];
   const patterns = candidates
@@ -955,7 +1097,7 @@ async function clickSignupContinueSubmit(page: AutomationPage, timeoutMs: number
         || text.includes("resend")
         || (name === "intent" && value === "resend");
     };
-    const buttons = Array.from(document.querySelectorAll("button[type='submit'], button")) as HTMLButtonElement[];
+    const buttons = Array.from(document.querySelectorAll("button[type='submit']:not([data-composer-submit]), button:not([data-composer-submit])")) as HTMLButtonElement[];
     const target = buttons.find((button) => {
       const text = String(button.innerText || button.textContent || "").trim().toLowerCase();
       return !button.disabled
@@ -1267,6 +1409,7 @@ export async function waitForAnySuccess({
   urls = [],
   logger,
   abortWhen,
+  recoverEmailSubmission,
 }: {
   page: AutomationPage;
   timeoutMs: number;
@@ -1274,15 +1417,32 @@ export async function waitForAnySuccess({
   urls?: string[];
   logger?: RunLogger;
   abortWhen?: () => Error | null;
+  recoverEmailSubmission?: () => Promise<void>;
 }): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let errorPageRecoveryCount = 0;
   let lastSignupState = "";
+  let emailStateFirstSeenAt = 0;
+  let emailRecoveryCount = 0;
+  let externalAuthRecoveryCount = 0;
   let authorizeTransitionFirstSeenAt = 0;
   let urlSuccessCandidate = "";
   let urlSuccessFirstSeenAt = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    const externalAuthHost = resolveExternalSignupAuthHost(page.url());
+    if (externalAuthHost) {
+      if (!recoverEmailSubmission || externalAuthRecoveryCount >= SIGNUP_EMAIL_STALL_MAX_RECOVERIES) {
+        throw new Error(`注册流程误入第三方登录页面: ${externalAuthHost}`);
+      }
+      externalAuthRecoveryCount += 1;
+      logger?.warn("邮箱提交误入第三方登录，返回 OpenAI 邮箱表单", {
+        providerHost: externalAuthHost,
+        attempt: externalAuthRecoveryCount,
+      });
+      await recoverEmailSubmission();
+      continue;
+    }
     const abortError = abortWhen?.();
     if (abortError) {
       throw abortError;
@@ -1294,6 +1454,29 @@ export async function waitForAnySuccess({
         url: page.url(),
       });
       lastSignupState = signupState;
+    }
+
+    if (signupState === "email") {
+      if (emailStateFirstSeenAt <= 0) {
+        emailStateFirstSeenAt = Date.now();
+      } else if (
+        recoverEmailSubmission
+        && Date.now() - emailStateFirstSeenAt >= SIGNUP_EMAIL_STALL_RECOVERY_MS
+      ) {
+        if (emailRecoveryCount >= SIGNUP_EMAIL_STALL_MAX_RECOVERIES) {
+          throw new Error("邮箱提交后页面未推进");
+        }
+        emailRecoveryCount += 1;
+        logger?.warn("提交邮箱后页面仍停留在邮箱页，重新填写并提交", {
+          attempt: emailRecoveryCount + 1,
+          url: page.url(),
+        });
+        await recoverEmailSubmission();
+        emailStateFirstSeenAt = Date.now();
+        continue;
+      }
+    } else {
+      emailStateFirstSeenAt = 0;
     }
 
     if (selectors.length && await hasAnySelector(page, selectors)) {
@@ -1464,6 +1647,10 @@ export async function ensureSignupEmailForm(page: AutomationPage, timeoutMs: num
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    if (await recoverExternalSignupAuthPage(page, timeoutMs)) {
+      lastEntryOpenAttemptAt = 0;
+      continue;
+    }
     const state = await detectSignupPageState(page);
     if (state !== "entry" && state !== "unknown") {
       return;
@@ -1770,6 +1957,10 @@ export async function ensureSignupEmailEntered(
   email: string,
   timeoutMs: number,
 ): Promise<void> {
+  const externalAuthHost = resolveExternalSignupAuthHost(page.url());
+  if (externalAuthHost) {
+    throw new Error(`拒绝在第三方登录页面填写注册邮箱: ${externalAuthHost}`);
+  }
   const normalizedEmail = String(email || "").trim();
   if (!normalizedEmail) {
     throw new Error("未提供邮箱，无法填写注册邮箱");
@@ -2067,6 +2258,49 @@ function isChatGptHomeUrl(rawUrl: string): boolean {
   }
 }
 
+function resolveExternalSignupAuthHost(rawUrl: string): string {
+  try {
+    const hostname = new URL(String(rawUrl || "")).hostname.toLowerCase();
+    return SIGNUP_EXTERNAL_AUTH_HOSTS.some(host => hostname === host || hostname.endsWith(`.${host}`))
+      ? hostname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+async function recoverExternalSignupAuthPage(page: AutomationPage, timeoutMs: number): Promise<boolean> {
+  const externalAuthHost = resolveExternalSignupAuthHost(page.url());
+  if (!externalAuthHost) {
+    return false;
+  }
+
+  await page.goBack({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(timeoutMs, 15000),
+  }).catch(() => null);
+  await waitForPageSettled(page, timeoutMs, {
+    timeoutMs: Math.min(timeoutMs, 5000),
+    postIdleDelayMs: resolveFlowDelayMs(page),
+  }).catch(() => undefined);
+
+  if (resolveExternalSignupAuthHost(page.url())) {
+    await page.goto("https://chatgpt.com", {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    });
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(timeoutMs, 5000),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+  }
+
+  if (resolveExternalSignupAuthHost(page.url())) {
+    throw new Error(`无法从第三方登录页面返回 OpenAI 注册流程: ${externalAuthHost}`);
+  }
+  return true;
+}
+
 async function isLoggedInChatGptPage(page: AutomationPage): Promise<boolean> {
   if (await hasAnySelector(page, [
     ...CHATGPT_EMAIL_INPUT,
@@ -2278,6 +2512,7 @@ function errorMessage(error: unknown): string {
 }
 
 export const __test__ = {
+  clickSignupFormSubmit,
   clickSignupContinueSubmit,
   ensureSignupOtpCodeEntered,
   ensureSignupOtpCodeEnteredFromContext,
@@ -2285,6 +2520,7 @@ export const __test__ = {
   ensureSignupEntryOpened,
   hasInvalidSignupOtpError,
   isSignupEmailVerifiedConfirmationPage,
+  resolveExternalSignupAuthHost,
   runChatgptSignup,
   submitSignupOtpAndInlineProfile,
 };

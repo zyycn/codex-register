@@ -2175,6 +2175,95 @@ describe("JobsService.claimNextJob", () => {
     sqlite.close();
   });
 
+  it("does not reconcile a run owned by a worker with a fresh heartbeat", async () => {
+    const { sqlite, db } = createDb();
+    const startedAt = new Date(Date.now() - 60_000).toISOString();
+    const heartbeatAt = new Date().toISOString();
+
+    await db.insert(schema.jobs).values({
+      id: "j-running-foreign-worker",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "run",
+      status: "running",
+      payloadJson: "{}",
+      createdAt: startedAt,
+      startedAt,
+      finishedAt: null,
+      runId: "r-foreign-worker",
+      artifactsDir: "/foreign/runtime/artifacts/r-foreign-worker",
+      finalUrl: null,
+      errorText: null,
+      workerInstanceId: "foreign-worker",
+      heartbeatAt,
+    });
+    await db.insert(schema.runs).values({
+      id: "r-foreign-worker",
+      jobId: "j-running-foreign-worker",
+      status: "running",
+      startedAt,
+      finishedAt: startedAt,
+      email: "user@example.com",
+      finalUrl: null,
+      artifactsDir: "/foreign/runtime/artifacts/r-foreign-worker",
+      browserJson: JSON.stringify({ debugPort: 1, lifecycleState: "open" }),
+      resultJson: null,
+      errorText: null,
+      logsJson: "[]",
+    });
+
+    const automation = { getActiveRunIds: jest.fn().mockReturnValue([]) };
+    const service = new JobsService({ db } as any, automation as any, {} as any, {} as any, createProviderRegistry() as any);
+    const isDebugBrowserAliveSpy = jest.spyOn(browserUtils, "isDebugBrowserAlive").mockResolvedValue(false);
+
+    await service.reconcileRuntimeState();
+
+    const [job] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-running-foreign-worker"));
+    const [run] = await db.select().from(schema.runs).where(eq(schema.runs.id, "r-foreign-worker"));
+    expect(job?.status).toBe("running");
+    expect(run?.status).toBe("running");
+    expect(isDebugBrowserAliveSpy).not.toHaveBeenCalled();
+
+    isDebugBrowserAliveSpy.mockRestore();
+    sqlite.close();
+  });
+
+  it("persists and refreshes the worker lease for a claimed job", async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-07-23T03:00:00.000Z"));
+    const { sqlite, db } = createDb();
+    try {
+      await db.insert(schema.jobs).values({
+        id: "j-worker-heartbeat",
+        batchId: null,
+        sequenceIndex: null,
+        mode: "run",
+        status: "pending",
+        payloadJson: "{}",
+        createdAt: "2026-07-23T02:59:00.000Z",
+        startedAt: null,
+        finishedAt: null,
+        runId: null,
+        artifactsDir: null,
+        finalUrl: null,
+        errorText: null,
+      });
+      const service = createJobsService({ drizzle: { db } });
+
+      const claimed = await service.claimNextJob();
+      expect(claimed?.workerInstanceId).toBeTruthy();
+      expect(claimed?.heartbeatAt).toBe("2026-07-23T03:00:00.000Z");
+
+      jest.setSystemTime(new Date("2026-07-23T03:00:05.000Z"));
+      await service.heartbeatOwnedJobs(["j-worker-heartbeat"]);
+      const [refreshed] = await db.select().from(schema.jobs).where(eq(schema.jobs.id, "j-worker-heartbeat"));
+      expect(refreshed?.heartbeatAt).toBe("2026-07-23T03:00:05.000Z");
+    } finally {
+      sqlite.close();
+      jest.useRealTimers();
+    }
+  });
+
   it("does not reconcile freshly started running runs during the grace window", async () => {
     const { sqlite, db } = createDb();
     const now = new Date().toISOString();

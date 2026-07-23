@@ -9,6 +9,7 @@ import { readErrorInfoFromResult } from "../../platform/logging/automation-error
 import { buildFrontendLogEntries } from "../../platform/logging/logger.service";
 import { DrizzleService } from "../../platform/persistence/sqlite/drizzle.service";
 import { jobs, runs } from "../../platform/persistence/sqlite/schema";
+import { resolveRuntimeArtifactDirectory } from "../../platform/runtime/runtime-artifact-path";
 import { listRunEvents, listRunLogEntries } from "./run-events";
 
 @Injectable()
@@ -160,12 +161,17 @@ export class RunsService {
       return null;
     }
 
-    const livePath = path.join(run.artifactsDir, "live.png");
+    const artifactsDir = resolveRuntimeArtifactDirectory(run.artifactsDir);
+    if (!artifactsDir) {
+      return null;
+    }
+
+    const livePath = path.join(artifactsDir, "live.png");
     if (fs.existsSync(livePath)) {
       return livePath;
     }
 
-    return findLatestScreenshot(run.artifactsDir);
+    return findLatestScreenshot(artifactsDir);
   }
 }
 
@@ -302,10 +308,11 @@ function readRunMeta(artifactsDir: string | null): {
 }
 
 function readRunRecord(artifactsDir: string | null): Record<string, unknown> | null {
-  if (!artifactsDir) {
+  const resolvedDirectory = resolveRuntimeArtifactDirectory(artifactsDir);
+  if (!resolvedDirectory) {
     return null;
   }
-  const runFile = path.join(artifactsDir, "run.json");
+  const runFile = path.join(resolvedDirectory, "run.json");
   if (!fs.existsSync(runFile)) {
     return null;
   }

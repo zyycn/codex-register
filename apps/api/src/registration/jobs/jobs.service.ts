@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { Injectable } from "@nestjs/common";
 import { randomUUID } from "crypto";
+import { hostname } from "os";
 import { and, asc, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 
 import { AutomationService } from "../automation/automation.service";
@@ -42,6 +43,7 @@ import { buildFrontendLogEntries } from "../../platform/logging/logger.service";
 import { DrizzleService } from "../../platform/persistence/sqlite/drizzle.service";
 import { accounts, jobBatches, jobs, runSyncRecords, runs, smsActivationBindings } from "../../platform/persistence/sqlite/schema";
 import { ensureRetainedRuntimeDirectory } from "../../platform/runtime/runtime-directory-retention";
+import { resolveRuntimeArtifactDirectory } from "../../platform/runtime/runtime-artifact-path";
 import { nowIso } from "../../platform/time/datetime";
 import { NodeProxyService } from "../../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService, type Sub2ApiUploadResult } from "../../integrations/sub2api/sub2api.service";
@@ -55,6 +57,7 @@ const ACTIVE_JOB_STATUS_VALUES = [...ACTIVE_JOB_STATUSES];
 const STARTING_JOB_TIMEOUT_MS = 180_000;
 const RUNNING_RECONCILE_GRACE_MS = 15_000;
 const RUN_ARTIFACT_ACTIVITY_GRACE_MS = 10_000;
+const WORKER_HEARTBEAT_STALE_MS = 30_000;
 const RUNTIME_TRANSITION_TIMEOUT_MS = 15_000;
 const RUNTIME_TRANSITION_POLL_MS = 300;
 const STALE_BROWSER_ERROR = "浏览器进程已退出，运行状态已回收";
@@ -67,6 +70,8 @@ const SMS_PROVIDER_NO_BALANCE_WARNING = "SMS 余额不足，已停止任务和�
 const DEFAULT_WORKER_RUNTIME_SNAPSHOT = {
   intervalMs: 0,
 } as const;
+const RUNTIME_INSTANCE_ID = String(process.env.RUNTIME_INSTANCE_ID || "").trim()
+  || `${hostname()}:${process.pid}:${randomUUID()}`;
 
 export type WorkerRuntimeSnapshot = {
   intervalMs: number;
@@ -462,6 +467,8 @@ export class JobsService {
         artifactsDir: null,
         finalUrl: null,
         errorText: null,
+        workerInstanceId: null,
+        heartbeatAt: null,
       })
       .where(eq(jobs.id, id));
 
@@ -516,7 +523,12 @@ export class JobsService {
       const now = nowIso();
       const updated = await this.drizzle.db
         .update(jobs)
-        .set({ status: "starting", startedAt: now })
+        .set({
+          status: "starting",
+          startedAt: now,
+          workerInstanceId: RUNTIME_INSTANCE_ID,
+          heartbeatAt: now,
+        })
         .where(and(eq(jobs.id, job.id), eq(jobs.status, "pending")))
         .run();
       if (updated.changes === 1) {
@@ -531,6 +543,23 @@ export class JobsService {
     }
 
     return null;
+  }
+
+  async heartbeatOwnedJobs(jobIds: Iterable<string>): Promise<void> {
+    const ids = Array.from(new Set(Array.from(jobIds, id => String(id || "").trim()).filter(Boolean)));
+    if (ids.length === 0) {
+      return;
+    }
+
+    await this.drizzle.db
+      .update(jobs)
+      .set({ heartbeatAt: nowIso() })
+      .where(and(
+        inArray(jobs.id, ids),
+        eq(jobs.workerInstanceId, RUNTIME_INSTANCE_ID),
+        inArray(jobs.status, ACTIVE_JOB_STATUS_VALUES),
+      ))
+      .run();
   }
 
   async executeJob(job: Pick<JobRow, "id" | "mode" | "payloadJson">): Promise<AutomationRunResult> {
@@ -1439,12 +1468,16 @@ export class JobsService {
       .where(eq(runs.id, runId));
   }
 
-  async reconcileRuntimeState(): Promise<void> {
-    await this.reconcileStaleStartingJobs();
-    await this.reconcileStaleRunningRuns();
+  async reconcileRuntimeState(executingJobIdsInput: Iterable<string> = []): Promise<void> {
+    const executingJobIds = new Set(Array.from(
+      executingJobIdsInput,
+      id => String(id || "").trim(),
+    ).filter(Boolean));
+    await this.reconcileStaleStartingJobs(executingJobIds);
+    await this.reconcileStaleRunningRuns(executingJobIds);
   }
 
-  private async reconcileStaleStartingJobs(): Promise<void> {
+  private async reconcileStaleStartingJobs(executingJobIds: ReadonlySet<string>): Promise<void> {
     const startingJobs = await this.drizzle.db
       .select()
       .from(jobs)
@@ -1452,6 +1485,9 @@ export class JobsService {
     const now = Date.now();
 
     for (const job of startingJobs) {
+      if (executingJobIds.has(job.id) || hasFreshWorkerHeartbeat(job.workerInstanceId, job.heartbeatAt, now)) {
+        continue;
+      }
       const startedAt = Date.parse(String(job.startedAt || ""));
       if (!Number.isFinite(startedAt) || now - startedAt < STARTING_JOB_TIMEOUT_MS) {
         continue;
@@ -1460,16 +1496,28 @@ export class JobsService {
     }
   }
 
-  private async reconcileStaleRunningRuns(): Promise<void> {
+  private async reconcileStaleRunningRuns(executingJobIds: ReadonlySet<string>): Promise<void> {
     const runningRuns = await this.drizzle.db
-      .select()
+      .select({
+        run: runs,
+        workerInstanceId: jobs.workerInstanceId,
+        heartbeatAt: jobs.heartbeatAt,
+      })
       .from(runs)
+      .leftJoin(jobs, eq(runs.jobId, jobs.id))
       .where(eq(runs.status, "running"));
     const activeRunIds = new Set(this.automation.getActiveRunIds());
     const now = Date.now();
 
-    for (const run of runningRuns) {
+    for (const candidate of runningRuns) {
+      const run = candidate.run;
       if (activeRunIds.has(run.id)) {
+        continue;
+      }
+      if (run.jobId && executingJobIds.has(run.jobId)) {
+        continue;
+      }
+      if (hasFreshWorkerHeartbeat(candidate.workerInstanceId, candidate.heartbeatAt, now)) {
         continue;
       }
 
@@ -2104,7 +2152,7 @@ function serializeLogSummary(logs: LoggerEntry[] | null | undefined): string {
 }
 
 function hasRecentRunArtifactActivity(artifactsDir: string | null | undefined, nowMs: number): boolean {
-  const baseDir = String(artifactsDir || "").trim();
+  const baseDir = resolveRuntimeArtifactDirectory(artifactsDir);
   if (!baseDir) {
     return false;
   }
@@ -2124,6 +2172,18 @@ function hasRecentRunArtifactActivity(artifactsDir: string | null | undefined, n
   }
 
   return false;
+}
+
+function hasFreshWorkerHeartbeat(
+  workerInstanceId: string | null | undefined,
+  heartbeatAt: string | null | undefined,
+  nowMs: number,
+): boolean {
+  if (!String(workerInstanceId || "").trim()) {
+    return false;
+  }
+  const heartbeatMs = Date.parse(String(heartbeatAt || ""));
+  return Number.isFinite(heartbeatMs) && nowMs - heartbeatMs < WORKER_HEARTBEAT_STALE_MS;
 }
 
 function serializeResultSummary(result: Record<string, unknown> | undefined): string | null {
