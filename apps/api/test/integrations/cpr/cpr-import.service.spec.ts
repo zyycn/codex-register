@@ -67,6 +67,31 @@ describe("CprImportService", () => {
     expect((request.data as any).accounts[0].priority).toBe(1);
   });
 
+  it("normalizes a CPR import endpoint behind a development proxy", async () => {
+    const fetchMock = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(revisionResponse(9))
+      .mockResolvedValueOnce(importResponse({
+        configRevision: 10,
+        importedCount: 1,
+        accountIds: ["xai-proxied"],
+      }));
+    const service = new CprImportService();
+
+    const result = await service.importXaiOAuth({
+      config: config("http://localhost:5173/dev/admin/accounts/import"),
+      document: {
+        type: "sub2api-data",
+        version: 1,
+        platform: "grok",
+        accounts: [],
+      },
+    });
+
+    expect(result).toEqual(expect.objectContaining({ ok: true, configRevision: 10 }));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts?page=1&pageSize=1");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts/import");
+  });
+
   it("imports OpenAI OAuth with CPR account and user identity fields", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(revisionResponse(11))

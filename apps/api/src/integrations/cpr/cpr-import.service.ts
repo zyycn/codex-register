@@ -310,8 +310,12 @@ function cprHeaders(adminKey: string, baseUrl: string): Record<string, string> {
 
 function resolveCprBaseUrl(apiUrl: string): string {
   const value = String(apiUrl || "").trim().replace(/\/+$/, "");
-  const suffix = "/api/admin/accounts/import";
-  return value.endsWith(suffix) ? value.slice(0, -suffix.length) : value;
+  const suffix = "/admin/accounts/import";
+  if (!value.endsWith(suffix)) {
+    return value;
+  }
+  const baseUrl = value.slice(0, -suffix.length);
+  return baseUrl.endsWith("/api") ? baseUrl.slice(0, -"/api".length) : baseUrl;
 }
 
 function normalizeExportedAt(value: unknown): string {
