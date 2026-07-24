@@ -130,8 +130,6 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
   cprImportEnabled: false,
   cprImportApiUrl: "",
   cprImportAdminKey: "",
-  grokWebchat2ApiUrl: "",
-  grokWebchat2ApiAdminKey: "",
 });
 
 const buildIdentity = (): AutomationIdentity => ({
@@ -325,8 +323,6 @@ describe("AutomationService.runOnce", () => {
       providerId: "grok" as const,
       providerFlow: "full",
       startUrl: "https://accounts.x.ai/sign-up?redirect=grok-com",
-      grokWebchat2ApiUrl: "https://webchat.example.com",
-      grokWebchat2ApiAdminKey: "admin-key",
     };
 
     let grokState: "email" | "verification" | "profile" | "signed_in" = "email";
@@ -448,12 +444,6 @@ describe("AutomationService.runOnce", () => {
       releaseInbox: jest.fn().mockResolvedValue(undefined),
       getVerificationCode: jest.fn().mockResolvedValue("123456"),
     };
-    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      status: 200,
-      statusText: "OK",
-      text: jest.fn().mockResolvedValue(JSON.stringify({ code: 0, message: "ok" })),
-    } as any);
     const runGrokPkceOAuthFlowSpy = jest.spyOn(grokPkceOauthFlow, "runGrokPkceOAuthFlow")
       .mockResolvedValue(buildGrokPkceResult("grok@example.com"));
     const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow");
@@ -477,17 +467,12 @@ describe("AutomationService.runOnce", () => {
     expect(result.accountSnapshot?.result).toEqual(expect.objectContaining({
       credentialPresent: true,
       refreshTokenPresent: true,
-      externalSyncStatus: "uploaded",
     }));
     expect(result.sourceCredentialSnapshot).toEqual(expect.objectContaining({
       source: "grok",
       kind: "oauth",
       email: "grok@example.com",
     }));
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://webchat.example.com/api/remote-account/inject",
-      expect.objectContaining({ method: "POST" }),
-    );
     expect(runSignupFlowSpy).not.toHaveBeenCalled();
     expect(runOAuthFlowSpy).not.toHaveBeenCalled();
     expect(runGrokPkceOAuthFlowSpy).toHaveBeenCalledTimes(1);

@@ -58,8 +58,6 @@ describe("SettingsController", () => {
         sub2apiApiKey: "",
         sub2apiGroupIds: "",
         sub2apiAccountPriority: 1,
-        grokWebchat2ApiUrl: "",
-        grokWebchat2ApiAdminKey: "",
       }),
     } as any);
 
@@ -73,8 +71,6 @@ describe("SettingsController", () => {
     expect(config).toHaveProperty("providerFlow", "codex-oauth");
     expect(config).toHaveProperty("signupScenario", "chatgpt");
     expect(config).toHaveProperty("agentIdentityEnabled", true);
-    expect(config).toHaveProperty("grokWebchat2ApiUrl", "");
-    expect(config).toHaveProperty("grokWebchat2ApiAdminKey", "");
   });
 
   it("persists runtime integrations in DB", async () => {
@@ -91,8 +87,6 @@ describe("SettingsController", () => {
       sub2apiApiKey: "",
       sub2apiGroupIds: "",
       sub2apiAccountPriority: 1,
-      grokWebchat2ApiUrl: "",
-      grokWebchat2ApiAdminKey: "",
     };
     const controller = new SettingsController({
       ensureRuntimeOverrides: jest.fn().mockResolvedValue(runtimeOverrides),
@@ -111,8 +105,6 @@ describe("SettingsController", () => {
       sub2apiAccountPriority: "7",
       cprImportApiUrl: "https://cpr.example.com/api/admin/accounts/import",
       cprImportAdminKey: "cpr-secret",
-      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
-      grokWebchat2ApiAdminKey: "webchat-secret",
     });
 
     expect(result).toEqual({ ok: true });
@@ -137,8 +129,6 @@ describe("SettingsController", () => {
     expect(setJson).toHaveBeenNthCalledWith(5, "runtime_provider_config:grok", {
       providerId: "grok",
       providerFlow: "full",
-      grokWebchat2ApiUrl: "https://webchat.example.com/admin",
-      grokWebchat2ApiAdminKey: "webchat-secret",
     });
     expect(setJson).toHaveBeenNthCalledWith(6, "runtime_automation_config:grok", {
       signupScenario: "chatgpt-phone-first",

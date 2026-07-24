@@ -32,8 +32,6 @@ export function buildGrokAccountSnapshot(params: {
       finalUrl: params.finalUrl,
       refreshTokenPresent: params.oauthCredentialPresent,
       credentialPresent: params.oauthCredentialPresent,
-      externalSyncStatus: params.flow.publish.status,
-      externalSyncMessage: params.flow.publish.message,
     },
     error: "",
     artifacts: {

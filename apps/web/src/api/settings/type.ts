@@ -54,8 +54,6 @@ export interface IntegrationSettings {
   cprImportEnabled: boolean;
   cprImportApiUrl: string;
   cprImportAdminKey: string;
-  grokWebchat2ApiUrl: string;
-  grokWebchat2ApiAdminKey: string;
 }
 
 export interface Sub2ApiGroup {

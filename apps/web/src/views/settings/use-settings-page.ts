@@ -97,8 +97,6 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     cprImportEnabled: false,
     cprImportApiUrl: "",
     cprImportAdminKey: "",
-    grokWebchat2ApiUrl: "",
-    grokWebchat2ApiAdminKey: "",
   });
   const scheduleSettings = ref<ScheduleSettings>({
     enabled: false,

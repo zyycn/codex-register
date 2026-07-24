@@ -70,11 +70,6 @@ export const grokDriver: AutomationSourceDriver = {
       firstName: context.identity.firstName,
       lastName: context.identity.lastName,
       ssoCookie: context.identity.sourceAccount?.secrets.ssoCookie || "",
-      publish: {
-        target: "webchat2api",
-        status: "skipped" as const,
-        message: "OAuth-only 未执行 SSO 发布",
-      },
       stepResults: [],
     };
     const accountSnapshot = buildGrokAccountSnapshot({
@@ -105,12 +100,6 @@ export const grokDriver: AutomationSourceDriver = {
             refreshTokenPresent: Boolean(oauth.credentials.refresh_token),
             expiresAt: oauth.credentials.expires_at,
             baseUrl: oauth.credentials.base_url,
-          },
-          publisher: {
-            target: registrationFlow.publish.target,
-            status: registrationFlow.publish.status,
-            endpointUrl: registrationFlow.publish.endpointUrl,
-            message: registrationFlow.publish.message,
           },
         },
       },

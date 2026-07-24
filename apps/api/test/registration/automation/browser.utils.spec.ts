@@ -71,8 +71,6 @@ const buildBrowserArgsConfig = (browserVisible: boolean): AutomationConfig => ({
   cprImportEnabled: false,
   cprImportApiUrl: "",
   cprImportAdminKey: "",
-  grokWebchat2ApiUrl: "",
-  grokWebchat2ApiAdminKey: "",
 });
 
 describe("waitForCloudflareClear", () => {

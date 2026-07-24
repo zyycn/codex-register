@@ -314,13 +314,11 @@ export class RuntimeSettingsService {
         cprImportAdminKey: fallback.cprImportAdminKey ?? "",
       },
     );
-    const provider = await this.ensureJson<Pick<RuntimeConfigOverrides, "providerId" | "providerFlow" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
+    const provider = await this.ensureJson<Pick<RuntimeConfigOverrides, "providerId" | "providerFlow">>(
       RUNTIME_PROVIDER_SETTINGS_KEY,
       {
         providerId: fallback.providerId ?? "grok",
         providerFlow: fallback.providerFlow ?? "oauth-only",
-        grokWebchat2ApiUrl: fallback.grokWebchat2ApiUrl ?? "",
-        grokWebchat2ApiAdminKey: fallback.grokWebchat2ApiAdminKey ?? "",
       },
     );
     const automation = await this.ensureJson<RuntimeAutomationOverrides>(
@@ -346,8 +344,6 @@ export class RuntimeSettingsService {
       cprImportEnabled: cprImport.cprImportEnabled,
       cprImportApiUrl: cprImport.cprImportApiUrl,
       cprImportAdminKey: cprImport.cprImportAdminKey,
-      grokWebchat2ApiUrl: String(provider.grokWebchat2ApiUrl ?? "").trim(),
-      grokWebchat2ApiAdminKey: String(provider.grokWebchat2ApiAdminKey ?? "").trim(),
     };
   }
 
@@ -383,14 +379,12 @@ export class RuntimeSettingsService {
         cprImportAdminKey: legacy.cprImportAdminKey ?? fallback.cprImportAdminKey ?? "",
       },
     );
-    const provider = await this.ensureJson<Pick<RuntimeConfigOverrides, "providerFlow" | "grokWebchat2ApiUrl" | "grokWebchat2ApiAdminKey">>(
+    const provider = await this.ensureJson<Pick<RuntimeConfigOverrides, "providerFlow">>(
       providerScopedSettingKey(RUNTIME_PROVIDER_SETTINGS_KEY, scope),
       {
         providerFlow: scope === "grok"
           ? (legacy.providerId === "grok" ? legacy.providerFlow : "oauth-only")
           : (legacy.providerId === "openai" ? legacy.providerFlow : "codex-oauth"),
-        grokWebchat2ApiUrl: legacy.grokWebchat2ApiUrl ?? fallback.grokWebchat2ApiUrl ?? "",
-        grokWebchat2ApiAdminKey: legacy.grokWebchat2ApiAdminKey ?? fallback.grokWebchat2ApiAdminKey ?? "",
       },
     );
     const automation = await this.ensureJson<RuntimeAutomationOverrides>(
@@ -418,8 +412,6 @@ export class RuntimeSettingsService {
       cprImportEnabled: cprImport.cprImportEnabled,
       cprImportApiUrl: cprImport.cprImportApiUrl,
       cprImportAdminKey: cprImport.cprImportAdminKey,
-      grokWebchat2ApiUrl: String(provider.grokWebchat2ApiUrl ?? "").trim(),
-      grokWebchat2ApiAdminKey: String(provider.grokWebchat2ApiAdminKey ?? "").trim(),
     };
   }
 }

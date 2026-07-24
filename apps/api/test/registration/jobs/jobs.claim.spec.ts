@@ -2718,8 +2718,6 @@ describe("JobsService.claimNextJob", () => {
             finalUrl: "https://grok.com/",
             refreshTokenPresent: false,
             credentialPresent: true,
-            externalSyncStatus: "uploaded",
-            externalSyncMessage: "ok",
           },
           error: "",
           artifacts: {

@@ -136,23 +136,6 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiAccountPriority).toBe(1);
     expect(resolved.providerId).toBe("grok");
     expect(resolved.providerFlow).toBe("oauth-only");
-    expect(resolved.grokWebchat2ApiUrl).toBe("");
-    expect(resolved.grokWebchat2ApiAdminKey).toBe("");
-  });
-
-  it("loads Grok webchat2api target config from env", () => {
-    const resolved = loadConfigFromEnv({
-      REGISTRATION_PROVIDER: "grok",
-      REGISTRATION_FLOW: "full",
-      GROK_WEBCHAT2API_URL: "https://webchat.example.com/admin",
-      GROK_WEBCHAT2API_ADMIN_KEY: "webchat-key",
-    });
-
-    expect(resolved.providerId).toBe("grok");
-    expect(resolved.providerFlow).toBe("full");
-    expect(resolved.startUrl).toBe("");
-    expect(resolved.grokWebchat2ApiUrl).toBe("https://webchat.example.com/admin");
-    expect(resolved.grokWebchat2ApiAdminKey).toBe("webchat-key");
   });
 
   it("uses SMS env values as runtime defaults for database-backed settings", () => {
@@ -226,8 +209,6 @@ describe("automation config env loading", () => {
     const defaults = defaultRuntimeOverridesFromEnv({
       REGISTRATION_PROVIDER: "grok",
       REGISTRATION_FLOW: "full",
-      WEBCHAT2API_URL: "https://webchat.example.com",
-      WEBCHAT2API_ADMIN_KEY: "webchat-secret",
       SIGNUP_SCENARIO: "chatgpt-phone-first",
       OPENAI_AGENT_IDENTITY_ENABLED: "true",
     });
@@ -236,8 +217,6 @@ describe("automation config env loading", () => {
     expect(defaults.providerFlow).toBe("full");
     expect(defaults.signupScenario).toBe("chatgpt-phone-first");
     expect(defaults.agentIdentityEnabled).toBe(true);
-    expect(defaults.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
-    expect(defaults.grokWebchat2ApiAdminKey).toBe("webchat-secret");
   });
 
   it("uses Sub2API env values as runtime defaults for OpenAI publishing", () => {
@@ -300,8 +279,6 @@ describe("automation config env loading", () => {
     expect(defaults.providerFlow).toBe("oauth-only");
     expect(defaults.signupScenario).toBe("chatgpt");
     expect(defaults.agentIdentityEnabled).toBe(false);
-    expect(defaults.grokWebchat2ApiUrl).toBe("");
-    expect(defaults.grokWebchat2ApiAdminKey).toBe("");
   });
 
   it("applies runtime overrides from db over env boot config", () => {
@@ -330,8 +307,6 @@ describe("automation config env loading", () => {
     overrides.providerFlow = "full";
     overrides.signupScenario = "chatgpt-phone-first";
     overrides.agentIdentityEnabled = true;
-    overrides.grokWebchat2ApiUrl = "https://webchat.example.com";
-    overrides.grokWebchat2ApiAdminKey = "webchat-secret";
 
     const resolved = applyRuntimeOverrides(bootConfig, overrides);
 
@@ -351,8 +326,6 @@ describe("automation config env loading", () => {
     expect(resolved.sub2apiApiKey).toBe("secret-key");
     expect(resolved.sub2apiGroupIds).toBe("8,9");
     expect(resolved.sub2apiAccountPriority).toBe(6);
-    expect(resolved.grokWebchat2ApiUrl).toBe("https://webchat.example.com");
-    expect(resolved.grokWebchat2ApiAdminKey).toBe("webchat-secret");
   });
 
   it("preserves an explicit start URL when switching sources at runtime", () => {

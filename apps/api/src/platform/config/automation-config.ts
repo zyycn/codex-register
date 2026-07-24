@@ -62,8 +62,6 @@ export const DB_BACKED_SMS_FIELDS = [
 export const DB_BACKED_PROVIDER_FIELDS = [
   "providerId",
   "providerFlow",
-  "grokWebchat2ApiUrl",
-  "grokWebchat2ApiAdminKey",
 ] as const;
 export const DB_BACKED_AUTOMATION_FIELDS = [
   "signupScenario",
@@ -94,8 +92,6 @@ export type RuntimeConfigOverrides = {
   cprImportEnabled?: boolean;
   cprImportApiUrl?: string;
   cprImportAdminKey?: string;
-  grokWebchat2ApiUrl?: string;
-  grokWebchat2ApiAdminKey?: string;
 };
 
 export function loadConfigFromEnv(source?: Record<string, string | undefined>): AutomationConfig {
@@ -160,8 +156,6 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     cprImportEnabled: false,
     cprImportApiUrl: "",
     cprImportAdminKey: "",
-    grokWebchat2ApiUrl: "",
-    grokWebchat2ApiAdminKey: "",
   };
 }
 
@@ -188,8 +182,6 @@ export function defaultRuntimeOverridesFromEnv(source?: Record<string, string | 
     cprImportEnabled: Boolean(cprImportApiUrl && cprImportAdminKey),
     cprImportApiUrl,
     cprImportAdminKey,
-    grokWebchat2ApiUrl: String(raw.grokWebchat2ApiUrl ?? "").trim(),
-    grokWebchat2ApiAdminKey: String(raw.grokWebchat2ApiAdminKey ?? "").trim(),
   };
 }
 
@@ -270,8 +262,6 @@ function normalizeAutomationConfig(parsed: Record<string, unknown>): AutomationC
     cprImportEnabled: Boolean(source.cprImportEnabled ?? false),
     cprImportApiUrl: String(source.cprImportApiUrl ?? "").trim(),
     cprImportAdminKey: String(source.cprImportAdminKey ?? "").trim(),
-    grokWebchat2ApiUrl: String(source.grokWebchat2ApiUrl ?? "").trim(),
-    grokWebchat2ApiAdminKey: String(source.grokWebchat2ApiAdminKey ?? "").trim(),
   };
 
   if (config.browser.path && !fs.existsSync(config.browser.path)) {
@@ -343,12 +333,6 @@ export function applyRuntimeOverrides(
   }
   if (overrides.cprImportAdminKey !== undefined) {
     config.cprImportAdminKey = String(overrides.cprImportAdminKey ?? "").trim();
-  }
-  if (overrides.grokWebchat2ApiUrl !== undefined) {
-    config.grokWebchat2ApiUrl = String(overrides.grokWebchat2ApiUrl ?? "").trim();
-  }
-  if (overrides.grokWebchat2ApiAdminKey !== undefined) {
-    config.grokWebchat2ApiAdminKey = String(overrides.grokWebchat2ApiAdminKey ?? "").trim();
   }
   if (!config.sub2apiApiUrl || !config.sub2apiApiKey) {
     config.sub2apiEnabled = false;
@@ -650,8 +634,6 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       scope: source.OAUTH_SCOPE ?? "openid profile email offline_access",
       consentPathFragment: source.OAUTH_CONSENT_PATH_FRAGMENT ?? "/sign-in-with-chatgpt/codex/consent",
     },
-    grokWebchat2ApiUrl: source.GROK_WEBCHAT2API_URL ?? source.WEBCHAT2API_URL ?? "",
-    grokWebchat2ApiAdminKey: source.GROK_WEBCHAT2API_ADMIN_KEY ?? source.WEBCHAT2API_ADMIN_KEY ?? "",
   };
 }
 

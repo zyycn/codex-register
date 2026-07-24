@@ -233,8 +233,6 @@ describe("Grok source driver", () => {
         mail: {
           otpTimeoutMs: 1000,
         },
-        grokWebchat2ApiUrl: "https://webchat.example.com",
-        grokWebchat2ApiAdminKey: "admin-key",
       },
       identity: {
         email: "",

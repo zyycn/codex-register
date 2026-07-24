@@ -116,8 +116,6 @@ export class SettingsController {
       cprImportEnabled: Boolean(runtimeOverrides.cprImportEnabled ?? false),
       cprImportApiUrl: String(runtimeOverrides.cprImportApiUrl ?? ""),
       cprImportAdminKey: String(runtimeOverrides.cprImportAdminKey ?? ""),
-      grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
-      grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
     };
   }
 
@@ -259,8 +257,6 @@ export class SettingsController {
     const runtimeProvider: RuntimeProviderOverrides = {
       providerId: normalizeProviderId(runtimeOverrides.providerId),
       providerFlow: normalizeProviderFlow(runtimeOverrides.providerFlow),
-      grokWebchat2ApiUrl: String(runtimeOverrides.grokWebchat2ApiUrl ?? ""),
-      grokWebchat2ApiAdminKey: String(runtimeOverrides.grokWebchat2ApiAdminKey ?? ""),
     };
     const runtimeAutomation: RuntimeAutomationOverrides = {
       signupScenario: normalizeSignupScenario(runtimeOverrides.signupScenario),
@@ -278,12 +274,6 @@ export class SettingsController {
     }
     if (body.agentIdentityEnabled !== undefined) {
       runtimeAutomation.agentIdentityEnabled = Boolean(body.agentIdentityEnabled);
-    }
-    if (body.grokWebchat2ApiUrl !== undefined) {
-      runtimeProvider.grokWebchat2ApiUrl = String(body.grokWebchat2ApiUrl ?? "").trim();
-    }
-    if (body.grokWebchat2ApiAdminKey !== undefined) {
-      runtimeProvider.grokWebchat2ApiAdminKey = String(body.grokWebchat2ApiAdminKey ?? "").trim();
     }
     if (body.mailProvider !== undefined) {
       runtimeMail.provider = normalizeMailProvider(body.mailProvider);
@@ -442,8 +432,6 @@ export class SettingsController {
     await this.settings.setJson(this.resolveSettingKey(RUNTIME_PROVIDER_SETTINGS_KEY, scope), {
       providerId: scope ?? normalizeProviderId(runtimeProvider.providerId),
       providerFlow: normalizeProviderFlow(runtimeProvider.providerFlow),
-      grokWebchat2ApiUrl: String(runtimeProvider.grokWebchat2ApiUrl ?? "").trim(),
-      grokWebchat2ApiAdminKey: String(runtimeProvider.grokWebchat2ApiAdminKey ?? "").trim(),
     });
     await this.settings.setJson(this.resolveSettingKey(RUNTIME_AUTOMATION_SETTINGS_KEY, scope), {
       signupScenario: normalizeSignupScenario(runtimeAutomation.signupScenario),

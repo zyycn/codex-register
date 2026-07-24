@@ -181,12 +181,4 @@ export class UpdateConfigDto {
   @IsString()
   cprImportAdminKey?: string;
 
-  @IsOptional()
-  @IsString()
-  grokWebchat2ApiUrl?: string;
-
-  @IsOptional()
-  @IsString()
-  grokWebchat2ApiAdminKey?: string;
-
 }

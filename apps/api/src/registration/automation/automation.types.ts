@@ -142,8 +142,6 @@ export interface AutomationConfig {
   cprImportEnabled: boolean;
   cprImportApiUrl: string;
   cprImportAdminKey: string;
-  grokWebchat2ApiUrl: string;
-  grokWebchat2ApiAdminKey: string;
 }
 
 export interface LoggerEntry {
@@ -330,8 +328,6 @@ export interface AccountSnapshot {
     finalUrl: string;
     refreshTokenPresent: boolean;
     credentialPresent: boolean;
-    externalSyncStatus?: string;
-    externalSyncMessage?: string;
   };
   error: string;
   artifacts: {

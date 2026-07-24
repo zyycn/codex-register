@@ -1,8 +1,4 @@
 import {
-  resolveGrokCredentialPublisher,
-  type GrokCredentialPublishResult,
-} from "../../../integrations/grok/publisher";
-import {
   resolveFlowDelayMs,
   waitForPageSettled,
   typeLikeHuman,
@@ -144,37 +140,6 @@ export async function runGrokFlow(context: AutomationSourceDriverContext): Promi
     return value;
   });
 
-  const publish = await runAutomationStep(stepResults, "grok-publish-sso", async () => {
-    const publisher = resolveGrokCredentialPublisher(config);
-    logger.action("Grok SSO 发布到外部平台", {
-      target: publisher.id,
-    });
-    try {
-      const publishResult = await publisher.publish({
-        config,
-        email: mailbox.email,
-        ssoCookie,
-      });
-      logger.success("Grok SSO 外部同步成功", {
-        target: publishResult.target,
-        endpointUrl: publishResult.endpointUrl,
-        message: publishResult.message,
-      });
-      return publishResult;
-    } catch (error) {
-      const message = errorMessage(error);
-      logger.warn("Grok SSO 外部同步失败，保留本地凭据", {
-        target: publisher.id,
-        message,
-      });
-      return {
-        target: publisher.id,
-        status: "failed",
-        message,
-      } satisfies GrokCredentialPublishResult;
-    }
-  });
-
   return {
     finalUrl: safePageUrl(page) || "https://grok.com/",
     email: mailbox.email,
@@ -182,7 +147,6 @@ export async function runGrokFlow(context: AutomationSourceDriverContext): Promi
     firstName: identity.firstName,
     lastName: identity.lastName,
     ssoCookie,
-    publish,
     stepResults,
   };
 }
@@ -236,11 +200,4 @@ async function readGrokSsoCookie(context: AutomationSourceDriverContext): Promis
     const match = String(document.cookie || "").match(/(?:^|;\s*)sso=([^;]+)/);
     return match ? decodeURIComponent(match[1]) : "";
   }).catch(() => ""));
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return String(error || "");
 }
