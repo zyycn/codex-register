@@ -117,11 +117,15 @@ CF Worker / 邮箱池使用 `mailApiBase`、管理员账号或 token、域名、
 Sub2API 与 CPR 都有独立启用开关，关闭后保留地址和密钥但不交付。启用时仍要求 URL 与密钥完整。
 
 - Grok Sub2API：上传 xAI OAuth。
+- Grok CPR：使用 `provider=xai` 导入 xAI OAuth 文档。
 - OpenAI Sub2API OAuth：使用账号创建/更新接口。
 - OpenAI Sub2API Agent Identity：使用 `POST /api/v1/admin/accounts/import/codex-session`，包含 `auth_mode=agentIdentity` 和 `agent_identity`。
-- OpenAI CPR：当前只导入 OAuth。
+- OpenAI CPR OAuth：使用 `provider=openai` 导入 OAuth 文档。
+- OpenAI CPR Agent Identity：使用 `provider=openai` 导入 `auth_mode=agentIdentity` 文档。
 
-Sub2API 还支持默认分组和账号优先级。Sub2API 与 CPR 的结果分别写入 delivery 记录，单个目标失败不会覆盖另一个目标的状态。
+CPR 地址可以填写服务根地址或完整的 `/api/admin/accounts/import` 地址。服务端会先读取 CPR `configRevision`，并在 revision 冲突时重新协商。Sub2API 还支持默认分组和账号优先级；Sub2API 与 CPR 的结果分别写入 delivery 记录，单个目标失败不会覆盖另一个目标的状态。
+
+Grok 创建任务时可选择仅保存到账号库、保存并上传 Sub2API、保存并上传 CPR。交付在 credential vault 持久化之后执行，目标不可用不会丢失已经获取的 OAuth 凭据。
 
 ## 节点代理
 

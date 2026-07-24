@@ -366,7 +366,7 @@ export interface JobPayload {
   startUrl?: string;
   note?: string;
   sourceAccountId?: string;
-  deliveryPolicy?: "vault-only" | "sub2api";
+  deliveryPolicy?: "vault-only" | "sub2api" | "cpr";
   smsActivationReservation?: {
     reservationId: string;
     provider: string;

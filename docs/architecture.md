@@ -94,7 +94,9 @@ OpenAI 只注册 `codex-oauth` flow。邮箱优先和手机号优先是同一 fl
 - 关闭：保存 Codex OAuth refresh token 等 OAuth snapshot。
 - 开启：注册结束后获取 ChatGPT session，并保存 Agent Identity snapshot。
 
-两种 snapshot 都进入 OpenAI credential vault；Sub2API 交付 adapter 根据 credential kind 使用对应导入格式。CPR 当前只接收 OpenAI OAuth。
+两种 snapshot 都进入 OpenAI credential vault；Sub2API 与 CPR adapter 根据 credential kind 选择 OAuth 或 Agent Identity 文档。Grok credential vault 中的 xAI OAuth snapshot 也可通过独立的 Provider scoped CPR 配置交付。
+
+CPR 使用统一的 `/api/admin/accounts/import` 管理接口。交付前先读取账号目录中的 `configRevision`，请求显式携带 `provider=xai|openai`；OpenAI 文档再按 OAuth 与 Agent Identity 分型。revision 冲突时重新读取后重试，避免并发任务覆盖其他管理端变更。
 
 ## 运行时配置与隔离
 

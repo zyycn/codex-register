@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 
+import { CprImportModule } from "../../integrations/cpr/cpr-import.module";
 import { Sub2ApiModule } from "../../integrations/sub2api/sub2api.module";
 import { RuntimeSettingsModule } from "../../registration/configuration/runtime-settings.module";
 import { GrokAccountPoolService } from "./application/grok-account-pool.service";
@@ -11,14 +12,14 @@ import { GrokProviderPlugin } from "./grok-provider.plugin";
 import { GrokAccountRepository } from "./infrastructure/persistence/grok-account.repository";
 import { GrokAccountsController } from "./presentation/http/grok-accounts.controller";
 import { GrokAccountImportsController } from "./presentation/http/grok-account-imports.controller";
-import { GrokSub2ApiDeliveryAdapter } from "./infrastructure/delivery/grok-sub2api-delivery.adapter";
+import { GrokCredentialDeliveryAdapter } from "./infrastructure/delivery/grok-credential-delivery.adapter";
 import { GrokDeliveryController } from "./presentation/http/grok-delivery.controller";
 import { GrokReadinessAdapter } from "./infrastructure/readiness/grok-readiness.adapter";
 import { GrokReadinessController } from "./presentation/http/grok-readiness.controller";
 import { GrokApiAccessProbeService } from "./infrastructure/access/grok-api-access-probe.service";
 
 @Module({
-  imports: [RuntimeSettingsModule, Sub2ApiModule],
+  imports: [RuntimeSettingsModule, CprImportModule, Sub2ApiModule],
   controllers: [
     GrokAccountsController,
     GrokAccountImportsController,
@@ -31,11 +32,11 @@ import { GrokApiAccessProbeService } from "./infrastructure/access/grok-api-acce
     GrokReadinessService,
     GrokApiAccessProbeService,
     GrokAccountRepository,
-    GrokSub2ApiDeliveryAdapter,
+    GrokCredentialDeliveryAdapter,
     GrokReadinessAdapter,
     {
       provide: GROK_CREDENTIAL_DELIVERY_PORT,
-      useExisting: GrokSub2ApiDeliveryAdapter,
+      useExisting: GrokCredentialDeliveryAdapter,
     },
     {
       provide: GROK_READINESS_PORT,

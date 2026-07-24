@@ -1,5 +1,5 @@
 export type GrokFlow = "oauth-only" | "full";
-export type GrokDeliveryPolicy = "vault-only" | "sub2api";
+export type GrokDeliveryPolicy = "vault-only" | "sub2api" | "cpr";
 export type GrokAccountAvailability = "available" | "claimed" | "disabled";
 export type GrokApiAccessStatus = "unchecked" | "normal" | "no-permission" | "test-failed";
 export type GrokCredentialState =
@@ -10,7 +10,7 @@ export type GrokCredentialState =
   | "oauth-expired";
 
 export interface GrokReadinessCheck {
-  id: "accounts" | "browser" | "mail" | "proxy" | "sub2api";
+  id: "accounts" | "browser" | "mail" | "proxy" | "sub2api" | "cpr";
   label: string;
   ready: boolean;
   blocking: boolean;
@@ -73,6 +73,14 @@ export interface GrokDeliveryUploadResult {
 
 export interface GrokSub2ApiPayload {
   type: "sub2api-data";
+  version: number;
+  exported_at: string;
+  proxies: unknown[];
+  accounts: unknown[];
+}
+
+export interface GrokCprPayload {
+  type: "external-account-bundle";
   version: number;
   exported_at: string;
   proxies: unknown[];

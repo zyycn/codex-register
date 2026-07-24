@@ -5,6 +5,7 @@ import {
   applyRuntimeOverrides,
   loadConfigFromEnv,
 } from "../../../../platform/config/automation-config";
+import { CprImportService } from "../../../../integrations/cpr/cpr-import.service";
 import { Sub2ApiService } from "../../../../integrations/sub2api/sub2api.service";
 import {
   defaultRuntimeNodeProxyConfig,
@@ -27,6 +28,7 @@ export class GrokReadinessAdapter implements GrokReadinessPort {
     private readonly settings: RuntimeSettingsService,
     private readonly accounts: GrokAccountRepository,
     private readonly sub2api: Sub2ApiService,
+    private readonly cpr: CprImportService,
   ) {}
 
   async inspect(flow: GrokReadinessFlow): Promise<GrokReadinessSnapshot> {
@@ -44,6 +46,9 @@ export class GrokReadinessAdapter implements GrokReadinessPort {
       availability: "available",
     });
     const sub2api = this.sub2api.resolveConfig(runtime as Record<string, unknown>);
+    const cpr = this.cpr.resolveConfig(runtime as Record<string, unknown>);
+    const sub2apiReady = Boolean(sub2api.enabled && sub2api.apiUrl && sub2api.apiKey);
+    const cprReady = Boolean(cpr.enabled && cpr.apiUrl && cpr.adminKey);
     const fingerprintReady = await isFingerprintBrowserReady(config.browser.path);
     const proxyReady = proxy.enabled
       && proxy.nodes.some((node) => node.enabled && node.name.trim());
@@ -86,9 +91,24 @@ export class GrokReadinessAdapter implements GrokReadinessPort {
       {
         id: "sub2api",
         label: "Sub2API",
-        ready: Boolean(sub2api.apiUrl && sub2api.apiKey),
+        ready: sub2apiReady,
         blocking: false,
-        detail: sub2api.apiUrl && sub2api.apiKey ? "可直接交付" : "可先入库，稍后再配置交付",
+        detail: sub2apiReady
+          ? "可直接交付"
+          : sub2api.apiUrl && sub2api.apiKey
+            ? "连接已停用"
+            : "可先入库，稍后再配置交付",
+      },
+      {
+        id: "cpr",
+        label: "CPR",
+        ready: cprReady,
+        blocking: false,
+        detail: cprReady
+          ? "可导入 xAI OAuth"
+          : cpr.apiUrl && cpr.adminKey
+            ? "连接已停用"
+            : "未配置 CPR 连接",
       },
     ];
     const blockers = checks

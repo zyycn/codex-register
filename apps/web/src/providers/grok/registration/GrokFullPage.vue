@@ -12,6 +12,8 @@ const readiness = useGrokReadiness("full");
 const execution = useGrokExecution();
 const sub2apiReady = computed(() =>
   readiness.snapshot.value?.checks.find(check => check.id === "sub2api")?.ready ?? false);
+const cprReady = computed(() =>
+  readiness.snapshot.value?.checks.find(check => check.id === "cpr")?.ready ?? false);
 </script>
 
 <template>
@@ -20,6 +22,7 @@ const sub2apiReady = computed(() =>
       <GrokFullRunForm
         :ready="readiness.snapshot.value?.ready ?? false"
         :sub2api-ready="sub2apiReady"
+        :cpr-ready="cprReady"
         :submitting="execution.submitting.value"
         @submit="execution.submit"
       />

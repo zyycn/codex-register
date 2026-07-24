@@ -10,16 +10,19 @@ import AppSegmentedControl from "@/components/page/AppSegmentedControl.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 
-import type { GrokDeliveryScope } from "./use-grok-delivery";
+import type { GrokDeliveryScope, GrokDeliveryTarget } from "./use-grok-delivery";
 
 const props = defineProps<{
   scope: GrokDeliveryScope;
+  target: GrokDeliveryTarget;
   selectedCount: number;
   total: number;
   exporting: boolean;
   uploading: boolean;
   sub2apiReady: boolean;
   sub2apiDetail: string;
+  cprReady: boolean;
+  cprDetail: string;
   search: string;
   resultCount: number;
   loading: boolean;
@@ -27,6 +30,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   setScope: [scope: GrokDeliveryScope];
+  setTarget: [target: GrokDeliveryTarget];
   export: [];
   upload: [];
   "update:search": [value: string];
@@ -39,10 +43,24 @@ const scopeModel = computed<string>({
   set: value => emit("setScope", value === "selected" ? "selected" : "all"),
 });
 
+const targetModel = computed<string>({
+  get: () => props.target,
+  set: value => emit("setTarget", value === "cpr" ? "cpr" : "sub2api"),
+});
+
 const scopeOptions = [
   { label: "全部有效凭据", value: "all" },
   { label: "仅交付已选账号", value: "selected" },
 ] as const;
+
+const targetOptions = [
+  { label: "Sub2API", value: "sub2api" },
+  { label: "CPR", value: "cpr" },
+] as const;
+
+const targetLabel = computed(() => props.target === "cpr" ? "CPR" : "Sub2API");
+const targetReady = computed(() => props.target === "cpr" ? props.cprReady : props.sub2apiReady);
+const targetDetail = computed(() => props.target === "cpr" ? props.cprDetail : props.sub2apiDetail);
 
 const scopeDescription = computed(() => props.scope === "all"
   ? "读取账号库中的全部有效 OAuth 凭据。"
@@ -59,12 +77,13 @@ const selectionMissing = computed(() =>
   >
     <div class="flex min-w-0 items-center justify-between gap-2">
       <strong class="text-[13px] text-foreground">交付账号</strong>
-      <AppStatusBadge :tone="props.sub2apiReady ? 'success' : 'warning'" :title="props.sub2apiDetail" dot>
-        {{ props.sub2apiReady ? "Sub2API 可用" : "未就绪" }}
+      <AppStatusBadge :tone="targetReady ? 'success' : 'warning'" :title="targetDetail" dot>
+        {{ targetReady ? `${targetLabel} 可用` : `${targetLabel} 未就绪` }}
       </AppStatusBadge>
     </div>
 
     <AppSegmentedControl v-model="scopeModel" :items="scopeOptions" mode="selection" aria-label="交付范围" />
+    <AppSegmentedControl v-model="targetModel" :items="targetOptions" mode="selection" aria-label="交付目标" />
 
     <div class="flex min-w-0 gap-2">
       <BaseInput class="min-w-0 flex-1" :model-value="props.search" size="sm" placeholder="搜索账号…" aria-label="搜索交付账号" @update:model-value="emit('update:search', String($event ?? ''))" @keyup.enter="emit('search')" />
@@ -85,7 +104,7 @@ const selectionMissing = computed(() =>
         <BaseButton variant="outline" size="sm" icon-only :loading="props.exporting" :disabled="props.uploading || selectionMissing" aria-label="下载 JSON" title="下载 JSON" @click="emit('export')">
           <AppIcon name="icon-[mdi--download-outline]" :size="15" aria-hidden="true" />
         </BaseButton>
-        <BaseButton variant="primary" size="sm" icon-only :loading="props.uploading" :disabled="props.exporting || !props.sub2apiReady || selectionMissing" aria-label="上传 Sub2API" title="上传 Sub2API" @click="emit('upload')">
+        <BaseButton variant="primary" size="sm" icon-only :loading="props.uploading" :disabled="props.exporting || !targetReady || selectionMissing" :aria-label="`上传 ${targetLabel}`" :title="`上传 ${targetLabel}`" @click="emit('upload')">
           <AppIcon name="icon-[mdi--tray-arrow-up]" :size="15" aria-hidden="true" />
         </BaseButton>
       </div>
@@ -95,24 +114,28 @@ const selectionMissing = computed(() =>
   <AppSection
     class="hidden sm:block"
     title="凭据交付"
-    description="选择账号范围，下载兼容 JSON 或由服务端直接上传到 Sub2API。"
+    :description="`选择账号范围，下载兼容 JSON 或由服务端直接上传到 ${targetLabel}。`"
     icon="icon-[mdi--tray-arrow-up]"
     padding="compact"
   >
     <template #actions>
       <div class="flex items-center gap-2">
-        <AppStatusBadge :tone="props.sub2apiReady ? 'success' : 'warning'" :title="props.sub2apiDetail" dot>
-          {{ props.sub2apiReady ? "Sub2API 可用" : "Sub2API 未就绪" }}
+        <AppStatusBadge :tone="targetReady ? 'success' : 'warning'" :title="targetDetail" dot>
+          {{ targetReady ? `${targetLabel} 可用` : `${targetLabel} 未就绪` }}
         </AppStatusBadge>
         <RouterLink
-          v-if="!props.sub2apiReady"
+          v-if="!targetReady"
           class="rounded-(--ui-radius-xs) bg-surface px-2 py-1 text-xs font-semibold text-primary shadow-ui-soft transition-[background-color,box-shadow] duration-150 hover:bg-control-hover hover:shadow-ui-raised active:shadow-ui-pressed"
           to="/providers/grok/settings?section=delivery"
         >配置连接</RouterLink>
       </div>
     </template>
 
-    <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(18rem,0.75fr)_minmax(24rem,1.25fr)] lg:items-start">
+    <div class="grid min-w-0 gap-3 lg:grid-cols-[minmax(10rem,0.55fr)_minmax(18rem,0.9fr)_minmax(22rem,1.25fr)] lg:items-start">
+      <AppFormField label="交付目标" :help="targetDetail">
+        <AppSegmentedControl v-model="targetModel" :items="targetOptions" mode="selection" aria-label="交付目标" />
+      </AppFormField>
+
       <AppFormField label="交付范围" :help="scopeDescription">
         <AppSegmentedControl v-model="scopeModel" :items="scopeOptions" mode="selection" aria-label="交付范围" />
       </AppFormField>
@@ -141,8 +164,8 @@ const selectionMissing = computed(() =>
         <BaseButton variant="outline" size="sm" :loading="props.exporting" :disabled="props.uploading || selectionMissing" @click="emit('export')">
           <AppIcon name="icon-[mdi--download-outline]" :size="14" aria-hidden="true" />下载 JSON
         </BaseButton>
-        <BaseButton variant="primary" size="sm" :loading="props.uploading" :disabled="props.exporting || !props.sub2apiReady || selectionMissing" @click="emit('upload')">
-          <AppIcon name="icon-[mdi--tray-arrow-up]" :size="14" aria-hidden="true" />上传 Sub2API
+        <BaseButton variant="primary" size="sm" :loading="props.uploading" :disabled="props.exporting || !targetReady || selectionMissing" @click="emit('upload')">
+          <AppIcon name="icon-[mdi--tray-arrow-up]" :size="14" aria-hidden="true" />上传 {{ targetLabel }}
         </BaseButton>
       </div>
     </template>

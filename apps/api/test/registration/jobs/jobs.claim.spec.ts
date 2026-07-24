@@ -34,6 +34,7 @@ const createProviderRegistry = () => {
     })),
     resolveDriver: jest.fn(resolveDriver),
     saveCredential: jest.fn().mockResolvedValue({ sourceAccountId: "account-1" }),
+    deliverCredential: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "delivered" }),
   };
 };
 
@@ -45,6 +46,7 @@ const createJobsService = (params: {
   nodeProxy?: object;
   resources?: object;
   smsProvider?: object;
+  cpr?: object;
   providers?: object;
 } = {}) => {
   const settings = (params.settings ?? {}) as Record<string, unknown>;
@@ -58,8 +60,13 @@ const createJobsService = (params: {
     resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
     uploadAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "Sub2API 未启用" }),
     uploadAgentIdentityAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "Sub2API 未启用" }),
-    importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
     ...((params.sub2api ?? {}) as Record<string, unknown>),
+  };
+  const cpr = {
+    resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
+    importOpenAiOAuth: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
+    importOpenAiAgentIdentity: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
+    ...((params.cpr ?? {}) as Record<string, unknown>),
   };
   return new JobsService(
     (params.drizzle ?? { db: {} }) as ConstructorParameters<typeof JobsService>[0],
@@ -70,6 +77,7 @@ const createJobsService = (params: {
     params.nodeProxy as ConstructorParameters<typeof JobsService>[5],
     params.resources as ConstructorParameters<typeof JobsService>[6],
     params.smsProvider as ConstructorParameters<typeof JobsService>[7],
+    cpr as unknown as ConstructorParameters<typeof JobsService>[8],
   );
 };
 
@@ -2545,7 +2553,6 @@ describe("JobsService.claimNextJob", () => {
         message: "upstream down",
         syncStatus: "failed",
       }),
-      importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "CPR 同步未启用" }),
     };
     const service = new JobsService(
       { db } as any,
@@ -2667,7 +2674,7 @@ describe("JobsService.claimNextJob", () => {
 
     const sub2api = {
       resolveConfig: jest.fn().mockReturnValue({ enabled: true }),
-      importCprAccount: jest.fn(),
+      uploadAccount: jest.fn(),
     };
     const service = new JobsService(
       { db } as any,
@@ -2732,7 +2739,84 @@ describe("JobsService.claimNextJob", () => {
     expect(account?.credentialPresent).toBe(true);
     expect(account?.refreshTokenPresent).toBe(false);
     expect(tokenRows).toEqual([]);
-    expect(sub2api.importCprAccount).not.toHaveBeenCalled();
+    expect(sub2api.uploadAccount).not.toHaveBeenCalled();
+
+    sqlite.close();
+  });
+
+  it("executes the selected Grok CPR delivery policy after saving OAuth", async () => {
+    const { sqlite, db } = createDb();
+    const now = new Date().toISOString();
+    await db.insert(schema.jobs).values({
+      id: "j-grok-cpr",
+      batchId: null,
+      sequenceIndex: null,
+      mode: "oauth-only",
+      status: "running",
+      payloadJson: JSON.stringify({ providerId: "grok", deliveryPolicy: "cpr" }),
+      createdAt: now,
+      startedAt: now,
+      finishedAt: null,
+      runId: null,
+      artifactsDir: null,
+      finalUrl: null,
+      errorText: null,
+    });
+    const providers = createProviderRegistry();
+    const service = createJobsService({
+      drizzle: { db },
+      providers,
+    });
+    const sourceCredentialSnapshot = {
+      source: "grok",
+      kind: "oauth",
+      flowId: "oauth-only",
+      sourceAccountId: "claimed-account",
+      runId: "r-grok-cpr",
+      email: "grok@example.com",
+      payload: {
+        accessToken: "access",
+        refreshToken: "refresh",
+      },
+    };
+
+    await service.completeJob(
+      {
+        id: "j-grok-cpr",
+        batchId: null,
+        payloadJson: JSON.stringify({ providerId: "grok", deliveryPolicy: "cpr" }),
+      },
+      {
+        runId: "r-grok-cpr",
+        status: "completed",
+        startedAt: now,
+        finishedAt: now,
+        artifactsDir: "/tmp/run-grok-cpr",
+        finalUrl: "https://grok.com/",
+        email: "grok@example.com",
+        browser: {
+          provider: "cloakbrowser",
+          requestedExecutablePath: "",
+          actualExecutablePath: "",
+          browserVersion: "",
+          headless: false,
+          fingerprintSeedUsed: "",
+        },
+        logs: [],
+        accountSnapshot: null,
+        tokenSnapshot: null,
+        sourceCredentialSnapshot,
+      } as any,
+    );
+
+    expect(providers.saveCredential).toHaveBeenCalledWith(sourceCredentialSnapshot);
+    expect(providers.deliverCredential).toHaveBeenCalledWith({
+      snapshot: sourceCredentialSnapshot,
+      sourceAccountId: "account-1",
+      target: "cpr",
+    });
+    const logs = await listRunLogEntries(db, "r-grok-cpr");
+    expect(logs.some(entry => entry.message === "CPR 交付成功")).toBe(true);
 
     sqlite.close();
   });
@@ -2765,15 +2849,33 @@ describe("JobsService.claimNextJob", () => {
         syncStatus: "uploaded",
       }),
     };
+    const cpr = {
+      resolveConfig: jest.fn().mockReturnValue({
+        enabled: true,
+        apiUrl: "https://cpr.example.com",
+        adminKey: "admin-key",
+      }),
+      importOpenAiAgentIdentity: jest.fn().mockResolvedValue({
+        attempted: true,
+        ok: true,
+        message: "CPR 已导入 1 个 OpenAI Agent Identity 账号",
+        syncStatus: "uploaded",
+        credentialKind: "agent-identity",
+      }),
+    };
     const service = createJobsService({
       drizzle: { db },
       providers,
       sub2api,
+      cpr,
       settings: {
         ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
           sub2apiEnabled: true,
           sub2apiApiUrl: "https://sub2api.example.com",
           sub2apiApiKey: "secret",
+          cprImportEnabled: true,
+          cprImportApiUrl: "https://cpr.example.com",
+          cprImportAdminKey: "admin-key",
         }),
       },
     });
@@ -2860,16 +2962,32 @@ describe("JobsService.claimNextJob", () => {
         email: "agent@example.com",
       }),
     }));
+    expect(cpr.importOpenAiAgentIdentity).toHaveBeenCalledWith(expect.objectContaining({
+      credential: expect.objectContaining({
+        agentRuntimeId: "runtime-agent",
+        agentPrivateKey: "private-key",
+        accountId: "account-agent",
+        chatgptUserId: "user-agent",
+        email: "agent@example.com",
+      }),
+    }));
     expect(account?.sub2apiStatus).toBe("uploaded");
-    const [delivery] = await db
+    const deliveries = await db
       .select()
       .from(schema.runSyncRecords)
       .where(eq(schema.runSyncRecords.accountId, "r-agent-identity"));
-    expect(delivery).toMatchObject({
-      provider: "sub2api",
-      status: "uploaded",
-      message: "Agent Identity 已上传到 Sub2API",
-    });
+    expect(deliveries).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        provider: "sub2api",
+        status: "uploaded",
+        message: "Agent Identity 已上传到 Sub2API",
+      }),
+      expect.objectContaining({
+        provider: "cpr",
+        status: "uploaded",
+        message: "CPR 已导入 1 个 OpenAI Agent Identity 账号",
+      }),
+    ]));
 
     sqlite.close();
   });
@@ -2882,7 +3000,6 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
       createProviderRegistry() as any,
@@ -3002,7 +3119,6 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) } as any,
       createProviderRegistry() as any,
@@ -3086,7 +3202,6 @@ describe("JobsService.claimNextJob", () => {
       drizzle: { db },
       sub2api: {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       },
       settings: { ensureRuntimeOverrides: jest.fn().mockResolvedValue({}) },
     });
@@ -3191,7 +3306,6 @@ describe("JobsService.claimNextJob", () => {
       {} as any,
       {
         resolveConfig: jest.fn().mockReturnValue({ enabled: false }),
-        importCprAccount: jest.fn().mockResolvedValue({ attempted: false, ok: false, message: "disabled" }),
       } as any,
       {} as any,
       createProviderRegistry() as any,

@@ -26,6 +26,9 @@ const pageSizeModel = computed({
 
 const sub2apiCheck = computed(() =>
   readiness.snapshot.value?.checks.find(check => check.id === "sub2api") ?? null);
+const cprCheck = computed(() =>
+  readiness.snapshot.value?.checks.find(check => check.id === "cpr") ?? null);
+const targetLabel = computed(() => delivery.target.value === "cpr" ? "CPR" : "Sub2API");
 
 async function applySearch(): Promise<void> {
   delivery.setSearch(searchDraft.value);
@@ -42,16 +45,20 @@ async function confirmUpload(): Promise<void> {
   <div class="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3.5">
     <GrokDeliveryControls
       :scope="delivery.scope.value"
+      :target="delivery.target.value"
       :selected-count="delivery.selectedCount.value"
       :total="delivery.total.value"
       :exporting="delivery.exporting.value"
       :uploading="delivery.uploading.value"
       :sub2api-ready="sub2apiCheck?.ready ?? false"
       :sub2api-detail="sub2apiCheck?.detail ?? ''"
+      :cpr-ready="cprCheck?.ready ?? false"
+      :cpr-detail="cprCheck?.detail ?? ''"
       :search="searchDraft"
       :result-count="delivery.accounts.value.length"
       :loading="delivery.loadingAccounts.value"
       @set-scope="delivery.setScope"
+      @set-target="delivery.setTarget"
       @export="delivery.exportPayload"
       @upload="confirmUploadOpen = true"
       @update:search="searchDraft = $event"
@@ -61,7 +68,7 @@ async function confirmUpload(): Promise<void> {
 
     <AppInlineAlert v-if="delivery.error.value" tone="danger">{{ delivery.error.value }}</AppInlineAlert>
     <AppInlineAlert v-if="delivery.uploadResult.value?.ok" tone="success">
-      已上传 <span class="font-mono tabular-nums">{{ delivery.uploadResult.value.count.toLocaleString() }}</span> 个 Grok 账号。{{ delivery.uploadResult.value.message }}
+      已上传 <span class="font-mono tabular-nums">{{ delivery.uploadResult.value.count.toLocaleString() }}</span> 个 Grok 账号到 {{ targetLabel }}。{{ delivery.uploadResult.value.message }}
     </AppInlineAlert>
 
     <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5">
@@ -89,13 +96,13 @@ async function confirmUpload(): Promise<void> {
 
     <BaseDialog
       :open="confirmUploadOpen"
-      title="直接上传到 Sub2API"
-      :description="delivery.scope.value === 'all' ? '将上传全部有效 Grok OAuth 凭据。' : `将上传已选的 ${delivery.selectedCount.value} 个账号。`"
+      :title="`直接上传到 ${targetLabel}`"
+      :description="delivery.scope.value === 'all' ? `将上传全部有效 Grok OAuth 凭据到 ${targetLabel}。` : `将上传已选的 ${delivery.selectedCount.value} 个账号到 ${targetLabel}。`"
       max-width-class="max-w-lg"
       @close="confirmUploadOpen = false"
     >
       <div class="grid gap-4">
-        <AppInlineAlert tone="warning">上传由服务端执行，使用已保存的 Sub2API 地址、密钥和账号优先级。</AppInlineAlert>
+        <AppInlineAlert tone="warning">上传由服务端执行，使用当前 Provider 已保存的 {{ targetLabel }} 连接。</AppInlineAlert>
         <div class="flex justify-end gap-2">
           <BaseButton variant="outline" @click="confirmUploadOpen = false">取消</BaseButton>
           <BaseButton variant="primary" @click="confirmUpload">确认上传</BaseButton>

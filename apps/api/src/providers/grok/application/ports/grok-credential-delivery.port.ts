@@ -14,5 +14,7 @@ export type GrokDeliveryUploadResult = {
 
 export interface GrokCredentialDeliveryPort {
   exportSub2Api(selection: GrokAccountSelection): Promise<GrokSub2ApiDataPayload>;
+  exportCpr(selection: GrokAccountSelection): Promise<Record<string, unknown>>;
   uploadSub2Api(selection: GrokAccountSelection): Promise<GrokDeliveryUploadResult>;
+  uploadCpr(selection: GrokAccountSelection): Promise<GrokDeliveryUploadResult>;
 }

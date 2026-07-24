@@ -37,12 +37,6 @@ export type Sub2ApiUploadResult = {
   statusCode?: number;
 };
 
-export type CprImportResult = Sub2ApiUploadResult & {
-  imported?: number;
-  skipped?: number;
-  sourceFormat?: string;
-};
-
 export type Sub2ApiTokenSnapshot = {
   accessToken: string;
   refreshToken: string;
@@ -342,73 +336,6 @@ export class Sub2ApiService {
     return { attempted: true, ok: false, message: "Agent Identity 上传失败：重试次数耗尽", syncStatus: "failed" };
   }
 
-  async importCprAccount(params: {
-    token: Sub2ApiTokenSnapshot;
-    config: Sub2ApiConfig;
-    force?: boolean;
-  }): Promise<CprImportResult> {
-    const { token, config, force = false } = params;
-    if (!force && !config.enabled) {
-      return { attempted: false, ok: false, message: "CPR 同步未启用" };
-    }
-
-    if (!config.apiUrl) {
-      return { attempted: true, ok: false, message: "CPR API URL 未配置", syncStatus: "failed" };
-    }
-    if (!config.apiKey) {
-      return { attempted: true, ok: false, message: "CPR Admin Key 未配置", syncStatus: "failed" };
-    }
-
-    const target = resolveCprImportUrl(config.apiUrl);
-    const payload = buildCprSub2ApiImportPayload({
-      token,
-      groupIds: parseGroupIds(config.groupIds),
-      priority: config.accountPriority,
-      clientId: config.clientId || DEFAULT_CLIENT_ID,
-    });
-    const headers = {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/plain, */*",
-      Referer: resolveCprAdminReferer(config.apiUrl),
-      "x-api-key": config.apiKey,
-    };
-
-    for (let attempt = 1; attempt <= DEFAULT_UPLOAD_RETRY_ATTEMPTS; attempt += 1) {
-      try {
-        const response = await fetchWithTimeout(target, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(payload),
-        }, 30000);
-
-        if (!response.ok) {
-          const message = await extractResponseMessage(response, `导入失败: HTTP ${response.status}`);
-          return { attempted: true, ok: false, message, syncStatus: "failed", statusCode: response.status };
-        }
-
-        const parsed = parseCprImportResponse(await readJsonResponse(response));
-        return {
-          attempted: true,
-          ok: parsed.ok,
-          message: parsed.message,
-          syncStatus: parsed.ok ? "uploaded" : "failed",
-          statusCode: response.status,
-          imported: parsed.imported,
-          skipped: parsed.skipped,
-          sourceFormat: parsed.sourceFormat,
-        };
-      } catch (error) {
-        if (isTransientTlsError(error) && attempt < DEFAULT_UPLOAD_RETRY_ATTEMPTS) {
-          await delay(DEFAULT_UPLOAD_RETRY_DELAY_MS);
-          continue;
-        }
-        return { attempted: true, ok: false, message: `导入异常: ${formatError(error)}`, syncStatus: "failed" };
-      }
-    }
-
-    return { attempted: true, ok: false, message: "导入失败：重试次数耗尽", syncStatus: "failed" };
-  }
-
 }
 
 async function findExistingSub2ApiAccount(input: {
@@ -478,27 +405,6 @@ function buildSub2ApiPayload(params: {
     concurrency: 10,
     priority: normalizeAccountPriority(params.priority),
     auto_pause_on_expired: true,
-  };
-}
-
-function buildCprSub2ApiImportPayload(params: {
-  token: Sub2ApiTokenSnapshot;
-  groupIds: number[];
-  priority: number;
-  clientId: string;
-}): Record<string, unknown> {
-  const account = buildSub2ApiPayload(params);
-  const credentials = readObject(account.credentials) ?? {};
-  account.credentials = {
-    ...credentials,
-    email: params.token.email,
-    session_token: "",
-  };
-  return {
-    exported_at: new Date().toISOString(),
-    proxies: [],
-    accounts: [account],
-    sourceFormat: "sub2api",
   };
 }
 
@@ -636,75 +542,6 @@ function parseGroupIds(raw: unknown): number[] {
   }
 
   return values.length ? values : [...DEFAULT_GROUP_IDS];
-}
-
-function resolveCprImportUrl(apiUrl: string): string {
-  const trimmed = String(apiUrl || "").trim().replace(/\/+$/, "");
-  if (!trimmed) {
-    return "";
-  }
-  try {
-    const parsed = new URL(trimmed);
-    const path = parsed.pathname.replace(/\/+$/, "");
-    if (path.endsWith("/api/admin/accounts/import")) {
-      return trimmed;
-    }
-  } catch {
-    // fall through to simple path append
-  }
-  return `${trimmed}/api/admin/accounts/import`;
-}
-
-function resolveCprAdminReferer(apiUrl: string): string {
-  try {
-    const parsed = new URL(String(apiUrl || "").trim());
-    return `${parsed.origin}/admin/accounts`;
-  } catch {
-    return `${String(apiUrl || "").trim().replace(/\/+$/, "")}/admin/accounts`;
-  }
-}
-
-function parseCprImportResponse(payload: unknown): {
-  ok: boolean;
-  imported: number;
-  skipped: number;
-  sourceFormat: string;
-  message: string;
-} {
-  const envelope = readObject(payload);
-  const data = readObject(envelope?.data) ?? readObject(payload);
-  const code = envelope && "code" in envelope ? Number(envelope.code) : 200;
-  const codeOk = !Number.isFinite(code) || code === 0 || code === 200;
-  const imported = readNonNegativeInteger(data?.imported);
-  const skipped = readNonNegativeInteger(data?.skipped);
-  const sourceFormat = String(data?.sourceFormat ?? data?.source_format ?? "").trim();
-  const responseMessage = String(envelope?.message ?? data?.message ?? "").trim();
-
-  if (!codeOk) {
-    return {
-      ok: false,
-      imported,
-      skipped,
-      sourceFormat,
-      message: responseMessage || `导入失败: code=${code}`,
-    };
-  }
-  if (imported <= 0) {
-    return {
-      ok: false,
-      imported,
-      skipped,
-      sourceFormat,
-      message: responseMessage || `导入未生效: imported=${imported}, skipped=${skipped}`,
-    };
-  }
-  return {
-    ok: true,
-    imported,
-    skipped,
-    sourceFormat,
-    message: `已导入 ${imported} 个账号${skipped > 0 ? `，跳过 ${skipped} 个` : ""}`,
-  };
 }
 
 function parseCodexSessionImportResponse(payload: unknown): {

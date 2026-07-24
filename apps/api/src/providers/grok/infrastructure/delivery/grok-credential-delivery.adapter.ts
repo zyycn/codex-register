@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
+import { CprImportService } from "../../../../integrations/cpr/cpr-import.service";
 import { Sub2ApiService } from "../../../../integrations/sub2api/sub2api.service";
 import { RuntimeSettingsService } from "../../../../registration/configuration/runtime-settings.service";
 import type {
@@ -15,10 +16,11 @@ import {
 } from "./grok-sub2api.mapper";
 
 @Injectable()
-export class GrokSub2ApiDeliveryAdapter implements GrokCredentialDeliveryPort {
+export class GrokCredentialDeliveryAdapter implements GrokCredentialDeliveryPort {
   constructor(
     private readonly accounts: GrokAccountRepository,
     private readonly sub2api: Sub2ApiService,
+    private readonly cpr: CprImportService,
     private readonly settings: RuntimeSettingsService,
   ) {}
 
@@ -32,6 +34,17 @@ export class GrokSub2ApiDeliveryAdapter implements GrokCredentialDeliveryPort {
     return serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
       priority: config.accountPriority,
     });
+  }
+
+  async exportCpr(selection: GrokAccountSelection): Promise<Record<string, unknown>> {
+    const rows = await this.accounts.listValidOAuthCredentials(selection.accountIds);
+    if (rows.length === 0) {
+      throw new Error("没有可交付的 Grok OAuth 凭据");
+    }
+    const payload = serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
+      priority: 1,
+    });
+    return this.cpr.toXaiOAuthDocument(payload as unknown as Record<string, unknown>);
   }
 
   async uploadSub2Api(selection: GrokAccountSelection): Promise<GrokDeliveryUploadResult> {
@@ -58,6 +71,33 @@ export class GrokSub2ApiDeliveryAdapter implements GrokCredentialDeliveryPort {
     return {
       ok: result.ok,
       count: rows.length,
+      message: result.message,
+    };
+  }
+
+  async uploadCpr(selection: GrokAccountSelection): Promise<GrokDeliveryUploadResult> {
+    const rows = await this.accounts.listValidOAuthCredentials(selection.accountIds);
+    if (rows.length === 0) {
+      return { ok: false, count: 0, message: "没有可交付的 Grok OAuth 凭据" };
+    }
+    const runtime = await this.settings.ensureProviderRuntimeOverrides("grok");
+    const config = this.cpr.resolveConfig(runtime as Record<string, unknown>);
+    const payload = serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
+      priority: 1,
+    });
+    const result = await this.cpr.importXaiOAuth({
+      document: payload as unknown as Record<string, unknown>,
+      config,
+    });
+    await this.accounts.recordDeliveries({
+      accountIds: rows.map(row => row.accountId),
+      target: "cpr",
+      status: result.ok ? "completed" : "failed",
+      errorText: result.ok ? "" : result.message,
+    });
+    return {
+      ok: result.ok,
+      count: result.ok ? (result.imported ?? rows.length) : 0,
       message: result.message,
     };
   }

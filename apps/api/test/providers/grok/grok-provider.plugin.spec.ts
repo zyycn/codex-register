@@ -12,7 +12,7 @@ describe("GrokProviderPlugin credential completion", () => {
         message: "Grok Responses API returned 403: permission-denied",
       })),
     };
-    const plugin = new GrokProviderPlugin(accounts as any, apiAccess as any);
+    const plugin = new GrokProviderPlugin(accounts as any, apiAccess as any, {} as any);
 
     await expect(plugin.save({
       source: "grok",
@@ -51,5 +51,31 @@ describe("GrokProviderPlugin credential completion", () => {
     });
     expect(accounts.saveOAuthCredential.mock.invocationCallOrder[0])
       .toBeLessThan(apiAccess.probe.mock.invocationCallOrder[0]!);
+  });
+
+  it("routes saved Grok OAuth credentials to the selected delivery target", async () => {
+    const deliveries = {
+      uploadSub2Api: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "sub2api" }),
+      uploadCpr: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "cpr" }),
+    };
+    const plugin = new GrokProviderPlugin({} as any, {} as any, deliveries as any);
+    const snapshot = {
+      source: "grok" as const,
+      kind: "oauth" as const,
+      flowId: "oauth-only",
+      sourceAccountId: "account-1",
+      runId: "run-1",
+      email: "grok@example.com",
+      payload: {},
+    };
+
+    await expect(plugin.deliver({
+      snapshot,
+      sourceAccountId: "account-1",
+      target: "cpr",
+    })).resolves.toEqual({ ok: true, count: 1, message: "cpr" });
+
+    expect(deliveries.uploadCpr).toHaveBeenCalledWith({ accountIds: ["account-1"] });
+    expect(deliveries.uploadSub2Api).not.toHaveBeenCalled();
   });
 });

@@ -140,10 +140,11 @@ function updateGroup(id: number, enabled: boolean): void {
       </AppSubsection>
 
       <AppSubsection
-        v-if="!props.providerId || props.providerId === 'openai'"
         class="h-full"
         title="CPR 导入"
-        description="独立接收 OpenAI OAuth 凭据。"
+        :description="props.providerId === 'grok'
+          ? '导入 xAI OAuth 凭据，使用 Grok Provider 的独立连接。'
+          : '按凭据类型导入 OpenAI OAuth 或 Agent Identity。'"
         icon="icon-[mdi--api]"
         tone="raised"
         body-class="grid gap-4"
@@ -159,7 +160,7 @@ function updateGroup(id: number, enabled: boolean): void {
           <AppFormField label="导入地址">
             <BaseInput
               :model-value="props.modelValue.cprImportApiUrl"
-              placeholder="https://relay.example.com/api/admin/accounts/import"
+              placeholder="https://cpr.example.com"
               @update:model-value="updateField('cprImportApiUrl', String($event))"
             />
           </AppFormField>

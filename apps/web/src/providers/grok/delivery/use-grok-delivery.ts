@@ -5,15 +5,19 @@ import {
 } from "../accounts/accounts.api";
 import type {
   GrokAccount,
+  GrokCprPayload,
   GrokDeliveryUploadResult,
   GrokSub2ApiPayload,
 } from "../shared/grok.types";
 import {
+  exportGrokCpr,
   exportGrokSub2Api,
+  uploadGrokCpr,
   uploadGrokSub2Api,
 } from "./delivery.api";
 
 export type GrokDeliveryScope = "all" | "selected";
+export type GrokDeliveryTarget = "sub2api" | "cpr";
 
 export function useGrokDelivery() {
   const accounts = shallowRef<GrokAccount[]>([]);
@@ -24,6 +28,7 @@ export function useGrokDelivery() {
   const search = shallowRef("");
   const loadingAccounts = shallowRef(false);
   const scope = shallowRef<GrokDeliveryScope>("all");
+  const target = shallowRef<GrokDeliveryTarget>("sub2api");
   const selectedIds = shallowRef<string[]>([]);
   const exporting = shallowRef(false);
   const uploading = shallowRef(false);
@@ -92,6 +97,12 @@ export function useGrokDelivery() {
     uploadResult.value = null;
   }
 
+  function setTarget(value: GrokDeliveryTarget): void {
+    target.value = value;
+    error.value = "";
+    uploadResult.value = null;
+  }
+
   function setSelected(accountId: string, selected: boolean): void {
     scope.value = "selected";
     if (selected && !selectedIds.value.includes(accountId)) {
@@ -121,11 +132,15 @@ export function useGrokDelivery() {
     error.value = "";
     uploadResult.value = null;
     try {
-      const payload = await exportGrokSub2Api(selectionIds());
-      downloadPayload(payload);
+      const payload = target.value === "cpr"
+        ? await exportGrokCpr(selectionIds())
+        : await exportGrokSub2Api(selectionIds());
+      downloadPayload(payload, target.value);
     }
     catch (cause) {
-      error.value = cause instanceof Error ? cause.message : "Sub2API 文件导出失败";
+      error.value = cause instanceof Error
+        ? cause.message
+        : `${target.value === "cpr" ? "CPR" : "Sub2API"} 文件导出失败`;
     }
     finally {
       exporting.value = false;
@@ -140,13 +155,17 @@ export function useGrokDelivery() {
     error.value = "";
     uploadResult.value = null;
     try {
-      uploadResult.value = await uploadGrokSub2Api(selectionIds());
+      uploadResult.value = target.value === "cpr"
+        ? await uploadGrokCpr(selectionIds())
+        : await uploadGrokSub2Api(selectionIds());
       if (!uploadResult.value.ok) {
         error.value = uploadResult.value.message;
       }
     }
     catch (cause) {
-      error.value = cause instanceof Error ? cause.message : "Sub2API 上传失败";
+      error.value = cause instanceof Error
+        ? cause.message
+        : `${target.value === "cpr" ? "CPR" : "Sub2API"} 上传失败`;
     }
     finally {
       uploading.value = false;
@@ -178,6 +197,7 @@ export function useGrokDelivery() {
     search: readonly(search),
     loadingAccounts: readonly(loadingAccounts),
     scope: readonly(scope),
+    target: readonly(target),
     selectedIds: readonly(selectedIds),
     selectedCount,
     exporting: readonly(exporting),
@@ -187,6 +207,7 @@ export function useGrokDelivery() {
     setSearch,
     changePage,
     setScope,
+    setTarget,
     setSelected,
     setPageSelected,
     loadAccounts,
@@ -195,13 +216,16 @@ export function useGrokDelivery() {
   };
 }
 
-function downloadPayload(payload: GrokSub2ApiPayload): void {
+function downloadPayload(
+  payload: GrokSub2ApiPayload | GrokCprPayload,
+  target: GrokDeliveryTarget,
+): void {
   const content = `${JSON.stringify(payload, null, 2)}\n`;
   const blob = new Blob([content], { type: "application/json;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `grok-sub2api-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+  anchor.download = `grok-${target}-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

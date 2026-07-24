@@ -6,6 +6,8 @@ import {
   RegistrationProvider,
   resolveProviderSelection,
   type ClaimedProviderAccount,
+  type ProviderCredentialDeliveryResult,
+  type ProviderCredentialDeliveryTarget,
   type RegistrationProviderManifest,
   type RegistrationProviderPlugin,
   type ResolvedRegistrationProvider,
@@ -95,6 +97,18 @@ export class ProviderRegistryService implements OnModuleInit {
       throw new Error(`Provider ${plugin.manifest.id} 未提供凭据库`);
     }
     return plugin.credentialVault.save(snapshot);
+  }
+
+  async deliverCredential(input: {
+    snapshot: SourceCredentialSnapshot;
+    sourceAccountId: string;
+    target: ProviderCredentialDeliveryTarget;
+  }): Promise<ProviderCredentialDeliveryResult> {
+    const plugin = this.requirePlugin(input.snapshot.source);
+    if (!plugin.credentialDelivery) {
+      throw new Error(`Provider ${plugin.manifest.id} 未提供凭据交付`);
+    }
+    return plugin.credentialDelivery.deliver(input);
   }
 
   private requirePlugin(providerIdInput: string): RegistrationProviderPlugin {

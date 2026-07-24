@@ -15,6 +15,7 @@ import type { GrokExecutionCommand } from "./execution.types";
 const props = defineProps<{
   ready: boolean;
   sub2apiReady: boolean;
+  cprReady: boolean;
   submitting: boolean;
 }>();
 
@@ -26,8 +27,12 @@ const count = shallowRef(1);
 const deliveryPolicy = shallowRef<GrokDeliveryPolicy>("vault-only");
 const normalizedCount = computed(() =>
   Math.max(1, Math.min(500, Math.round(Number(count.value || 1)))));
-const deliveryBlocked = computed(() =>
-  deliveryPolicy.value === "sub2api" && !props.sub2apiReady);
+const deliveryTargetLabel = computed(() => deliveryPolicy.value === "cpr" ? "CPR" : "Sub2API");
+const deliveryBlocked = computed(() => (
+  deliveryPolicy.value === "sub2api" && !props.sub2apiReady
+) || (
+  deliveryPolicy.value === "cpr" && !props.cprReady
+));
 
 function submit(): void {
   if (!props.ready || props.submitting || deliveryBlocked.value) {
@@ -62,9 +67,9 @@ function submit(): void {
         <AppFormField
           label="凭据处理"
           :help="deliveryBlocked
-            ? 'Sub2API 尚未就绪，请先配置连接。'
+            ? `${deliveryTargetLabel} 尚未就绪，请先配置连接。`
             : '账号与 OAuth 凭据会保存到 Grok 账号库。'"
-          :error="deliveryBlocked ? '当前不能直接上传到 Sub2API。' : ''"
+          :error="deliveryBlocked ? `当前不能直接上传到 ${deliveryTargetLabel}。` : ''"
         >
         <BaseSelect
           v-model="deliveryPolicy"
@@ -72,6 +77,7 @@ function submit(): void {
           :options="[
             { label: '保存到账号库', value: 'vault-only' },
             { label: '保存并上传 Sub2API', value: 'sub2api' },
+            { label: '保存并上传 CPR', value: 'cpr' },
           ]"
         />
         </AppFormField>

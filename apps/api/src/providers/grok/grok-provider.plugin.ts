@@ -7,19 +7,23 @@ import type { GrokOAuthCredentialSnapshot } from "./domain/grok-account.types";
 import type {
   ClaimedProviderAccount,
   ProviderAccountPool,
+  ProviderCredentialDelivery,
+  ProviderCredentialDeliveryTarget,
   ProviderCredentialVault,
   RegistrationProviderManifest,
   RegistrationProviderPlugin,
 } from "../../registration/providers/provider-plugin";
 import { RegistrationProvider } from "../../registration/providers/provider-plugin";
 import { GrokApiAccessProbeService } from "./infrastructure/access/grok-api-access-probe.service";
+import { GrokDeliveryService } from "./application/grok-delivery.service";
 
 @RegistrationProvider()
 @Injectable()
 export class GrokProviderPlugin implements
 RegistrationProviderPlugin,
 ProviderAccountPool,
-ProviderCredentialVault {
+ProviderCredentialVault,
+ProviderCredentialDelivery {
   readonly manifest: RegistrationProviderManifest = {
     id: "grok",
     label: "Grok",
@@ -45,16 +49,18 @@ ProviderCredentialVault {
       browserAutomation: true,
       fingerprintBrowser: true,
       proxyPolicy: "optional",
-      exportFormats: ["sub2api-data-v1"],
+      exportFormats: ["sub2api-data-v1", "cpr-xai-oauth-v1"],
     },
   };
 
   readonly accountPool: ProviderAccountPool = this;
   readonly credentialVault: ProviderCredentialVault = this;
+  readonly credentialDelivery: ProviderCredentialDelivery = this;
 
   constructor(
     private readonly accounts: GrokAccountPoolService,
     private readonly apiAccess: GrokApiAccessProbeService,
+    private readonly deliveries: GrokDeliveryService,
   ) {}
 
   resolveDriver(flowId: string) {
@@ -99,6 +105,20 @@ ProviderCredentialVault {
     });
     await this.accounts.updateApiAccessStatus(sourceAccountId, apiAccess);
     return { sourceAccountId };
+  }
+
+  async deliver(input: {
+    snapshot: SourceCredentialSnapshot;
+    sourceAccountId: string;
+    target: ProviderCredentialDeliveryTarget;
+  }) {
+    if (input.snapshot.source !== "grok" || input.snapshot.kind !== "oauth") {
+      throw new Error(`Grok 凭据类型无效: ${input.snapshot.kind}`);
+    }
+    const selection = { accountIds: [input.sourceAccountId] };
+    return input.target === "cpr"
+      ? this.deliveries.uploadCpr(selection)
+      : this.deliveries.uploadSub2Api(selection);
   }
 }
 

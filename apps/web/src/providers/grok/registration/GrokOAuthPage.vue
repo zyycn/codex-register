@@ -15,6 +15,8 @@ const availableAccounts = useGrokAvailableAccounts();
 
 const sub2apiReady = computed(() =>
   readiness.snapshot.value?.checks.find(check => check.id === "sub2api")?.ready ?? false);
+const cprReady = computed(() =>
+  readiness.snapshot.value?.checks.find(check => check.id === "cpr")?.ready ?? false);
 
 async function searchAccounts(value: string): Promise<void> {
   await availableAccounts.searchAccounts(value);
@@ -31,6 +33,7 @@ async function changeAccountPage(page: number): Promise<void> {
       <GrokOAuthRunForm
         :ready="readiness.snapshot.value?.ready ?? false"
         :sub2api-ready="sub2apiReady"
+        :cpr-ready="cprReady"
         :accounts="availableAccounts.accounts.value"
         :account-page="availableAccounts.page.value"
         :account-page-size="availableAccounts.pageSize.value"

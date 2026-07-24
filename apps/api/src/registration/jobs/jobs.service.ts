@@ -45,6 +45,7 @@ import { accounts, jobBatches, jobs, runSyncRecords, runs, smsActivationBindings
 import { ensureRetainedRuntimeDirectory } from "../../platform/runtime/runtime-directory-retention";
 import { resolveRuntimeArtifactDirectory } from "../../platform/runtime/runtime-artifact-path";
 import { nowIso } from "../../platform/time/datetime";
+import { CprImportService } from "../../integrations/cpr/cpr-import.service";
 import { NodeProxyService } from "../../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService, type Sub2ApiUploadResult } from "../../integrations/sub2api/sub2api.service";
 import type { NodeProxySelection } from "../../integrations/node-proxy/node-proxy.service";
@@ -123,6 +124,7 @@ export class JobsService {
     private readonly nodeProxy?: NodeProxyService,
     private readonly resources?: RegistrationResourcesService,
     private readonly smsProvider?: SmsProviderService,
+    private readonly cpr?: CprImportService,
   ) {}
 
   async listJobs(options: { limit?: number; status?: string } = {}): Promise<ApiJobRecord[]> {
@@ -880,10 +882,15 @@ export class JobsService {
     };
   }
 
-  async completeJob(job: Pick<JobRow, "id" | "batchId">, result: AutomationRunResult): Promise<void> {
+  async completeJob(
+    job: Pick<JobRow, "id" | "batchId"> & Partial<Pick<JobRow, "payloadJson">>,
+    result: AutomationRunResult,
+  ): Promise<void> {
     await this.confirmSmsBindingSuccess(result);
+    let sourceAccountId = "";
     if (result.sourceCredentialSnapshot) {
-      await this.providers.saveCredential(result.sourceCredentialSnapshot);
+      const saved = await this.providers.saveCredential(result.sourceCredentialSnapshot);
+      sourceAccountId = saved.sourceAccountId;
     }
     this.drizzle.db.transaction((tx) => {
       tx
@@ -922,6 +929,8 @@ export class JobsService {
         email: result.email,
       },
     });
+
+    await this.tryDeliverProviderCredential(job.payloadJson, result, sourceAccountId);
 
     const sub2ApiStatus = await this.tryUploadSub2ApiAccount(result);
     if (sub2ApiStatus) {
@@ -1742,10 +1751,13 @@ export class JobsService {
   private async tryImportCprAccount(
     result: AutomationRunResult,
   ): Promise<OpenAiDeliveryOutcome | null> {
-    if (!result.tokenSnapshot) {
+    if (result.sourceCredentialSnapshot?.source && result.sourceCredentialSnapshot.source !== "openai") {
       return null;
     }
     if (result.accountSnapshot && !isOpenAiAccountSource(normalizeAccountSource(result.accountSnapshot))) {
+      return null;
+    }
+    if (!this.cpr) {
       return null;
     }
 
@@ -1754,23 +1766,28 @@ export class JobsService {
       return null;
     }
 
-    const cprConfig = {
-      ...this.sub2api.resolveConfig({ ...rawConfig }),
-      enabled: Boolean(rawConfig.cprImportEnabled),
-      apiUrl: String(rawConfig.cprImportApiUrl || "").trim(),
-      apiKey: String(rawConfig.cprImportAdminKey || "").trim(),
-    };
-    const importResult = await this.sub2api.importCprAccount({
-      token: {
-        accessToken: result.tokenSnapshot.accessToken,
-        refreshToken: result.tokenSnapshot.refreshToken,
-        idToken: result.tokenSnapshot.idToken,
-        accountId: result.tokenSnapshot.accountId,
-        email: result.tokenSnapshot.email,
-      },
-      config: cprConfig,
-      force: false,
-    });
+    const cprConfig = this.cpr.resolveConfig(rawConfig as unknown as Record<string, unknown>);
+    const sourceCredential = result.sourceCredentialSnapshot;
+    const importResult = sourceCredential?.kind === "agent-identity"
+      ? await this.cpr.importOpenAiAgentIdentity({
+        credential: toAgentIdentityDeliverySnapshot(result),
+        config: cprConfig,
+      })
+      : result.tokenSnapshot
+        ? await this.cpr.importOpenAiOAuth({
+          credential: {
+            accessToken: result.tokenSnapshot.accessToken,
+            refreshToken: result.tokenSnapshot.refreshToken,
+            idToken: result.tokenSnapshot.idToken,
+            accountId: result.tokenSnapshot.accountId,
+            email: result.tokenSnapshot.email,
+          },
+          config: cprConfig,
+        })
+        : null;
+    if (!importResult) {
+      return null;
+    }
 
     if (!importResult.attempted) {
       return null;
@@ -1782,10 +1799,64 @@ export class JobsService {
       level: importResult.ok ? "success" : "warn",
       emoji: importResult.ok ? "✅" : "⚠️",
       message: importResult.ok ? "CPR 导入成功" : "CPR 导入失败",
-      meta: { message, status },
+      meta: {
+        credentialType: importResult.credentialKind,
+        message,
+        status,
+      },
     });
 
     return { provider: "cpr", status, message };
+  }
+
+  private async tryDeliverProviderCredential(
+    payloadJson: string | null | undefined,
+    result: AutomationRunResult,
+    sourceAccountId: string,
+  ): Promise<void> {
+    const snapshot = result.sourceCredentialSnapshot;
+    const deliveryPolicy = parsePayload(String(payloadJson || "")).deliveryPolicy;
+    if (
+      !snapshot
+      || snapshot.source !== "grok"
+      || !sourceAccountId
+      || (deliveryPolicy !== "sub2api" && deliveryPolicy !== "cpr")
+    ) {
+      return;
+    }
+
+    const targetLabel = deliveryPolicy === "cpr" ? "CPR" : "Sub2API";
+    try {
+      const delivery = await this.providers.deliverCredential({
+        snapshot,
+        sourceAccountId,
+        target: deliveryPolicy,
+      });
+      this.appendRunLog(result, {
+        level: delivery.ok ? "success" : "warn",
+        emoji: delivery.ok ? "✅" : "⚠️",
+        message: delivery.ok ? `${targetLabel} 交付成功` : `${targetLabel} 交付失败`,
+        meta: {
+          count: delivery.count,
+          message: delivery.message,
+          provider: "grok",
+        },
+      });
+    } catch (error) {
+      this.appendRunLog(result, {
+        level: "warn",
+        emoji: "⚠️",
+        message: `${targetLabel} 交付失败`,
+        meta: {
+          message: formatError(error),
+          provider: "grok",
+        },
+      });
+    }
+    await this.drizzle.db
+      .update(runs)
+      .set({ logsJson: serializeLogSummary(result.logs) })
+      .where(eq(runs.id, result.runId));
   }
 
   private async tryUploadSub2ApiAccount(
@@ -2496,6 +2567,21 @@ function normalizeAccountCredentialType(
 
 function isOpenAiAccountSource(source: AutomationSource): boolean {
   return source === "openai";
+}
+
+function toAgentIdentityDeliverySnapshot(result: AutomationRunResult) {
+  const snapshot = result.sourceCredentialSnapshot;
+  const payload = snapshot?.payload ?? {};
+  return {
+    agentRuntimeId: String(payload.agentRuntimeId || "").trim(),
+    agentPrivateKey: String(payload.agentPrivateKey || "").trim(),
+    accountId: String(payload.accountId || snapshot?.sourceAccountId || "").trim(),
+    chatgptUserId: String(payload.chatgptUserId || "").trim(),
+    email: String(payload.email || snapshot?.email || result.email || "").trim(),
+    planType: String(payload.planType || "free").trim() || "free",
+    chatgptAccountIsFedramp: Boolean(payload.chatgptAccountIsFedramp),
+    taskId: String(payload.taskId || "").trim(),
+  };
 }
 
 function parsePayload(raw: string): JobPayloadWithConfig {

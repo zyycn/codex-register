@@ -54,11 +54,28 @@ export interface ProviderCredentialVault {
   save(snapshot: SourceCredentialSnapshot): Promise<{ sourceAccountId: string }>;
 }
 
+export type ProviderCredentialDeliveryTarget = "sub2api" | "cpr";
+
+export type ProviderCredentialDeliveryResult = {
+  ok: boolean;
+  count: number;
+  message: string;
+};
+
+export interface ProviderCredentialDelivery {
+  deliver(input: {
+    snapshot: SourceCredentialSnapshot;
+    sourceAccountId: string;
+    target: ProviderCredentialDeliveryTarget;
+  }): Promise<ProviderCredentialDeliveryResult>;
+}
+
 export interface RegistrationProviderPlugin {
   readonly manifest: RegistrationProviderManifest;
   resolveDriver(flowId: string): AutomationSourceDriver;
   readonly accountPool?: ProviderAccountPool;
   readonly credentialVault?: ProviderCredentialVault;
+  readonly credentialDelivery?: ProviderCredentialDelivery;
 }
 
 export type ResolvedRegistrationProvider = {

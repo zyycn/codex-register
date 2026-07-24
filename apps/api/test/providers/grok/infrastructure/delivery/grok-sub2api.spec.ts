@@ -3,6 +3,7 @@ import {
   serializeGrokOAuthToSub2Api,
   type GrokOAuthCredential,
 } from "../../../../../src/providers/grok/infrastructure/delivery/grok-sub2api.mapper";
+import { GrokCredentialDeliveryAdapter } from "../../../../../src/providers/grok/infrastructure/delivery/grok-credential-delivery.adapter";
 
 const ACCESS_SECRET = "access-secret-value";
 const REFRESH_SECRET = "refresh-secret-value";
@@ -166,5 +167,119 @@ describe("Grok Sub2API serializer", () => {
       consoleWarn.mockRestore();
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("Grok credential delivery adapter", () => {
+  it("exports the CPR xAI OAuth document selected by the delivery target", async () => {
+    const accounts = {
+      listValidOAuthCredentials: jest.fn().mockResolvedValue([{
+        accountId: "grok-account",
+        email: "user@example.com",
+        accessToken: ACCESS_SECRET,
+        refreshToken: REFRESH_SECRET,
+        idToken: "id-token-value",
+        expiresAt: "2030-01-02T03:04:05Z",
+        tokenType: "Bearer",
+        clientId: "grok-client-id",
+        scope: "openid profile email offline_access grok-cli:access api:access",
+        baseUrl: GROK_SUB2API_BASE_URL,
+        headersJson: "{}",
+      }]),
+    };
+    const cpr = {
+      toXaiOAuthDocument: jest.fn((document: Record<string, unknown>) => ({
+        ...document,
+        type: "external-account-bundle",
+      })),
+    };
+    const adapter = new GrokCredentialDeliveryAdapter(
+      accounts as any,
+      {} as any,
+      cpr as any,
+      {} as any,
+    );
+
+    const result = await adapter.exportCpr({ accountIds: ["grok-account"] });
+
+    expect(result).toEqual(expect.objectContaining({
+      type: "external-account-bundle",
+      accounts: [expect.objectContaining({
+        platform: "grok",
+        priority: 1,
+      })],
+    }));
+    expect(cpr.toXaiOAuthDocument).toHaveBeenCalledWith(expect.objectContaining({
+      type: "sub2api-data",
+    }));
+  });
+
+  it("delivers xAI OAuth credentials to CPR and records the target", async () => {
+    const accounts = {
+      listValidOAuthCredentials: jest.fn().mockResolvedValue([{
+        accountId: "grok-account",
+        email: "user@example.com",
+        accessToken: ACCESS_SECRET,
+        refreshToken: REFRESH_SECRET,
+        idToken: "id-token-value",
+        expiresAt: "2030-01-02T03:04:05Z",
+        tokenType: "Bearer",
+        clientId: "grok-client-id",
+        scope: "openid profile email offline_access grok-cli:access api:access",
+        baseUrl: GROK_SUB2API_BASE_URL,
+        headersJson: "{}",
+      }]),
+      recordDeliveries: jest.fn().mockResolvedValue(undefined),
+    };
+    const cpr = {
+      resolveConfig: jest.fn().mockReturnValue({
+        enabled: true,
+        apiUrl: "https://cpr.example.com",
+        adminKey: "admin-key",
+      }),
+      importXaiOAuth: jest.fn().mockResolvedValue({
+        attempted: true,
+        ok: true,
+        imported: 1,
+        message: "CPR 已导入 1 个 xAI OAuth 账号",
+      }),
+    };
+    const settings = {
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
+        cprImportEnabled: true,
+        cprImportApiUrl: "https://cpr.example.com",
+        cprImportAdminKey: "admin-key",
+        sub2apiAccountPriority: 0,
+      }),
+    };
+    const adapter = new GrokCredentialDeliveryAdapter(
+      accounts as any,
+      {} as any,
+      cpr as any,
+      settings as any,
+    );
+
+    const result = await adapter.uploadCpr({ accountIds: ["grok-account"] });
+
+    expect(result).toEqual({
+      ok: true,
+      count: 1,
+      message: "CPR 已导入 1 个 xAI OAuth 账号",
+    });
+    expect(cpr.importXaiOAuth).toHaveBeenCalledWith(expect.objectContaining({
+      document: expect.objectContaining({
+        type: "sub2api-data",
+        accounts: [expect.objectContaining({
+          platform: "grok",
+          priority: 1,
+        })],
+      }),
+    }));
+    expect(accounts.recordDeliveries).toHaveBeenCalledWith({
+      accountIds: ["grok-account"],
+      target: "cpr",
+      status: "completed",
+      errorText: "",
+    });
   });
 });

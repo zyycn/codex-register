@@ -27,6 +27,6 @@ export class CreateJobDto {
   sourceAccountId?: string;
 
   @IsOptional()
-  @IsIn(["vault-only", "sub2api"])
-  deliveryPolicy?: "vault-only" | "sub2api";
+  @IsIn(["vault-only", "sub2api", "cpr"])
+  deliveryPolicy?: "vault-only" | "sub2api" | "cpr";
 }

@@ -69,7 +69,7 @@ describe("ProviderRegistryService", () => {
       .toThrow("Provider 重复注册: grok");
   });
 
-  it("delegates account leases and credential persistence to the plugin", async () => {
+  it("delegates account leases, persistence, and delivery to the plugin", async () => {
     const accountPool = {
       claim: jest.fn().mockResolvedValue({
         id: "account-1",
@@ -83,7 +83,19 @@ describe("ProviderRegistryService", () => {
     const credentialVault = {
       save: jest.fn().mockResolvedValue({ sourceAccountId: "account-1" }),
     };
-    const registry = createRegistry([plugin({ accountPool, credentialVault })]);
+    const credentialDelivery = {
+      deliver: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "delivered" }),
+    };
+    const registry = createRegistry([plugin({ accountPool, credentialVault, credentialDelivery })]);
+    const snapshot = {
+      source: "grok" as const,
+      kind: "oauth" as const,
+      flowId: "oauth-only",
+      sourceAccountId: "account-1",
+      runId: "run-1",
+      email: "redacted@example.com",
+      payload: {},
+    };
 
     await expect(registry.claimAccount({
       providerId: "grok",
@@ -94,14 +106,11 @@ describe("ProviderRegistryService", () => {
       accountId: "account-1",
       runId: "run-1",
     })).resolves.toBe(true);
-    await expect(registry.saveCredential({
-      source: "grok",
-      kind: "oauth",
-      flowId: "oauth-only",
+    await expect(registry.saveCredential(snapshot)).resolves.toEqual({ sourceAccountId: "account-1" });
+    await expect(registry.deliverCredential({
+      snapshot,
       sourceAccountId: "account-1",
-      runId: "run-1",
-      email: "redacted@example.com",
-      payload: {},
-    })).resolves.toEqual({ sourceAccountId: "account-1" });
+      target: "cpr",
+    })).resolves.toEqual({ ok: true, count: 1, message: "delivered" });
   });
 });

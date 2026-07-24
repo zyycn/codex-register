@@ -8,7 +8,7 @@
 - Grok `oauth-only`：从账号池领取账号，在指纹浏览器中登录并完成 PKCE 授权。
 - OpenAI `codex-oauth`：邮箱或手机号优先注册，获取 Codex OAuth 或 Agent Identity 凭据。
 - 邮件通道：CF Worker、CatchMail、自建注册邮箱池和 OAuth 邮箱池。
-- 凭据交付：Grok Sub2API；OpenAI Sub2API OAuth、Sub2API Agent Identity 与 CPR OAuth。
+- 凭据交付：Grok 任务可选择仅入库、Sub2API 或 CPR；OpenAI OAuth 与 Agent Identity 均可交付到 Sub2API 或 CPR。
 - 管理工作台：Provider 独立导航、运行阶段、邮箱资源、交付记录、运行配置和实时浏览器画面。
 - Provider 插件：后端通过 Nest Discovery 注册，前端通过 Vite `import.meta.glob` 发现。
 

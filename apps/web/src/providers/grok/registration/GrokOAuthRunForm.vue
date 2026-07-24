@@ -16,6 +16,7 @@ import type { GrokExecutionCommand } from "./execution.types";
 const props = defineProps<{
   ready: boolean;
   sub2apiReady: boolean;
+  cprReady: boolean;
   accounts: readonly GrokAccount[];
   accountPage: number;
   accountPageSize: number;
@@ -40,8 +41,12 @@ const effectiveCount = computed(() => sourceAccountId.value
   ? 1
   : clampCount(count.value));
 
-const deliveryBlocked = computed(() =>
-  deliveryPolicy.value === "sub2api" && !props.sub2apiReady);
+const deliveryTargetLabel = computed(() => deliveryPolicy.value === "cpr" ? "CPR" : "Sub2API");
+const deliveryBlocked = computed(() => (
+  deliveryPolicy.value === "sub2api" && !props.sub2apiReady
+) || (
+  deliveryPolicy.value === "cpr" && !props.cprReady
+));
 
 
 function submit(): void {
@@ -105,9 +110,9 @@ function clampCount(value: unknown): number {
           <AppFormField
             label="凭据处理"
             :help="deliveryBlocked
-              ? 'Sub2API 尚未就绪，请先配置连接。'
+              ? `${deliveryTargetLabel} 尚未就绪，请先配置连接。`
               : 'OAuth 凭据会更新到所选 Grok 账号。'"
-            :error="deliveryBlocked ? '当前不能直接上传到 Sub2API。' : ''"
+            :error="deliveryBlocked ? `当前不能直接上传到 ${deliveryTargetLabel}。` : ''"
           >
           <BaseSelect
             v-model="deliveryPolicy"
@@ -115,6 +120,7 @@ function clampCount(value: unknown): number {
             :options="[
               { label: '保存到账号库', value: 'vault-only' },
               { label: '保存并上传 Sub2API', value: 'sub2api' },
+              { label: '保存并上传 CPR', value: 'cpr' },
             ]"
           />
           </AppFormField>
