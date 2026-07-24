@@ -16,6 +16,7 @@ services:
       - ./apps/api/.env
     environment:
       TZ: Asia/Shanghai
+      NODE_EXTRA_CA_CERTS: ${DOCKER_NODE_EXTRA_CA_CERTS:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
@@ -28,3 +29,4 @@ services:
       - ./runtime/data:/app/runtime/data
       - ./runtime/artifacts:/app/runtime/artifacts
       - ./runtime/profiles:/app/runtime/profiles
+      - ./runtime/ca-certificates:/app/runtime/ca-certificates:ro

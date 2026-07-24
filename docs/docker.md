@@ -28,7 +28,19 @@ runtime/browser
 runtime/data
 runtime/artifacts
 runtime/profiles
+runtime/ca-certificates
 ```
+
+本机网络若由受信任的 HTTPS 检查根证书签发流量，脚本会自动挂载
+`/usr/local/share/ca-certificates/mitm-ca.crt` 并通过 `NODE_EXTRA_CA_CERTS` 注入 Node。
+其他部署环境可显式指定证书，或传空值禁用自动发现：
+
+```bash
+DOCKER_EXTRA_CA_CERT_PATH=/path/to/organization-root-ca.crt pnpm docker:up
+DOCKER_EXTRA_CA_CERT_PATH= pnpm docker:up
+```
+
+证书仅复制到被 Git 忽略的 `runtime/`，不会写入镜像。
 
 查看状态：
 

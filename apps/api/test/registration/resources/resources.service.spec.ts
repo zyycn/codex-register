@@ -6,6 +6,7 @@ import { accounts, mailboxPoolEntries } from "../../../src/platform/persistence/
 import { RegistrationResourcesService } from "../../../src/registration/resources/registration-resources.service";
 
 jest.mock("undici", () => ({
+  Agent: jest.fn().mockImplementation(() => ({})),
   fetch: jest.fn(),
 }));
 
@@ -305,15 +306,27 @@ describe("RegistrationResourcesService", () => {
     const { resources } = createService();
     mockedFetch
       .mockResolvedValueOnce(privacyPortalResponse(
-        { address: "Alpha.One@pportal.io" },
+        [
+          { id: "duck-profile", email: "first@example.com", default: true },
+          { id: "gmail-profile", email: "last@example.com" },
+        ],
+        { headers: { "x-pp-at": "profiles-access", "x-pp-rt": "profiles-refresh" } },
+      ))
+      .mockResolvedValueOnce(privacyPortalResponse(
+        { data: { address: "Alpha.One@pportal.io", token: "alpha-candidate-token" } },
         { headers: { "x-pp-at": "next-access", "x-pp-rt": "next-refresh" } },
       ))
       .mockResolvedValueOnce(privacyPortalResponse(
-        { data: { value: "Alpha.One@pportal.io" } },
+        { data: { id: "alpha-mailbox", value: "Alpha.One@pportal.io" } },
         { headers: { "x-pp-at": "created-access", "x-pp-rt": "created-refresh" } },
       ))
+      .mockResolvedValueOnce(privacyPortalResponse(
+        { ok: true },
+        { headers: { "x-pp-at": "activated-access", "x-pp-rt": "activated-refresh" } },
+      ))
       .mockResolvedValueOnce(privacyPortalResponse({ address: "beta.two@pportal.io" }))
-      .mockResolvedValueOnce(privacyPortalResponse({ data: { value: "beta.two@pportal.io" } }));
+      .mockResolvedValueOnce(privacyPortalResponse({ data: { id: "beta-mailbox", value: "beta.two@pportal.io" } }))
+      .mockResolvedValueOnce(privacyPortalResponse({ ok: true }));
 
     await expect(resources.generatePrivacyPortalMailboxes({
       authorization: "Bearer first-access",
@@ -324,7 +337,7 @@ describe("RegistrationResourcesService", () => {
       { email: "beta.two@pportal.io" },
     ]);
 
-    expect(mockedFetch).toHaveBeenNthCalledWith(1, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+    expect(mockedFetch).toHaveBeenNthCalledWith(1, "https://api.privacyportal.org/email-relay/accounts?profile=true", expect.objectContaining({
       method: "GET",
       headers: expect.objectContaining({
         Authorization: "Bearer first-access",
@@ -332,30 +345,88 @@ describe("RegistrationResourcesService", () => {
       }),
     }));
     expect(mockedFetch).toHaveBeenNthCalledWith(2, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({
+        Authorization: "Bearer profiles-access",
+        "X-PP-RT": "profiles-refresh",
+      }),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(3, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
       method: "POST",
       headers: expect.objectContaining({
         Authorization: "Bearer next-access",
         "X-PP-RT": "next-refresh",
         "Content-Type": "application/json",
       }),
-      body: expect.stringContaining("\"address\":\"alpha.one@pportal.io\""),
+      body: expect.any(String),
     }));
-    expect(mockedFetch).toHaveBeenNthCalledWith(3, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
-      method: "GET",
-      headers: expect.objectContaining({
-        Authorization: "Bearer created-access",
-        "X-PP-RT": "created-refresh",
-      }),
-    }));
-    expect(mockedFetch).toHaveBeenNthCalledWith(4, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
-      method: "POST",
+    expect(mockedFetch).toHaveBeenNthCalledWith(4, "https://api.privacyportal.org/email-relay/addresses/alpha-mailbox/activate", expect.objectContaining({
+      method: "PATCH",
       headers: expect.objectContaining({
         Authorization: "Bearer created-access",
         "X-PP-RT": "created-refresh",
         "Content-Type": "application/json",
       }),
-      body: expect.stringContaining("\"address\":\"beta.two@pportal.io\""),
+      body: JSON.stringify({ fwd_to: "gmail-profile" }),
     }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(5, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "GET",
+      headers: expect.objectContaining({
+        Authorization: "Bearer activated-access",
+        "X-PP-RT": "activated-refresh",
+      }),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(6, "https://api.privacyportal.org/email-relay/addresses/new", expect.objectContaining({
+      method: "POST",
+      headers: expect.objectContaining({
+        Authorization: "Bearer activated-access",
+        "X-PP-RT": "activated-refresh",
+        "Content-Type": "application/json",
+      }),
+      body: expect.any(String),
+    }));
+    expect(mockedFetch).toHaveBeenNthCalledWith(7, "https://api.privacyportal.org/email-relay/addresses/beta-mailbox/activate", expect.objectContaining({
+      method: "PATCH",
+      headers: expect.objectContaining({
+        Authorization: "Bearer activated-access",
+        "X-PP-RT": "activated-refresh",
+      }),
+    }));
+
+    const [firstCreate, secondCreate] = [3, 6].map(index => JSON.parse(
+      String(mockedFetch.mock.calls[index - 1]?.[1]?.body || "{}"),
+    ));
+    expect(firstCreate).toEqual(expect.objectContaining({
+      address: "alpha.one@pportal.io",
+      token: "alpha-candidate-token",
+      note: "generated by codex-register",
+    }));
+    expect(secondCreate).toEqual(expect.objectContaining({
+      address: "beta.two@pportal.io",
+      note: "generated by codex-register",
+    }));
+    expect(firstCreate.label).toMatch(/^[A-Za-z'-]+ [A-Za-z'-]+$/);
+    expect(secondCreate.label).toMatch(/^[A-Za-z'-]+ [A-Za-z'-]+$/);
+    expect(firstCreate.label).not.toBe("codex-register");
+    expect(secondCreate.label).not.toBe("codex-register");
+  });
+
+  it("skips Privacy Portal activation when there is only one forwarding profile", async () => {
+    const { resources } = createService();
+    mockedFetch
+      .mockResolvedValueOnce(privacyPortalResponse([{ id: "only-profile", email: "only@example.com", default: true }]))
+      .mockResolvedValueOnce(privacyPortalResponse({ data: { address: "single@pportal.io" } }))
+      .mockResolvedValueOnce(privacyPortalResponse({ data: { id: "single-mailbox", value: "single@pportal.io" } }));
+
+    await expect(resources.generatePrivacyPortalMailboxes({
+      authorization: "first-access",
+      count: 1,
+    })).resolves.toEqual([{ email: "single@pportal.io" }]);
+
+    expect(mockedFetch).toHaveBeenCalledTimes(3);
+    expect(mockedFetch.mock.calls.map(([url]) => url)).not.toContain(
+      "https://api.privacyportal.org/email-relay/addresses/single-mailbox/activate",
+    );
   });
 
   it("reports expired Privacy Portal authorization without inserting mailboxes", async () => {
