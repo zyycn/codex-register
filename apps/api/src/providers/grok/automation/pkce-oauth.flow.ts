@@ -3,7 +3,10 @@ import {
   resolveFlowDelayMs,
   waitForPageSettled,
 } from "../../../registration/automation/browser.utils";
-import { authorizeGrokPkceInBrowser } from "./pkce-authorization.flow";
+import {
+  authorizeGrokPkceInBrowser,
+  GrokOAuthBrowserError,
+} from "./pkce-authorization.flow";
 import {
   XAI_CLI_BASE_URL,
   XAI_OAUTH_CLIENT_ID,
@@ -56,17 +59,28 @@ export async function runGrokPkceOAuthFlow(
     scope: authorization.session.scope,
   });
 
-  const callback = await authorizeGrokPkceInBrowser({
-    page: context.page,
-    authorizationUrl: authorization.authorizationUrl,
-    redirectUri: authorization.session.redirectUri,
-    expectedState: authorization.session.state,
-    email,
-    password,
-    timeoutMs: Math.max(GROK_BROWSER_OAUTH_MIN_TIMEOUT_MS, context.timeoutMs),
-    logger: context.logger,
-    assertNotStopped: context.identity.assertNotStopped,
-  });
+  let callback;
+  try {
+    callback = await authorizeGrokPkceInBrowser({
+      page: context.page,
+      authorizationUrl: authorization.authorizationUrl,
+      redirectUri: authorization.session.redirectUri,
+      expectedState: authorization.session.state,
+      email,
+      password,
+      timeoutMs: Math.max(GROK_BROWSER_OAUTH_MIN_TIMEOUT_MS, context.timeoutMs),
+      logger: context.logger,
+      assertNotStopped: context.identity.assertNotStopped,
+    });
+  } catch (error) {
+    if (error instanceof GrokOAuthBrowserError && error.code === "blocked") {
+      context.identity.sourceAccount &&= {
+        ...context.identity.sourceAccount,
+        disableOnFailure: true,
+      };
+    }
+    throw error;
+  }
 
   await context.identity.assertNotStopped?.();
   context.logger.action("使用 PKCE authorization code 兑换 Grok token");

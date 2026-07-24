@@ -311,6 +311,25 @@ export class GrokAccountRepository {
     return result.changes === 1;
   }
 
+  async disableClaim(accountIdInput: string, runIdInput: string): Promise<boolean> {
+    const accountId = requireText(accountIdInput, "accountId");
+    const runId = requireText(runIdInput, "runId");
+    const result = this.drizzle.db.update(grokAccounts)
+      .set({
+        availability: "disabled",
+        claimedRunId: null,
+        claimedAt: null,
+        updatedAt: nowIso(),
+      })
+      .where(and(
+        eq(grokAccounts.id, accountId),
+        eq(grokAccounts.availability, "claimed"),
+        eq(grokAccounts.claimedRunId, runId),
+      ))
+      .run();
+    return result.changes === 1;
+  }
+
   private releaseTerminalRunClaims(): void {
     this.drizzle.db.update(grokAccounts)
       .set({

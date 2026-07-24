@@ -42,7 +42,6 @@ const CONSENT_LABELS = [
   "승인",
   "계속",
 ] as const;
-const CONTINUE_LABELS = ["继续", "Continue", "続行", "계속"] as const;
 const EMAIL_ENTRY_LABELS = [
   "使用邮箱登录",
   "Continue with email",
@@ -146,6 +145,7 @@ export async function authorizeGrokPkceInBrowser(
   const email = String(options.email || "").trim();
   const password = String(options.password || "");
   const authorizationUrl = validateAuthorizationUrl(options.authorizationUrl);
+  const consentUrl = toGrokConsentUrl(authorizationUrl);
   const redirectUri = validateRedirectUri(options.redirectUri);
   const expectedState = String(options.expectedState || "").trim();
   const timeoutMs = normalizeTimeout(options.timeoutMs);
@@ -158,11 +158,13 @@ export async function authorizeGrokPkceInBrowser(
 
   const now = options.now ?? Date.now;
   const sleep = options.sleep ?? defaultSleep;
+  let page = options.page;
   let deadlineMs = now() + timeoutMs;
   let lastLoggedState = "";
   let loginSubmitted = false;
   let loginSubmittedAtMs: number | null = null;
   let loginAttempts = 0;
+  let consentTabOpened = false;
   let turnstileStartedAtMs: number | null = null;
   let lastTurnstileClickAtMs: number | null = null;
   let turnstileClickAttempts = 0;
@@ -182,12 +184,12 @@ export async function authorizeGrokPkceInBrowser(
   await assertActive(options);
   options.logger.action("打开 Sub2API Grok PKCE 授权页面");
   try {
-    await options.page.goto(authorizationUrl, {
+    await page.goto(authorizationUrl, {
       waitUntil: "domcontentloaded",
       timeout: remainingNavigationTimeout(deadlineMs, now),
     });
   } catch {
-    const currentUrl = safePageUrl(options.page);
+    const currentUrl = safePageUrl(page);
     if (!isXaiAuthorizationProgressUrl(currentUrl)) {
       throw new GrokOAuthBrowserError(
         "navigation_failed",
@@ -199,7 +201,7 @@ export async function authorizeGrokPkceInBrowser(
 
   while (now() < deadlineMs) {
     await assertActive(options);
-    const currentUrl = options.page.url();
+    const currentUrl = page.url();
     const callback = parseAuthorizationCallback(
       currentUrl,
       redirectUri,
@@ -209,7 +211,7 @@ export async function authorizeGrokPkceInBrowser(
       options.logger.success("Grok PKCE 浏览器授权回调已获取");
       return callback;
     }
-    const snapshot = await readBrowserSnapshot(options.page);
+    const snapshot = await readBrowserSnapshot(page);
     const manualCode = parseManualAuthorizationCode(
       currentUrl,
       snapshot.manualAuthorizationCode,
@@ -226,6 +228,34 @@ export async function authorizeGrokPkceInBrowser(
         "Grok 登录凭据被拒绝",
       );
     }
+    // Cookie banner has priority over OAuth consent. Bare 允许/Allow is never
+    // considered a cookie action, so the consent button cannot be consumed here.
+    if (snapshot.cookieBannerVisible) {
+      logState("cookie-banner", "action", "关闭 Grok Cookie 提示");
+      const clicked = await clickExactAction(
+        page,
+        COOKIE_ACCEPT_LABELS,
+        remainingTimeout(deadlineMs, now),
+      );
+      if (clicked) {
+        await waitForNextState(page, deadlineMs, now, sleep, options);
+        continue;
+      }
+    }
+
+    if (snapshot.consentVisible) {
+      logState("consent", "action", "确认 Grok OAuth 授权");
+      const clicked = await clickExactAction(
+        page,
+        CONSENT_LABELS,
+        remainingTimeout(deadlineMs, now),
+      );
+      if (clicked) {
+        await waitForNextState(page, deadlineMs, now, sleep, options);
+        continue;
+      }
+    }
+
     if (snapshot.blocked) {
       options.logger.warn("Grok 授权页面被安全验证拦截");
       throw new GrokOAuthBrowserError(
@@ -234,72 +264,58 @@ export async function authorizeGrokPkceInBrowser(
       );
     }
 
-    // Cookie banner has priority over OAuth consent. Bare 允许/Allow is never
-    // considered a cookie action, so the consent button cannot be consumed here.
-    if (snapshot.cookieBannerVisible) {
-      logState("cookie-banner", "action", "关闭 Grok Cookie 提示");
-      const clicked = await clickExactAction(
-        options.page,
-        COOKIE_ACCEPT_LABELS,
-        remainingTimeout(deadlineMs, now),
-      );
-      if (clicked) {
-        await waitForNextState(options.page, deadlineMs, now, sleep, options);
-        continue;
-      }
-    }
-
-    if (snapshot.consentVisible) {
-      logState("consent", "action", "确认 Grok OAuth 授权");
-      const clicked = await clickExactAction(
-        options.page,
-        CONSENT_LABELS,
-        remainingTimeout(deadlineMs, now),
-      );
-      if (clicked) {
-        await waitForNextState(options.page, deadlineMs, now, sleep, options);
-        continue;
-      }
-    }
-
     if (snapshot.invalidAction) {
       logState("invalid-action", "warn", "Grok PKCE 授权页面状态失效，正在重新打开");
-      await options.page.goto(authorizationUrl, {
+      await page.goto(authorizationUrl, {
         waitUntil: "domcontentloaded",
         timeout: remainingNavigationTimeout(deadlineMs, now),
       }).catch(() => undefined);
-      await waitForNextState(options.page, deadlineMs, now, sleep, options);
+      await waitForNextState(page, deadlineMs, now, sleep, options);
       continue;
     }
 
     if (snapshot.accountRedirectVisible) {
-      logState("account-redirect", "action", "继续 Grok 账号授权");
-      await clickExactAction(
-        options.page,
-        CONTINUE_LABELS,
-        remainingTimeout(deadlineMs, now),
+      if (!consentTabOpened) {
+        logState(
+          "open-consent-tab",
+          "action",
+          loginSubmitted
+            ? "Grok 登录完成，新开 PKCE 授权确认页"
+            : "Grok 已登录，新开 PKCE 授权确认页",
+        );
+        page = await openGrokConsentTab(
+          page,
+          consentUrl,
+          remainingNavigationTimeout(deadlineMs, now),
+        );
+        consentTabOpened = true;
+        await waitForNextState(page, deadlineMs, now, sleep, options);
+        continue;
+      }
+
+      throw new GrokOAuthBrowserError(
+        "navigation_failed",
+        "Grok PKCE 授权确认页跳回账户中心",
       );
-      await waitForNextState(options.page, deadlineMs, now, sleep, options);
-      continue;
     }
 
     if (snapshot.emailInputVisible && !snapshot.passwordInputVisible) {
       logState("email", "action", "填写 Grok 登录邮箱");
       if (!snapshot.emailHasValue) {
         await typeLikeHuman(
-          options.page,
+          page,
           EMAIL_SELECTORS,
           email,
           remainingTimeout(deadlineMs, now),
-          inputTiming(options.page),
+          inputTiming(page),
         );
       }
       await clickExactAction(
-        options.page,
+        page,
         EMAIL_SUBMIT_LABELS,
         remainingTimeout(deadlineMs, now),
       );
-      await waitForNextState(options.page, deadlineMs, now, sleep, options);
+      await waitForNextState(page, deadlineMs, now, sleep, options);
       continue;
     }
 
@@ -307,11 +323,11 @@ export async function authorizeGrokPkceInBrowser(
       if (!snapshot.passwordHasValue) {
         logState("password", "action", "填写 Grok 登录密码");
         await typeLikeHuman(
-          options.page,
+          page,
           PASSWORD_SELECTORS,
           password,
           remainingTimeout(deadlineMs, now),
-          inputTiming(options.page),
+          inputTiming(page),
         );
       }
 
@@ -328,7 +344,7 @@ export async function authorizeGrokPkceInBrowser(
             turnstileStartedAtMs + MAX_TURNSTILE_WAIT_MS + 60000,
           );
         }
-        const frameState = await inspectGrokTurnstileFrameState(options.page);
+        const frameState = await inspectGrokTurnstileFrameState(page);
         const observedState: GrokTurnstileFrameState = frameState !== "absent"
           ? frameState
           : snapshot.turnstileFailed
@@ -354,7 +370,7 @@ export async function authorizeGrokPkceInBrowser(
           );
         if (shouldClick) {
           const clicked = await clickGrokTurnstile(
-            options.page,
+            page,
             remainingTimeout(deadlineMs, now),
           );
           lastTurnstileClickAtMs = now();
@@ -406,35 +422,35 @@ export async function authorizeGrokPkceInBrowser(
         }
         logState("login-submit", "action", "提交 Grok 登录");
         const clicked = await clickExactAction(
-          options.page,
+          page,
           LOGIN_LABELS,
           remainingTimeout(deadlineMs, now),
         );
         if (!clicked) {
-          await waitForNextState(options.page, deadlineMs, now, sleep, options);
+          await waitForNextState(page, deadlineMs, now, sleep, options);
           continue;
         }
         loginSubmitted = true;
         loginSubmittedAtMs = now();
         loginAttempts += 1;
       }
-      await waitForNextState(options.page, deadlineMs, now, sleep, options);
+      await waitForNextState(page, deadlineMs, now, sleep, options);
       continue;
     }
 
     if (snapshot.emailEntryVisible) {
       logState("email-entry", "action", "选择使用邮箱登录 Grok");
       await clickExactAction(
-        options.page,
+        page,
         EMAIL_ENTRY_LABELS,
         remainingTimeout(deadlineMs, now),
       );
-      await waitForNextState(options.page, deadlineMs, now, sleep, options);
+      await waitForNextState(page, deadlineMs, now, sleep, options);
       continue;
     }
 
     logState("waiting", "wait", "等待 Grok 授权页面进入下一步");
-    await waitForNextState(options.page, deadlineMs, now, sleep, options);
+    await waitForNextState(page, deadlineMs, now, sleep, options);
   }
 
   await assertActive(options);
@@ -462,6 +478,54 @@ function isXaiAuthorizationProgressUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function openGrokConsentTab(
+  page: AutomationPage,
+  consentUrl: string,
+  timeoutMs: number,
+): Promise<AutomationPage> {
+  const sourcePage = typeof page.__getTargetPage === "function"
+    ? page.__getTargetPage()
+    : page;
+  const context = typeof sourcePage.context === "function"
+    ? sourcePage.context()
+    : null;
+
+  // xAI takes the post-login tab to /account. The consent URL must therefore
+  // be opened in a separate tab rather than replacing that navigation.
+  if (!context || typeof context.newPage !== "function") {
+    await page.goto(consentUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    }).catch(() => {
+      throw new GrokOAuthBrowserError(
+        "navigation_failed",
+        "无法打开 Grok PKCE 授权确认页",
+      );
+    });
+    return page;
+  }
+
+  let consentPage: AutomationPage;
+  try {
+    consentPage = await context.newPage() as AutomationPage;
+    await consentPage.bringToFront?.().catch(() => undefined);
+    if (typeof page.__replaceTargetPage === "function") {
+      await page.__replaceTargetPage(consentPage);
+    }
+    await consentPage.goto(consentUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    });
+  } catch {
+    throw new GrokOAuthBrowserError(
+      "navigation_failed",
+      "无法打开 Grok PKCE 授权确认页",
+    );
+  }
+
+  return typeof page.__replaceTargetPage === "function" ? page : consentPage;
 }
 
 async function waitForTurnstileState(
@@ -727,6 +791,13 @@ function validateAuthorizationUrl(value: unknown): string {
       "Grok PKCE authorization URL 无效",
     );
   }
+}
+
+function toGrokConsentUrl(authorizationUrl: string): string {
+  const authorization = new URL(authorizationUrl);
+  const consent = new URL("https://accounts.x.ai/oauth2/consent");
+  consent.search = authorization.search;
+  return consent.toString();
 }
 
 function validateRedirectUri(value: unknown): string {

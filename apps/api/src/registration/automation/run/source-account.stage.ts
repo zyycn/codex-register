@@ -56,6 +56,16 @@ export async function releaseSourceAccountStage(params: {
   ) {
     return;
   }
+  if (params.identity.sourceAccount.disableOnFailure) {
+    const disabled = await params.providers.disableAccount({
+      providerId: params.identity.sourceAccount.source,
+      accountId: params.identity.sourceAccount.id,
+      runId: params.runId,
+    }).catch(() => false);
+    if (disabled) {
+      return;
+    }
+  }
   await params.providers.releaseAccount({
     providerId: params.identity.sourceAccount.source,
     accountId: params.identity.sourceAccount.id,

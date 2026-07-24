@@ -222,6 +222,7 @@ export interface AutomationIdentity {
     id: string;
     source: AutomationSource;
     secrets: Record<string, string>;
+    disableOnFailure?: boolean;
   };
 }
 

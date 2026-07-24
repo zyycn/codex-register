@@ -69,6 +69,10 @@ export class GrokAccountPoolService {
     return this.repository.releaseClaim(accountId, runId);
   }
 
+  disableClaim(accountId: string, runId: string): Promise<boolean> {
+    return this.repository.disableClaim(accountId, runId);
+  }
+
   updateAvailability(accountId: string, availability: string): Promise<boolean> {
     return this.repository.updateAvailability(accountId, availability);
   }

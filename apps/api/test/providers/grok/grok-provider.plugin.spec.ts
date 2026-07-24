@@ -1,18 +1,11 @@
 import { GrokProviderPlugin } from "../../../src/providers/grok/grok-provider.plugin";
 
 describe("GrokProviderPlugin credential completion", () => {
-  it("persists the OAuth credential before recording the API access probe", async () => {
+  it("persists the OAuth credential without automatically probing API access", async () => {
     const accounts = {
       saveOAuthCredential: jest.fn(async () => "account-1"),
-      updateApiAccessStatus: jest.fn(async () => true),
     };
-    const apiAccess = {
-      probe: jest.fn(async () => ({
-        status: "no-permission" as const,
-        message: "Grok Responses API returned 403: permission-denied",
-      })),
-    };
-    const plugin = new GrokProviderPlugin(accounts as any, apiAccess as any, {} as any);
+    const plugin = new GrokProviderPlugin(accounts as any, {} as any);
 
     await expect(plugin.save({
       source: "grok",
@@ -41,16 +34,10 @@ describe("GrokProviderPlugin credential completion", () => {
       },
     })).resolves.toEqual({ sourceAccountId: "account-1" });
 
-    expect(apiAccess.probe).toHaveBeenCalledWith({
+    expect(accounts.saveOAuthCredential).toHaveBeenCalledWith(expect.objectContaining({
       accessToken: "access-secret",
       baseUrl: "https://cli-chat-proxy.grok.com/v1",
-    });
-    expect(accounts.updateApiAccessStatus).toHaveBeenCalledWith("account-1", {
-      status: "no-permission",
-      message: "Grok Responses API returned 403: permission-denied",
-    });
-    expect(accounts.saveOAuthCredential.mock.invocationCallOrder[0])
-      .toBeLessThan(apiAccess.probe.mock.invocationCallOrder[0]!);
+    }));
   });
 
   it("routes saved Grok OAuth credentials to the selected delivery target", async () => {
@@ -58,7 +45,7 @@ describe("GrokProviderPlugin credential completion", () => {
       uploadSub2Api: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "sub2api" }),
       uploadCpr: jest.fn().mockResolvedValue({ ok: true, count: 1, message: "cpr" }),
     };
-    const plugin = new GrokProviderPlugin({} as any, {} as any, deliveries as any);
+    const plugin = new GrokProviderPlugin({} as any, deliveries as any);
     const snapshot = {
       source: "grok" as const,
       kind: "oauth" as const,

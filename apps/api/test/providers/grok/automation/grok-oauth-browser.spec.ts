@@ -282,6 +282,145 @@ describe("Grok OAuth browser approval", () => {
     expect(logs).not.toContain("Password-Secret!");
   });
 
+  it("opens the PKCE consent URL after account login before asking for consent", async () => {
+    const { page, clickedLabels } = buildPage([
+      {
+        snapshot: snapshot({
+          passwordInputVisible: true,
+          passwordHasValue: true,
+          turnstilePresent: true,
+          turnstileTokenLength: 100,
+        }),
+        buttons: ["Login"],
+      },
+      {
+        snapshot: snapshot({ accountRedirectVisible: true }),
+        url: "https://accounts.x.ai/account",
+      },
+      {
+        snapshot: snapshot({ consentVisible: true }),
+        buttons: ["Allow"],
+      },
+      {
+        snapshot: snapshot(),
+        url: "http://127.0.0.1:56121/callback?code=auth-code&state=expected-state",
+      },
+    ]);
+    const logger = buildLogger();
+
+    await authorizeGrokPkceInBrowser(baseOptions(page, logger).options);
+
+    expect(clickedLabels).toEqual(["Login", "Allow"]);
+    expect(page.goto).toHaveBeenCalledTimes(2);
+    expect(page.goto).toHaveBeenNthCalledWith(2,
+      "https://accounts.x.ai/oauth2/consent?client_id=test&state=expected-state",
+      expect.objectContaining({ waitUntil: "domcontentloaded" }),
+    );
+    expect(logger.action).toHaveBeenCalledWith("Grok 登录完成，新开 PKCE 授权确认页");
+  });
+
+  it("opens PKCE consent in a new tab after the login tab reaches the account center", async () => {
+    const { page: loginPage } = buildPage([
+      {
+        snapshot: snapshot({
+          passwordInputVisible: true,
+          passwordHasValue: true,
+          turnstilePresent: true,
+          turnstileTokenLength: 100,
+        }),
+        buttons: ["Login"],
+      },
+      {
+        snapshot: snapshot({ accountRedirectVisible: true }),
+        url: "https://accounts.x.ai/account",
+      },
+    ]);
+    const { page: consentPage, clickedLabels } = buildPage([
+      {
+        snapshot: snapshot({ consentVisible: true }),
+        buttons: ["Allow"],
+        url: "https://accounts.x.ai/oauth2/consent?state=expected-state",
+      },
+      {
+        snapshot: snapshot(),
+        url: "http://127.0.0.1:56121/callback?code=auth-code&state=expected-state",
+      },
+    ]);
+    const newPage = jest.fn(async () => consentPage);
+    const loginGoto = loginPage.goto;
+    const replaceTargetPage = jest.fn(async (nextPage: object) => {
+      Object.assign(loginPage, nextPage);
+    });
+    (loginPage as any).context = jest.fn(() => ({ newPage }));
+    (loginPage as any).__replaceTargetPage = replaceTargetPage;
+    const logger = buildLogger();
+
+    await authorizeGrokPkceInBrowser(baseOptions(loginPage, logger).options);
+
+    expect(newPage).toHaveBeenCalledTimes(1);
+    expect(replaceTargetPage).toHaveBeenCalledWith(consentPage);
+    expect(loginGoto).toHaveBeenCalledTimes(1);
+    expect(consentPage.goto).toHaveBeenCalledWith(
+      "https://accounts.x.ai/oauth2/consent?client_id=test&state=expected-state",
+      expect.objectContaining({ waitUntil: "domcontentloaded" }),
+    );
+    expect(clickedLabels).toEqual(["Allow"]);
+  });
+
+  it("fails instead of looping when the fresh PKCE consent tab returns to the account center", async () => {
+    const { page } = buildPage([
+      {
+        snapshot: snapshot({
+          passwordInputVisible: true,
+          passwordHasValue: true,
+          turnstilePresent: true,
+          turnstileTokenLength: 100,
+        }),
+        buttons: ["Login"],
+      },
+      {
+        snapshot: snapshot({ accountRedirectVisible: true }),
+        url: "https://accounts.x.ai/account",
+      },
+      {
+        snapshot: snapshot({ accountRedirectVisible: true }),
+        url: "https://accounts.x.ai/account",
+      },
+    ]);
+    const logger = buildLogger();
+
+    await expect(authorizeGrokPkceInBrowser(baseOptions(page, logger).options))
+      .rejects.toMatchObject({
+        code: "navigation_failed",
+        message: "Grok PKCE 授权确认页跳回账户中心",
+      });
+
+    expect(logger.action).not.toHaveBeenCalledWith("继续 Grok 账号授权");
+  });
+
+  it("confirms OAuth consent before treating page copy as a security block", async () => {
+    const { page, clickedLabels } = buildPage([
+      {
+        snapshot: snapshot({
+          consentVisible: true,
+          blocked: true,
+        }),
+        buttons: ["Allow"],
+      },
+      {
+        snapshot: snapshot(),
+        url: "http://127.0.0.1:56121/callback?code=auth-code&state=expected-state",
+      },
+    ]);
+    const logger = buildLogger();
+
+    await expect(authorizeGrokPkceInBrowser(baseOptions(page, logger).options))
+      .resolves.toMatchObject({ code: "auth-code" });
+
+    expect(clickedLabels).toEqual(["Allow"]);
+    expect(logger.warn).not.toHaveBeenCalledWith("Grok 授权页面被安全验证拦截");
+  });
+
   it("prioritizes the visible email input when the Japanese page heading still says email login", async () => {
     const { page, clickedLabels } = buildPage([
       {

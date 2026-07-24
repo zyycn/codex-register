@@ -91,6 +91,21 @@ export class ProviderRegistryService implements OnModuleInit {
     });
   }
 
+  async disableAccount(input: {
+    providerId: string;
+    accountId: string;
+    runId: string;
+  }): Promise<boolean> {
+    const plugin = this.requirePlugin(input.providerId);
+    if (!plugin.accountPool?.disable) {
+      return false;
+    }
+    return plugin.accountPool.disable({
+      accountId: input.accountId,
+      runId: input.runId,
+    });
+  }
+
   async saveCredential(snapshot: SourceCredentialSnapshot): Promise<{ sourceAccountId: string }> {
     const plugin = this.requirePlugin(snapshot.source);
     if (!plugin.credentialVault) {

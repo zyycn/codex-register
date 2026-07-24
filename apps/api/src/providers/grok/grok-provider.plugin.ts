@@ -14,7 +14,6 @@ import type {
   RegistrationProviderPlugin,
 } from "../../registration/providers/provider-plugin";
 import { RegistrationProvider } from "../../registration/providers/provider-plugin";
-import { GrokApiAccessProbeService } from "./infrastructure/access/grok-api-access-probe.service";
 import { GrokDeliveryService } from "./application/grok-delivery.service";
 
 @RegistrationProvider()
@@ -59,7 +58,6 @@ ProviderCredentialDelivery {
 
   constructor(
     private readonly accounts: GrokAccountPoolService,
-    private readonly apiAccess: GrokApiAccessProbeService,
     private readonly deliveries: GrokDeliveryService,
   ) {}
 
@@ -93,17 +91,19 @@ ProviderCredentialDelivery {
     return this.accounts.releaseClaim(input.accountId, input.runId);
   }
 
+  async disable(input: {
+    accountId: string;
+    runId: string;
+  }): Promise<boolean> {
+    return this.accounts.disableClaim(input.accountId, input.runId);
+  }
+
   async save(snapshot: SourceCredentialSnapshot): Promise<{ sourceAccountId: string }> {
     if (snapshot.source !== "grok" || snapshot.kind !== "oauth") {
       throw new Error(`Grok 凭据类型无效: ${snapshot.kind}`);
     }
     const credential = parseGrokOAuthSnapshot(snapshot);
     const sourceAccountId = await this.accounts.saveOAuthCredential(credential);
-    const apiAccess = await this.apiAccess.probe({
-      accessToken: credential.accessToken,
-      baseUrl: credential.baseUrl,
-    });
-    await this.accounts.updateApiAccessStatus(sourceAccountId, apiAccess);
     return { sourceAccountId };
   }
 

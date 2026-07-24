@@ -48,6 +48,10 @@ export interface ProviderAccountPool {
     accountId: string;
     runId: string;
   }): Promise<boolean>;
+  disable?(input: {
+    accountId: string;
+    runId: string;
+  }): Promise<boolean>;
 }
 
 export interface ProviderCredentialVault {

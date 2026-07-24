@@ -155,6 +155,24 @@ describe("GrokAccountPoolService", () => {
     handle.sqlite.close();
   });
 
+  it("disables a claimed account instead of returning it to the pool", async () => {
+    const { handle, service } = createService();
+    await service.importAccounts([{
+      email: "blocked@example.com",
+      password: "password-secret",
+    }]);
+
+    const claimed = await service.claimNextAccount("run-blocked");
+
+    expect(await service.disableClaim(claimed!.id, "wrong-run")).toBe(false);
+    expect(await service.disableClaim(claimed!.id, "run-blocked")).toBe(true);
+    expect((await service.list({ search: "blocked@example.com" })).items[0]).toEqual(expect.objectContaining({
+      availability: "disabled",
+    }));
+    expect(await service.claimNextAccount("run-next")).toBeNull();
+    handle.sqlite.close();
+  });
+
   it("releases a claimed account when its registration run is terminal", async () => {
     const { handle, service } = createService();
     await service.importAccounts([{
