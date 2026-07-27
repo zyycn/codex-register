@@ -7,9 +7,7 @@ describe("CprImportService", () => {
 
   it("imports xAI OAuth documents through the provider-aware CPR endpoint", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(revisionResponse(7))
       .mockResolvedValueOnce(importResponse({
-        configRevision: 8,
         importedCount: 1,
         accountIds: ["xai-account"],
       }));
@@ -47,31 +45,26 @@ describe("CprImportService", () => {
       attempted: true,
       ok: true,
       imported: 1,
-      configRevision: 8,
       provider: "xai",
       credentialKind: "oauth",
     }));
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cpr.example.com/api/admin/accounts?page=1&pageSize=1");
-    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://cpr.example.com/api/admin/accounts/import");
-    const request = requestBody(fetchMock, 1);
-    expect(request).toEqual(expect.objectContaining({
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cpr.example.com/api/admin/accounts/import");
+    const request = requestBody(fetchMock, 0);
+    expect(request).toEqual({
       provider: "xai",
-      expectedConfigRevision: 7,
       data: expect.objectContaining({
-        type: "external-account-bundle",
+        type: "sub2api-data",
         version: 1,
         proxies: [],
       }),
-    }));
-    expect((request.data as any).accounts[0].priority).toBe(1);
+    });
+    expect((request.data as any).accounts[0].priority).toBe(0);
   });
 
   it("normalizes a CPR import endpoint behind a development proxy", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(revisionResponse(9))
       .mockResolvedValueOnce(importResponse({
-        configRevision: 10,
         importedCount: 1,
         accountIds: ["xai-proxied"],
       }));
@@ -87,16 +80,13 @@ describe("CprImportService", () => {
       },
     });
 
-    expect(result).toEqual(expect.objectContaining({ ok: true, configRevision: 10 }));
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts?page=1&pageSize=1");
-    expect(fetchMock.mock.calls[1]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts/import");
+    expect(result).toEqual(expect.objectContaining({ ok: true }));
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts/import");
   });
 
   it("imports OpenAI OAuth with CPR account and user identity fields", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(revisionResponse(11))
       .mockResolvedValueOnce(importResponse({
-        configRevision: 12,
         importedCount: 1,
         accountIds: ["openai-oauth"],
       }));
@@ -123,10 +113,9 @@ describe("CprImportService", () => {
       provider: "openai",
       credentialKind: "oauth",
     }));
-    const request = requestBody(fetchMock, 1);
+    const request = requestBody(fetchMock, 0);
     expect(request).toEqual(expect.objectContaining({
       provider: "openai",
-      expectedConfigRevision: 11,
     }));
     expect((request.data as any).accounts[0]).toEqual(expect.objectContaining({
       platform: "openai",
@@ -141,9 +130,7 @@ describe("CprImportService", () => {
 
   it("imports OpenAI Agent Identity as its own CPR credential kind", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(revisionResponse(21))
       .mockResolvedValueOnce(importResponse({
-        configRevision: 22,
         importedCount: 1,
         accountIds: ["openai-agent"],
       }));
@@ -168,7 +155,7 @@ describe("CprImportService", () => {
       provider: "openai",
       credentialKind: "agent-identity",
     }));
-    const request = requestBody(fetchMock, 1);
+    const request = requestBody(fetchMock, 0);
     expect((request.data as any).accounts[0]).toEqual(expect.objectContaining({
       auth_mode: "agentIdentity",
       agent_identity: expect.objectContaining({
@@ -180,16 +167,13 @@ describe("CprImportService", () => {
     }));
   });
 
-  it("reloads configRevision and retries when another CPR mutation wins", async () => {
+  it("retries a transient account import conflict without a revision preflight", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(revisionResponse(31))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: 40901, message: "revision conflict", data: {} }), {
         status: 409,
         headers: { "Content-Type": "application/json" },
       }))
-      .mockResolvedValueOnce(revisionResponse(32))
       .mockResolvedValueOnce(importResponse({
-        configRevision: 33,
         importedCount: 1,
         accountIds: ["openai-retried"],
       }));
@@ -207,9 +191,9 @@ describe("CprImportService", () => {
     });
 
     expect(result.ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(requestBody(fetchMock, 1).expectedConfigRevision).toBe(31);
-    expect(requestBody(fetchMock, 3).expectedConfigRevision).toBe(32);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(requestBody(fetchMock, 0)).toEqual(requestBody(fetchMock, 1));
+    expect(requestBody(fetchMock, 0)).not.toHaveProperty("expectedConfigRevision");
   });
 });
 
@@ -221,24 +205,7 @@ function config(apiUrl: string) {
   };
 }
 
-function revisionResponse(configRevision: number): Response {
-  return new Response(JSON.stringify({
-    code: 0,
-    message: "ok",
-    data: {
-      configRevision,
-      items: [],
-      page: { page: 1, pageSize: 1, total: 0, totalPages: 0 },
-      summary: {},
-    },
-  }), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
 function importResponse(data: {
-  configRevision: number;
   importedCount: number;
   accountIds: string[];
 }): Response {

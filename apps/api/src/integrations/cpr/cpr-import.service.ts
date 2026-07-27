@@ -35,7 +35,6 @@ export type CprImportResult = {
   syncStatus?: "uploaded" | "failed";
   statusCode?: number;
   imported?: number;
-  configRevision?: number;
   accountIds?: string[];
   provider?: "xai" | "openai";
   credentialKind?: "oauth" | "agent-identity";
@@ -63,14 +62,10 @@ export class CprImportService {
     return this.importDocument({
       provider: "xai",
       credentialKind: "oauth",
-      document: this.toXaiOAuthDocument(params.document),
+      document: params.document,
       config: params.config,
       force: params.force,
     });
-  }
-
-  toXaiOAuthDocument(document: Record<string, unknown>): Record<string, unknown> {
-    return buildXaiOAuthDocument(document);
   }
 
   importOpenAiOAuth(params: {
@@ -123,17 +118,11 @@ export class CprImportService {
     const headers = cprHeaders(config.adminKey, baseUrl);
     for (let attempt = 1; attempt <= DEFAULT_IMPORT_ATTEMPTS; attempt += 1) {
       try {
-        const revisionResult = await fetchCprConfigRevision(baseUrl, headers);
-        if (!revisionResult.ok) {
-          return failedResult(params, revisionResult.message, revisionResult.statusCode);
-        }
-
         const response = await fetchWithTimeout(`${baseUrl}/api/admin/accounts/import`, {
           method: "POST",
           headers,
           body: JSON.stringify({
             provider: params.provider,
-            expectedConfigRevision: revisionResult.configRevision,
             data: params.document,
           }),
         });
@@ -157,7 +146,6 @@ export class CprImportService {
           syncStatus: "uploaded",
           statusCode: response.status,
           imported: parsed.imported,
-          configRevision: parsed.configRevision,
           accountIds: parsed.accountIds,
           provider: params.provider,
           credentialKind: params.credentialKind,
@@ -172,29 +160,6 @@ export class CprImportService {
 
     return failedResult(params, "CPR 导入失败：重试次数耗尽");
   }
-}
-
-function buildXaiOAuthDocument(document: Record<string, unknown>): Record<string, unknown> {
-  const accounts = Array.isArray(document.accounts)
-    ? document.accounts.map((value) => {
-      const account = readObject(value);
-      if (!account) {
-        return value;
-      }
-      return {
-        ...account,
-        concurrency: Math.max(1, Math.round(Number(account.concurrency) || 1)),
-        priority: Math.max(1, Math.round(Number(account.priority) || 1)),
-      };
-    })
-    : [];
-  return {
-    type: "external-account-bundle",
-    version: 1,
-    exported_at: normalizeExportedAt(document.exported_at),
-    proxies: [],
-    accounts,
-  };
 }
 
 function buildOpenAiOAuthDocument(credential: CprOpenAiOAuthSnapshot): Record<string, unknown> {
@@ -245,34 +210,9 @@ function buildOpenAiAgentIdentityDocument(
   };
 }
 
-async function fetchCprConfigRevision(
-  baseUrl: string,
-  headers: Record<string, string>,
-): Promise<{ ok: true; configRevision: number } | { ok: false; message: string; statusCode?: number }> {
-  const response = await fetchWithTimeout(`${baseUrl}/api/admin/accounts?page=1&pageSize=1`, {
-    method: "GET",
-    headers,
-  });
-  if (!response.ok) {
-    return {
-      ok: false,
-      message: await extractResponseMessage(response, `读取 CPR revision 失败: HTTP ${response.status}`),
-      statusCode: response.status,
-    };
-  }
-  const envelope = readObject(await readJsonResponse(response));
-  const data = readObject(envelope?.data) ?? envelope;
-  const configRevision = Math.round(Number(data?.configRevision ?? data?.config_revision));
-  if (!Number.isSafeInteger(configRevision) || configRevision <= 0) {
-    return { ok: false, message: "CPR 未返回有效的 configRevision" };
-  }
-  return { ok: true, configRevision };
-}
-
 function parseCprImportResponse(payload: unknown): {
   ok: boolean;
   imported: number;
-  configRevision: number;
   accountIds: string[];
   message: string;
 } {
@@ -280,7 +220,6 @@ function parseCprImportResponse(payload: unknown): {
   const data = readObject(envelope?.data) ?? envelope;
   const code = Number(envelope?.code ?? 0);
   const imported = Math.max(0, Math.round(Number(data?.importedCount ?? data?.imported_count ?? 0) || 0));
-  const configRevision = Math.max(0, Math.round(Number(data?.configRevision ?? data?.config_revision ?? 0) || 0));
   const rawAccountIds = data?.accountIds ?? data?.account_ids;
   const accountIds = Array.isArray(rawAccountIds)
     ? rawAccountIds
@@ -291,12 +230,11 @@ function parseCprImportResponse(payload: unknown): {
     return {
       ok: false,
       imported,
-      configRevision,
       accountIds,
       message: String(envelope?.message || "CPR 导入未生效").trim(),
     };
   }
-  return { ok: true, imported, configRevision, accountIds, message: "" };
+  return { ok: true, imported, accountIds, message: "" };
 }
 
 function cprHeaders(adminKey: string, baseUrl: string): Record<string, string> {
@@ -316,11 +254,6 @@ function resolveCprBaseUrl(apiUrl: string): string {
   }
   const baseUrl = value.slice(0, -suffix.length);
   return baseUrl.endsWith("/api") ? baseUrl.slice(0, -"/api".length) : baseUrl;
-}
-
-function normalizeExportedAt(value: unknown): string {
-  const parsed = Date.parse(String(value || ""));
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date().toISOString();
 }
 
 function extractOpenAiAuthClaim(token: string): Record<string, unknown> {

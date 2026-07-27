@@ -171,7 +171,7 @@ describe("Grok Sub2API serializer", () => {
 });
 
 describe("Grok credential delivery adapter", () => {
-  it("exports the CPR xAI OAuth document selected by the delivery target", async () => {
+  it("exports the provider-owned xAI OAuth document selected by the delivery target", async () => {
     const accounts = {
       listValidOAuthCredentials: jest.fn().mockResolvedValue([{
         accountId: "grok-account",
@@ -187,30 +187,21 @@ describe("Grok credential delivery adapter", () => {
         headersJson: "{}",
       }]),
     };
-    const cpr = {
-      toXaiOAuthDocument: jest.fn((document: Record<string, unknown>) => ({
-        ...document,
-        type: "external-account-bundle",
-      })),
-    };
     const adapter = new GrokCredentialDeliveryAdapter(
       accounts as any,
       {} as any,
-      cpr as any,
+      {} as any,
       {} as any,
     );
 
     const result = await adapter.exportCpr({ accountIds: ["grok-account"] });
 
     expect(result).toEqual(expect.objectContaining({
-      type: "external-account-bundle",
+      type: "sub2api-data",
       accounts: [expect.objectContaining({
         platform: "grok",
         priority: 1,
       })],
-    }));
-    expect(cpr.toXaiOAuthDocument).toHaveBeenCalledWith(expect.objectContaining({
-      type: "sub2api-data",
     }));
   });
 

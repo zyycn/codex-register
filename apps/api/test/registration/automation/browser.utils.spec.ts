@@ -5,6 +5,7 @@ import {
   createRunId,
   buildLaunchArgs,
   buildInvisibleBrowserEnv,
+  isCloudflareChallengePage,
   isOpenAiErrorPage,
   isCloudflareChallengeUrl,
   isRetryableBrowserLaunchError,
@@ -138,6 +139,40 @@ describe("waitForCloudflareClear", () => {
   it("recognizes Cloudflare clearance token URLs as challenge transitions", () => {
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=abc")).toBe(true);
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?foo=bar")).toBe(false);
+  });
+
+  it("treats a real Turnstile response as clear even while the iframe remains mounted", async () => {
+    const previousDocument = globalThis.document;
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: { innerText: "Please verify you are human" },
+        title: "Cloudflare",
+        querySelectorAll: (selector: string) => {
+          if (selector.includes("cf-turnstile-response")) {
+            return [{ value: "t".repeat(80) }];
+          }
+          return [{
+            getAttribute: (name: string) => name === "src"
+              ? "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile"
+              : "",
+          }];
+        },
+      },
+    });
+    const page = {
+      url: () => "https://auth.openai.com/log-in?__cf_chl_rt_tk=stale",
+      evaluate: async (callback: () => string) => callback(),
+    };
+
+    try {
+      await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: previousDocument,
+      });
+    }
   });
 
   it("rechecks clearance at the timeout edge before logging incomplete Cloudflare clearance", async () => {

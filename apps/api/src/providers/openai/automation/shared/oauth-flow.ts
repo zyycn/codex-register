@@ -418,7 +418,12 @@ export async function runOAuthFlow({
       timeoutMs: 5000,
       postIdleDelayMs: resolveFlowDelayMs(oauthPage),
     });
-    await waitForCloudflareClear(oauthPage, oauthTimeoutMs, logger, "OAuth");
+    await ensureOAuthCloudflareCheckpoint(
+      oauthPage,
+      oauthTimeoutMs,
+      logger,
+      "OAuth 初始页面",
+    );
     await saveScreenshot(oauthPage, artifactsDir, "11-oauth-opened");
 
     let deadline = Date.now() + oauthTimeoutMs;
@@ -442,6 +447,18 @@ export async function runOAuthFlow({
         deadline = Date.now() + oauthTimeoutMs;
       }
 
+      // 状态探测和具体操作之间也可能被 Cloudflare 接管。先处理挑战并
+      // 重新探测页面，不能拿挑战前的 state 继续填写或提交旧表单。
+      if (await ensureOAuthCloudflareCheckpoint(
+        oauthPage,
+        remainingOAuthDeadlineMs(deadline),
+        logger,
+        `OAuth ${state} 步骤前`,
+      )) {
+        deadline = Date.now() + oauthTimeoutMs;
+        continue;
+      }
+
       const next = await handleOAuthState({
         state,
         oauthPage,
@@ -457,6 +474,18 @@ export async function runOAuthFlow({
       stepIndex = next.stepIndex;
       if (next.action === "break") {
         break;
+      }
+
+      // 每个状态步骤结束后再次检查。这样邮箱、密码、OTP、手机号、资料和
+      // 授权确认任一步触发 Turnstile 时，下一步都只会在真实放行后执行。
+      if (await ensureOAuthCloudflareCheckpoint(
+        oauthPage,
+        remainingOAuthDeadlineMs(deadline),
+        logger,
+        `OAuth ${state} 步骤后`,
+      )) {
+        deadline = Date.now() + oauthTimeoutMs;
+        continue;
       }
       if (next.action === "continue") {
         deadline = Date.now() + oauthTimeoutMs;
@@ -1394,6 +1423,7 @@ export const __test__ = {
   waitForOAuthPhoneOtpSubmissionTransition,
   handleOAuthPhoneVerificationState,
   handleOAuthConsentState,
+  ensureOAuthCloudflareCheckpoint,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -1493,13 +1523,47 @@ async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promis
 }
 
 async function handleOAuthCloudflareState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await waitForCloudflareClear(
+  await ensureOAuthCloudflareCheckpoint(
     params.oauthPage,
     Math.min(params.oauthTimeoutMs, OAUTH_CLOUDFLARE_WAIT_MS),
     params.logger,
     "OAuth",
   );
   return { action: "continue", stepIndex: params.stepIndex };
+}
+
+/**
+ * 在 OpenAI 状态机的步骤边界确认 Cloudflare 已真正放行。
+ *
+ * 返回 true 表示本次处理过挑战，调用方必须重新识别页面状态；返回 false
+ * 表示当前没有挑战，可继续执行本步骤。挑战在预算内仍未消失则直接失败，
+ * 绝不在验证页上沿用旧页面状态继续填表或提交。
+ */
+async function ensureOAuthCloudflareCheckpoint(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger: RunLogger,
+  label: string,
+): Promise<boolean> {
+  await assertPageNotStopped(page);
+  if (!(await isCloudflareChallengePage(page))) {
+    return false;
+  }
+
+  const waitMs = Math.min(
+    OAUTH_CLOUDFLARE_WAIT_MS,
+    Math.max(1000, Number(timeoutMs) || 0),
+  );
+  const cleared = await waitForCloudflareClear(page, waitMs, logger, label).catch(() => false);
+  if (cleared || !(await isCloudflareChallengePage(page))) {
+    return true;
+  }
+
+  throw new Error(`${label} Cloudflare 人机验证未在 ${waitMs}ms 内通过`);
+}
+
+function remainingOAuthDeadlineMs(deadline: number): number {
+  return Math.max(1000, deadline - Date.now());
 }
 
 async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {

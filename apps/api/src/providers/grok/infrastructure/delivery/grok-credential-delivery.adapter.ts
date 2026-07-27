@@ -44,7 +44,7 @@ export class GrokCredentialDeliveryAdapter implements GrokCredentialDeliveryPort
     const payload = serializeGrokOAuthBatchToSub2Api(rows.map(toSerializableCredential), {
       priority: 1,
     });
-    return this.cpr.toXaiOAuthDocument(payload as unknown as Record<string, unknown>);
+    return payload as unknown as Record<string, unknown>;
   }
 
   async uploadSub2Api(selection: GrokAccountSelection): Promise<GrokDeliveryUploadResult> {

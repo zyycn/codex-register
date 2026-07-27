@@ -37,7 +37,7 @@ import {
   waitForOAuthOtpSubmissionTransition,
   waitForOAuthPhoneCodeReady,
 } from "../../../../../src/providers/openai/automation/shared/oauth-flow";
-import { isCloudflareChallengePage, isCloudflareChallengeUrl, recordPageSnapshot, resolveFlowDelayMs, saveScreenshot, typeLikeHuman } from "../../../../../src/registration/automation/browser.utils";
+import { isCloudflareChallengePage, isCloudflareChallengeUrl, recordPageSnapshot, resolveFlowDelayMs, saveScreenshot, typeLikeHuman, waitForCloudflareClear } from "../../../../../src/registration/automation/browser.utils";
 import { SmsResendCooldownError } from "../../../../../src/registration/automation/sms/provider";
 
 const asOAuthPage = <T extends object>(page: T) => {
@@ -48,6 +48,7 @@ const mockedResolveFlowDelayMs = jest.mocked(resolveFlowDelayMs);
 const mockedTypeLikeHuman = jest.mocked(typeLikeHuman);
 const mockedRecordPageSnapshot = jest.mocked(recordPageSnapshot);
 const mockedSaveScreenshot = jest.mocked(saveScreenshot);
+const mockedWaitForCloudflareClear = jest.mocked(waitForCloudflareClear);
 
 const testGlobals = globalThis as Record<string, unknown>;
 
@@ -510,6 +511,65 @@ describe("detectOAuthPageState", () => {
         consentPathFragment: "/consent",
       }),
     ).resolves.toBe("account_deactivated");
+  });
+});
+
+describe("ensureOAuthCloudflareCheckpoint", () => {
+  it("clears a challenge and requires the state machine to re-detect the page", async () => {
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+    const page = {
+      url: () => "https://auth.openai.com/log-in",
+      __assertNotStopped: jest.fn(async () => undefined),
+    };
+
+    jest.mocked(isCloudflareChallengePage).mockClear();
+    mockedWaitForCloudflareClear.mockClear();
+    jest.mocked(isCloudflareChallengePage)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false);
+    mockedWaitForCloudflareClear.mockResolvedValueOnce(true);
+
+    await expect(oauthFlowTestExports.ensureOAuthCloudflareCheckpoint(
+      asOAuthPage(page),
+      120_000,
+      logger as never,
+      "OAuth 邮箱步骤前",
+    )).resolves.toBe(true);
+
+    expect(mockedWaitForCloudflareClear).toHaveBeenCalledWith(
+      page,
+      60_000,
+      logger,
+      "OAuth 邮箱步骤前",
+    );
+    expect(page.__assertNotStopped).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when Cloudflare remains active after its step budget", async () => {
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+    const page = {
+      url: () => "https://auth.openai.com/log-in",
+    };
+
+    jest.mocked(isCloudflareChallengePage).mockClear();
+    mockedWaitForCloudflareClear.mockClear();
+    jest.mocked(isCloudflareChallengePage)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true);
+    mockedWaitForCloudflareClear.mockResolvedValueOnce(false);
+
+    await expect(oauthFlowTestExports.ensureOAuthCloudflareCheckpoint(
+      asOAuthPage(page),
+      500,
+      logger as never,
+      "OAuth 密码步骤后",
+    )).rejects.toThrow("OAuth 密码步骤后 Cloudflare 人机验证未在 1000ms 内通过");
   });
 });
 

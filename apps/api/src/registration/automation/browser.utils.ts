@@ -1402,14 +1402,22 @@ function delay(timeoutMs: number): Promise<void> {
 export async function isCloudflareChallengePage(
   page: Pick<AutomationPage, "evaluate"> & { url?: () => string },
 ): Promise<boolean> {
-  if (isCloudflareChallengeUrl(safePageUrl(page))) {
-    return true;
-  }
+  const challengeUrl = isCloudflareChallengeUrl(safePageUrl(page));
 
-  return page.evaluate(() => {
+  const pageState = await page.evaluate(() => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const bodyText = normalize(document.body?.innerText || "");
     const title = normalize(document.title || "");
+    const hasTurnstileResponse = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']",
+    )).some((response) => String(response.value || "").trim().length >= 80);
+
+    // Turnstile 成功后 iframe 有时仍会短暂保留在页面中。此时必须以
+    // Cloudflare 写入的真实 response 为准，避免把已经放行的页面继续当成挑战页。
+    if (hasTurnstileResponse) {
+      return "solved";
+    }
+
     const hasIframe = Array.from(document.querySelectorAll("iframe")).some((iframe) => {
       const src = normalize(iframe.getAttribute("src") || "");
       const titleValue = normalize(iframe.getAttribute("title") || "");
@@ -1419,7 +1427,7 @@ export async function isCloudflareChallengePage(
     });
 
     if (hasIframe) {
-      return true;
+      return "challenge";
     }
 
     const cloudflarePatterns = [
@@ -1430,8 +1438,15 @@ export async function isCloudflareChallengePage(
       "cloudflare",
       "turnstile",
     ];
-    return cloudflarePatterns.some((pattern) => bodyText.includes(pattern) || title.includes(pattern));
-  }).catch(() => false);
+    return cloudflarePatterns.some((pattern) => bodyText.includes(pattern) || title.includes(pattern))
+      ? "challenge"
+      : "clear";
+  }).catch(() => "unknown");
+
+  if (pageState === "solved") {
+    return false;
+  }
+  return pageState === "challenge" || challengeUrl;
 }
 
 export function isCloudflareChallengeUrl(rawUrl: string): boolean {

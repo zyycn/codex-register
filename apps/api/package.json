@@ -23,7 +23,7 @@
     "better-sqlite3": "^12.11.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
-    "cloakbrowser": "^0.4.10",
+    "cloakbrowser": "^0.5.1",
     "dayjs": "^1.11.21",
     "drizzle-orm": "^0.45.2",
     "http-proxy": "^1.18.1",
