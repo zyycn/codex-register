@@ -17,6 +17,8 @@ const SMSBOWER_REQUEST_TIMEOUT_MS = 15000;
 const SMSBOWER_REQUEST_RETRY_ATTEMPTS = 3;
 const SMSBOWER_REQUEST_RETRY_BASE_DELAY_MS = 1000;
 const SMSBOWER_REQUEST_RETRY_MAX_DELAY_MS = 5000;
+const SMSBOWER_GET_NUMBER_NO_NUMBERS_ATTEMPTS = 10;
+const SMSBOWER_GET_NUMBER_NO_NUMBERS_RETRY_DELAY_MS = 1000;
 const SMSBOWER_RESEND_INTERVAL_MS = 60 * 1000;
 const SMSBOWER_MAX_RESEND_ATTEMPTS = 3;
 const SMSBOWER_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 125 * 1000;
@@ -685,6 +687,42 @@ function buildNumberRequestQuery(options: SmsBowerNumberRequestOptions): Record<
   };
 }
 
+async function requestNumberWithNoNumbersRetry(
+  config: SmsBowerProviderConfig,
+  options: SmsBowerNumberRequestOptions,
+  maxNoNumbersAttempts = SMSBOWER_GET_NUMBER_NO_NUMBERS_ATTEMPTS,
+): Promise<unknown> {
+  const maxAttempts = Math.max(1, Math.floor(maxNoNumbersAttempts));
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(options));
+    } catch (error) {
+      if (!isNoNumbersSmsBowerApiError(error)) {
+        throw error;
+      }
+      lastError = error;
+      if (attempt >= maxAttempts) {
+        break;
+      }
+      config.logger?.warn(`${providerLabel(config)} getNumber 暂无号码，准备重试`, {
+        attempt,
+        maxAttempts,
+        delayMs: SMSBOWER_GET_NUMBER_NO_NUMBERS_RETRY_DELAY_MS,
+        service: ensureServiceConfigured(options),
+        country: ensureCountryConfigured(options),
+        minPrice: resolveMinPrice(options) ?? null,
+        maxPrice: resolveMaxPrice(options) ?? null,
+        providerIds: options.providerIds ?? "",
+        message: formatSmsBowerError(error),
+      });
+      await delay(SMSBOWER_GET_NUMBER_NO_NUMBERS_RETRY_DELAY_MS);
+    }
+  }
+
+  throw lastError;
+}
+
 function extractCountriesArray(payload: unknown): unknown[] {
   if (Array.isArray(payload)) {
     return payload;
@@ -794,7 +832,10 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
       });
       let payload: unknown;
       try {
-        payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(requestOptions));
+        const maxNoNumbersAttempts = !options.providerIds && requestOptions.providerIds
+          ? 1
+          : SMSBOWER_GET_NUMBER_NO_NUMBERS_ATTEMPTS;
+        payload = await requestNumberWithNoNumbersRetry(config, requestOptions, maxNoNumbersAttempts);
       } catch (error) {
         const shouldRetryWithoutProviderIds = !options.providerIds
           && requestOptions.providerIds
@@ -815,7 +856,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
           providerIds: requestOptions.providerIds,
           message: formatSmsBowerError(error),
         });
-        payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(fallbackOptions));
+        payload = await requestNumberWithNoNumbersRetry(config, fallbackOptions);
       }
       return normalizeActivation(payload, label);
     },

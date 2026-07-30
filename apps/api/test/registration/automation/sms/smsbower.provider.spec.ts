@@ -22,6 +22,12 @@ function jsonResponse(payload: unknown, ok = true, status = ok ? 200 : 500) {
   return textResponse(JSON.stringify(payload), ok, status);
 }
 
+async function flushPromises(count = 3): Promise<void> {
+  for (let index = 0; index < count; index += 1) {
+    await Promise.resolve();
+  }
+}
+
 describe("createSmsBowerProvider", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -148,6 +154,97 @@ describe("createSmsBowerProvider", () => {
       activationId: "act-46",
       phoneNumber: "15557654321",
     }));
+  });
+
+  it("retries GrizzlySMS getNumber NO_NUMBERS up to ten attempts", async () => {
+    jest.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        46: {
+          dr: {
+            price: 0.11,
+            count: 1913,
+          },
+        },
+      }));
+    for (let index = 0; index < 9; index += 1) {
+      mockedFetch.mockResolvedValueOnce(textResponse("NO_NUMBERS"));
+    }
+    mockedFetch.mockResolvedValueOnce(textResponse("ACCESS_NUMBER:act-46:15557654321"));
+
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    const provider = createSmsBowerProvider({ apiKey: "key-1", label: "GrizzlySMS", logger: logger as any });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "dr",
+      country: 46,
+      maxPrice: 0.3,
+    });
+
+    await flushPromises();
+    for (let index = 0; index < 9; index += 1) {
+      await jest.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+    }
+
+    await expect(activationPromise).resolves.toEqual(expect.objectContaining({
+      activationId: "act-46",
+      phoneNumber: "15557654321",
+    }));
+    const getNumberCalls = mockedFetch.mock.calls.filter(([input]) => (
+      new URL(String(input)).searchParams.get("action") === "getNumber"
+    ));
+    expect(getNumberCalls).toHaveLength(10);
+    expect(logger.warn).toHaveBeenCalledTimes(9);
+    expect(logger.warn).toHaveBeenLastCalledWith("GrizzlySMS getNumber 暂无号码，准备重试", expect.objectContaining({
+      attempt: 9,
+      maxAttempts: 10,
+      delayMs: 1000,
+      message: "GrizzlySMS getNumber 请求失败: NO_NUMBERS",
+    }));
+  });
+
+  it("fails GrizzlySMS getNumber only after ten NO_NUMBERS attempts", async () => {
+    jest.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        46: {
+          dr: {
+            price: 0.11,
+            count: 1913,
+          },
+        },
+      }));
+    for (let index = 0; index < 10; index += 1) {
+      mockedFetch.mockResolvedValueOnce(textResponse("NO_NUMBERS"));
+    }
+
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+    const provider = createSmsBowerProvider({ apiKey: "key-1", label: "GrizzlySMS", logger: logger as any });
+    const activationPromise = provider.requestPhoneNumber({
+      service: "dr",
+      country: 46,
+      maxPrice: 0.3,
+    });
+    const rejection = expect(activationPromise).rejects.toThrow("GrizzlySMS getNumber 请求失败: NO_NUMBERS");
+
+    await flushPromises();
+    for (let index = 0; index < 9; index += 1) {
+      await jest.advanceTimersByTimeAsync(1000);
+      await flushPromises();
+    }
+
+    await rejection;
+    const getNumberCalls = mockedFetch.mock.calls.filter(([input]) => (
+      new URL(String(input)).searchParams.get("action") === "getNumber"
+    ));
+    expect(getNumberCalls).toHaveLength(10);
+    expect(logger.warn).toHaveBeenCalledTimes(9);
   });
 
   it("falls back to price-only purchase when the selected SMSBower provider has no numbers", async () => {
