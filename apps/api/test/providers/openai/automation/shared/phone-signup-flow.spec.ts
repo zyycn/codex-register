@@ -39,7 +39,7 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.isReplacementReason("phone_account_already_exists" as any)).toBe(false);
   });
 
-  it("stops after one phone attempt and cancels the activation on SMS timeout", async () => {
+  it("cancels the activation on SMS timeout when no phone retry remains", async () => {
     const broker = {
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
       discardCurrentActivationForReplacement: jest.fn().mockResolvedValue(undefined),
@@ -68,12 +68,70 @@ describe("phone signup flow", () => {
       logger,
     })).resolves.toBe(false);
 
-    expect(phoneSignupTestExports.maxPhoneAttempts).toBe(1);
+    expect(phoneSignupTestExports.maxPhoneAttempts).toBe(3);
     expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_sms_timeout");
     expect(broker.discardCurrentActivationIfUnused).not.toHaveBeenCalled();
     expect(broker.discardCurrentActivationForReplacement).not.toHaveBeenCalled();
     expect(broker.markAsFailed).not.toHaveBeenCalled();
     expect(broker.completeCurrentActivation).not.toHaveBeenCalled();
+  });
+
+  it("allows a fresh phone attempt before an SMS code has been received", async () => {
+    const broker = {
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+    };
+    const page = {
+      evaluate: jest.fn().mockResolvedValue(""),
+      url: jest.fn().mockReturnValue("https://chatgpt.com/"),
+    };
+
+    await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
+      page: page as any,
+      context: { smsActivationBroker: broker } as any,
+      lease: {
+        activationId: "act-4",
+        phoneNumber: "14172605845",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+      error: new Error("手机号提交后未进入创建密码页: https://chatgpt.com/"),
+      smsCodeReceived: false,
+      allowPhoneReplacementRetry: true,
+      logger,
+    })).resolves.toBe(true);
+
+    expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_failed");
+  });
+
+  it("does not replace the phone number after an SMS code has been received", async () => {
+    const broker = {
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+    };
+    const page = {
+      evaluate: jest.fn().mockResolvedValue(""),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/contact-verification"),
+    };
+
+    await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
+      page: page as any,
+      context: { smsActivationBroker: broker } as any,
+      lease: {
+        activationId: "act-5",
+        phoneNumber: "14172605845",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+      error: new Error("验证码提交后页面停滞"),
+      smsCodeReceived: true,
+      allowPhoneReplacementRetry: true,
+      logger,
+    })).resolves.toBe(false);
+
+    expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_failed");
   });
 
   it("cancels the phone attempt when the page says SMS cannot be sent", async () => {

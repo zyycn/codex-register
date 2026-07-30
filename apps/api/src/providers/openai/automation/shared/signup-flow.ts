@@ -230,6 +230,7 @@ export async function runSignupFlow({
       page,
       context,
       artifactsDir,
+      startUrl,
       timeoutMs,
       logger,
       stepResults,

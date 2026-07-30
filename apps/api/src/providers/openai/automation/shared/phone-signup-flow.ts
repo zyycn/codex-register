@@ -14,7 +14,7 @@ import type { ActivationLease, SmsVerificationCode } from "../../../../registrat
 import { SmsCodeSendNotStartedError, SmsResendCooldownError } from "../../../../registration/automation/sms/provider";
 import type { AutomationIdentity, AutomationPage, RunLogger } from "../../../../registration/automation/automation.types";
 
-const PHONE_SIGNUP_MAX_PHONE_ATTEMPTS = 1;
+const PHONE_SIGNUP_MAX_PHONE_ATTEMPTS = 3;
 const PHONE_SIGNUP_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 180000;
 const PHONE_SIGNUP_SMS_CODE_WAIT_TIMEOUT_MS = 240000;
 const PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS = 60000;
@@ -26,6 +26,8 @@ const PHONE_SIGNUP_CLOUDFLARE_WAIT_MS = 90000;
 const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
 const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 15000;
+const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
+const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
 
 const PHONE_ENTRY_TEXTS = [
   "使用电话号码继续",
@@ -190,10 +192,24 @@ type PhoneSignupPageError = {
   text: string;
 };
 
+type PhoneSignupSubmitTarget = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  value: string;
+  name: string;
+  type: string;
+  tagName: string;
+  reason: string;
+};
+
 export async function runChatgptPhoneSignupFlow({
   page,
   context,
   artifactsDir,
+  startUrl = "https://chatgpt.com",
   timeoutMs,
   logger,
   stepResults,
@@ -201,6 +217,7 @@ export async function runChatgptPhoneSignupFlow({
   page: AutomationPage;
   context: AutomationIdentity;
   artifactsDir: string;
+  startUrl?: string;
   timeoutMs: number;
   logger: RunLogger;
   stepResults: SignupStepResult[];
@@ -213,12 +230,14 @@ export async function runChatgptPhoneSignupFlow({
     throw new Error("ChatGPT 手机号优先注册需要可用密码");
   }
 
-  await ensurePhoneSignupEntry(page, timeoutMs, logger);
-  stepResults.push(createStepResult(page, "open-phone-signup-entry", "navigate", false));
-  await saveScreenshot(page, artifactsDir, "02-phone-signup-entry");
-
   let lastError: unknown = null;
   for (let phoneAttempt = 1; phoneAttempt <= PHONE_SIGNUP_MAX_PHONE_ATTEMPTS; phoneAttempt += 1) {
+    await ensurePhoneSignupEntry(page, timeoutMs, logger);
+    stepResults.push(createStepResult(page, `open-phone-signup-entry-${phoneAttempt}`, "navigate", false));
+    await saveScreenshot(page, artifactsDir, phoneAttempt === 1
+      ? "02-phone-signup-entry"
+      : `02-phone-signup-entry-retry-${phoneAttempt}`);
+
     const lease = await acquirePhoneSignupLease(context);
     if (context.runId && context.email) {
       await broker.recordAttempt?.({
@@ -250,7 +269,9 @@ export async function runChatgptPhoneSignupFlow({
       stepResults.push(createStepResult(page, "fill-phone", "type", false));
       await clickSubmitExact(page, ["phone_number"], timeoutMs, logger, "Signup 手机号提交");
       stepResults.push(createStepResult(page, "submit-phone", "click", false));
-      await waitForPhonePasswordStep(page, timeoutMs, logger);
+      await waitForPhonePasswordStep(page, timeoutMs, logger, async () => {
+        await clickSubmitExact(page, ["phone_number"], timeoutMs, logger, "Signup 手机号提交重试");
+      });
       await saveScreenshot(page, artifactsDir, `03-phone-submitted-${phoneAttempt}`);
 
       await fillPasswordAndSubmit(page, context.password, timeoutMs, logger);
@@ -328,8 +349,17 @@ export async function runChatgptPhoneSignupFlow({
         lease,
         error,
         smsCodeReceived,
+        allowPhoneReplacementRetry: !smsCodeReceived && phoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
         logger,
       })) {
+        await openPhoneSignupRetryPage({
+          page,
+          startUrl,
+          artifactsDir,
+          timeoutMs,
+          logger,
+          nextPhoneAttempt: phoneAttempt + 1,
+        });
         continue;
       }
 
@@ -594,8 +624,70 @@ async function syncPhoneSignupPhoneNumber(
   }, phoneInput).catch(() => false);
 }
 
-async function waitForPhonePasswordStep(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
+async function openPhoneSignupRetryPage({
+  page,
+  startUrl,
+  artifactsDir,
+  timeoutMs,
+  logger,
+  nextPhoneAttempt,
+}: {
+  page: AutomationPage;
+  startUrl: string;
+  artifactsDir: string;
+  timeoutMs: number;
+  logger: RunLogger;
+  nextPhoneAttempt: number;
+}): Promise<void> {
+  await assertPageNotStopped(page);
+  const activePage = typeof page.__getTargetPage === "function" ? page.__getTargetPage() : page;
+  const replaceTargetPage = page.__replaceTargetPage;
+  const browserContext = typeof activePage.context === "function" ? activePage.context() : null;
+
+  if (browserContext && typeof browserContext.newPage === "function" && typeof replaceTargetPage === "function") {
+    const nextPage = await browserContext.newPage() as AutomationPage;
+    await nextPage.bringToFront?.().catch(() => undefined);
+    await replaceTargetPage(nextPage);
+    logger?.warn("手机号优先注册：换号重试已切换到新标签页", {
+      nextPhoneAttempt,
+      url: startUrl,
+    });
+  } else {
+    logger?.warn("手机号优先注册：无法新建标签页，改用当前页换号重试", {
+      nextPhoneAttempt,
+      url: startUrl,
+    });
+  }
+
+  logger?.action("手机号优先注册：换号后重新打开起始页面", {
+    nextPhoneAttempt,
+    url: startUrl,
+  });
+  await page.goto(startUrl, {
+    waitUntil: "domcontentloaded",
+    timeout: timeoutMs,
+  });
+  await waitForCloudflareClear(page, timeoutMs, logger, "PhoneSignup 换号重试首页");
+  await waitForPageSettled(page, timeoutMs, {
+    timeoutMs: 5000,
+    postIdleDelayMs: resolveFlowDelayMs(page),
+  }).catch(() => undefined);
+  await saveScreenshot(page, artifactsDir, `01-opened-phone-retry-${nextPhoneAttempt}`).catch(() => undefined);
+  logger?.success("手机号优先注册：换号重试首页已打开", {
+    nextPhoneAttempt,
+    url: page.url(),
+  });
+}
+
+async function waitForPhonePasswordStep(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger: RunLogger,
+  retrySubmit?: () => Promise<void>,
+): Promise<void> {
   const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS);
+  let nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
+  let submitRetryAttempts = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const pageError = await readPhoneSignupPageError(page);
@@ -611,6 +703,27 @@ async function waitForPhonePasswordStep(page: AutomationPage, timeoutMs: number,
     }
     if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 创建密码页")) {
       continue;
+    }
+    if (
+      retrySubmit
+      && submitRetryAttempts < PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS
+      && Date.now() >= nextSubmitRetryAt
+      && await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)
+    ) {
+      submitRetryAttempts += 1;
+      logger?.warn("手机号提交后仍停留在手机号页，重试点击继续", {
+        retryAttempt: submitRetryAttempts,
+        maxRetryAttempts: PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS,
+        url: page.url(),
+      });
+      await retrySubmit().catch((error) => {
+        logger?.warn("手机号提交重试点击失败，继续等待页面状态", {
+          retryAttempt: submitRetryAttempts,
+          message: errorMessage(error),
+          url: page.url(),
+        });
+      });
+      nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
@@ -855,6 +968,7 @@ async function handleRetryablePhoneSignupError({
   lease,
   error,
   smsCodeReceived,
+  allowPhoneReplacementRetry = false,
   logger,
 }: {
   page: AutomationPage;
@@ -862,6 +976,7 @@ async function handleRetryablePhoneSignupError({
   lease: ActivationLease;
   error: unknown;
   smsCodeReceived: boolean;
+  allowPhoneReplacementRetry?: boolean;
   logger: RunLogger;
 }): Promise<boolean> {
   const broker = context.smsActivationBroker;
@@ -872,39 +987,56 @@ async function handleRetryablePhoneSignupError({
   const pageError = await readPhoneSignupPageError(page).catch(() => ({ reason: "", text: "" }) as PhoneSignupPageError);
   const reason = pageError.reason || classifyPhoneSignupError(error);
   const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+  const canRetryWithReplacement = allowPhoneReplacementRetry && !smsCodeReceived;
+  const retryOrStopText = canRetryWithReplacement ? "准备换号重试" : "终止任务";
+  const logReplacementRetry = (fallbackReason: string) => {
+    if (!canRetryWithReplacement) {
+      return;
+    }
+    logger?.warn("手机号优先注册验证码获取前失败，准备换号并新标签重试", {
+      activationId: lease.activationId,
+      phoneNumber: phoneNumber,
+      reason: reason || fallbackReason,
+      message: errorMessage(error),
+      url: page.url(),
+    });
+  };
 
   if (error instanceof SmsResendCooldownError) {
-    logger?.warn("手机号优先注册短信 resend 冷却中，取消当前号码并终止任务", {
+    logger?.warn(`手机号优先注册短信 resend 冷却中，取消当前号码并${retryOrStopText}`, {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       retryAfterSeconds: error.retryAfterSeconds,
     });
     await broker.discardAndCancelCurrentActivation("sms_resend_cooldown").catch(() => undefined);
-    return false;
+    logReplacementRetry("sms_resend_cooldown");
+    return canRetryWithReplacement;
   }
 
   if (error instanceof SmsCodeSendNotStartedError) {
-    logger?.warn("手机号优先注册判定短信发送未成立，取消当前号码并终止任务", {
+    logger?.warn(`手机号优先注册判定短信发送未成立，取消当前号码并${retryOrStopText}`, {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       message: errorMessage(error),
     });
     await broker.discardAndCancelCurrentActivation("sms_code_send_not_started").catch(() => undefined);
-    return false;
+    logReplacementRetry("sms_code_send_not_started");
+    return canRetryWithReplacement;
   }
 
   if (!smsCodeReceived && isSmsWaitTimeoutError(error)) {
-    logger?.warn("手机号优先注册等待短信超时，取消当前号码并终止任务", {
+    logger?.warn(`手机号优先注册等待短信超时，取消当前号码并${retryOrStopText}`, {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       message: errorMessage(error),
     });
     await broker.discardAndCancelCurrentActivation("phone_signup_sms_timeout").catch(() => undefined);
-    return false;
+    logReplacementRetry("phone_signup_sms_timeout");
+    return canRetryWithReplacement;
   }
 
   if (reason === "phone_account_already_exists") {
-    logger?.warn("手机号优先注册判定该手机号已有账号，终止当前任务", {
+    logger?.warn(`手机号优先注册判定该手机号已有账号，${retryOrStopText}`, {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       reason,
@@ -916,11 +1048,12 @@ async function handleRetryablePhoneSignupError({
     } else {
       await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
     }
-    return false;
+    logReplacementRetry(reason);
+    return canRetryWithReplacement;
   }
 
   if (isReplacementReason(reason)) {
-    logger?.warn("手机号优先注册当前号码不可用，取消当前号码并终止任务", {
+    logger?.warn(`手机号优先注册当前号码不可用，取消当前号码并${retryOrStopText}`, {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       reason,
@@ -928,11 +1061,13 @@ async function handleRetryablePhoneSignupError({
       message: errorMessage(error),
     });
     await discardPhoneSignupActivationForReason(broker, reason);
-    return false;
+    logReplacementRetry(reason);
+    return canRetryWithReplacement;
   }
 
   await broker.discardAndCancelCurrentActivation("phone_signup_failed").catch(() => undefined);
-  return false;
+  logReplacementRetry("phone_signup_failed");
+  return canRetryWithReplacement;
 }
 
 async function discardPhoneSignupActivationForReason(
@@ -1019,11 +1154,12 @@ async function clickSubmitExact(
   label: string,
 ): Promise<void> {
   let clicked = false;
+  let target: PhoneSignupSubmitTarget | null = null;
   await runGuardedPageAction(
     page,
     timeoutMs,
     async () => {
-      clicked = await page.evaluate((values: string[]) => {
+      target = await page.evaluate((values: string[]): PhoneSignupSubmitTarget | null => {
         const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
         const isVisible = (element: Element) => {
           const target = element as HTMLElement;
@@ -1067,35 +1203,92 @@ async function clickSubmitExact(
           "注册",
           "验证",
         ].some(pattern => text === pattern || text.startsWith(`${pattern} `));
+        const toTarget = (element: Element, reason: string): PhoneSignupSubmitTarget => {
+          const rect = element.getBoundingClientRect();
+          const input = element as HTMLInputElement;
+          return {
+            x: rect.left + rect.width / 2,
+            y: rect.top + rect.height / 2,
+            width: rect.width,
+            height: rect.height,
+            text: readButtonText(element),
+            value: String(input.value || ""),
+            name: String(input.name || element.getAttribute("name") || ""),
+            type: String(input.type || element.getAttribute("type") || ""),
+            tagName: element.tagName.toLowerCase(),
+            reason,
+          };
+        };
         const candidates = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']"))
           .filter(element => isVisible(element) && isEnabled(element));
-        const target = candidates.find((element) => {
+        const exactValueTarget = candidates.find((element) => {
           const input = element as HTMLInputElement;
           return values.includes(String(input.value || ""));
-        }) ?? candidates.find((element) => {
+        });
+        if (exactValueTarget) {
+          return toTarget(exactValueTarget, "value");
+        }
+        const submitControlTarget = candidates.find((element) => {
           const text = readButtonText(element);
           return isSubmitControl(element) && !isProviderOrModeOption(text) && isPrimaryActionText(text);
-        }) ?? candidates.find((element) => {
+        });
+        if (submitControlTarget) {
+          return toTarget(submitControlTarget, "submit-control");
+        }
+        const primaryTextTarget = candidates.find((element) => {
           const text = readButtonText(element);
           return !isProviderOrModeOption(text) && isPrimaryActionText(text);
         });
-        if (!target) {
-          return false;
+        if (primaryTextTarget) {
+          return toTarget(primaryTextTarget, "primary-text");
         }
 
-        const button = target as HTMLButtonElement;
-        const form = button.form || button.closest("form");
-        if (form && typeof form.requestSubmit === "function") {
-          try {
-            form.requestSubmit(button);
-            return true;
-          } catch {
-            // Fall through to native click.
-          }
-        }
-        (target as HTMLElement).click();
-        return true;
+        return null;
       }, values);
+      if (!target) {
+        return;
+      }
+
+      if (typeof page.mouse?.click === "function") {
+        try {
+          await page.mouse.click(target.x, target.y, {
+            delay: Math.max(20, Math.min(120, Math.round(resolveFlowDelayMs(page) / 2))),
+          });
+          clicked = true;
+          return;
+        } catch (error) {
+          logger?.warn(`${label} 鼠标点击提交按钮失败，回退到 DOM click`, {
+            message: errorMessage(error),
+            target,
+            url: page.url(),
+          });
+        }
+      }
+
+      clicked = await page.evaluate((target: PhoneSignupSubmitTarget) => {
+        const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+        const isVisible = (element: Element) => {
+          const htmlElement = element as HTMLElement;
+          const style = window.getComputedStyle(htmlElement);
+          const rect = htmlElement.getBoundingClientRect();
+          return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+        };
+        const candidates = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']"));
+        const element = candidates.find((candidate) => {
+          const input = candidate as HTMLInputElement;
+          const rect = candidate.getBoundingClientRect();
+          return isVisible(candidate)
+            && Math.abs((rect.left + rect.width / 2) - target.x) < 2
+            && Math.abs((rect.top + rect.height / 2) - target.y) < 2
+            && normalize(input.value || "") === normalize(target.value)
+            && normalize(input.name || candidate.getAttribute("name") || "") === normalize(target.name);
+        }) as HTMLElement | undefined;
+        if (!element) {
+          return false;
+        }
+        element.click();
+        return true;
+      }, target);
     },
     {
       logger,
@@ -1104,7 +1297,29 @@ async function clickSubmitExact(
       postSettleMs: 5000,
     },
   );
+  const clickedTarget = target as PhoneSignupSubmitTarget | null;
+  if (clicked && clickedTarget) {
+    logger?.info(`${label} 已点击提交按钮`, {
+      reason: clickedTarget.reason,
+      text: clickedTarget.text,
+      value: clickedTarget.value,
+      name: clickedTarget.name,
+      type: clickedTarget.type,
+      tagName: clickedTarget.tagName,
+      box: {
+        x: Math.round(clickedTarget.x),
+        y: Math.round(clickedTarget.y),
+        width: Math.round(clickedTarget.width),
+        height: Math.round(clickedTarget.height),
+      },
+      url: page.url(),
+    });
+  }
   if (!clicked) {
+    logger?.warn(`${label} 未定位到明确提交按钮，回退到通用主按钮提交`, {
+      values,
+      url: page.url(),
+    });
     await submitPrimaryAction(page, timeoutMs);
   }
 }
