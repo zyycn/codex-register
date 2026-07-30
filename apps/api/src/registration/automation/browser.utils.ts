@@ -814,6 +814,7 @@ export async function waitForCloudflareClear(
     url: safePageUrl(page),
   });
 
+  let missingClickTargetLogged = false;
   while (Date.now() < deadline) {
     if (!(await isCloudflareChallengePage(page))) {
       logger?.success(`${label} Cloudflare 已放行`, {
@@ -826,6 +827,13 @@ export async function waitForCloudflareClear(
     if (clicked) {
       await delay(Math.max(120, resolveFlowDelayMs(page)));
       continue;
+    }
+
+    if (!missingClickTargetLogged) {
+      missingClickTargetLogged = true;
+      logger?.warn(`${label} Cloudflare 未找到可点击验证框，继续等待自动放行`, {
+        url: safePageUrl(page),
+      });
     }
 
     await delay(Math.max(120, resolveFlowDelayMs(page)));
@@ -955,14 +963,21 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
   }
 
   const iframeBoxes = await collectCloudflareIframeBoxes(page);
+  let iframeClickAttempted = false;
   for (const box of iframeBoxes) {
     const points = [
       { x: box.x + Math.max(18, box.width * 0.12), y: box.y + box.height * 0.52 },
       { x: box.x + Math.max(26, box.width * 0.16), y: box.y + box.height * 0.52 },
       { x: box.x + Math.max(36, box.width * 0.24), y: box.y + box.height * 0.52 },
+      { x: box.x + Math.max(46, box.width * 0.32), y: box.y + box.height * 0.52 },
+      { x: box.x + Math.max(32, box.width * 0.16), y: box.y + Math.max(28, box.height * 0.38) },
     ];
 
     for (const point of points) {
+      if (typeof page.mouse?.click !== "function") {
+        continue;
+      }
+      iframeClickAttempted = true;
       await page.mouse.click(point.x, point.y).catch(() => {});
       await delay(Math.max(120, resolveFlowDelayMs(page)));
       if (!(await isCloudflareChallengePage(page))) {
@@ -973,6 +988,14 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
         });
         return true;
       }
+    }
+    if (iframeClickAttempted) {
+      logger?.warn(`${label} Cloudflare 识别到 iframe 验证框，已尝试点击`, {
+        url: safePageUrl(page),
+        box,
+        pendingClearance: true,
+      });
+      return true;
     }
   }
 
@@ -1400,12 +1423,25 @@ function delay(timeoutMs: number): Promise<void> {
 }
 
 export async function isCloudflareChallengePage(
-  page: Pick<AutomationPage, "evaluate"> & { url?: () => string },
+  page: Pick<AutomationPage, "evaluate"> & {
+    url?: () => string;
+    frames?: () => Array<{ url?: () => string }>;
+  },
 ): Promise<boolean> {
   const challengeUrl = isCloudflareChallengeUrl(safePageUrl(page));
+  const hasChallengeFrame = hasCloudflareChallengeFrame(page);
 
-  const pageState = await page.evaluate(() => {
+  const pageState: unknown = await page.evaluate(() => {
     const normalize = (value: string) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
     const bodyText = normalize(document.body?.innerText || "");
     const title = normalize(document.title || "");
     const hasTurnstileResponse = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
@@ -1440,13 +1476,27 @@ export async function isCloudflareChallengePage(
     ];
     return cloudflarePatterns.some((pattern) => bodyText.includes(pattern) || title.includes(pattern))
       ? "challenge"
-      : "clear";
+      : Array.from(document.querySelectorAll(
+        "input:not([type='hidden']), textarea, select, button, [role='button'], [role='textbox'], [role='combobox']",
+      )).some(isVisible)
+        ? "interactive"
+        : bodyText || title
+          ? "clear"
+          : "empty";
   }).catch(() => "unknown");
 
-  if (pageState === "solved") {
+  if (pageState === true) {
+    return true;
+  }
+  if (pageState === false) {
+    return challengeUrl;
+  }
+  if (pageState === "solved" || pageState === "interactive" || pageState === "clear") {
     return false;
   }
-  return pageState === "challenge" || challengeUrl;
+  return pageState === "challenge"
+    || hasChallengeFrame
+    || (challengeUrl && (pageState === "empty" || pageState === "unknown"));
 }
 
 export function isCloudflareChallengeUrl(rawUrl: string): boolean {
@@ -1463,6 +1513,16 @@ function safePageUrl(page: { url?: () => string } | null | undefined): string {
     return page ? String(page.url?.() || "") : "";
   } catch (error) {
     return "";
+  }
+}
+
+function hasCloudflareChallengeFrame(page: { frames?: () => Array<{ url?: () => string }> } | null | undefined): boolean {
+  try {
+    const frames = typeof page?.frames === "function" ? page.frames() : [];
+    return Array.isArray(frames)
+      && frames.some(frame => isCloudflareChallengeUrl(safePageUrl(frame)));
+  } catch (error) {
+    return false;
   }
 }
 

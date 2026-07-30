@@ -26,6 +26,7 @@ jest.mock("../../../../../src/registration/automation/browser.utils", () => ({
 import {
   __test__ as oauthFlowTestExports,
   captureOAuthCallbackAfterActionError,
+  completeAboutYou,
   detectOAuthPageState,
   generateOAuthStart,
   resolveOAuthPhoneInput,
@@ -48,9 +49,28 @@ const mockedResolveFlowDelayMs = jest.mocked(resolveFlowDelayMs);
 const mockedTypeLikeHuman = jest.mocked(typeLikeHuman);
 const mockedRecordPageSnapshot = jest.mocked(recordPageSnapshot);
 const mockedSaveScreenshot = jest.mocked(saveScreenshot);
+const mockedIsCloudflareChallengePage = jest.mocked(isCloudflareChallengePage);
 const mockedWaitForCloudflareClear = jest.mocked(waitForCloudflareClear);
 
 const testGlobals = globalThis as Record<string, unknown>;
+
+beforeEach(() => {
+  mockedIsCloudflareChallengePage.mockReset();
+  mockedIsCloudflareChallengePage.mockImplementation(async (page: { evaluate?: (fn: () => boolean) => Promise<unknown> }) => {
+    const value = await page.evaluate?.(() => true).catch(() => false);
+    if (typeof value === "string") {
+      const text = value.toLowerCase();
+      return text.includes("cloudflare")
+        || text.includes("turnstile")
+        || text.includes("checking your browser")
+        || text.includes("正在验证")
+        || text.includes("请验证您是真人");
+    }
+    return Boolean(value);
+  });
+  mockedWaitForCloudflareClear.mockReset();
+  mockedWaitForCloudflareClear.mockResolvedValue(false);
+});
 
 function buildPage(
   url: string,
@@ -344,6 +364,21 @@ describe("detectOAuthPageState", () => {
         consentPathFragment: "/consent",
       }),
     ).resolves.toBe("email_otp");
+  });
+
+  it("prefers a visible password input over a stale Cloudflare token after manual clearance", async () => {
+    const page = buildPage("https://auth.openai.com/log-in/password?__cf_chl_rt_tk=token", ["input[name='password']"]);
+    jest.mocked(isCloudflareChallengePage).mockResolvedValueOnce(false);
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("password");
   });
 
   it("detects about-you pages", async () => {
@@ -4810,6 +4845,64 @@ describe("about-you checkbox handling", () => {
 });
 
 describe("waitForAboutYouCompletion", () => {
+  it("waits for the name input while still on about-you", async () => {
+    const page = buildPage("https://auth.openai.com/about-you", ["input[name='name']"]);
+
+    await expect(
+      oauthFlowTestExports.waitForAboutYouNameInputOrCompletion(asOAuthPage(page), 1000),
+    ).resolves.toEqual({
+      status: "input",
+      selector: "input[name='name']",
+    });
+  });
+
+  it("does not fail when about-you has already landed on the ChatGPT app", async () => {
+    let urlCalls = 0;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => {
+        urlCalls += 1;
+        return urlCalls === 1
+          ? "https://auth.openai.com/about-you"
+          : "https://chatgpt.com/";
+      }),
+      $: jest.fn(async () => null),
+      on: jest.fn(),
+      off: jest.fn(),
+    };
+    const logger = {
+      info: jest.fn(),
+    };
+
+    await expect(completeAboutYou({
+      page: asOAuthPage(page),
+      context: {
+        email: "test@example.com",
+        password: "secret",
+        firstName: "Heather",
+        lastName: "Murray",
+        name: "Heather Murray",
+        age: "24",
+        birthdate: "2002-01-16",
+      },
+      artifactsDir: "/tmp",
+      timeoutMs: 1000,
+      logger: logger as never,
+    })).resolves.toEqual(expect.objectContaining({
+      success: true,
+      skipped: true,
+      reason: "about-you-already-completed",
+      currentUrl: "https://chatgpt.com/",
+      pageType: "chatgpt",
+    }));
+
+    expect(logger.info).toHaveBeenCalledWith("AboutYou 已完成，跳过资料填写", {
+      url: "https://chatgpt.com/",
+      pageType: "chatgpt",
+    });
+    expect(page.on).not.toHaveBeenCalled();
+  });
+
   it("continues OAuth when about-you create_account reports the email already exists", async () => {
     let now = 0;
     const dateNow = jest.spyOn(Date, "now").mockImplementation(() => {

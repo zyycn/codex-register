@@ -75,6 +75,15 @@ describe("automation config env loading", () => {
       SMSBOWER_MAX_PRICE: "0.09",
       SMSBOWER_POLL_ATTEMPTS: "13",
       SMSBOWER_POLL_INTERVAL_MS: "2500",
+      GRIZZLYSMS_API_KEY: "grizzly-key",
+      GRIZZLYSMS_BASE_URL: "https://grizzly.example/stubs/handler_api.php",
+      GRIZZLYSMS_SERVICE: "dr",
+      GRIZZLYSMS_COUNTRY: "1",
+      GRIZZLYSMS_PREFERRED_PHONE_NUMBER: "+1 555 765 4321",
+      GRIZZLYSMS_MIN_PRICE: "0.03",
+      GRIZZLYSMS_MAX_PRICE: "0.11",
+      GRIZZLYSMS_POLL_ATTEMPTS: "15",
+      GRIZZLYSMS_POLL_INTERVAL_MS: "3000",
       SUB2API_API_URL: "https://relay.example.com",
     });
 
@@ -131,6 +140,15 @@ describe("automation config env loading", () => {
       smsBowerMaxPrice: 0.09,
       smsBowerPollAttempts: 13,
       smsBowerPollIntervalMs: 2500,
+      grizzlySmsApiKey: "grizzly-key",
+      grizzlySmsBaseUrl: "https://grizzly.example/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "15557654321",
+      grizzlySmsMinPrice: 0.03,
+      grizzlySmsMaxPrice: 0.11,
+      grizzlySmsPollAttempts: 15,
+      grizzlySmsPollIntervalMs: 3000,
     });
     expect(resolved.sub2apiApiUrl).toBe("");
     expect(resolved.sub2apiAccountPriority).toBe(1);
@@ -169,6 +187,15 @@ describe("automation config env loading", () => {
       SMSBOWER_MAX_PRICE: "0.09",
       SMSBOWER_POLL_ATTEMPTS: "13",
       SMSBOWER_POLL_INTERVAL_MS: "2500",
+      GRIZZLYSMS_API_KEY: "grizzly-key",
+      GRIZZLYSMS_BASE_URL: "https://grizzly.example/stubs/handler_api.php",
+      GRIZZLYSMS_SERVICE: "dr",
+      GRIZZLYSMS_COUNTRY: "1",
+      GRIZZLYSMS_PREFERRED_PHONE_NUMBER: "+1 555 765 4321",
+      GRIZZLYSMS_MIN_PRICE: "0.03",
+      GRIZZLYSMS_MAX_PRICE: "0.11",
+      GRIZZLYSMS_POLL_ATTEMPTS: "15",
+      GRIZZLYSMS_POLL_INTERVAL_MS: "3000",
     });
 
     expect(defaults.sms).toEqual({
@@ -202,6 +229,15 @@ describe("automation config env loading", () => {
       smsBowerMaxPrice: 0.09,
       smsBowerPollAttempts: 13,
       smsBowerPollIntervalMs: 2500,
+      grizzlySmsApiKey: "grizzly-key",
+      grizzlySmsBaseUrl: "https://grizzly.example/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "15557654321",
+      grizzlySmsMinPrice: 0.03,
+      grizzlySmsMaxPrice: 0.11,
+      grizzlySmsPollAttempts: 15,
+      grizzlySmsPollIntervalMs: 3000,
     });
   });
 
@@ -243,6 +279,15 @@ describe("automation config env loading", () => {
     expect(resolved.sms.provider).toBe("smsbower");
   });
 
+  it("normalizes GrizzlySMS as a supported SMS provider", () => {
+    const resolved = loadConfigFromEnv({
+      SMS_PROVIDER: "grizzly-sms",
+      GRIZZLYSMS_API_KEY: "grizzly-key",
+    });
+
+    expect(resolved.sms.provider).toBe("grizzlysms");
+  });
+
   it("defaults HeroSMS to Japan with a three-resend polling window", () => {
     const defaults = defaultRuntimeOverrides();
 
@@ -273,6 +318,15 @@ describe("automation config env loading", () => {
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,
       smsBowerPollIntervalMs: 5000,
+      grizzlySmsApiKey: "",
+      grizzlySmsBaseUrl: "https://api.grizzlysms.com/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "",
+      grizzlySmsMinPrice: 0,
+      grizzlySmsMaxPrice: 0.3,
+      grizzlySmsPollAttempts: 48,
+      grizzlySmsPollIntervalMs: 5000,
     }));
     expect(defaults.sub2apiAccountPriority).toBe(1);
     expect(defaults.providerId).toBe("grok");

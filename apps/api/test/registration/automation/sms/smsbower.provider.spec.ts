@@ -116,6 +116,40 @@ describe("createSmsBowerProvider", () => {
     }));
   });
 
+  it("accepts GrizzlySMS direct price payload without provider ids", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(jsonResponse({
+        46: {
+          dr: {
+            price: 0.11,
+            count: 1913,
+          },
+        },
+      }))
+      .mockResolvedValueOnce(textResponse("ACCESS_NUMBER:act-46:15557654321"));
+
+    const provider = createSmsBowerProvider({ apiKey: "key-1", label: "GrizzlySMS" });
+    const activation = await provider.requestPhoneNumber({
+      service: "dr",
+      country: 46,
+      minPrice: 0,
+      maxPrice: 0.3,
+    });
+
+    const actions = mockedFetch.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("action"));
+    expect(actions).toEqual(["getPricesV3", "getNumber"]);
+    const priceUrl = new URL(String(mockedFetch.mock.calls[0]?.[0]));
+    expect(priceUrl.searchParams.get("service")).toBe("dr");
+    expect(priceUrl.searchParams.get("country")).toBe("46");
+    const numberUrl = new URL(String(mockedFetch.mock.calls[1]?.[0]));
+    expect(numberUrl.searchParams.get("providerIds")).toBeNull();
+    expect(numberUrl.searchParams.get("maxPrice")).toBe("0.3");
+    expect(activation).toEqual(expect.objectContaining({
+      activationId: "act-46",
+      phoneNumber: "15557654321",
+    }));
+  });
+
   it("falls back to price-only purchase when the selected SMSBower provider has no numbers", async () => {
     mockedFetch
       .mockResolvedValueOnce(jsonResponse({

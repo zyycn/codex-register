@@ -77,6 +77,16 @@ export function buildSmsPreflightLogMeta(config: AutomationConfig): Record<strin
     };
   }
 
+  if (config.sms.provider === "grizzlysms") {
+    return {
+      service: config.sms.grizzlySmsService,
+      country: config.sms.grizzlySmsCountry,
+      preferredPhoneNumber: config.sms.grizzlySmsPreferredPhoneNumber || null,
+      minPrice: config.sms.grizzlySmsMinPrice,
+      maxPrice: config.sms.grizzlySmsMaxPrice,
+    };
+  }
+
   return {
     service: config.sms.heroSmsService,
     country: config.sms.heroSmsCountry,

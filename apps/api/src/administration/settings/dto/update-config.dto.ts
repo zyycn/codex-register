@@ -151,6 +151,37 @@ export class UpdateConfigDto {
   smsBowerPollIntervalMs?: number | string;
 
   @IsOptional()
+  @IsString()
+  grizzlySmsApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  grizzlySmsBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  grizzlySmsService?: string;
+
+  @IsOptional()
+  grizzlySmsCountry?: number | string;
+
+  @IsOptional()
+  @IsString()
+  grizzlySmsPreferredPhoneNumber?: string;
+
+  @IsOptional()
+  grizzlySmsMinPrice?: number | string;
+
+  @IsOptional()
+  grizzlySmsMaxPrice?: number | string;
+
+  @IsOptional()
+  grizzlySmsPollAttempts?: number | string;
+
+  @IsOptional()
+  grizzlySmsPollIntervalMs?: number | string;
+
+  @IsOptional()
   @IsBoolean()
   sub2apiEnabled?: boolean;
 

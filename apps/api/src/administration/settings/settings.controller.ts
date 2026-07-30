@@ -108,6 +108,15 @@ export class SettingsController {
       smsBowerMaxPrice: Number(runtimeSms.smsBowerMaxPrice ?? 0.3),
       smsBowerPollAttempts: Number(runtimeSms.smsBowerPollAttempts ?? 48),
       smsBowerPollIntervalMs: Number(runtimeSms.smsBowerPollIntervalMs ?? 5000),
+      grizzlySmsApiKey: String(runtimeSms.grizzlySmsApiKey ?? ""),
+      grizzlySmsBaseUrl: String(runtimeSms.grizzlySmsBaseUrl ?? "https://api.grizzlysms.com/stubs/handler_api.php"),
+      grizzlySmsService: String(runtimeSms.grizzlySmsService ?? "dr"),
+      grizzlySmsCountry: Number(runtimeSms.grizzlySmsCountry ?? 1),
+      grizzlySmsPreferredPhoneNumber: normalizePhoneNumberDigits(runtimeSms.grizzlySmsPreferredPhoneNumber),
+      grizzlySmsMinPrice: Number(runtimeSms.grizzlySmsMinPrice ?? 0),
+      grizzlySmsMaxPrice: Number(runtimeSms.grizzlySmsMaxPrice ?? 0.3),
+      grizzlySmsPollAttempts: Number(runtimeSms.grizzlySmsPollAttempts ?? 48),
+      grizzlySmsPollIntervalMs: Number(runtimeSms.grizzlySmsPollIntervalMs ?? 5000),
       sub2apiEnabled: Boolean(runtimeOverrides.sub2apiEnabled ?? false),
       sub2apiApiUrl: String(runtimeOverrides.sub2apiApiUrl ?? ""),
       sub2apiApiKey: String(runtimeOverrides.sub2apiApiKey ?? ""),
@@ -241,6 +250,25 @@ export class SettingsController {
     const countries = await fetchSmsBowerCountries({
       apiKey,
       baseUrl: String(runtimeSms.smsBowerBaseUrl ?? "https://smsbower.page/stubs/handler_api.php"),
+    });
+    return { countries };
+  }
+
+  @Get("grizzlysms/countries")
+  async getGrizzlySmsCountries(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    if (normalizeSmsProvider(runtimeSms.provider) !== "grizzlysms") {
+      return { countries: [] };
+    }
+    const apiKey = String(runtimeSms.grizzlySmsApiKey ?? "").trim();
+    if (!apiKey) {
+      return { countries: [] };
+    }
+    const countries = await fetchSmsBowerCountries({
+      apiKey,
+      label: "GrizzlySMS",
+      baseUrl: String(runtimeSms.grizzlySmsBaseUrl ?? "https://api.grizzlysms.com/stubs/handler_api.php"),
     });
     return { countries };
   }
@@ -385,6 +413,33 @@ export class SettingsController {
     }
     if (body.smsBowerPollIntervalMs !== undefined) {
       runtimeSms.smsBowerPollIntervalMs = Math.round(normalizePositiveNumber(body.smsBowerPollIntervalMs, Number(runtimeSms.smsBowerPollIntervalMs ?? 5000)));
+    }
+    if (body.grizzlySmsApiKey !== undefined) {
+      runtimeSms.grizzlySmsApiKey = body.grizzlySmsApiKey;
+    }
+    if (body.grizzlySmsBaseUrl !== undefined) {
+      runtimeSms.grizzlySmsBaseUrl = String(body.grizzlySmsBaseUrl || "https://api.grizzlysms.com/stubs/handler_api.php").trim() || "https://api.grizzlysms.com/stubs/handler_api.php";
+    }
+    if (body.grizzlySmsService !== undefined) {
+      runtimeSms.grizzlySmsService = String(body.grizzlySmsService || "dr").trim() || "dr";
+    }
+    if (body.grizzlySmsCountry !== undefined) {
+      runtimeSms.grizzlySmsCountry = Math.round(normalizePositiveNumber(body.grizzlySmsCountry, Number(runtimeSms.grizzlySmsCountry ?? 1)));
+    }
+    if (body.grizzlySmsPreferredPhoneNumber !== undefined) {
+      runtimeSms.grizzlySmsPreferredPhoneNumber = normalizePhoneNumberDigits(body.grizzlySmsPreferredPhoneNumber);
+    }
+    if (body.grizzlySmsMinPrice !== undefined) {
+      runtimeSms.grizzlySmsMinPrice = normalizeNonNegativeNumber(body.grizzlySmsMinPrice, Number(runtimeSms.grizzlySmsMinPrice ?? 0));
+    }
+    if (body.grizzlySmsMaxPrice !== undefined) {
+      runtimeSms.grizzlySmsMaxPrice = normalizeNonNegativeNumber(body.grizzlySmsMaxPrice, Number(runtimeSms.grizzlySmsMaxPrice ?? 0.3));
+    }
+    if (body.grizzlySmsPollAttempts !== undefined) {
+      runtimeSms.grizzlySmsPollAttempts = Math.round(normalizePositiveNumber(body.grizzlySmsPollAttempts, Number(runtimeSms.grizzlySmsPollAttempts ?? 48)));
+    }
+    if (body.grizzlySmsPollIntervalMs !== undefined) {
+      runtimeSms.grizzlySmsPollIntervalMs = Math.round(normalizePositiveNumber(body.grizzlySmsPollIntervalMs, Number(runtimeSms.grizzlySmsPollIntervalMs ?? 5000)));
     }
     const nextSub2ApiUrl = body.sub2apiApiUrl !== undefined
       ? body.sub2apiApiUrl

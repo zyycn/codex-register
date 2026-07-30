@@ -147,8 +147,6 @@ export class ActivationBroker<
   private readonly ignoredRestoredActivationIds = new Set<string>();
   private acquisitionQueue = Promise.resolve();
   private attemptCompletionWaiters: Array<() => void> = [];
-  private activationDisposal: Promise<void> | null = null;
-  private activationDisposalError: unknown = null;
   private readonly maxSuccessfulUsesPerActivation: number;
   private readonly preferredPhoneNumber: string;
 
@@ -166,14 +164,6 @@ export class ActivationBroker<
 
   async getActivation(): Promise<ActivationLease> {
     return this.withAcquisitionLock(async () => {
-      if (this.activationDisposal) {
-        await this.activationDisposal;
-      }
-      if (this.activationDisposalError) {
-        const error = this.activationDisposalError;
-        this.activationDisposalError = null;
-        throw error;
-      }
       await this.waitForAttemptSlot();
 
       if (!this.currentActivation || this.isExpired(this.currentActivation)) {
@@ -472,20 +462,15 @@ export class ActivationBroker<
     const activationId = activation.activationId;
     this.provider.ignoreActivation?.(activationId);
     this.ignoredRestoredActivationIds.add(activationId);
-    const disposal = this.cancelActivationAfterDelay(activation, waitMs, reason);
-    this.activationDisposalError = null;
-    const disposalGate = disposal
+    void this.cancelActivationAfterDelay(activation, waitMs, reason)
       .catch((error) => {
-        this.activationDisposalError = error;
-      })
-      .finally(() => {
-        if (this.activationDisposal === disposalGate) {
-          this.activationDisposal = null;
-        }
+        this.provider.handleBackgroundCancelResult?.({
+          activationId,
+          reason,
+          error,
+        });
       });
-    this.activationDisposal = disposalGate;
     this.reset();
-    await disposal;
   }
 
   discardCurrentActivation(): void {

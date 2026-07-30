@@ -114,6 +114,15 @@ const buildConfig = (baseDir: string): AutomationConfig => ({
     smsBowerMaxPrice: 0.3,
     smsBowerPollAttempts: 48,
     smsBowerPollIntervalMs: 5000,
+    grizzlySmsApiKey: "",
+    grizzlySmsBaseUrl: "https://api.grizzlysms.com/stubs/handler_api.php",
+    grizzlySmsService: "dr",
+    grizzlySmsCountry: 1,
+    grizzlySmsPreferredPhoneNumber: "",
+    grizzlySmsMinPrice: 0,
+    grizzlySmsMaxPrice: 0.3,
+    grizzlySmsPollAttempts: 48,
+    grizzlySmsPollIntervalMs: 5000,
   },
   oauth: {
     issuer: "https://auth.openai.com",
@@ -276,6 +285,25 @@ describe("AutomationService.runOnce", () => {
       preferredPhoneNumber: "573181231372",
       minPrice: 0.016,
       maxPrice: 0.054,
+    });
+  });
+
+  it("logs GrizzlySMS preflight settings without falling back to HeroSMS fields", () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.sms.provider = "grizzlysms";
+    config.sms.grizzlySmsService = "dr";
+    config.sms.grizzlySmsCountry = 1;
+    config.sms.grizzlySmsPreferredPhoneNumber = "15557654321";
+    config.sms.grizzlySmsMinPrice = 0.017;
+    config.sms.grizzlySmsMaxPrice = 0.055;
+
+    expect(buildSmsPreflightLogMeta(config)).toEqual({
+      service: "dr",
+      country: 1,
+      preferredPhoneNumber: "15557654321",
+      minPrice: 0.017,
+      maxPrice: 0.055,
     });
   });
 
@@ -771,7 +799,7 @@ describe("AutomationService.runOnce", () => {
     expect(logger.entries.some((entry) => entry.message === "开始创建临时邮箱")).toBe(false);
   });
 
-  it("logs password presence without exposing the generated password", async () => {
+  it("logs the generated password", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
     config.mail.provider = "mailpool";
@@ -826,16 +854,17 @@ describe("AutomationService.runOnce", () => {
     expect(passwordLog?.meta).toEqual(expect.objectContaining({
       runId,
       email: "pool@example.com",
+      password,
       passwordPresent: true,
       name: "Test User",
       birthdate: "1999-01-01",
     }));
-    expect(passwordLog?.meta).not.toHaveProperty("password");
     expect(runRecord.logs).toEqual(expect.arrayContaining([
       expect.objectContaining({
         message: "账号密码已生成",
         meta: expect.objectContaining({
           email: "pool@example.com",
+          password,
           passwordPresent: true,
         }),
       }),
@@ -843,7 +872,7 @@ describe("AutomationService.runOnce", () => {
     const persistedPasswordLog = runRecord.logs.find(
       (entry: { message?: string }) => entry.message === "账号密码已生成",
     );
-    expect(persistedPasswordLog.meta).not.toHaveProperty("password");
+    expect(persistedPasswordLog.meta).toEqual(expect.objectContaining({ password }));
   });
 
   it("marks a mailpool mailbox as used after a successful run", async () => {

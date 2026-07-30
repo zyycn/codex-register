@@ -870,7 +870,7 @@ describe("ActivationBroker", () => {
     expect(nextLease.round).toBe(2);
   });
 
-  it("cancels a timed-out activation before allowing a replacement number", async () => {
+  it("starts a replacement without waiting for timed-out activation cancellation", async () => {
     let resolveCancel!: (value: string) => void;
     const cancelPromise = new Promise<string>((resolve) => {
       resolveCancel = resolve;
@@ -907,14 +907,14 @@ describe("ActivationBroker", () => {
 
     const replacementBeforeCancel = broker.getActivation();
     await flushPromises();
-    expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
 
-    resolveCancel("ACCESS_CANCEL");
     await expect(discardPromise).resolves.toBe(true);
+    const nextLease = await replacementBeforeCancel;
+    resolveCancel("ACCESS_CANCEL");
+    await flushPromises();
     expect(provider.completeActivation).not.toHaveBeenCalled();
 
-    const nextLease = await replacementBeforeCancel;
-    expect(provider.requestActivation).toHaveBeenCalledTimes(2);
     expect(nextLease.activationId).toBe("act-next");
     expect(nextLease.round).toBe(1);
   });
@@ -1281,7 +1281,7 @@ describe("ActivationBroker", () => {
     expect(lease.phoneNumber).toBe("15557654321");
   });
 
-  it("discards a phone-in-use activation after cancelling it at the minimum age", async () => {
+  it("starts a replacement immediately while cancelling a phone-in-use activation at the minimum age in background", async () => {
     jest.useFakeTimers();
     try {
       const provider = buildProvider({
@@ -1310,13 +1310,16 @@ describe("ActivationBroker", () => {
       expect(provider.cancelActivation).not.toHaveBeenCalled();
       expect(provider.requestActivation).toHaveBeenCalledTimes(1);
 
-      await jest.advanceTimersByTimeAsync(125 * 1000);
       await discardPromise;
-
-      expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
       const nextLease = await broker.getActivation();
       expect(nextLease.activationId).toBe("act-next");
       expect(provider.requestActivation).toHaveBeenCalledTimes(2);
+      expect(provider.cancelActivation).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(125 * 1000);
+      await flushPromises();
+
+      expect(provider.cancelActivation).toHaveBeenCalledWith("act-used");
     } finally {
       jest.useRealTimers();
     }
@@ -1362,21 +1365,22 @@ describe("ActivationBroker", () => {
 
       await jest.advanceTimersByTimeAsync(1);
       await discardPromise;
+      const nextLease = await broker.getActivation();
+      expect(nextLease.activationId).toBe("act-next");
+
+      await flushPromises();
       expect(provider.cancelActivation).toHaveBeenCalledWith("act-aged");
       expect(provider.handleBackgroundCancelResult).toHaveBeenCalledWith({
         activationId: "act-aged",
         reason: "phone_number_in_use",
         result: "ACCESS_CANCEL",
       });
-
-      const nextLease = await broker.getActivation();
-      expect(nextLease.activationId).toBe("act-next");
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it("throws cancellation failures before a replacement number can be requested", async () => {
+  it("does not block replacement numbers when background cancellation fails", async () => {
     jest.useFakeTimers();
     try {
       const cancelError = new Error("cancel failed");
@@ -1401,11 +1405,17 @@ describe("ActivationBroker", () => {
       const broker = new ActivationBroker(provider);
 
       await broker.getActivation();
-      await expect(broker.discardAndCancelCurrentActivation("sms_code_timeout_unused")).rejects.toThrow("cancel failed");
-      await expect(broker.getActivation()).rejects.toThrow("cancel failed");
+      await expect(broker.discardAndCancelCurrentActivation("sms_code_timeout_unused")).resolves.toBeUndefined();
+      await flushPromises();
+      const nextLease = await broker.getActivation();
+      expect(nextLease.activationId).toBe("act-next");
 
-      expect(provider.handleBackgroundCancelResult).not.toHaveBeenCalled();
-      expect(provider.requestActivation).toHaveBeenCalledTimes(1);
+      expect(provider.handleBackgroundCancelResult).toHaveBeenCalledWith({
+        activationId: "act-cancel-fails",
+        reason: "sms_code_timeout_unused",
+        error: cancelError,
+      });
+      expect(provider.requestActivation).toHaveBeenCalledTimes(2);
     } finally {
       jest.useRealTimers();
     }

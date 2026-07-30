@@ -57,6 +57,15 @@ export const DB_BACKED_SMS_FIELDS = [
   "smsBowerMaxPrice",
   "smsBowerPollAttempts",
   "smsBowerPollIntervalMs",
+  "grizzlySmsApiKey",
+  "grizzlySmsBaseUrl",
+  "grizzlySmsService",
+  "grizzlySmsCountry",
+  "grizzlySmsPreferredPhoneNumber",
+  "grizzlySmsMinPrice",
+  "grizzlySmsMaxPrice",
+  "grizzlySmsPollAttempts",
+  "grizzlySmsPollIntervalMs",
 ] as const;
 
 export const DB_BACKED_PROVIDER_FIELDS = [
@@ -147,6 +156,15 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,
       smsBowerPollIntervalMs: 5000,
+      grizzlySmsApiKey: "",
+      grizzlySmsBaseUrl: "https://api.grizzlysms.com/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "",
+      grizzlySmsMinPrice: 0,
+      grizzlySmsMaxPrice: 0.3,
+      grizzlySmsPollAttempts: 48,
+      grizzlySmsPollIntervalMs: 5000,
     },
     sub2apiEnabled: false,
     sub2apiApiUrl: "",
@@ -217,6 +235,15 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
     smsBowerMaxPrice: config.smsBowerMaxPrice,
     smsBowerPollAttempts: config.smsBowerPollAttempts,
     smsBowerPollIntervalMs: config.smsBowerPollIntervalMs,
+    grizzlySmsApiKey: config.grizzlySmsApiKey,
+    grizzlySmsBaseUrl: config.grizzlySmsBaseUrl,
+    grizzlySmsService: config.grizzlySmsService,
+    grizzlySmsCountry: config.grizzlySmsCountry,
+    grizzlySmsPreferredPhoneNumber: config.grizzlySmsPreferredPhoneNumber,
+    grizzlySmsMinPrice: config.grizzlySmsMinPrice,
+    grizzlySmsMaxPrice: config.grizzlySmsMaxPrice,
+    grizzlySmsPollAttempts: config.grizzlySmsPollAttempts,
+    grizzlySmsPollIntervalMs: config.grizzlySmsPollIntervalMs,
   };
 }
 
@@ -464,6 +491,15 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
     smsBowerMaxPrice: resolveNonNegativeNumber(source.smsBowerMaxPrice, 0.3),
     smsBowerPollAttempts: Math.round(resolvePositiveNumber(source.smsBowerPollAttempts, 48)),
     smsBowerPollIntervalMs: Math.round(resolvePositiveNumber(source.smsBowerPollIntervalMs, 5000)),
+    grizzlySmsApiKey: String(source.grizzlySmsApiKey ?? "").trim(),
+    grizzlySmsBaseUrl: String(source.grizzlySmsBaseUrl ?? "https://api.grizzlysms.com/stubs/handler_api.php").trim(),
+    grizzlySmsService: String(source.grizzlySmsService ?? "dr").trim() || "dr",
+    grizzlySmsCountry: Math.round(resolvePositiveNumber(source.grizzlySmsCountry, 1)),
+    grizzlySmsPreferredPhoneNumber: normalizePhoneNumberDigits(source.grizzlySmsPreferredPhoneNumber),
+    grizzlySmsMinPrice: resolveNonNegativeNumber(source.grizzlySmsMinPrice, 0),
+    grizzlySmsMaxPrice: resolveNonNegativeNumber(source.grizzlySmsMaxPrice, 0.3),
+    grizzlySmsPollAttempts: Math.round(resolvePositiveNumber(source.grizzlySmsPollAttempts, 48)),
+    grizzlySmsPollIntervalMs: Math.round(resolvePositiveNumber(source.grizzlySmsPollIntervalMs, 5000)),
   };
 }
 
@@ -475,10 +511,13 @@ export function normalizeSmsProvider(value: unknown): string {
   if (provider === "sms-bower") {
     return "smsbower";
   }
-  if (provider === "none" || provider === "herosms" || provider === "sms-pool" || provider === "smsbower") {
+  if (provider === "grizzly-sms" || provider === "grizzly") {
+    return "grizzlysms";
+  }
+  if (provider === "none" || provider === "herosms" || provider === "sms-pool" || provider === "smsbower" || provider === "grizzlysms") {
     return provider;
   }
-  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool / smsbower。`);
+  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool / smsbower / grizzlysms。`);
 }
 
 function normalizePhoneNumberDigits(value: unknown): string {
@@ -626,6 +665,15 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       smsBowerMaxPrice: resolveNumberEnv(source.SMSBOWER_MAX_PRICE ?? source.SMS_BOWER_MAX_PRICE, 0.3),
       smsBowerPollAttempts: resolveNumberEnv(source.SMSBOWER_POLL_ATTEMPTS ?? source.SMS_BOWER_POLL_ATTEMPTS, 48),
       smsBowerPollIntervalMs: resolveNumberEnv(source.SMSBOWER_POLL_INTERVAL_MS ?? source.SMS_BOWER_POLL_INTERVAL_MS, 5000),
+      grizzlySmsApiKey: source.GRIZZLYSMS_API_KEY ?? source.GRIZZLY_SMS_API_KEY ?? "",
+      grizzlySmsBaseUrl: source.GRIZZLYSMS_BASE_URL ?? source.GRIZZLY_SMS_BASE_URL ?? "https://api.grizzlysms.com/stubs/handler_api.php",
+      grizzlySmsService: source.GRIZZLYSMS_SERVICE ?? source.GRIZZLY_SMS_SERVICE ?? "dr",
+      grizzlySmsCountry: resolveNumberEnv(source.GRIZZLYSMS_COUNTRY ?? source.GRIZZLY_SMS_COUNTRY, 1),
+      grizzlySmsPreferredPhoneNumber: source.GRIZZLYSMS_PREFERRED_PHONE_NUMBER ?? source.GRIZZLY_SMS_PREFERRED_PHONE_NUMBER ?? "",
+      grizzlySmsMinPrice: resolveNumberEnv(source.GRIZZLYSMS_MIN_PRICE ?? source.GRIZZLY_SMS_MIN_PRICE, 0),
+      grizzlySmsMaxPrice: resolveNumberEnv(source.GRIZZLYSMS_MAX_PRICE ?? source.GRIZZLY_SMS_MAX_PRICE, 0.3),
+      grizzlySmsPollAttempts: resolveNumberEnv(source.GRIZZLYSMS_POLL_ATTEMPTS ?? source.GRIZZLY_SMS_POLL_ATTEMPTS, 48),
+      grizzlySmsPollIntervalMs: resolveNumberEnv(source.GRIZZLYSMS_POLL_INTERVAL_MS ?? source.GRIZZLY_SMS_POLL_INTERVAL_MS, 5000),
     },
     oauth: {
       issuer: source.OAUTH_ISSUER ?? "https://auth.openai.com",

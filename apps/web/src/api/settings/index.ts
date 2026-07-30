@@ -85,6 +85,13 @@ export async function getSmsBowerCountries(providerId?: string): Promise<SmsCoun
   });
 }
 
+export async function getGrizzlySmsCountries(providerId?: string): Promise<SmsCountriesResponse> {
+  return request<SmsCountriesResponse>({
+    method: "get",
+    url: settingsPath(providerId, "grizzlysms/countries"),
+  });
+}
+
 export async function getScheduleSettings(providerId?: string): Promise<ScheduleSettings> {
   return request<ScheduleSettings>({
     method: "get",

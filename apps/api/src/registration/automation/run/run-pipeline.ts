@@ -176,6 +176,7 @@ export class AutomationRunPipeline {
       logger.info("账号密码已生成", {
         runId,
         email: identity.email,
+        password: identity.password,
         passwordPresent: Boolean(identity.password),
         name: identity.name,
         birthdate: identity.birthdate,

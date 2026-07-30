@@ -17,6 +17,7 @@ export const smsOptions = [
   { label: "HeroSMS", value: "herosms" },
   { label: "SMSPool", value: "sms-pool" },
   { label: "SMSBower", value: "smsbower" },
+  { label: "GrizzlySMS", value: "grizzlysms" },
 ];
 
 export const scheduleUnitOptions = [

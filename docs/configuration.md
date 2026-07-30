@@ -103,12 +103,13 @@ CF Worker / 邮箱池使用 `mailApiBase`、管理员账号或 token、域名、
 
 ## 短信通道
 
-`SMS_PROVIDER` 支持 `none`、`herosms`、`sms-pool` 和 `smsbower`。Provider 设置页可覆盖同名环境默认值。
+`SMS_PROVIDER` 支持 `none`、`herosms`、`sms-pool`、`smsbower` 和 `grizzlysms`。Provider 设置页可覆盖同名环境默认值。
 
 - 通用：`SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS`。
 - HeroSMS：`HERO_SMS_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`OPERATOR`、价格和轮询参数。
 - SMSPool：`SMS_POOL_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`POOL`、`MAX_PRICE`、`PRICING_OPTION` 和轮询参数。
 - SMSBower：`SMSBOWER_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`PREFERRED_PHONE_NUMBER`、价格和轮询参数。
+- GrizzlySMS：`GRIZZLYSMS_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`PREFERRED_PHONE_NUMBER`、价格和轮询参数。
 
 手机号优先注册必须配置可用 SMS provider。`none` 不会隐式购买号码。
 

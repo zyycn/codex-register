@@ -31,6 +31,7 @@ export interface SmsBowerProviderConfig {
   defaultWaitForCodeOptions?: SmsBowerWaitForCodeOptions;
   ignoredActivationIds?: Set<string>;
   logger?: RunLogger;
+  label?: string;
 }
 
 export interface SmsBowerNumberRequestOptions {
@@ -77,7 +78,7 @@ interface SmsBowerVerificationCode extends SmsVerificationCode {
 }
 
 interface SmsBowerProviderPriceCandidate {
-  providerId: string;
+  providerId?: string;
   price: number;
   count?: number;
 }
@@ -119,25 +120,33 @@ class SmsBowerApiError extends Error {
   }
 }
 
-function ensureApiKeyConfigured(config: Pick<SmsBowerProviderConfig, "apiKey">): string {
+function providerLabel(config: Pick<SmsBowerProviderConfig, "label">): string {
+  return String(config.label || "SMSBower").trim() || "SMSBower";
+}
+
+function providerLogKey(config: Pick<SmsBowerProviderConfig, "label">): string {
+  return providerLabel(config).toLowerCase().replace(/[^a-z0-9-]/g, "");
+}
+
+function ensureApiKeyConfigured(config: Pick<SmsBowerProviderConfig, "apiKey" | "label">): string {
   const apiKey = String(config.apiKey ?? "").trim();
   if (!apiKey) {
-    throw new Error("SMSBower apiKey 未配置");
+    throw new Error(`${providerLabel(config)} apiKey 未配置`);
   }
   return apiKey;
 }
 
 function ensureDefaultRequestOptionsConfigured(config: SmsBowerProviderConfig): SmsBowerNumberRequestOptions {
   if (!config.defaultRequestOptions) {
-    throw new Error("SMSBower defaultRequestOptions 未配置，无法申请手机号");
+    throw new Error(`${providerLabel(config)} defaultRequestOptions 未配置，无法申请手机号`);
   }
   return config.defaultRequestOptions;
 }
 
-function normalizeBaseUrl(config: Pick<SmsBowerProviderConfig, "baseUrl">): string {
+function normalizeBaseUrl(config: Pick<SmsBowerProviderConfig, "baseUrl" | "label">): string {
   const baseUrl = String(config.baseUrl ?? SMSBOWER_DEFAULT_BASE_URL).trim();
   if (!baseUrl) {
-    throw new Error("SMSBower baseUrl 未配置");
+    throw new Error(`${providerLabel(config)} baseUrl 未配置`);
   }
   return baseUrl;
 }
@@ -190,6 +199,7 @@ async function smsBowerFetch(
       timeoutController.signal.aborted
         ? new Error(`request timeout after ${SMSBOWER_REQUEST_TIMEOUT_MS}ms`)
         : error,
+      providerLabel(config),
     );
   } finally {
     clearTimeout(timeout);
@@ -223,15 +233,15 @@ function formatPayload(payload: unknown): string {
   }
 }
 
-function createApiError(action: string, payload: unknown, httpStatus?: number): SmsBowerApiError {
+function createApiError(action: string, payload: unknown, httpStatus?: number, label = "SMSBower"): SmsBowerApiError {
   return new SmsBowerApiError(
     action,
-    `SMSBower ${action} 请求失败: ${formatPayload(payload)}`,
+    `${label} ${action} 请求失败: ${formatPayload(payload)}`,
     { httpStatus, payload },
   );
 }
 
-function createTransportError(action: string, input: string | URL, error: unknown): SmsBowerApiError {
+function createTransportError(action: string, input: string | URL, error: unknown, label = "SMSBower"): SmsBowerApiError {
   const url = new URL(String(input));
   url.searchParams.delete("api_key");
   const causeMessage = error instanceof Error && error.message
@@ -239,7 +249,7 @@ function createTransportError(action: string, input: string | URL, error: unknow
     : String(error || "unknown transport error");
   return new SmsBowerApiError(
     action,
-    `SMSBower ${action} 网络请求失败: ${causeMessage}; url=${url.toString()}`,
+    `${label} ${action} 网络请求失败: ${causeMessage}; url=${url.toString()}`,
     {
       payload: {
         reason: "transport_error",
@@ -333,10 +343,10 @@ async function requestSmsBowerApi(
       });
       const payload = await readResponseBody(response);
       if (!response.ok) {
-        throw createApiError(action, payload, response.status);
+        throw createApiError(action, payload, response.status, providerLabel(config));
       }
       if (isFailureString(payload)) {
-        throw createApiError(action, payload, response.status);
+        throw createApiError(action, payload, response.status, providerLabel(config));
       }
       return payload;
     } catch (error) {
@@ -344,7 +354,7 @@ async function requestSmsBowerApi(
         throw error;
       }
       const delayMs = resolveSmsBowerRequestRetryDelayMs(attempt);
-      config.logger?.warn("SMSBower 请求失败，准备重试", {
+      config.logger?.warn(`${providerLabel(config)} 请求失败，准备重试`, {
         action,
         attempt,
         maxAttempts: SMSBOWER_REQUEST_RETRY_ATTEMPTS,
@@ -355,7 +365,7 @@ async function requestSmsBowerApi(
     }
   }
 
-  throw new Error(`SMSBower ${action} 请求失败: retry exhausted`);
+  throw new Error(`${providerLabel(config)} ${action} 请求失败: retry exhausted`);
 }
 
 function ensureServiceConfigured(options: Pick<SmsBowerNumberRequestOptions, "service">): string {
@@ -449,6 +459,16 @@ function extractSmsBowerProviderPriceCandidates(
     return [];
   }
 
+  const directPrice = parseOptionalNumber(servicePayload.price ?? servicePayload.cost);
+  if (directPrice != null) {
+    const providerId = String(servicePayload.provider_id ?? servicePayload.providerId ?? "").trim();
+    return [{
+      providerId: providerId || undefined,
+      price: directPrice,
+      count: parseOptionalNumber(servicePayload.count),
+    }];
+  }
+
   return Object.entries(servicePayload)
     .map(([key, value]): SmsBowerProviderPriceCandidate | null => {
       if (!isRecord(value)) {
@@ -456,11 +476,11 @@ function extractSmsBowerProviderPriceCandidates(
       }
       const providerId = String(value.provider_id ?? value.providerId ?? key).trim();
       const price = parseOptionalNumber(value.price ?? value.cost);
-      if (!providerId || price == null) {
+      if (price == null) {
         return null;
       }
       return {
-        providerId,
+        providerId: providerId || undefined,
         price,
         count: parseOptionalNumber(value.count),
       };
@@ -479,8 +499,8 @@ function filterSmsBowerProviderPriceCandidates(
 
   return candidates
     .filter(candidate => candidate.count == null || candidate.count > 0)
-    .filter(candidate => !providerIds || providerIds.has(candidate.providerId))
-    .filter(candidate => !exceptProviderIds || !exceptProviderIds.has(candidate.providerId))
+    .filter(candidate => !providerIds || Boolean(candidate.providerId && providerIds.has(candidate.providerId)))
+    .filter(candidate => !exceptProviderIds || !candidate.providerId || !exceptProviderIds.has(candidate.providerId))
     .filter(candidate => minPrice == null || candidate.price >= minPrice)
     .filter(candidate => maxPrice == null || candidate.price <= maxPrice)
     .sort((left, right) => {
@@ -507,7 +527,7 @@ async function resolveNumberRequestOptionsWithinPriceLimit(
   });
   const candidates = extractSmsBowerProviderPriceCandidates(payload, options);
   if (candidates.length <= 0) {
-    throw createApiError("getPricesV3", payload);
+    throw createApiError("getPricesV3", payload, undefined, providerLabel(config));
   }
 
   const selectableCandidates = filterSmsBowerProviderPriceCandidates(candidates, options);
@@ -519,7 +539,7 @@ async function resolveNumberRequestOptionsWithinPriceLimit(
     const cheapestAvailable = availableCandidates[0];
     throw new SmsBowerApiError(
       "getPricesV3",
-      `SMSBower 未找到价格区间内可用供应商: service=${ensureServiceConfigured(options)} country=${ensureCountryConfigured(options)} minPrice=${minPrice ?? ""} maxPrice=${maxPrice ?? ""} cheapestAvailablePrice=${cheapestAvailable?.price ?? ""}`,
+      `${providerLabel(config)} 未找到价格区间内可用供应商: service=${ensureServiceConfigured(options)} country=${ensureCountryConfigured(options)} minPrice=${minPrice ?? ""} maxPrice=${maxPrice ?? ""} cheapestAvailablePrice=${cheapestAvailable?.price ?? ""}`,
       {
         payload: {
           minPrice: minPrice ?? null,
@@ -532,10 +552,10 @@ async function resolveNumberRequestOptionsWithinPriceLimit(
     );
   }
 
-  config.logger?.info("SMSBower provider 价格已确认", {
+  config.logger?.info(`${providerLabel(config)} provider 价格已确认`, {
     service: ensureServiceConfigured(options),
     country: ensureCountryConfigured(options),
-    providerId: selected.providerId,
+    providerId: selected.providerId ?? null,
     price: selected.price,
     count: selected.count ?? null,
     minPrice: minPrice ?? null,
@@ -548,17 +568,17 @@ async function resolveNumberRequestOptionsWithinPriceLimit(
   };
 }
 
-function normalizeActivation(payload: unknown): SmsBowerActivation {
+function normalizeActivation(payload: unknown, label = "SMSBower"): SmsBowerActivation {
   const normalized = String(payload ?? "").trim();
   const match = /^ACCESS_NUMBER:([^:]+):(.+)$/.exec(normalized);
   if (!match) {
-    throw new Error(`SMSBower getNumber 返回格式异常: ${formatPayload(payload)}`);
+    throw new Error(`${label} getNumber 返回格式异常: ${formatPayload(payload)}`);
   }
   const [, activationId, phoneNumber] = match;
   const normalizedActivationId = activationId.trim();
   const normalizedPhoneNumber = phoneNumber.replace(/^\+/, "").trim();
   if (!normalizedActivationId || !normalizedPhoneNumber) {
-    throw new Error(`SMSBower getNumber 返回缺少 activationId 或 phoneNumber: ${formatPayload(payload)}`);
+    throw new Error(`${label} getNumber 返回缺少 activationId 或 phoneNumber: ${formatPayload(payload)}`);
   }
   return {
     activationId: normalizedActivationId,
@@ -717,14 +737,14 @@ function normalizeCountriesPayload(payload: unknown): SmsBowerCountryOption[] {
 }
 
 export async function getSmsBowerCountries(
-  config: Pick<SmsBowerProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  config: Pick<SmsBowerProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger" | "label">,
 ): Promise<SmsBowerCountryOption[]> {
   const payload = await requestSmsBowerApi(config as SmsBowerProviderConfig, "getCountries");
   return normalizeCountriesPayload(payload);
 }
 
 export async function getSmsBowerAvailability(
-  config: Pick<SmsBowerProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger">,
+  config: Pick<SmsBowerProviderConfig, "apiKey" | "baseUrl" | "proxyUrl" | "logger" | "label">,
   options: SmsBowerNumberRequestOptions,
 ): Promise<SmsBowerAvailability> {
   const payload = await requestSmsBowerApi(config as SmsBowerProviderConfig, "getPricesV3", {
@@ -747,6 +767,8 @@ export async function getSmsBowerAvailability(
 
 export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBowerProvider {
   ensureApiKeyConfigured(config);
+  const label = providerLabel(config);
+  const logKey = providerLogKey(config);
   const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
   config.ignoredActivationIds = ignoredActivationIds;
 
@@ -763,7 +785,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
 
     async requestPhoneNumber(options: SmsBowerNumberRequestOptions): Promise<SmsBowerActivation> {
       const requestOptions = await resolveNumberRequestOptionsWithinPriceLimit(config, options);
-      config.logger?.info("SMSBower 准备购买手机号", {
+      config.logger?.info(`${label} 准备购买手机号`, {
         service: ensureServiceConfigured(requestOptions),
         country: ensureCountryConfigured(requestOptions),
         minPrice: resolveMinPrice(requestOptions) ?? null,
@@ -785,7 +807,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
           ...requestOptions,
           providerIds: undefined,
         };
-        config.logger?.warn("SMSBower 指定 provider 暂无号码，改用价格区间自动取号", {
+        config.logger?.warn(`${label} 指定 provider 暂无号码，改用价格区间自动取号`, {
           service: ensureServiceConfigured(fallbackOptions),
           country: ensureCountryConfigured(fallbackOptions),
           minPrice: resolveMinPrice(fallbackOptions) ?? null,
@@ -795,7 +817,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
         });
         payload = await requestSmsBowerApi(config, "getNumber", buildNumberRequestQuery(fallbackOptions));
       }
-      return normalizeActivation(payload);
+      return normalizeActivation(payload, label);
     },
 
     async restoreActivation(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<SmsBowerActivation | null> {
@@ -877,14 +899,14 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
 
     handleBackgroundCancelResult(event): void {
       if (event.error) {
-        config.logger?.warn("SMSBower 后台取消 activation 失败，保留本地忽略避免继续复用", {
+        config.logger?.warn(`${label} 后台取消 activation 失败，保留本地忽略避免继续复用`, {
           activationId: event.activationId,
           reason: event.reason,
           message: formatSmsBowerError(event.error),
         });
         return;
       }
-      config.logger?.info("SMSBower 后台取消 activation 完成", {
+      config.logger?.info(`${label} 后台取消 activation 完成`, {
         activationId: event.activationId,
         reason: event.reason,
         result: event.result ?? "",
@@ -932,7 +954,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
       let lastStatus: unknown;
 
       config.logger?.wait?.("短信验证码等待已开始", {
-        provider: "smsbower",
+        provider: logKey,
         activationId: normalizedActivationId,
         waitTimeoutMs: waitTimeoutMs ?? null,
         resendIntervalMs,
@@ -948,7 +970,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
           immediateResendPending = false;
           try {
             const result = await provider.requestAnotherSms(normalizedActivationId);
-            config.logger?.info("SMSBower 已请求下一条短信，开始等待新验证码", {
+            config.logger?.info(`${label} 已请求下一条短信，开始等待新验证码`, {
               activationId: normalizedActivationId,
               attempt,
               resendAttempt: resendAttempts,
@@ -959,7 +981,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
               await waitOptions.resendAction?.();
             }
           } catch (resendError) {
-            config.logger?.warn("SMSBower 下一条短信请求失败，继续等待验证码", {
+            config.logger?.warn(`${label} 下一条短信请求失败，继续等待验证码`, {
               activationId: normalizedActivationId,
               attempt,
               resendAttempt: resendAttempts,
@@ -981,14 +1003,14 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
             return verification;
           }
           if (status === "STATUS_CANCEL") {
-            throw new Error(`SMSBower 激活已取消: activationId=${normalizedActivationId}`);
+            throw new Error(`${label} 激活已取消: activationId=${normalizedActivationId}`);
           }
         } catch (error) {
           if (!isRetryableSmsBowerApiError(error)) {
             throw error;
           }
           lastStatus = error.message;
-          config.logger?.warn("SMSBower 状态轮询网络异常，继续等待短信验证码", {
+          config.logger?.warn(`${label} 状态轮询网络异常，继续等待短信验证码`, {
             activationId: normalizedActivationId,
             action: error.action,
             attempt,
@@ -1003,7 +1025,7 @@ export function createSmsBowerProvider(config: SmsBowerProviderConfig): SmsBower
         }
       }
 
-      throw new Error(`SMSBower 长时间未收到验证码: activationId=${normalizedActivationId} lastStatus=${formatPayload(lastStatus)}`);
+      throw new Error(`${label} 长时间未收到验证码: activationId=${normalizedActivationId} lastStatus=${formatPayload(lastStatus)}`);
     },
   };
 

@@ -12,6 +12,7 @@ import {
   getSmsPoolPools,
   getSmsPoolServices,
   getSmsBowerCountries,
+  getGrizzlySmsCountries,
   getSub2ApiGroups,
   updateIntegrationSettings,
   updateNodeProxySettings,
@@ -39,12 +40,14 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
   const smsPoolServices = ref<SmsPoolService[]>([]);
   const smsPoolPools = ref<SmsPoolPool[]>([]);
   const smsBowerCountries = ref<SmsCountry[]>([]);
+  const grizzlySmsCountries = ref<SmsCountry[]>([]);
   const heroSmsCountriesLoading = shallowRef(false);
   const heroSmsOperatorsLoading = shallowRef(false);
   const smsPoolCountriesLoading = shallowRef(false);
   const smsPoolServicesLoading = shallowRef(false);
   const smsPoolPoolsLoading = shallowRef(false);
   const smsBowerCountriesLoading = shallowRef(false);
+  const grizzlySmsCountriesLoading = shallowRef(false);
   const sub2ApiGroups = ref<Sub2ApiGroup[]>([]);
   const sub2ApiGroupsLoading = shallowRef(false);
   const integrationSettings = ref<IntegrationSettings>({
@@ -89,6 +92,15 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     smsBowerMaxPrice: 0.3,
     smsBowerPollAttempts: 48,
     smsBowerPollIntervalMs: 5000,
+    grizzlySmsApiKey: "",
+    grizzlySmsBaseUrl: "https://api.grizzlysms.com/stubs/handler_api.php",
+    grizzlySmsService: "dr",
+    grizzlySmsCountry: 1,
+    grizzlySmsPreferredPhoneNumber: "",
+    grizzlySmsMinPrice: 0,
+    grizzlySmsMaxPrice: 0.3,
+    grizzlySmsPollAttempts: 48,
+    grizzlySmsPollIntervalMs: 5000,
     sub2apiEnabled: false,
     sub2apiApiUrl: "",
     sub2apiApiKey: "",
@@ -248,6 +260,7 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
       loadSmsPoolServices(),
       loadSmsPoolPools(),
       loadSmsBowerCountries(),
+      loadGrizzlySmsCountries(),
     ]);
   }
 
@@ -382,6 +395,24 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     }
   }
 
+  async function loadGrizzlySmsCountries(): Promise<void> {
+    if (!canLoadGrizzlySmsMetadata()) {
+      grizzlySmsCountries.value = [];
+      return;
+    }
+    grizzlySmsCountriesLoading.value = true;
+    try {
+      const response = await getGrizzlySmsCountries(providerId);
+      grizzlySmsCountries.value = response.countries;
+    }
+    catch {
+      grizzlySmsCountries.value = [];
+    }
+    finally {
+      grizzlySmsCountriesLoading.value = false;
+    }
+  }
+
   function canLoadHeroSmsMetadata(): boolean {
     return integrationSettings.value.smsProvider === "herosms"
       && Boolean(String(integrationSettings.value.heroSmsApiKey || "").trim());
@@ -394,6 +425,11 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
   function canLoadSmsBowerMetadata(): boolean {
     return integrationSettings.value.smsProvider === "smsbower"
       && Boolean(String(integrationSettings.value.smsBowerApiKey || "").trim());
+  }
+
+  function canLoadGrizzlySmsMetadata(): boolean {
+    return integrationSettings.value.smsProvider === "grizzlysms"
+      && Boolean(String(integrationSettings.value.grizzlySmsApiKey || "").trim());
   }
 
   function canLoadSub2ApiGroups(): boolean {
@@ -427,6 +463,12 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
         currentSettings.smsBowerApiKey !== nextSettings.smsBowerApiKey
         || currentSettings.smsBowerBaseUrl !== nextSettings.smsBowerBaseUrl
       );
+    const grizzlySmsCountriesSourceChanged = currentSettings.smsProvider === "grizzlysms"
+      && nextSettings.smsProvider === "grizzlysms"
+      && (
+        currentSettings.grizzlySmsApiKey !== nextSettings.grizzlySmsApiKey
+        || currentSettings.grizzlySmsBaseUrl !== nextSettings.grizzlySmsBaseUrl
+      );
     const sub2ApiSourceChanged = currentSettings.sub2apiApiUrl !== nextSettings.sub2apiApiUrl
       || currentSettings.sub2apiApiKey !== nextSettings.sub2apiApiKey;
 
@@ -457,6 +499,9 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     }
     if (smsBowerCountriesSourceChanged) {
       void loadSmsBowerCountries();
+    }
+    if (grizzlySmsCountriesSourceChanged) {
+      void loadGrizzlySmsCountries();
     }
   }
 
@@ -791,12 +836,14 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     smsPoolServices,
     smsPoolPools,
     smsBowerCountries,
+    grizzlySmsCountries,
     heroSmsCountriesLoading,
     heroSmsOperatorsLoading,
     smsPoolCountriesLoading,
     smsPoolServicesLoading,
     smsPoolPoolsLoading,
     smsBowerCountriesLoading,
+    grizzlySmsCountriesLoading,
     sub2ApiGroups,
     sub2ApiGroupsLoading,
     nodeProxySelectors,

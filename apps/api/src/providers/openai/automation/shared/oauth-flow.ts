@@ -274,6 +274,22 @@ export async function completeAboutYou({
     };
   }
 
+  const aboutYouReady = await waitForAboutYouNameInputOrCompletion(page, timeoutMs);
+  if (aboutYouReady.status === "completed") {
+    logger?.info("AboutYou 已完成，跳过资料填写", {
+      url: aboutYouReady.url,
+      pageType: aboutYouReady.pageType,
+    });
+    return {
+      success: true,
+      skipped: true,
+      reason: "about-you-already-completed",
+      currentUrl: aboutYouReady.url,
+      continueUrl: aboutYouReady.url,
+      pageType: aboutYouReady.pageType,
+    };
+  }
+
   const createAccountState = {
     status: 0,
     continueUrl: "",
@@ -307,11 +323,10 @@ export async function completeAboutYou({
   page.on("response", responseHandler);
 
   try {
-    await waitForAnyVisibleSelector(page, NAME_SELECTORS, timeoutMs);
     logger?.action("开始填写 AboutYou", {
       url: page.url(),
     });
-    await fillFirstVisibleSelector(page, NAME_SELECTORS, context.name, timeoutMs);
+    await fillVisibleSelector(page, aboutYouReady.selector, context.name, timeoutMs);
     await saveScreenshot(page, artifactsDir, "08-about-you-name");
 
     let extraFieldResult = await fillAboutYouExtraFields(page, context, 4000);
@@ -1417,6 +1432,7 @@ export const __test__ = {
   ensureAboutYouBirthdate,
   fillBirthdayDateField,
   fillAboutYouExtraFields,
+  waitForAboutYouNameInputOrCompletion,
   parseBirthdateParts,
   waitForAboutYouCompletion,
   fillOAuthPhoneVerificationCode,
@@ -1883,9 +1899,22 @@ export async function detectOAuthPageState(
   const url = page.url();
   const pageText = await readOAuthPageText(page);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
+  const hasEmailOtp = await isOAuthEmailOtpPage(page, probeTimeoutMs);
+  const hasEmailInput = await hasVisibleSelector(page, OAUTH_EMAIL_SELECTORS, probeTimeoutMs);
+  const hasPasswordInput = await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs);
+  const hasSubmitControl = await hasVisibleSelector(page, SUBMIT_SELECTORS, probeTimeoutMs);
+  const cloudflareActive = await isCloudflareChallengePage(page);
+  const cloudflareUrl = isCloudflareChallengeUrl(url);
 
   if (containsCallbackCode(url)) {
     return "callback";
+  }
+
+  if (
+    cloudflareActive
+    || (cloudflareUrl && !hasEmailOtp && !hasEmailInput && !hasPasswordInput && !hasSubmitControl)
+  ) {
+    return "cloudflare";
   }
 
   if (url.includes("/add-phone")) {
@@ -1917,6 +1946,10 @@ export async function detectOAuthPageState(
     return "unsupported_country";
   }
 
+  if (hasEmailOtp) {
+    return "email_otp";
+  }
+
   if (isOAuthAuthorizeUrl(url, oauth)) {
     if (
       Number(authorizeObservation?.status || 0) >= 400
@@ -1929,14 +1962,6 @@ export async function detectOAuthPageState(
     }
   }
 
-  if (await isOAuthEmailOtpPage(page, probeTimeoutMs)) {
-    return "email_otp";
-  }
-
-  if (await isCloudflareChallengePage(page) || isCloudflareChallengeUrl(url)) {
-    return "cloudflare";
-  }
-
   if (isOAuthAuthorizeUrl(url, oauth)) {
     return "authorize";
   }
@@ -1945,11 +1970,11 @@ export async function detectOAuthPageState(
     return "password";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_EMAIL_SELECTORS, probeTimeoutMs)) {
+  if (hasEmailInput) {
     return "email";
   }
 
-  if (await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs)) {
+  if (hasPasswordInput) {
     return "password";
   }
 
@@ -1957,7 +1982,7 @@ export async function detectOAuthPageState(
     return "email";
   }
 
-  if (await hasVisibleSelector(page, SUBMIT_SELECTORS, probeTimeoutMs)) {
+  if (hasSubmitControl) {
     if (pageText.includes("codex") || pageText.includes("继续") || pageText.includes("continue")) {
       return "consent";
     }
@@ -3480,9 +3505,42 @@ function inferPageTypeFromUrl(url: string): string {
   if (containsCallbackCode(value)) {
     return "oauth_callback";
   }
+  if (isChatGptAppCompletionUrl(value)) {
+    return "chatgpt";
+  }
   return "";
 }
 
+type AboutYouNameInputReadiness =
+  | { status: "input"; selector: string }
+  | { status: "completed"; url: string; pageType: string };
+
+async function waitForAboutYouNameInputOrCompletion(page: AutomationPage, timeoutMs: number): Promise<AboutYouNameInputReadiness> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = page.url();
+    const pageType = inferPageTypeFromUrl(currentUrl);
+    if (pageType && pageType !== "about_you") {
+      return { status: "completed", url: currentUrl, pageType };
+    }
+
+    for (const selector of NAME_SELECTORS) {
+      if (await isSelectorVisible(page, selector)) {
+        return { status: "input", selector };
+      }
+    }
+    await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+  }
+
+  const currentUrl = page.url();
+  const pageType = inferPageTypeFromUrl(currentUrl);
+  if (pageType && pageType !== "about_you") {
+    return { status: "completed", url: currentUrl, pageType };
+  }
+
+  throw new Error(`未找到可输入的元素: ${NAME_SELECTORS.join(" | ")}`);
+}
 
 async function fillFirstVisibleSelector(page: AutomationPage, selectors: string[], value: string, timeoutMs: number): Promise<string> {
   const selector = await findFirstVisibleSelector(page, selectors, timeoutMs);
@@ -3490,6 +3548,10 @@ async function fillFirstVisibleSelector(page: AutomationPage, selectors: string[
     throw new Error(`未找到可输入的元素: ${selectors.join(" | ")}`);
   }
 
+  return fillVisibleSelector(page, selector, value, timeoutMs);
+}
+
+async function fillVisibleSelector(page: AutomationPage, selector: string, value: string, timeoutMs: number): Promise<string> {
   await runGuardedPageAction(
     page,
     timeoutMs,
@@ -3560,6 +3622,28 @@ async function fillOAuthPhoneVerificationCode(page: AutomationPage, code: string
   }
 
   return selector;
+}
+
+function isChatGptAppCompletionUrl(rawUrl: string): boolean {
+  const value = String(rawUrl || "").trim();
+  if (!value) {
+    return false;
+  }
+
+  try {
+    const url = new URL(value);
+    const hostname = url.hostname.toLowerCase();
+    if (hostname !== "chatgpt.com" && !hostname.endsWith(".chatgpt.com")) {
+      return false;
+    }
+    const pathname = url.pathname.toLowerCase();
+    return !pathname.startsWith("/auth") && !pathname.startsWith("/api/auth");
+  } catch {
+    const normalized = value.toLowerCase();
+    return normalized.includes("chatgpt.com")
+      && !normalized.includes("/auth/")
+      && !normalized.includes("/api/auth");
+  }
 }
 
 async function readPhoneVerificationCodeValue(page: AutomationPage, selector: string): Promise<string> {
@@ -3973,14 +4057,6 @@ async function clickPrimaryActionNow(page: AutomationPage, timeoutMs: number): P
       postSettleMs: 5000,
     },
   );
-}
-
-async function waitForAnyVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {
-  const selector = await findFirstVisibleSelector(page, selectors, timeoutMs);
-  if (!selector) {
-    throw new Error(`未找到目标元素: ${selectors.join(" | ")}`);
-  }
-  return selector;
 }
 
 async function findFirstVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string> {

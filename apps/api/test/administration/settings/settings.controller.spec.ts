@@ -338,6 +338,50 @@ describe("SettingsController", () => {
     });
   });
 
+  it("persists GrizzlySMS runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    const result = await controller.updateIntegrations({
+      smsProvider: "grizzlysms",
+      smsMaxSuccessfulTokenBindings: "4",
+      grizzlySmsApiKey: "grizzly-key",
+      grizzlySmsBaseUrl: "https://grizzly.example/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: "1",
+      grizzlySmsPreferredPhoneNumber: "+1 555 765 4321",
+      grizzlySmsMinPrice: "0.03",
+      grizzlySmsMaxPrice: "0.11",
+      grizzlySmsPollAttempts: "15",
+      grizzlySmsPollIntervalMs: "3000",
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "grizzlysms",
+      smsMaxSuccessfulTokenBindings: 4,
+      grizzlySmsApiKey: "grizzly-key",
+      grizzlySmsBaseUrl: "https://grizzly.example/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "15557654321",
+      grizzlySmsMinPrice: 0.03,
+      grizzlySmsMaxPrice: 0.11,
+      grizzlySmsPollAttempts: 15,
+      grizzlySmsPollIntervalMs: 3000,
+    });
+  });
+
   it("returns HeroSMS countries from the SMS provider", async () => {
     mockedGetHeroSmsCountries.mockResolvedValueOnce([{
       id: 52,
@@ -574,6 +618,61 @@ describe("SettingsController", () => {
     } as any);
 
     await expect(controller.getSmsBowerCountries()).resolves.toEqual({
+      countries: [],
+    });
+    expect(mockedGetSmsBowerCountries).not.toHaveBeenCalled();
+  });
+
+  it("returns GrizzlySMS countries from the configured provider", async () => {
+    mockedGetSmsBowerCountries.mockResolvedValueOnce([{
+      id: 1,
+      rus: "",
+      eng: "United States",
+      chn: "",
+      name: "United States",
+      shortName: "US",
+      cc: "1",
+      visible: true,
+      retry: true,
+      disabled: false,
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "grizzlysms",
+          grizzlySmsApiKey: "grizzly-key",
+          grizzlySmsBaseUrl: "https://grizzly.example/stubs/handler_api.php",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getGrizzlySmsCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({
+        id: 1,
+        eng: "United States",
+        shortName: "US",
+        cc: "1",
+        disabled: false,
+      })],
+    });
+    expect(mockedGetSmsBowerCountries).toHaveBeenCalledWith({
+      apiKey: "grizzly-key",
+      label: "GrizzlySMS",
+      baseUrl: "https://grizzly.example/stubs/handler_api.php",
+    });
+  });
+
+  it("returns no GrizzlySMS countries until GrizzlySMS is configured", async () => {
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "none",
+          grizzlySmsApiKey: "grizzly-key",
+        },
+      }),
+    } as any);
+
+    await expect(controller.getGrizzlySmsCountries()).resolves.toEqual({
       countries: [],
     });
     expect(mockedGetSmsBowerCountries).not.toHaveBeenCalled();

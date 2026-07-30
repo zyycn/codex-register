@@ -113,6 +113,15 @@ export interface SmsConfig {
   smsBowerMaxPrice: number;
   smsBowerPollAttempts: number;
   smsBowerPollIntervalMs: number;
+  grizzlySmsApiKey: string;
+  grizzlySmsBaseUrl: string;
+  grizzlySmsService: string;
+  grizzlySmsCountry: number;
+  grizzlySmsPreferredPhoneNumber: string;
+  grizzlySmsMinPrice: number;
+  grizzlySmsMaxPrice: number;
+  grizzlySmsPollAttempts: number;
+  grizzlySmsPollIntervalMs: number;
 }
 
 export interface OAuthConfig {

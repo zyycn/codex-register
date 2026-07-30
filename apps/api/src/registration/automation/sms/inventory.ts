@@ -103,6 +103,33 @@ export async function getSmsInventoryAvailability(config: AutomationConfig): Pro
     });
   }
 
+  if (provider === "grizzlysms") {
+    if (!String(config.sms.grizzlySmsApiKey || "").trim()) {
+      return buildAvailability(provider, {
+        checked: false,
+        reason: "grizzlysms-api-key-empty",
+      });
+    }
+    const availability = await getSmsBowerAvailability({
+      apiKey: config.sms.grizzlySmsApiKey,
+      label: "GrizzlySMS",
+      baseUrl: config.sms.grizzlySmsBaseUrl,
+    }, {
+      service: config.sms.grizzlySmsService,
+      country: config.sms.grizzlySmsCountry,
+      minPrice: config.sms.grizzlySmsMinPrice,
+      maxPrice: config.sms.grizzlySmsMaxPrice,
+    });
+    return buildAvailability(provider, {
+      checked: true,
+      available: availability.available,
+      availableCount: availability.availableCount,
+      price: availability.price ?? null,
+      source: availability.providerId ? `provider:${availability.providerId}` : "prices",
+      reason: availability.available ? "" : "sms-inventory-empty",
+    });
+  }
+
   return buildAvailability(provider, {
     checked: false,
     reason: "sms-provider-unsupported",

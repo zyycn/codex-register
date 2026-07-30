@@ -36,6 +36,15 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
       smsBowerMaxPrice: 0.3,
       smsBowerPollAttempts: 48,
       smsBowerPollIntervalMs: 5000,
+      grizzlySmsApiKey: "",
+      grizzlySmsBaseUrl: "https://api.grizzlysms.com/stubs/handler_api.php",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsPreferredPhoneNumber: "",
+      grizzlySmsMinPrice: 0,
+      grizzlySmsMaxPrice: 0.3,
+      grizzlySmsPollAttempts: 48,
+      grizzlySmsPollIntervalMs: 5000,
       ...overrides,
     },
   } as AutomationConfig;
@@ -71,6 +80,13 @@ describe("SmsProviderService", () => {
 
     expect(() => service.create(buildConfig({ provider: "smsbower" })))
       .toThrow("SMS_PROVIDER=smsbower 时必须配置 SMSBOWER_API_KEY");
+  });
+
+  it("requires GrizzlySMS API key when GrizzlySMS is enabled", () => {
+    const service = createService();
+
+    expect(() => service.create(buildConfig({ provider: "grizzlysms" })))
+      .toThrow("SMS_PROVIDER=grizzlysms 时必须配置 GRIZZLYSMS_API_KEY");
   });
 
   it("creates an activation broker for HeroSMS config", async () => {
@@ -205,6 +221,39 @@ describe("SmsProviderService", () => {
       markAsFailed: expect.any(Function),
     }));
     expect(logger.info).toHaveBeenCalledWith("SMSBower 接码 provider 已启用", expect.objectContaining({
+      service: "dr",
+      country: 1,
+      minPrice: 0.02,
+      maxPrice: 0.1,
+      pollAttempts: 3,
+      pollIntervalMs: 10,
+      maxSuccessfulUsesPerActivation: 3,
+    }));
+  });
+
+  it("creates an activation broker for GrizzlySMS config", async () => {
+    const service = createService();
+    const logger = {
+      info: jest.fn(),
+    } as any;
+
+    const broker = service.create(buildConfig({
+      provider: "grizzlysms",
+      grizzlySmsApiKey: "key-1",
+      grizzlySmsService: "dr",
+      grizzlySmsCountry: 1,
+      grizzlySmsMinPrice: 0.02,
+      grizzlySmsMaxPrice: 0.1,
+      grizzlySmsPollAttempts: 3,
+      grizzlySmsPollIntervalMs: 10,
+    }), logger);
+
+    expect(broker).toEqual(expect.objectContaining({
+      getActivation: expect.any(Function),
+      markAsSucceed: expect.any(Function),
+      markAsFailed: expect.any(Function),
+    }));
+    expect(logger.info).toHaveBeenCalledWith("GrizzlySMS 接码 provider 已启用", expect.objectContaining({
       service: "dr",
       country: 1,
       minPrice: 0.02,

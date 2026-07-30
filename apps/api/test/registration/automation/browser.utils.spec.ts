@@ -175,6 +175,90 @@ describe("waitForCloudflareClear", () => {
     }
   });
 
+  it("treats a stale Cloudflare token URL as clear once a real form is visible", async () => {
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    const passwordInput = {
+      getAttribute: (name: string) => name === "type" ? "password" : "",
+      getBoundingClientRect: () => ({ width: 320, height: 52 }),
+    };
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: { innerText: "输入密码" },
+        title: "ChatGPT",
+        querySelectorAll: (selector: string) => {
+          if (selector.includes("cf-turnstile-response") || selector === "iframe") {
+            return [];
+          }
+          return [passwordInput];
+        },
+      },
+    });
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      },
+    });
+    const page = {
+      url: () => "https://auth.openai.com/log-in/password?__cf_chl_rt_tk=stale",
+      evaluate: async (callback: () => string) => callback(),
+    };
+
+    try {
+      await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: previousDocument,
+      });
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: previousWindow,
+      });
+    }
+  });
+
+  it("detects Cloudflare from Playwright child frames when the top DOM is still empty", async () => {
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: { innerText: "" },
+        title: "",
+        querySelectorAll: () => [],
+      },
+    });
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        getComputedStyle: () => ({ display: "block", visibility: "visible" }),
+      },
+    });
+    const page = {
+      url: () => "https://chatgpt.com/",
+      evaluate: async (callback: () => string) => callback(),
+      frames: () => [
+        { url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile" },
+      ],
+    };
+
+    try {
+      await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(true);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: previousDocument,
+      });
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: previousWindow,
+      });
+    }
+  });
+
   it("rechecks clearance at the timeout edge before logging incomplete Cloudflare clearance", async () => {
     let urlChecks = 0;
     const logger = {

@@ -1,4 +1,5 @@
 import {
+  isCloudflareChallengePage,
   recordPageSnapshot,
   resolveFlowDelayMs,
   runGuardedPageAction,
@@ -102,6 +103,7 @@ const PHONE_ACCOUNT_EXISTS_PATTERNS = [
   "an account associated with this phone number already exists",
   "an account linked to this phone number already exists",
   "an account already exists for this phone number",
+  "incorrect phone number or password",
   "与此电话号码相关联的账户已存在",
   "与此手机号相关联的账户已存在",
   "与该电话号码相关联的账户已存在",
@@ -138,8 +140,12 @@ const PHONE_INVALID_PATTERNS = [
   "号码无效",
 ];
 const PHONE_SEND_UNAVAILABLE_PATTERNS = [
+  "无法向此电话号码发送文本消息",
+  "无法向此手机号发送文本消息",
   "无法向此电话号码发送验证码",
   "请稍后重试或使用其他号码",
+  "unable to send a text message to this phone number",
+  "unable to send text message to this phone number",
   "cannot send a code to this phone number",
   "try again later or use a different phone number",
   "sms delivery failed",
@@ -273,7 +279,7 @@ export async function runChatgptPhoneSignupFlow({
       stepResults.push(createStepResult(page, "fill-phone-code", "type", false));
       await clickSubmitExact(page, ["validate"], timeoutMs, logger, "Signup 手机验证码提交");
       stepResults.push(createStepResult(page, "submit-phone-code", "click", false));
-      const transition = await waitForPhoneCodeSubmissionTransition(page, timeoutMs);
+      const transition = await waitForPhoneCodeSubmissionTransition(page, timeoutMs, logger);
       if (transition === "invalid") {
         throw new Error("手机号优先注册手机验证码提交未通过: invalid");
       }
@@ -357,6 +363,10 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
       return;
     }
 
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 入口页")) {
+      continue;
+    }
+
     await dismissCookieBanner(page).catch(() => undefined);
 
     if (await clickPhoneEntryOption(page, deadline, logger)) {
@@ -413,6 +423,9 @@ async function waitForPhoneEntryOption(page: AutomationPage, deadline: number, l
     if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
       return true;
     }
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, transitionDeadline, logger, "PhoneSignup 手机号入口选项")) {
+      continue;
+    }
     if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
       return true;
     }
@@ -438,6 +451,8 @@ async function clickPhoneEntryOption(page: AutomationPage, deadline: number, log
   return waitForPhoneInput(
     page,
     Math.min(PHONE_SIGNUP_PHONE_OPTION_WAIT_MS, Math.max(40, deadline - Date.now())),
+    logger,
+    "PhoneSignup 手机号输入页",
   );
 }
 
@@ -475,7 +490,7 @@ async function fillPhoneSignupInput(
   timeoutMs: number,
   logger: RunLogger,
 ): Promise<string> {
-  const selector = await findFirstVisibleSelector(page, PHONE_INPUT_SELECTORS, timeoutMs);
+  const selector = await findFirstVisibleSelector(page, PHONE_INPUT_SELECTORS, timeoutMs, logger, "PhoneSignup 手机号输入框");
   if (!selector) {
     throw new Error(`手机号优先注册未找到手机号输入框: ${PHONE_INPUT_SELECTORS.join(" | ")}`);
   }
@@ -594,7 +609,9 @@ async function waitForPhonePasswordStep(page: AutomationPage, timeoutMs: number,
     if (currentUrl.includes("/create-account/password") || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)) {
       return;
     }
-    await waitForPhoneSignupCloudflare(page, deadline, logger);
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 创建密码页")) {
+      continue;
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
@@ -611,7 +628,7 @@ async function fillPasswordAndSubmit(
   timeoutMs: number,
   logger: RunLogger,
 ): Promise<void> {
-  const selector = await findFirstVisibleSelector(page, PASSWORD_INPUT_SELECTORS, timeoutMs);
+  const selector = await findFirstVisibleSelector(page, PASSWORD_INPUT_SELECTORS, timeoutMs, logger, "PhoneSignup 密码输入框");
   if (!selector) {
     throw new Error("手机号优先注册未找到密码输入框");
   }
@@ -651,7 +668,9 @@ async function waitForPhoneCodeReadyAfterPassword(page: AutomationPage, timeoutM
         return;
       }
     }
-    await waitForPhoneSignupCloudflare(page, deadline, logger);
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 手机验证码页")) {
+      continue;
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
@@ -678,7 +697,8 @@ async function waitForPhoneSignupSmsCode({
   const smsWaitOptions = lease.round <= 1 && !lease.requestedAnotherSms
     ? {
       waitTimeoutMs: PHONE_SIGNUP_FIRST_SMS_CODE_WAIT_TIMEOUT_MS,
-      maxResendAttempts: 0,
+      resendIntervalMs: PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS,
+      maxResendAttempts: 1,
     }
     : {
       waitTimeoutMs: PHONE_SIGNUP_SMS_CODE_WAIT_TIMEOUT_MS,
@@ -696,9 +716,27 @@ async function waitForPhoneSignupSmsCode({
   return lease.waitForVerificationCode({
     keepAttemptOpenOnFailure: true,
     ...smsWaitOptions,
-    assertNotStopped: context.assertNotStopped,
-    resendAction: async () => clickVerificationResendButton(page, Math.min(timeoutMs, 15000)),
+    assertNotStopped: async () => assertPhoneSignupSmsWaitActive(page, context),
+    resendAction: async () => {
+      const resendTimeoutMs = Math.min(timeoutMs, 15000);
+      await ensurePhoneSignupCloudflareCheckpoint(
+        page,
+        Date.now() + resendTimeoutMs,
+        logger,
+        "PhoneSignup 验证码重发",
+      );
+      return clickVerificationResendButton(page, resendTimeoutMs);
+    },
   });
+}
+
+async function assertPhoneSignupSmsWaitActive(page: AutomationPage, context: AutomationIdentity): Promise<void> {
+  await context.assertNotStopped?.();
+  const pageError = await readPhoneSignupPageError(page).catch(() => ({ reason: "", text: "" }) as PhoneSignupPageError);
+  if (!pageError.reason) {
+    return;
+  }
+  throw new Error(`手机号优先注册短信等待期间页面失败: ${pageError.reason}: ${pageError.text}`);
 }
 
 async function fillPhoneVerificationCode(
@@ -707,7 +745,7 @@ async function fillPhoneVerificationCode(
   timeoutMs: number,
   logger: RunLogger,
 ): Promise<void> {
-  const selector = await findFirstVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS, timeoutMs);
+  const selector = await findFirstVisibleSelector(page, PHONE_CODE_INPUT_SELECTORS, timeoutMs, logger, "PhoneSignup 验证码输入框");
   if (!selector) {
     throw new Error("手机号优先注册未找到手机验证码输入框");
   }
@@ -732,10 +770,14 @@ async function fillPhoneVerificationCode(
 async function waitForPhoneCodeSubmissionTransition(
   page: AutomationPage,
   timeoutMs: number,
+  logger: RunLogger,
 ): Promise<"advanced" | "invalid" | "phone_unavailable" | "stalled"> {
   const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_CODE_TRANSITION_WAIT_MS);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 验证码提交后")) {
+      continue;
+    }
     const pageError = await readPhoneSignupPageError(page);
     if (pageError.reason === "phone_code_invalid") {
       return "invalid";
@@ -777,22 +819,34 @@ async function waitForPhoneSignupCompletion(page: AutomationPage, timeoutMs: num
     ) {
       return;
     }
-    await waitForPhoneSignupCloudflare(page, deadline, logger);
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 完成页")) {
+      continue;
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 }
 
-async function waitForPhoneSignupCloudflare(
+async function ensurePhoneSignupCloudflareCheckpoint(
   page: AutomationPage,
   deadline: number,
-  logger: RunLogger,
-): Promise<void> {
+  logger: RunLogger | undefined,
+  label: string,
+): Promise<boolean> {
+  await assertPageNotStopped(page);
   const remainingMs = Math.max(0, deadline - Date.now());
   const waitMs = Math.min(PHONE_SIGNUP_CLOUDFLARE_WAIT_MS, remainingMs);
   if (waitMs <= 0) {
-    return;
+    return false;
   }
-  await waitForCloudflareClear(page, waitMs, logger, "PhoneSignup").catch(() => false);
+
+  const cleared = await waitForCloudflareClear(page, waitMs, logger, label).catch(() => false);
+  if (cleared) {
+    return true;
+  }
+  if (await isCloudflareChallengePage(page)) {
+    throw new Error(`${label} Cloudflare 人机验证未在 ${waitMs}ms 内通过`);
+  }
+  return false;
 }
 
 async function handleRetryablePhoneSignupError({
@@ -1116,19 +1170,33 @@ async function clickByTextPatterns(
   return clicked;
 }
 
-async function waitForPhoneInput(page: AutomationPage, timeoutMs: number): Promise<boolean> {
+async function waitForPhoneInput(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger?: RunLogger,
+  label = "PhoneSignup 手机号输入页",
+): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
       return true;
     }
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, label)) {
+      continue;
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
   return false;
 }
 
-async function findFirstVisibleSelector(page: AutomationPage, selectors: string[], timeoutMs: number): Promise<string | null> {
+async function findFirstVisibleSelector(
+  page: AutomationPage,
+  selectors: string[],
+  timeoutMs: number,
+  logger?: RunLogger,
+  label = "PhoneSignup 表单控件",
+): Promise<string | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1136,6 +1204,9 @@ async function findFirstVisibleSelector(page: AutomationPage, selectors: string[
       if (await isSelectorVisible(page, selector)) {
         return selector;
       }
+    }
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, label)) {
+      continue;
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
@@ -1251,11 +1322,14 @@ function errorMessage(error: unknown): string {
 }
 
 export const __test__ = {
+  assertPhoneSignupSmsWaitActive,
   classifyPhoneSignupText,
+  ensurePhoneSignupCloudflareCheckpoint,
   handleRetryablePhoneSignupError,
   isReplacementReason,
   isPhoneSignupCompletionUrl,
   isPhoneSignupOAuthContinuationUrl,
   maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
   runChatgptPhoneSignupFlow,
+  waitForPhoneSignupSmsCode,
 };

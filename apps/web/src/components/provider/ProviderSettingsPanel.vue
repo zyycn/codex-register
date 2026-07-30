@@ -31,12 +31,14 @@ const {
   smsPoolServices,
   smsPoolPools,
   smsBowerCountries,
+  grizzlySmsCountries,
   heroSmsCountriesLoading,
   heroSmsOperatorsLoading,
   smsPoolCountriesLoading,
   smsPoolServicesLoading,
   smsPoolPoolsLoading,
   smsBowerCountriesLoading,
+  grizzlySmsCountriesLoading,
   sub2ApiGroups,
   sub2ApiGroupsLoading,
   nodeProxySelectors,
@@ -92,12 +94,14 @@ const {
             :sms-pool-services="smsPoolServices"
             :sms-pool-pools="smsPoolPools"
             :sms-bower-countries="smsBowerCountries"
+            :grizzly-sms-countries="grizzlySmsCountries"
             :hero-sms-countries-loading="heroSmsCountriesLoading"
             :hero-sms-operators-loading="heroSmsOperatorsLoading"
             :sms-pool-countries-loading="smsPoolCountriesLoading"
             :sms-pool-services-loading="smsPoolServicesLoading"
             :sms-pool-pools-loading="smsPoolPoolsLoading"
             :sms-bower-countries-loading="smsBowerCountriesLoading"
+            :grizzly-sms-countries-loading="grizzlySmsCountriesLoading"
             :saving="savingSms"
             @update:model-value="handleIntegrationSettingsUpdate"
             @save="saveIntegrationSettings('sms')"

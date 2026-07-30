@@ -46,6 +46,15 @@ export interface IntegrationSettings {
   smsBowerMaxPrice: number;
   smsBowerPollAttempts: number;
   smsBowerPollIntervalMs: number;
+  grizzlySmsApiKey: string;
+  grizzlySmsBaseUrl: string;
+  grizzlySmsService: string;
+  grizzlySmsCountry: number;
+  grizzlySmsPreferredPhoneNumber: string;
+  grizzlySmsMinPrice: number;
+  grizzlySmsMaxPrice: number;
+  grizzlySmsPollAttempts: number;
+  grizzlySmsPollIntervalMs: number;
   sub2apiEnabled: boolean;
   sub2apiApiUrl: string;
   sub2apiApiKey: string;

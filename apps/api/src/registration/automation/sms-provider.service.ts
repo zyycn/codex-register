@@ -65,6 +65,9 @@ export class SmsProviderService {
     if (config.sms.provider === "smsbower") {
       return this.createSmsBowerBroker(config, logger);
     }
+    if (config.sms.provider === "grizzlysms") {
+      return this.createGrizzlySmsBroker(config, logger);
+    }
     return null;
   }
 
@@ -145,6 +148,9 @@ export class SmsProviderService {
     }
     if (provider === "smsbower") {
       return this.brokerCache.get(buildSmsBowerBrokerCacheKey(config));
+    }
+    if (provider === "grizzlysms") {
+      return this.brokerCache.get(buildGrizzlySmsBrokerCacheKey(config));
     }
     return undefined;
   }
@@ -359,6 +365,79 @@ export class SmsProviderService {
       {
         maxSuccessfulUsesPerActivation: maxSuccessfulUses,
         preferredPhoneNumber: config.sms.smsBowerPreferredPhoneNumber,
+      },
+    );
+    this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
+    return broker;
+  }
+
+  private createGrizzlySmsBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
+    const apiKey = String(config.sms.grizzlySmsApiKey || "").trim();
+    if (!apiKey) {
+      throw new Error("SMS_PROVIDER=grizzlysms 时必须配置 GRIZZLYSMS_API_KEY");
+    }
+    const maxSuccessfulUses = normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings);
+
+    const cacheKey = buildGrizzlySmsBrokerCacheKey(config);
+    const cached = this.brokerCache.get(cacheKey);
+    if (cached) {
+      cached.setLogger(logger);
+      logger?.info("GrizzlySMS 接码 broker 已复用", {
+        service: config.sms.grizzlySmsService,
+        country: config.sms.grizzlySmsCountry,
+        preferredPhoneNumber: config.sms.grizzlySmsPreferredPhoneNumber || null,
+        minPrice: config.sms.grizzlySmsMinPrice,
+        maxPrice: config.sms.grizzlySmsMaxPrice,
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+      });
+      return cached.broker;
+    }
+
+    logger?.info("GrizzlySMS 接码 provider 已启用", {
+      service: config.sms.grizzlySmsService,
+      country: config.sms.grizzlySmsCountry,
+      preferredPhoneNumber: config.sms.grizzlySmsPreferredPhoneNumber || null,
+      minPrice: config.sms.grizzlySmsMinPrice,
+      maxPrice: config.sms.grizzlySmsMaxPrice,
+      pollAttempts: config.sms.grizzlySmsPollAttempts,
+      pollIntervalMs: config.sms.grizzlySmsPollIntervalMs,
+      maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+    });
+
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle, maxSuccessfulUses);
+    const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("grizzlysms"));
+    if (ignoredActivationIds.size > 0) {
+      logger?.info("GrizzlySMS 已加载本地耗尽号码忽略集", {
+        ignoredActivationCount: ignoredActivationIds.size,
+      });
+    }
+    const provider = createSmsBowerProvider({
+      apiKey,
+      label: "GrizzlySMS",
+      baseUrl: config.sms.grizzlySmsBaseUrl,
+      pollAttempts: config.sms.grizzlySmsPollAttempts,
+      pollIntervalMs: config.sms.grizzlySmsPollIntervalMs,
+      defaultRequestOptions: {
+        service: config.sms.grizzlySmsService,
+        country: config.sms.grizzlySmsCountry,
+        minPrice: config.sms.grizzlySmsMinPrice,
+        maxPrice: config.sms.grizzlySmsMaxPrice,
+      },
+      defaultWaitForCodeOptions: {
+        completeOnCode: false,
+        pollAttempts: config.sms.grizzlySmsPollAttempts,
+        pollIntervalMs: config.sms.grizzlySmsPollIntervalMs,
+      },
+      ignoredActivationIds,
+      logger,
+    });
+    const broker = new ActivationBroker(
+      provider,
+      bindingStore,
+      "grizzlysms",
+      {
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+        preferredPhoneNumber: config.sms.grizzlySmsPreferredPhoneNumber,
       },
     );
     this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
@@ -829,6 +908,22 @@ function buildSmsBowerBrokerCacheKey(config: AutomationConfig): string {
     maxPrice: config.sms.smsBowerMaxPrice,
     pollAttempts: config.sms.smsBowerPollAttempts,
     pollIntervalMs: config.sms.smsBowerPollIntervalMs,
+    maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
+  });
+}
+
+function buildGrizzlySmsBrokerCacheKey(config: AutomationConfig): string {
+  return JSON.stringify({
+    provider: config.sms.provider,
+    apiKey: config.sms.grizzlySmsApiKey,
+    baseUrl: config.sms.grizzlySmsBaseUrl,
+    service: config.sms.grizzlySmsService,
+    country: config.sms.grizzlySmsCountry,
+    preferredPhoneNumber: config.sms.grizzlySmsPreferredPhoneNumber,
+    minPrice: config.sms.grizzlySmsMinPrice,
+    maxPrice: config.sms.grizzlySmsMaxPrice,
+    pollAttempts: config.sms.grizzlySmsPollAttempts,
+    pollIntervalMs: config.sms.grizzlySmsPollIntervalMs,
     maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
   });
 }

@@ -6,6 +6,7 @@ import AppSubsection from "@/components/page/AppSubsection.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
 import type { IntegrationSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
+import GrizzlySmsSettingsFields from "./GrizzlySmsSettingsFields.vue";
 import HeroSmsSettingsFields from "./HeroSmsSettingsFields.vue";
 import SmsBowerSettingsFields from "./SmsBowerSettingsFields.vue";
 import SmsPoolSettingsFields from "./SmsPoolSettingsFields.vue";
@@ -19,12 +20,14 @@ const props = defineProps<{
   smsPoolServices: SmsPoolService[];
   smsPoolPools: SmsPoolPool[];
   smsBowerCountries: SmsCountry[];
+  grizzlySmsCountries: SmsCountry[];
   heroSmsCountriesLoading: boolean;
   heroSmsOperatorsLoading: boolean;
   smsPoolCountriesLoading: boolean;
   smsPoolServicesLoading: boolean;
   smsPoolPoolsLoading: boolean;
   smsBowerCountriesLoading: boolean;
+  grizzlySmsCountriesLoading: boolean;
   saving: boolean;
 }>();
 
@@ -124,6 +127,14 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
             :model-value="props.modelValue"
             :countries="props.smsBowerCountries"
             :countries-loading="props.smsBowerCountriesLoading"
+            @update:model-value="updateSettings"
+          />
+
+          <GrizzlySmsSettingsFields
+            v-if="props.modelValue.smsProvider === 'grizzlysms'"
+            :model-value="props.modelValue"
+            :countries="props.grizzlySmsCountries"
+            :countries-loading="props.grizzlySmsCountriesLoading"
             @update:model-value="updateSettings"
           />
         </AppSubsection>
