@@ -46,6 +46,44 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.isPhoneSignupSubmitText("Continue with email")).toBe(false);
   });
 
+  it("checks Cloudflare before accepting a visible homepage phone input", async () => {
+    let challengeChecks = 0;
+    let selectorChecks = 0;
+    const localLogger = {
+      ...logger,
+      warn: jest.fn(),
+      success: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://chatgpt.com/",
+      frames: () => [],
+      evaluate: jest.fn(async (callback: unknown) => {
+        const source = String(callback);
+        if (source.includes("hasTurnstileResponse")) {
+          challengeChecks += 1;
+          return challengeChecks === 1 ? "challenge" : "interactive";
+        }
+        if (source.includes("targetSelector")) {
+          selectorChecks += 1;
+          return true;
+        }
+        return undefined;
+      }),
+    };
+
+    await expect(
+      phoneSignupTestExports.ensurePhoneSignupEntry(page as any, 2000, localLogger),
+    ).resolves.toBeUndefined();
+
+    expect(challengeChecks).toBeGreaterThan(0);
+    expect(selectorChecks).toBeGreaterThan(0);
+    expect(localLogger.warn).toHaveBeenCalledWith(
+      "PhoneSignup 入口页 触发 Cloudflare 验证",
+      expect.any(Object),
+    );
+  });
+
   it("clicks the localized phone action even when it is not a standard submit control", async () => {
     const mouseClick = jest.fn().mockResolvedValue(undefined);
     const page = {
@@ -55,27 +93,30 @@ describe("phone signup flow", () => {
       url: jest.fn().mockReturnValue("https://chatgpt.com/"),
       waitForLoadState: jest.fn().mockResolvedValue(undefined),
       evaluate: jest.fn(async (callback: unknown, payload?: {
-        values?: string[];
-        phoneSubmitTexts?: string[];
+        fieldSelectors?: string[];
       }) => {
         const source = String(callback);
         if (source.includes("hasTurnstileResponse")) {
           return "interactive";
         }
-        if (source.includes("normalizedPhoneSubmitTexts")) {
-          expect(payload?.values).toEqual(["phone_number"]);
-          expect(payload?.phoneSubmitTexts).toContain("使用电话号码继续");
+        if (source.includes("fieldScopes")) {
+          expect(payload?.fieldSelectors).toEqual([]);
           return {
-            x: 796,
-            y: 629,
-            width: 364,
-            height: 48,
-            text: "使用电话号码继续",
-            value: "",
-            name: "",
-            type: "button",
-            tagName: "button",
-            reason: "primary-text",
+            candidates: [{
+              x: 796,
+              y: 629,
+              width: 364,
+              height: 48,
+              text: "使用电话号码继续",
+              value: "",
+              name: "",
+              type: "button",
+              tagName: "button",
+              isExplicitSubmit: false,
+              matchesFieldScope: false,
+              reason: "",
+            }],
+            hasFieldScope: false,
           };
         }
         return undefined;
@@ -94,6 +135,82 @@ describe("phone signup flow", () => {
     expect(logger.info).toHaveBeenCalledWith("Signup 手机号提交 已点击提交按钮", expect.objectContaining({
       reason: "primary-text",
       text: "使用电话号码继续",
+    }));
+  });
+
+  it("submits within the active phone dialog instead of the homepage signup button", async () => {
+    const mouseClick = jest.fn().mockResolvedValue(undefined);
+    const localLogger = {
+      ...logger,
+      info: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      frames: jest.fn().mockReturnValue([]),
+      mouse: { click: mouseClick },
+      url: jest.fn().mockReturnValue("https://chatgpt.com/"),
+      waitForLoadState: jest.fn().mockResolvedValue(undefined),
+      evaluate: jest.fn(async (callback: unknown, payload?: {
+        fieldSelectors?: string[];
+      }) => {
+        const source = String(callback);
+        if (source.includes("hasTurnstileResponse")) {
+          return "interactive";
+        }
+        if (source.includes("fieldScopes")) {
+          expect(payload?.fieldSelectors).toEqual(["input[type='tel']"]);
+          return {
+            candidates: [
+              {
+                x: 1508,
+                y: 26,
+                width: 122,
+                height: 36,
+                text: "sign up for free",
+                value: "",
+                name: "",
+                type: "submit",
+                tagName: "button",
+                isExplicitSubmit: false,
+                matchesFieldScope: false,
+                reason: "",
+              },
+              {
+                x: 796,
+                y: 686,
+                width: 338,
+                height: 50,
+                text: "continue",
+                value: "",
+                name: "",
+                type: "submit",
+                tagName: "button",
+                isExplicitSubmit: false,
+                matchesFieldScope: true,
+                reason: "",
+              },
+            ],
+            hasFieldScope: true,
+          };
+        }
+        return undefined;
+      }),
+    };
+
+    await expect(phoneSignupTestExports.clickSubmitExact(
+      page as any,
+      ["phone_number"],
+      1000,
+      localLogger,
+      "Signup 手机号提交",
+      ["input[type='tel']"],
+    )).resolves.toBeUndefined();
+
+    expect(mouseClick).toHaveBeenCalledWith(796, 686, expect.objectContaining({ delay: expect.any(Number) }));
+    expect(mouseClick).not.toHaveBeenCalledWith(1508, 26, expect.anything());
+    expect(localLogger.info).toHaveBeenCalledWith("Signup 手机号提交 已点击提交按钮", expect.objectContaining({
+      reason: "primary-text",
+      text: "continue",
     }));
   });
 

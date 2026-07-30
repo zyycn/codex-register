@@ -1,4 +1,7 @@
+import fs from "fs";
 import net from "net";
+import os from "os";
+import path from "path";
 
 import {
   createManagedPage,
@@ -11,6 +14,7 @@ import {
   isRetryableBrowserLaunchError,
   recoverNavigationWithFreshPage,
   releaseDebugPort,
+  resolveConfiguredBrowserPath,
   resolveDebugPort,
   runGuardedPageAction,
   saveScreenshot,
@@ -136,6 +140,202 @@ describe("waitForCloudflareClear", () => {
     expect(page.reload).not.toHaveBeenCalled();
   });
 
+  it("records a redacted DOM topology when no Cloudflare click target is available", async () => {
+    const previousDocument = globalThis.document;
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+    const response = {
+      value: "",
+      tagName: "TEXTAREA",
+      getAttribute: () => "",
+      parentElement: null,
+    };
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: { innerText: "" },
+        title: "",
+        querySelectorAll: (selector: string) => selector.includes("cf-turnstile-response") ? [response] : [],
+      },
+    });
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=redacted",
+      evaluate: async (callback: () => unknown) => callback(),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/turnstile/v0/if/ov2/av0",
+        },
+      ],
+      __flowDelayMs: 0,
+    };
+
+    try {
+      await expect(
+        waitForCloudflareClear(asBrowserPage(page), 1, asRunLogger(logger), "PhoneSignup 创建密码页"),
+      ).resolves.toBe(false);
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("未找到可点击验证框"),
+        expect.objectContaining({
+          url: "https://auth.openai.com/api/accounts/authorize",
+          diagnostics: expect.objectContaining({
+            challengeUrl: true,
+            playwrightFrameCount: 1,
+            playwrightCloudflareFrameCount: 1,
+            playwrightFrameSamples: [expect.objectContaining({
+              origin: "https://challenges.cloudflare.com",
+              pathname: "/turnstile/v0/if/ov2/av0",
+              hasQuery: false,
+              cloudflareChallenge: true,
+            })],
+            turnstileResponseCount: 1,
+            turnstileResponseWithTokenCount: 0,
+            turnstileResponseDetails: [expect.objectContaining({
+              tagName: "textarea",
+              tokenState: "empty",
+              tokenLength: 0,
+            })],
+            topLevelCloudflareIframeCount: 0,
+          }),
+        }),
+      );
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: previousDocument,
+      });
+    }
+  });
+
+  it("finds a Turnstile checkbox through the response anchor shadow-root iframe", async () => {
+    let challengeActive = true;
+    const click = jest.fn(async () => {
+      challengeActive = false;
+    });
+    const checkbox = {
+      isVisible: async () => true,
+      isChecked: async () => false,
+      scrollIntoViewIfNeeded: async () => undefined,
+      click,
+      dispose: async () => undefined,
+    };
+    const frame = {
+      url: () => "https://challenges.cloudflare.com/turnstile/v0/if/ov2/av0",
+      $: async (selector: string) => selector === ".mark" ? checkbox : null,
+    };
+    const iframe = {
+      contentFrame: async () => frame,
+    };
+    const iframeHandle = {
+      asElement: () => iframe,
+      dispose: async () => undefined,
+    };
+    const shadowIframe = {
+      getAttribute: (name: string) => name === "src"
+        ? "https://challenges.cloudflare.com/turnstile/v0/if/ov2/av0"
+        : "",
+    };
+    const response = {
+      parentElement: {
+        shadowRoot: {
+          querySelectorAll: () => [shadowIframe],
+        },
+      },
+    };
+    const responseHandle = {
+      evaluateHandle: async (callback: (element: Element) => unknown) => {
+        expect(callback(response as unknown as Element)).toBe(shadowIframe);
+        return iframeHandle;
+      },
+      dispose: async () => undefined,
+    };
+    const page = {
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      $: async (selector: string) => selector.includes("cf-turnstile-response") ? responseHandle : null,
+    };
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger(logger), "PhoneSignup 创建密码页"),
+    ).resolves.toBe(true);
+
+    expect(click).toHaveBeenCalledWith({ timeout: 3000 });
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Turnstile shadow-root"),
+      expect.objectContaining({ selector: ".mark" }),
+    );
+  });
+
+  it("trusted-clicks an opaque Cloudflare OOPIF through its empty response anchor", async () => {
+    let challengeActive = true;
+    const send = jest.fn(async (_method: string, params: { type?: string }) => {
+      if (params.type === "mouseReleased") {
+        challengeActive = false;
+      }
+      return {};
+    });
+    const detach = jest.fn().mockResolvedValue(undefined);
+    const context = {
+      newCDPSession: jest.fn(),
+    };
+    const targetPage = {
+      context: () => context,
+    };
+    context.newCDPSession.mockResolvedValue({ send, detach });
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async (callback: unknown) => {
+        const source = String(callback);
+        if (source.includes("isOpaqueCloudflareHost")) {
+          return {
+            x: 220,
+            y: 468,
+            host: { x: 200, y: 436, width: 300, height: 64 },
+          };
+        }
+        return challengeActive;
+      }),
+      $: async () => null,
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/f/av0",
+          $: async () => null,
+        },
+      ],
+      __getTargetPage: () => targetPage,
+    };
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger(logger), "PhoneSignup 创建密码页"),
+    ).resolves.toBe(true);
+
+    expect(context.newCDPSession).toHaveBeenCalledWith(targetPage);
+    expect(send).toHaveBeenCalledWith("Input.dispatchMouseEvent", expect.objectContaining({
+      type: "mousePressed",
+      x: 220,
+      y: 468,
+      button: "left",
+    }));
+    expect(detach).toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("response 锚点定位到 OOPIF"),
+      expect.objectContaining({
+        host: { x: 200, y: 436, width: 300, height: 64 },
+      }),
+    );
+  });
+
   it("recognizes Cloudflare clearance token URLs as challenge transitions", () => {
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?__cf_chl_rt_tk=abc")).toBe(true);
     expect(isCloudflareChallengeUrl("https://auth.openai.com/api/accounts/authorize?foo=bar")).toBe(false);
@@ -167,6 +367,49 @@ describe("waitForCloudflareClear", () => {
 
     try {
       await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, "document", {
+        configurable: true,
+        value: previousDocument,
+      });
+    }
+  });
+
+  it("detects a Turnstile iframe mounted in the response anchor shadow root", async () => {
+    const previousDocument = globalThis.document;
+    const shadowIframe = {
+      getAttribute: (name: string) => name === "src"
+        ? "https://challenges.cloudflare.com/turnstile/v0/if/ov2/av0"
+        : "",
+    };
+    const response = {
+      value: "",
+      parentElement: {
+        shadowRoot: {
+          querySelectorAll: () => [shadowIframe],
+        },
+      },
+    };
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        body: { innerText: "" },
+        title: "",
+        querySelectorAll: (selector: string) => {
+          if (selector.includes("cf-turnstile-response")) {
+            return [response];
+          }
+          return [];
+        },
+      },
+    });
+    const page = {
+      url: () => "https://chatgpt.com/",
+      evaluate: async (callback: () => string) => callback(),
+    };
+
+    try {
+      await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(true);
     } finally {
       Object.defineProperty(globalThis, "document", {
         configurable: true,
@@ -556,6 +799,31 @@ describe("waitForCloudflareClear", () => {
     );
 
     expect(env.APPIMAGE_EXTRACT_AND_RUN).toBe("1");
+  });
+
+  it("stages a non-executable AppImage in the writable browser cache", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-register-appimage-"));
+    const sourcePath = path.join(tempDir, "ungoogled-chromium.AppImage");
+    const cacheDir = path.join(tempDir, "profiles");
+    fs.writeFileSync(sourcePath, "fake AppImage");
+    fs.chmodSync(sourcePath, 0o644);
+
+    try {
+      const resolvedPath = resolveConfiguredBrowserPath(sourcePath, cacheDir);
+
+      if (process.platform !== "linux") {
+        expect(resolvedPath).toBe(sourcePath);
+        return;
+      }
+
+      expect(resolvedPath).not.toBe(sourcePath);
+      expect(resolvedPath).toMatch(/\.AppImage$/);
+      expect(fs.readFileSync(resolvedPath!, "utf8")).toBe("fake AppImage");
+      expect(fs.statSync(resolvedPath!).mode & 0o111).not.toBe(0);
+      expect(fs.statSync(sourcePath).mode & 0o111).toBe(0);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("reclaims a stale reserved debug port when nothing is listening on it", async () => {

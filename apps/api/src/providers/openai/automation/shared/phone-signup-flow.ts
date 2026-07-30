@@ -3,6 +3,7 @@ import {
   recordPageSnapshot,
   resolveFlowDelayMs,
   runGuardedPageAction,
+  saveHtmlSnapshot,
   saveScreenshot,
   typeLikeHuman,
   waitForCloudflareClear,
@@ -221,6 +222,8 @@ type PhoneSignupSubmitTarget = {
   name: string;
   type: string;
   tagName: string;
+  isExplicitSubmit: boolean;
+  matchesFieldScope: boolean;
   reason: string;
 };
 
@@ -264,6 +267,16 @@ export async function runChatgptPhoneSignupFlow({
   let lastError: unknown = null;
   for (let phoneAttempt = 1; phoneAttempt <= PHONE_SIGNUP_MAX_PHONE_ATTEMPTS; phoneAttempt += 1) {
     await ensurePhoneSignupEntry(page, timeoutMs, logger);
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(1500, timeoutMs),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+    await ensurePhoneSignupCloudflareCheckpoint(
+      page,
+      Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_CLOUDFLARE_WAIT_MS),
+      logger,
+      "PhoneSignup 入口页提交前",
+    );
     stepResults.push(createStepResult(page, `open-phone-signup-entry-${phoneAttempt}`, "navigate", false));
     await saveScreenshot(page, artifactsDir, phoneAttempt === 1
       ? "02-phone-signup-entry"
@@ -298,10 +311,24 @@ export async function runChatgptPhoneSignupFlow({
 
       await fillSignupPhoneNumber(page, lease, timeoutMs, logger);
       stepResults.push(createStepResult(page, "fill-phone", "type", false));
-      await clickSubmitExact(page, ["phone_number"], timeoutMs, logger, "Signup 手机号提交");
+      await clickSubmitExact(
+        page,
+        ["phone_number"],
+        timeoutMs,
+        logger,
+        "Signup 手机号提交",
+        PHONE_INPUT_SELECTORS,
+      );
       stepResults.push(createStepResult(page, "submit-phone", "click", false));
       await waitForPhonePasswordStep(page, timeoutMs, logger, async () => {
-        await clickSubmitExact(page, ["phone_number"], timeoutMs, logger, "Signup 手机号提交重试");
+        await clickSubmitExact(
+          page,
+          ["phone_number"],
+          timeoutMs,
+          logger,
+          "Signup 手机号提交重试",
+          PHONE_INPUT_SELECTORS,
+        );
       });
       await saveScreenshot(page, artifactsDir, `03-phone-submitted-${phoneAttempt}`);
 
@@ -329,7 +356,14 @@ export async function runChatgptPhoneSignupFlow({
 
       await fillPhoneVerificationCode(page, verification.code, timeoutMs, logger);
       stepResults.push(createStepResult(page, "fill-phone-code", "type", false));
-      await clickSubmitExact(page, ["validate"], timeoutMs, logger, "Signup 手机验证码提交");
+      await clickSubmitExact(
+        page,
+        ["validate"],
+        timeoutMs,
+        logger,
+        "Signup 手机验证码提交",
+        PHONE_CODE_INPUT_SELECTORS,
+      );
       stepResults.push(createStepResult(page, "submit-phone-code", "click", false));
       const transition = await waitForPhoneCodeSubmissionTransition(page, timeoutMs, logger);
       if (transition === "invalid") {
@@ -424,12 +458,12 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
-      return;
-    }
-
     if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 入口页")) {
       continue;
+    }
+
+    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+      return;
     }
 
     await dismissCookieBanner(page).catch(() => undefined);
@@ -504,11 +538,11 @@ async function waitForPhoneEntryOption(
   let blankDialogObservedAt = 0;
   while (Date.now() < transitionDeadline) {
     await assertPageNotStopped(page);
-    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
-      return "ready";
-    }
     if (await ensurePhoneSignupCloudflareCheckpoint(page, transitionDeadline, logger, "PhoneSignup 手机号入口选项")) {
       continue;
+    }
+    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+      return "ready";
     }
     if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
       return "ready";
@@ -1011,7 +1045,14 @@ async function fillPasswordAndSubmit(
       postSettleMs: 500,
     },
   );
-  await clickSubmitExact(page, ["validate"], timeoutMs, logger, "PhoneSignup 密码提交");
+  await clickSubmitExact(
+    page,
+    ["validate"],
+    timeoutMs,
+    logger,
+    "PhoneSignup 密码提交",
+    PASSWORD_INPUT_SELECTORS,
+  );
 }
 
 async function waitForPhoneCodeReadyAfterPassword(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
@@ -1402,6 +1443,7 @@ async function clickSubmitExact(
   timeoutMs: number,
   logger: RunLogger,
   label: string,
+  fieldSelectors: string[] = [],
 ): Promise<void> {
   let clicked = false;
   let target: PhoneSignupSubmitTarget | null = null;
@@ -1409,15 +1451,12 @@ async function clickSubmitExact(
     page,
     timeoutMs,
     async () => {
-      target = await page.evaluate(({
-        values,
-        phoneSubmitTexts,
+      const resolvedCandidates = await page.evaluate(({
+        fieldSelectors,
       }: {
-        values: string[];
-        phoneSubmitTexts: string[];
-      }): PhoneSignupSubmitTarget | null => {
+        fieldSelectors: string[];
+      }): { candidates: PhoneSignupSubmitTarget[]; hasFieldScope: boolean } => {
         const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
-        const normalizedPhoneSubmitTexts = phoneSubmitTexts.map(normalize).filter(Boolean);
         const isVisible = (element: Element) => {
           const target = element as HTMLElement;
           const style = window.getComputedStyle(target);
@@ -1433,35 +1472,28 @@ async function clickSubmitExact(
           element.getAttribute("aria-label"),
           (element as HTMLInputElement).value,
         ].filter(Boolean).join(" "));
-        const isSubmitControl = (element: Element) => {
+        const isExplicitSubmit = (element: Element) => {
           const tag = element.tagName.toLowerCase();
-          const type = normalize(element.getAttribute("type") || (element as HTMLButtonElement).type || "");
-          return type === "submit" || tag === "input" && type === "submit";
+          const type = normalize(element.getAttribute("type"));
+          return (tag === "button" || tag === "input") && type === "submit";
         };
-        const isProviderOrModeOption = (text: string) => [
-          "google",
-          "apple",
-          "microsoft",
-          "电子邮箱",
-          "邮箱",
-          "email",
-          "账户继续",
-          "account continue",
-        ].some(pattern => text.includes(pattern));
-        const isPrimaryActionText = (text: string) => [
-          "continue",
-          "next",
-          "submit",
-          "sign up",
-          "verify",
-          "继续",
-          "下一步",
-          "提交",
-          "注册",
-          "验证",
-        ].some(pattern => text === pattern || text.startsWith(`${pattern} `))
-          || normalizedPhoneSubmitTexts.some(pattern => text.includes(pattern));
-        const toTarget = (element: Element, reason: string): PhoneSignupSubmitTarget => {
+        const fieldScopes = new Set<Element>();
+        for (const selector of fieldSelectors) {
+          for (const field of Array.from(document.querySelectorAll(selector))) {
+            if (!isVisible(field)) {
+              continue;
+            }
+            const form = field.closest("form");
+            const dialog = field.closest("dialog, [role='dialog'], [aria-modal='true']");
+            if (form) {
+              fieldScopes.add(form);
+            }
+            if (dialog) {
+              fieldScopes.add(dialog);
+            }
+          }
+        }
+        const toTarget = (element: Element): PhoneSignupSubmitTarget => {
           const rect = element.getBoundingClientRect();
           const input = element as HTMLInputElement;
           return {
@@ -1474,39 +1506,26 @@ async function clickSubmitExact(
             name: String(input.name || element.getAttribute("name") || ""),
             type: String(input.type || element.getAttribute("type") || ""),
             tagName: element.tagName.toLowerCase(),
-            reason,
+            isExplicitSubmit: isExplicitSubmit(element),
+            matchesFieldScope: Array.from(fieldScopes).some(scope => scope.contains(element)),
+            reason: "",
           };
         };
         const candidates = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']"))
-          .filter(element => isVisible(element) && isEnabled(element));
-        const exactValueTarget = candidates.find((element) => {
-          const input = element as HTMLInputElement;
-          return values.includes(String(input.value || ""));
-        });
-        if (exactValueTarget) {
-          return toTarget(exactValueTarget, "value");
-        }
-        const submitControlTarget = candidates.find((element) => {
-          const text = readButtonText(element);
-          return isSubmitControl(element) && !isProviderOrModeOption(text) && isPrimaryActionText(text);
-        });
-        if (submitControlTarget) {
-          return toTarget(submitControlTarget, "submit-control");
-        }
-        const primaryTextTarget = candidates.find((element) => {
-          const text = readButtonText(element);
-          return !isProviderOrModeOption(text) && isPrimaryActionText(text);
-        });
-        if (primaryTextTarget) {
-          return toTarget(primaryTextTarget, "primary-text");
-        }
-
-        return null;
+          .filter(element => isVisible(element) && isEnabled(element))
+          .map(toTarget);
+        return {
+          candidates,
+          hasFieldScope: fieldScopes.size > 0,
+        };
       }, {
-        values,
-        phoneSubmitTexts: PHONE_SUBMIT_TEXTS,
+        fieldSelectors,
       });
+      target = selectPhoneSignupSubmitTarget(resolvedCandidates.candidates, values);
       if (!target) {
+        if (resolvedCandidates.hasFieldScope) {
+          throw new Error(`${label} 未在当前表单内找到提交按钮`);
+        }
         return;
       }
 
@@ -1583,6 +1602,63 @@ async function clickSubmitExact(
     });
     await submitPrimaryAction(page, timeoutMs);
   }
+}
+
+function selectPhoneSignupSubmitTarget(
+  candidates: PhoneSignupSubmitTarget[],
+  values: string[],
+): PhoneSignupSubmitTarget | null {
+  const scopedCandidates = candidates.filter(candidate => candidate.matchesFieldScope);
+  const preferredCandidates = scopedCandidates.length > 0 ? scopedCandidates : candidates;
+  const exactValueTarget = preferredCandidates.find(candidate => values.includes(candidate.value));
+  if (exactValueTarget) {
+    return { ...exactValueTarget, reason: "value" };
+  }
+
+  const submitControlTarget = preferredCandidates.find(candidate => (
+    candidate.isExplicitSubmit
+    && !isProviderOrModeSubmitOption(candidate.text)
+    && isPrimarySubmitText(candidate.text)
+  ));
+  if (submitControlTarget) {
+    return { ...submitControlTarget, reason: "submit-control" };
+  }
+
+  const primaryTextTarget = preferredCandidates.find(candidate => (
+    !isProviderOrModeSubmitOption(candidate.text)
+    && isPrimarySubmitText(candidate.text)
+  ));
+  return primaryTextTarget ? { ...primaryTextTarget, reason: "primary-text" } : null;
+}
+
+function isProviderOrModeSubmitOption(text: string): boolean {
+  return [
+    "google",
+    "apple",
+    "microsoft",
+    "电子邮箱",
+    "邮箱",
+    "email",
+    "账户继续",
+    "account continue",
+  ].some(pattern => text.includes(pattern));
+}
+
+function isPrimarySubmitText(text: string): boolean {
+  const normalizedText = normalizeText(text);
+  return [
+    "continue",
+    "next",
+    "submit",
+    "sign up",
+    "verify",
+    "继续",
+    "下一步",
+    "提交",
+    "注册",
+    "验证",
+  ].some(pattern => normalizedText === pattern || normalizedText.startsWith(`${pattern} `))
+    || PHONE_SUBMIT_TEXTS.some(pattern => normalizedText.includes(normalizeText(pattern)));
 }
 
 async function dismissCookieBanner(page: AutomationPage): Promise<boolean> {
@@ -1736,6 +1812,7 @@ async function recordPhoneSignupFailureEvidence(
       body: summarizeText(body, 600),
     },
   }).catch(() => undefined);
+  await saveHtmlSnapshot(page, artifactsDir, `phone-signup-failed-${phoneAttempt}`).catch(() => undefined);
   await saveScreenshot(page, artifactsDir, `phone-signup-failed-${phoneAttempt}`).catch(() => undefined);
 }
 
@@ -1815,6 +1892,7 @@ export const __test__ = {
   closeBlankPhoneSignupDialog,
   clickSubmitExact,
   classifyPhoneSignupText,
+  ensurePhoneSignupEntry,
   ensurePhoneSignupCloudflareCheckpoint,
   handleRetryablePhoneSignupError,
   isPhoneSignupSubmitText,

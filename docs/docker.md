@@ -94,7 +94,7 @@ BROWSER_PROFILE=fingerprint-chromium
 BROWSER_PATH=./runtime/browser/your-browser
 ```
 
-外挂文件必须与宿主架构一致、具备执行权限，并能在容器 `/app/runtime/browser` 中读取。路径不存在时服务直接失败，不会回退。
+外挂文件必须与宿主架构一致，并能在容器 `/app/runtime/browser` 中读取。普通浏览器二进制仍需具备执行权限；没有执行位的 `.AppImage` 会自动复制到可写的 `USER_DATA_DIR_BASE/.browser-executables` 后启动，不会修改只读挂载中的原文件。路径不存在时服务直接失败，不会回退。
 
 ## ARM64
 

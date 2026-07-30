@@ -6,6 +6,8 @@ import net from "net";
 import path from "path";
 import { promisify } from "util";
 
+import type { CDPSession } from "playwright-core";
+
 import { createRuntimeTimestamp, nowIso } from "../../platform/time/datetime";
 import { ensureRetainedRuntimeDirectory } from "../../platform/runtime/runtime-directory-retention";
 import type {
@@ -22,7 +24,11 @@ import type {
 const reservedDebugPorts = new Set<number>();
 const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
 const ACTION_CHALLENGE_TIMEOUT_MS = 15000;
+const MAX_HTML_SNAPSHOT_FRAMES = 8;
+const MAX_HTML_SNAPSHOT_CHARS = 2 * 1024 * 1024;
+const CLOUDFLARE_OPAQUE_HOST_CLICK_COOLDOWN_MS = 1500;
 const execFileAsync = promisify(execFile);
+const cloudflareOpaqueHostClickAt = new WeakMap<object, number>();
 
 type BrowserLaunchSessionOptions = {
   runId?: string;
@@ -34,6 +40,13 @@ type BrowserLaunchSessionOptions = {
 type FlowDelayCarrier = {
   __flowDelayMs?: unknown;
   flowDelayMs?: unknown;
+};
+
+type HtmlSnapshotArtifact = {
+  scope: "page" | "frame";
+  filePath: string;
+  url: Record<string, unknown>;
+  truncated: boolean;
 };
 
 type CloakBrowserModule = {
@@ -150,7 +163,10 @@ async function launchCloakBrowserContext({
   userDataDir: string;
   launchArgs: string[];
 }): Promise<AutomationBrowserContext> {
-  const configuredBrowserPath = resolveConfiguredBrowserPath(config.browser.path);
+  const configuredBrowserPath = resolveConfiguredBrowserPath(
+    config.browser.path,
+    config.package.userDataDirBase,
+  );
   const geoip = Boolean(config.package.cloakbrowser.geoip);
   const previousBinaryPath = process.env.CLOAKBROWSER_BINARY_PATH;
   try {
@@ -191,24 +207,79 @@ async function launchCloakBrowserContext({
   }
 }
 
-function resolveConfiguredBrowserPath(browserPath: string): string | undefined {
+export function resolveConfiguredBrowserPath(
+  browserPath: string,
+  executableCacheDir?: string,
+): string | undefined {
   const executablePath = String(browserPath || "").trim();
   if (!executablePath) {
     return undefined;
   }
-  ensureExecutableOnLinux(executablePath);
-  return executablePath;
+  return ensureExecutableOnLinux(executablePath, executableCacheDir);
 }
 
-function ensureExecutableOnLinux(filePath: string): void {
+function ensureExecutableOnLinux(filePath: string, executableCacheDir?: string): string {
   if (process.platform !== "linux" || !filePath) {
-    return;
+    return filePath;
   }
   const stat = fs.statSync(filePath);
   if ((stat.mode & 0o111) !== 0) {
-    return;
+    return filePath;
+  }
+  if (isAppImagePath(filePath) && executableCacheDir) {
+    return stageAppImageForExecution(filePath, stat, executableCacheDir);
   }
   fs.chmodSync(filePath, stat.mode | 0o755);
+  return filePath;
+}
+
+function stageAppImageForExecution(
+  filePath: string,
+  stat: fs.Stats,
+  executableCacheDir: string,
+): string {
+  const sourceFingerprint = crypto
+    .createHash("sha256")
+    .update(`${path.resolve(filePath)}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}`)
+    .digest("hex")
+    .slice(0, 24);
+  const stagedDirectory = path.join(executableCacheDir, ".browser-executables", sourceFingerprint);
+  const stagedPath = path.join(stagedDirectory, path.basename(filePath));
+
+  if (hasExecutePermission(stagedPath)) {
+    return stagedPath;
+  }
+
+  fs.mkdirSync(stagedDirectory, { recursive: true });
+  const temporaryPath = path.join(
+    stagedDirectory,
+    `.${path.basename(filePath)}.${process.pid}.${crypto.randomUUID()}.tmp`,
+  );
+  try {
+    fs.copyFileSync(filePath, temporaryPath);
+    fs.chmodSync(temporaryPath, 0o755);
+    fs.renameSync(temporaryPath, stagedPath);
+  } catch (error) {
+    if (hasExecutePermission(stagedPath)) {
+      return stagedPath;
+    }
+    throw error;
+  } finally {
+    fs.rmSync(temporaryPath, { force: true });
+  }
+  return stagedPath;
+}
+
+function hasExecutePermission(filePath: string): boolean {
+  try {
+    return (fs.statSync(filePath).mode & 0o111) !== 0;
+  } catch {
+    return false;
+  }
+}
+
+function isAppImagePath(filePath: string): boolean {
+  return path.extname(String(filePath || "")).toLowerCase() === ".appimage";
 }
 
 async function resolveBrowserInfo({
@@ -332,6 +403,175 @@ export async function saveScreenshot(page: AutomationPage, artifactsDir: string,
   return filePath;
 }
 
+/**
+ * 保存用于排查页面结构的 HTML。字段、token、URL 查询参数和动态表单值在浏览器
+ * 上下文中去除后才会写入 artifacts；同时保存可访问的子 frame，便于排查跨域组件。
+ */
+export async function saveHtmlSnapshot(
+  page: AutomationPage,
+  artifactsDir: string,
+  name: string,
+): Promise<HtmlSnapshotArtifact[]> {
+  const targetDir = String(artifactsDir || "").trim();
+  const safeName = String(name || "page")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "page";
+  if (!targetDir) {
+    return [];
+  }
+
+  try {
+    await fs.promises.mkdir(targetDir, { recursive: true });
+  } catch (error) {
+    return [];
+  }
+
+  const targets: Array<{ scope: "page" | "frame"; target: AutomationPageScope }> = [{
+    scope: "page",
+    target: page,
+  }];
+  try {
+    const mainFrame = typeof page.mainFrame === "function" ? page.mainFrame() : null;
+    const frames = typeof page.frames === "function" ? page.frames() : [];
+    for (const frame of frames) {
+      if (!frame || frame === mainFrame || targets.length > MAX_HTML_SNAPSHOT_FRAMES) {
+        continue;
+      }
+      targets.push({ scope: "frame", target: frame });
+    }
+  } catch (error) {
+    // The main-page snapshot remains useful if frame discovery fails.
+  }
+
+  const saved: HtmlSnapshotArtifact[] = [];
+  let frameIndex = 0;
+  for (const entry of targets) {
+    const snapshot = await captureSanitizedHtml(entry.target).catch(() => null);
+    if (!snapshot?.html) {
+      continue;
+    }
+
+    const suffix = entry.scope === "page" ? "" : `-frame-${++frameIndex}`;
+    const filePath = path.join(targetDir, `${safeName}${suffix}.html`);
+    try {
+      await fs.promises.writeFile(filePath, snapshot.html, "utf8");
+    } catch (error) {
+      continue;
+    }
+    saved.push({
+      scope: entry.scope,
+      filePath,
+      url: summarizeCloudflareDiagnosticUrl(safeFrameUrl(entry.target)),
+      truncated: snapshot.truncated,
+    });
+  }
+
+  if (saved.length > 0) {
+    await Promise.resolve(page?.__recordRunEvent?.({
+      eventType: "artifact",
+      timestamp: nowIso(),
+      level: "info",
+      emoji: "🧾",
+      message: "HTML 快照已保存",
+      meta: {
+        kind: "html",
+        name: safeName,
+        files: saved,
+        url: safeCloudflareLogUrl(page),
+      },
+    })).catch(() => {});
+  }
+
+  return saved;
+}
+
+async function captureSanitizedHtml(scope: AutomationPageScope): Promise<{ html: string; truncated: boolean }> {
+  const html = String(await scope.evaluate(() => {
+    const root = document.documentElement?.cloneNode(true) as HTMLElement | null;
+    if (!root) {
+      return "";
+    }
+
+    const redactText = (value: string) => String(value || "")
+      .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[redacted-email]")
+      .replace(/(^|[^A-Za-z0-9])\+?\d(?:[\s().-]*\d){6,}\b/g, "$1[redacted-phone]")
+      .replace(/\b\d{4,10}\b/g, "[redacted-code]");
+    const sanitizeUrl = (value: string) => {
+      const raw = String(value || "").trim();
+      if (!raw) {
+        return "";
+      }
+      try {
+        const parsed = new URL(raw, document.baseURI);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return `${parsed.origin}${parsed.pathname}`;
+        }
+        return `[redacted-${parsed.protocol.replace(/:$/, "") || "url"}]`;
+      } catch (error) {
+        return raw.split(/[?#]/, 1)[0] || "[redacted-url]";
+      }
+    };
+    const sensitiveAttribute = /(?:pass(?:word)?|token|secret|authorization|cookie|session|email|phone|otp|verification|code|state|nonce|csrf)/i;
+    const urlAttributes = new Set(["action", "formaction", "href", "poster", "src"]);
+
+    root.querySelectorAll("script").forEach((script) => {
+      script.textContent = "/* [redacted script content] */";
+    });
+    root.querySelectorAll("input, textarea, select, option").forEach((element) => {
+      element.removeAttribute("value");
+      element.setAttribute("data-debug-value", "[redacted]");
+      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+        element.value = "";
+      }
+      if (element instanceof HTMLTextAreaElement || element instanceof HTMLOptionElement) {
+        element.textContent = "";
+      }
+    });
+    root.querySelectorAll<HTMLElement>("*").forEach((element) => {
+      for (const attribute of Array.from(element.attributes)) {
+        const attributeName = attribute.name.toLowerCase();
+        if (attributeName.startsWith("on")) {
+          element.removeAttribute(attribute.name);
+          continue;
+        }
+        if (urlAttributes.has(attributeName)) {
+          element.setAttribute(attribute.name, sanitizeUrl(attribute.value));
+          continue;
+        }
+        if (sensitiveAttribute.test(attributeName)) {
+          element.setAttribute(attribute.name, "[redacted]");
+        }
+      }
+    });
+    root.querySelectorAll("meta[content]").forEach((meta) => {
+      const key = `${meta.getAttribute("name") || ""} ${meta.getAttribute("property") || ""} ${meta.getAttribute("http-equiv") || ""}`;
+      if (sensitiveAttribute.test(key)) {
+        meta.setAttribute("content", "[redacted]");
+      }
+    });
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const parentTag = node.parentElement?.tagName.toLowerCase();
+      if (parentTag !== "style" && parentTag !== "script") {
+        node.nodeValue = redactText(node.nodeValue || "");
+      }
+      node = walker.nextNode();
+    }
+
+    return `<!doctype html>\n${root.outerHTML}`;
+  }) || "");
+
+  if (html.length <= MAX_HTML_SNAPSHOT_CHARS) {
+    return { html, truncated: false };
+  }
+  return {
+    html: `${html.slice(0, MAX_HTML_SNAPSHOT_CHARS)}\n<!-- snapshot truncated -->`,
+    truncated: true,
+  };
+}
+
 export async function recordPageSnapshot(
   page: AutomationPage,
   params: {
@@ -373,6 +613,19 @@ export async function saveActiveScreenshot(
     return null;
   }
   return saveScreenshot(targetPage, artifactsDir, name);
+}
+
+export async function saveActiveHtmlSnapshot(
+  browserContext: AutomationBrowserContext,
+  fallbackPage: AutomationPage,
+  artifactsDir: string,
+  name: string,
+): Promise<HtmlSnapshotArtifact[]> {
+  const targetPage = await resolveActivePage(browserContext, fallbackPage);
+  if (!targetPage) {
+    return [];
+  }
+  return saveHtmlSnapshot(targetPage, artifactsDir, name);
 }
 
 export function createManagedPage(
@@ -811,14 +1064,14 @@ export async function waitForCloudflareClear(
   const deadline = startedAt + timeoutMs;
 
   logger?.warn(`${label} 触发 Cloudflare 验证`, {
-    url: safePageUrl(page),
+    url: safeCloudflareLogUrl(page),
   });
 
   let missingClickTargetLogged = false;
   while (Date.now() < deadline) {
     if (!(await isCloudflareChallengePage(page))) {
       logger?.success(`${label} Cloudflare 已放行`, {
-        url: safePageUrl(page),
+        url: safeCloudflareLogUrl(page),
       });
       return true;
     }
@@ -831,8 +1084,10 @@ export async function waitForCloudflareClear(
 
     if (!missingClickTargetLogged) {
       missingClickTargetLogged = true;
+      const diagnostics = await collectCloudflareClickDiagnostics(page);
       logger?.warn(`${label} Cloudflare 未找到可点击验证框，继续等待自动放行`, {
-        url: safePageUrl(page),
+        url: safeCloudflareLogUrl(page),
+        diagnostics,
       });
     }
 
@@ -841,13 +1096,13 @@ export async function waitForCloudflareClear(
 
   if (!(await isCloudflareChallengePage(page))) {
     logger?.success(`${label} Cloudflare 已放行`, {
-      url: safePageUrl(page),
+      url: safeCloudflareLogUrl(page),
     });
     return true;
   }
 
   logger?.warn(`${label} Cloudflare 放行确认未完成`, {
-    url: safePageUrl(page),
+    url: safeCloudflareLogUrl(page),
     timeoutMs,
   });
 
@@ -902,6 +1157,8 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
     "input[type='checkbox']",
     "[role='checkbox']",
     "label input[type='checkbox']",
+    ".mark",
+    "#cf-chl-widget-nomu1_resp",
     "button[aria-label*='verify' i]",
     "button[title*='verify' i]",
     "text=/请验证您是真人/i",
@@ -951,7 +1208,7 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
         });
 
         logger?.warn(`${label} Cloudflare 识别到确认框，已尝试点击 checkbox`, {
-          url: safePageUrl(page),
+          url: safeCloudflareLogUrl(page),
           selector,
           frameUrl: safeFrameUrl(scope),
         });
@@ -960,6 +1217,14 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
         await handle.dispose().catch(() => {});
       }
     }
+  }
+
+  if (await clickCloudflareTurnstileShadowCheckbox(page, logger, label)) {
+    return true;
+  }
+
+  if (await clickCloudflareOpaqueTurnstileHost(page, logger, label)) {
+    return true;
   }
 
   const iframeBoxes = await collectCloudflareIframeBoxes(page);
@@ -982,7 +1247,7 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
       await delay(Math.max(120, resolveFlowDelayMs(page)));
       if (!(await isCloudflareChallengePage(page))) {
         logger?.warn(`${label} Cloudflare 识别到 iframe 验证框，已尝试点击`, {
-          url: safePageUrl(page),
+          url: safeCloudflareLogUrl(page),
           box,
           point,
         });
@@ -991,7 +1256,7 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
     }
     if (iframeClickAttempted) {
       logger?.warn(`${label} Cloudflare 识别到 iframe 验证框，已尝试点击`, {
-        url: safePageUrl(page),
+        url: safeCloudflareLogUrl(page),
         box,
         pendingClearance: true,
       });
@@ -1000,6 +1265,446 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
   }
 
   return false;
+}
+
+/**
+ * 只在未找到点击目标时采样挑战页结构。为了能与 cf-turnstile-response 的
+ * token 判断逐项比对，会记录 token 是否存在和长度；绝不记录 token 原文、
+ * 页面文本或带 query/hash 的完整 frame URL。
+ */
+async function collectCloudflareClickDiagnostics(
+  page: Pick<AutomationPage, "evaluate"> & {
+    url?: () => string;
+    frames?: () => Array<{ url?: () => string }>;
+  },
+): Promise<Record<string, unknown>> {
+  let frames: Array<{ url?: () => string }> = [];
+  try {
+    const discoveredFrames = typeof page.frames === "function" ? page.frames() : [];
+    frames = Array.isArray(discoveredFrames) ? discoveredFrames : [];
+  } catch (error) {
+    // Frame discovery is diagnostic only; retain the DOM snapshot if it fails.
+  }
+
+  const domSnapshot: unknown = await page.evaluate(async () => {
+    const maxFrameSamples = 12;
+    const maxAncestorTags = 8;
+    const normalizeText = (value: string, maxLength = 120) => {
+      const normalized = String(value || "").replace(/\s+/g, " ").trim();
+      return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 1)}…`;
+    };
+    const summarizeUrl = (rawUrl: string) => {
+      const value = String(rawUrl || "").trim();
+      if (!value) {
+        return { present: false };
+      }
+      try {
+        const parsed = new URL(value, window.location.href);
+        return {
+          present: true,
+          origin: parsed.origin === "null" ? "" : parsed.origin,
+          pathname: parsed.pathname,
+          hasQuery: Boolean(parsed.search),
+          hasHash: Boolean(parsed.hash),
+        };
+      } catch (error) {
+        return { present: true, parseable: false };
+      }
+    };
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const isCloudflareFrame = (iframe: HTMLIFrameElement) => {
+      const metadata = `${iframe.getAttribute("src") || ""} ${iframe.getAttribute("title") || ""} ${iframe.getAttribute("aria-label") || ""}`.toLowerCase();
+      return metadata.includes("challenges.cloudflare.com")
+        || metadata.includes("/cdn-cgi/challenge-platform")
+        || metadata.includes("turnstile")
+        || metadata.includes("cloudflare");
+    };
+    const summarizeFrame = (iframe: HTMLIFrameElement) => {
+      const rect = iframe.getBoundingClientRect();
+      return {
+        source: summarizeUrl(iframe.getAttribute("src") || ""),
+        title: normalizeText(iframe.getAttribute("title") || ""),
+        ariaLabel: normalizeText(iframe.getAttribute("aria-label") || ""),
+        visible: isVisible(iframe),
+        box: {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          width: Math.round(rect.width),
+          height: Math.round(rect.height),
+        },
+      };
+    };
+    const summarizeFrames = (root: ParentNode) => {
+      const iframes = Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe"));
+      const cloudflareFrames = iframes.filter(isCloudflareFrame);
+      return {
+        iframeCount: iframes.length,
+        cloudflareIframeCount: cloudflareFrames.length,
+        visibleCloudflareIframeCount: cloudflareFrames.filter(isVisible).length,
+        cloudflareFrameSamples: cloudflareFrames.slice(0, maxFrameSamples).map(summarizeFrame),
+      };
+    };
+
+    const turnstileResponses = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']",
+    ));
+    const topLevelFrames = summarizeFrames(document);
+    const inspectedRoots = new Set<ShadowRoot>();
+    let shadowRootCount = 0;
+    let shadowIframeCount = 0;
+    let shadowCloudflareIframeCount = 0;
+    let shadowVisibleCloudflareIframeCount = 0;
+    const shadowCloudflareFrameSamples: Array<Record<string, unknown>> = [];
+
+    const inspectShadowRoot = (root: ShadowRoot, depth: number) => {
+      if (inspectedRoots.has(root)) {
+        return;
+      }
+      inspectedRoots.add(root);
+      shadowRootCount += 1;
+      const summary = summarizeFrames(root);
+      shadowIframeCount += summary.iframeCount;
+      shadowCloudflareIframeCount += summary.cloudflareIframeCount;
+      shadowVisibleCloudflareIframeCount += summary.visibleCloudflareIframeCount;
+      for (const frame of summary.cloudflareFrameSamples) {
+        if (shadowCloudflareFrameSamples.length >= maxFrameSamples) {
+          break;
+        }
+        shadowCloudflareFrameSamples.push({ shadowDepth: depth, ...frame });
+      }
+    };
+
+    const turnstileResponseDetails = turnstileResponses.map((response) => {
+      const token = String(response.value || "").trim();
+      let current: Element | null = response.parentElement;
+      const ancestorTags: string[] = [];
+      const shadowRootDepths: number[] = [];
+      for (let depth = 0; current && depth < 8; depth += 1) {
+        ancestorTags.push(current.tagName.toLowerCase());
+        if (current.shadowRoot) {
+          shadowRootDepths.push(depth);
+          inspectShadowRoot(current.shadowRoot, depth);
+        }
+
+        const root = current.getRootNode();
+        if (root instanceof ShadowRoot) {
+          shadowRootDepths.push(depth);
+          inspectShadowRoot(root, depth);
+          current = root.host;
+          continue;
+        }
+        current = current.parentElement;
+      }
+      return {
+        tagName: response.tagName.toLowerCase(),
+        inputType: response.getAttribute("type") || "",
+        tokenState: token.length === 0 ? "empty" : token.length >= 80 ? "present" : "short",
+        tokenLength: token.length,
+        ancestorTags: ancestorTags.slice(0, maxAncestorTags),
+        shadowRootDepths,
+      };
+    });
+
+    return {
+      domInspection: "ok",
+      turnstileResponseCount: turnstileResponses.length,
+      turnstileResponseWithTokenCount: turnstileResponseDetails.filter((response) => response.tokenState === "present").length,
+      turnstileResponseDetails,
+      topLevelIframeCount: topLevelFrames.iframeCount,
+      topLevelCloudflareIframeCount: topLevelFrames.cloudflareIframeCount,
+      topLevelVisibleCloudflareIframeCount: topLevelFrames.visibleCloudflareIframeCount,
+      topLevelCloudflareFrameSamples: topLevelFrames.cloudflareFrameSamples,
+      shadowRootCount,
+      shadowIframeCount,
+      shadowCloudflareIframeCount,
+      shadowVisibleCloudflareIframeCount,
+      shadowCloudflareFrameSamples,
+    };
+  }).catch(() => null);
+
+  const diagnostics = typeof domSnapshot === "object" && domSnapshot !== null
+    ? domSnapshot as Record<string, unknown>
+    : { domInspection: "unavailable" };
+
+  return {
+    challengeUrl: isCloudflareChallengeUrl(safePageUrl(page)),
+    playwrightFrameCount: frames.length,
+    playwrightCloudflareFrameCount: frames.filter((frame) => isCloudflareChallengeUrl(safePageUrl(frame))).length,
+    playwrightFrameSamples: frames.slice(0, 12).map((frame) => summarizeCloudflareDiagnosticUrl(safePageUrl(frame))),
+    omittedPlaywrightFrameCount: Math.max(0, frames.length - 12),
+    ...diagnostics,
+  };
+}
+
+function summarizeCloudflareDiagnosticUrl(rawUrl: string): Record<string, unknown> {
+  const value = String(rawUrl || "").trim();
+  if (!value) {
+    return { present: false };
+  }
+  try {
+    const parsed = new URL(value);
+    return {
+      present: true,
+      origin: parsed.origin === "null" ? "" : parsed.origin,
+      pathname: parsed.pathname,
+      hasQuery: Boolean(parsed.search),
+      hasHash: Boolean(parsed.hash),
+      cloudflareChallenge: isCloudflareChallengeUrl(value),
+    };
+  } catch (error) {
+    return {
+      present: true,
+      parseable: false,
+      cloudflareChallenge: isCloudflareChallengeUrl(value),
+    };
+  }
+}
+
+async function clickCloudflareTurnstileShadowCheckbox(
+  page: AutomationPage,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<boolean> {
+  if (typeof page.$ !== "function") {
+    return false;
+  }
+
+  const responseHandle = await page.$(
+    "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']",
+  ).catch(() => null);
+  if (!responseHandle) {
+    return false;
+  }
+
+  try {
+    const iframeHandle = await responseHandle.evaluateHandle((response: Element) => {
+      const findTurnstileFrame = (root: ParentNode): HTMLIFrameElement | null => {
+        const frames = Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe"));
+        return frames.find((frame) => {
+          const metadata = `${frame.getAttribute("src") || ""} ${frame.getAttribute("title") || ""} ${frame.getAttribute("aria-label") || ""}`.toLowerCase();
+          return metadata.includes("turnstile")
+            || metadata.includes("challenges.cloudflare.com")
+            || metadata.includes("cloudflare");
+        }) ?? frames[0] ?? null;
+      };
+
+      let current: Element | null = response.parentElement;
+      for (let depth = 0; current && depth < 8; depth += 1) {
+        const nestedFrame = current.shadowRoot ? findTurnstileFrame(current.shadowRoot) : null;
+        if (nestedFrame) {
+          return nestedFrame;
+        }
+
+        const root = current.getRootNode();
+        if (root instanceof ShadowRoot) {
+          const siblingFrame = findTurnstileFrame(root);
+          if (siblingFrame) {
+            return siblingFrame;
+          }
+          current = root.host;
+          continue;
+        }
+        current = current.parentElement;
+      }
+      return null;
+    }).catch(() => null);
+    if (!iframeHandle) {
+      return false;
+    }
+
+    try {
+      const iframe = iframeHandle.asElement();
+      const frame = iframe ? await iframe.contentFrame().catch(() => null) : null;
+      if (!frame) {
+        return false;
+      }
+
+      for (const selector of ["input[type='checkbox']", "[role='checkbox']", ".mark", "#cf-chl-widget-nomu1_resp"]) {
+        const checkbox = await frame.$(selector).catch(() => null);
+        if (!checkbox) {
+          continue;
+        }
+        try {
+          if (!(await checkbox.isVisible().catch(() => false))) {
+            continue;
+          }
+          const checked = typeof checkbox.isChecked === "function"
+            ? await checkbox.isChecked().catch(() => false)
+            : false;
+          if (checked) {
+            continue;
+          }
+          await checkbox.scrollIntoViewIfNeeded().catch(() => {});
+          await checkbox.click({ timeout: 3000 }).catch(async () => {
+            await checkbox.click({ force: true, timeout: 3000 }).catch(() => {});
+          });
+          logger?.warn(`${label} Cloudflare 通过 Turnstile shadow-root 定位到确认框，已尝试点击 checkbox`, {
+            url: safeCloudflareLogUrl(page),
+            selector,
+            frameUrl: safeFrameUrl(frame),
+          });
+          return true;
+        } finally {
+          await checkbox.dispose().catch(() => {});
+        }
+      }
+    } finally {
+      await iframeHandle.dispose().catch(() => {});
+    }
+  } finally {
+    await responseHandle.dispose().catch(() => {});
+  }
+
+  return false;
+}
+
+/**
+ * Cloudflare 的 managed challenge 有时会把真正的 iframe 放到浏览器内部的
+ * OOPIF/closed shadow tree 中：Playwright 能看到子 frame，但页面 DOM 和
+ * response 锚点附近都没有可操作的 iframe。此时从空 response 的可见宿主
+ * 推导复选框的左侧坐标，并通过 CDP 发送真实鼠标输入。
+ */
+async function clickCloudflareOpaqueTurnstileHost(
+  page: AutomationPage,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<boolean> {
+  const targetPage = typeof page.__getTargetPage === "function"
+    ? page.__getTargetPage()
+    : page;
+  const lastClickAt = cloudflareOpaqueHostClickAt.get(targetPage) || 0;
+  if (Date.now() - lastClickAt < CLOUDFLARE_OPAQUE_HOST_CLICK_COOLDOWN_MS) {
+    return false;
+  }
+
+  const target = await page.evaluate(() => {
+    const responses = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']",
+    ));
+    const isOpaqueCloudflareHost = (element: Element) => {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width >= 180
+        && rect.width <= 600
+        && rect.height >= 36
+        && rect.height <= 180
+        && rect.right > 0
+        && rect.bottom > 0
+        && rect.left < window.innerWidth
+        && rect.top < window.innerHeight;
+    };
+
+    for (const response of responses) {
+      if (String(response.value || "").trim().length >= 80) {
+        continue;
+      }
+      let current: Element | null = response.parentElement;
+      for (let depth = 0; current && depth < 8; depth += 1) {
+        if (isOpaqueCloudflareHost(current)) {
+          const rect = current.getBoundingClientRect();
+          return {
+            x: rect.left + Math.min(20, Math.max(14, rect.width * 0.05)),
+            y: rect.top + rect.height / 2,
+            host: {
+              x: Math.round(rect.x),
+              y: Math.round(rect.y),
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+            },
+          };
+        }
+        current = current.parentElement;
+      }
+    }
+    return null;
+  }).catch(() => null);
+
+  if (!target || !Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+    return false;
+  }
+
+  const clicked = await dispatchCloudflareTrustedMouseClick(page, target);
+  if (!clicked) {
+    return false;
+  }
+
+  cloudflareOpaqueHostClickAt.set(targetPage, Date.now());
+  logger?.warn(`${label} Cloudflare 通过 response 锚点定位到 OOPIF 验证框，已尝试可信点击`, {
+    url: safeCloudflareLogUrl(page),
+    host: target.host,
+    point: { x: Math.round(target.x), y: Math.round(target.y) },
+  });
+  return true;
+}
+
+async function dispatchCloudflareTrustedMouseClick(
+  page: AutomationPage,
+  point: { x: number; y: number },
+): Promise<boolean> {
+  const targetPage = typeof page.__getTargetPage === "function"
+    ? page.__getTargetPage()
+    : page;
+  const context = typeof targetPage.context === "function" ? targetPage.context() : null;
+  let session: CDPSession | null = null;
+
+  if (context && typeof context.newCDPSession === "function") {
+    try {
+      session = await context.newCDPSession(targetPage);
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: point.x,
+        y: point.y,
+        button: "none",
+        buttons: 0,
+        pointerType: "mouse",
+      });
+      await delay(80);
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: point.x,
+        y: point.y,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+        pointerType: "mouse",
+      });
+      await delay(80);
+      await session.send("Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: point.x,
+        y: point.y,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+        pointerType: "mouse",
+      });
+      return true;
+    } catch {
+      // Fall back to Playwright's trusted mouse input below.
+    } finally {
+      await session?.detach().catch(() => {});
+    }
+  }
+
+  if (typeof page.mouse?.click !== "function") {
+    return false;
+  }
+  try {
+    await page.mouse.click(point.x, point.y, { delay: 80 });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function clickCloudflareTextTarget(
@@ -1026,7 +1731,7 @@ async function clickCloudflareTextTarget(
 
   await page.mouse.click(clickPoint.x, clickPoint.y).catch(() => {});
   logger?.warn(`${label} Cloudflare 识别到文字验证框，已尝试点击左侧 checkbox`, {
-    url: safePageUrl(page),
+    url: safeCloudflareLogUrl(page),
     selector,
     box,
     clickPoint,
@@ -1102,6 +1807,7 @@ async function collectCloudflareIframeBoxes(page: AutomationPage): Promise<Array
       if (
         text.includes("challenges.cloudflare.com")
         || text.includes("/cdn-cgi/challenge-platform")
+        || text.includes("turnstile")
         || text.includes("cloudflare")
       ) {
         boxes.push(box);
@@ -1244,7 +1950,7 @@ export function buildInvisibleBrowserEnv(
     }
   }
 
-  if (String(browserPath || "").trim().endsWith(".AppImage")) {
+  if (isAppImagePath(browserPath)) {
     nextEnv.APPIMAGE_EXTRACT_AND_RUN = "1";
   }
 
@@ -1444,9 +2150,10 @@ export async function isCloudflareChallengePage(
     };
     const bodyText = normalize(document.body?.innerText || "");
     const title = normalize(document.title || "");
-    const hasTurnstileResponse = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    const turnstileResponses = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
       "input[name='cf-turnstile-response'], textarea[name='cf-turnstile-response']",
-    )).some((response) => String(response.value || "").trim().length >= 80);
+    ));
+    const hasTurnstileResponse = turnstileResponses.some((response) => String(response.value || "").trim().length >= 80);
 
     // Turnstile 成功后 iframe 有时仍会短暂保留在页面中。此时必须以
     // Cloudflare 写入的真实 response 为准，避免把已经放行的页面继续当成挑战页。
@@ -1454,15 +2161,48 @@ export async function isCloudflareChallengePage(
       return "solved";
     }
 
-    const hasIframe = Array.from(document.querySelectorAll("iframe")).some((iframe) => {
+    const isCloudflareFrame = (iframe: HTMLIFrameElement) => {
       const src = normalize(iframe.getAttribute("src") || "");
       const titleValue = normalize(iframe.getAttribute("title") || "");
       return src.includes("challenges.cloudflare.com")
         || src.includes("/cdn-cgi/challenge-platform")
-        || titleValue.includes("cloudflare");
-    });
+        || src.includes("turnstile")
+        || titleValue.includes("cloudflare")
+        || titleValue.includes("turnstile");
+    };
+
+    const hasIframe = Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe")).some(isCloudflareFrame);
 
     if (hasIframe) {
+      return "challenge";
+    }
+
+    // OpenAI 的 Turnstile 组件会把 iframe 放进 response 输入框附近的
+    // Shadow DOM。顶层 querySelectorAll 看不到该 iframe，必须从 response
+    // 锚点向上检查 ShadowRoot，否则后续点击分支根本不会执行。
+    const hasTurnstileShadowFrame = turnstileResponses.some((response) => {
+      let current: Element | null = response.parentElement;
+      for (let depth = 0; current && depth < 8; depth += 1) {
+        const nestedFrame = current.shadowRoot
+          ? Array.from(current.shadowRoot.querySelectorAll<HTMLIFrameElement>("iframe")).some(isCloudflareFrame)
+          : false;
+        if (nestedFrame) {
+          return true;
+        }
+
+        const root = current.getRootNode();
+        if (root instanceof ShadowRoot) {
+          if (Array.from(root.querySelectorAll<HTMLIFrameElement>("iframe")).some(isCloudflareFrame)) {
+            return true;
+          }
+          current = root.host;
+          continue;
+        }
+        current = current.parentElement;
+      }
+      return false;
+    });
+    if (hasTurnstileShadowFrame) {
       return "challenge";
     }
 
@@ -1513,6 +2253,19 @@ function safePageUrl(page: { url?: () => string } | null | undefined): string {
     return page ? String(page.url?.() || "") : "";
   } catch (error) {
     return "";
+  }
+}
+
+function safeCloudflareLogUrl(page: { url?: () => string } | null | undefined): string {
+  const rawUrl = safePageUrl(page);
+  if (!rawUrl) {
+    return "";
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch (error) {
+    return rawUrl.split(/[?#]/, 1)[0] || "";
   }
 }
 

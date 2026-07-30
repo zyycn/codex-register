@@ -16,6 +16,7 @@ import {
   launchBrowser,
   recordPageSnapshot,
   releaseDebugPort,
+  saveActiveHtmlSnapshot,
   saveActiveScreenshot,
   saveScreenshot,
   setPageFlowDelay,
@@ -528,6 +529,7 @@ export async function runBrowserSessionStage(params: {
             error: error.message,
           },
         }).catch(() => {});
+        await saveActiveHtmlSnapshot(browserContext, previewPage, artifactsDir, "99-error").catch(() => []);
         await saveScreenshot(page, artifactsDir, "99-error");
         logger.error("流程执行失败", {
           message: error.message,
