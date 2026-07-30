@@ -1266,7 +1266,7 @@ describe("AutomationService.runOnce", () => {
     expect(result.status).toBe("completed");
   });
 
-  it("restarts the browser once and replays only OAuth after an OAuth invalid_state failure", async () => {
+  it("restarts once and replays OAuth with the registered phone and password after invalid_state", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
     config.signupScenario = "chatgpt-phone-first";
@@ -1303,12 +1303,19 @@ describe("AutomationService.runOnce", () => {
       waitForPageSettled: jest.fn().mockResolvedValue(undefined),
       saveActiveScreenshot: jest.fn().mockResolvedValue(null),
     };
-    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockResolvedValue({
-      finalUrl: "https://chatgpt.com/",
-      stepResults: [
-        { name: "submit-verification-code", action: "click", url: "https://chatgpt.com/", skipped: false },
-      ],
-    } as any);
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockImplementation(async (params: any) => {
+      params.context.phoneSignupCredential = {
+        phoneNumber: "+14303075895",
+        countryIso: "US",
+        countryDialCode: "1",
+      };
+      return {
+        finalUrl: "https://chatgpt.com/",
+        stepResults: [
+          { name: "submit-verification-code", action: "click", url: "https://chatgpt.com/", skipped: false },
+        ],
+      } as any;
+    });
     jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
       skipped: true,
       reason: "about-you-not-found",
@@ -1333,6 +1340,17 @@ describe("AutomationService.runOnce", () => {
     expect(browserService.launch).toHaveBeenCalledTimes(2);
     expect(runSignupFlowSpy).toHaveBeenCalledTimes(1);
     expect(runOAuthFlowSpy).toHaveBeenCalledTimes(2);
+    expect(runOAuthFlowSpy).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      loginPreference: "phone-password",
+      context: expect.objectContaining({
+        password: expect.any(String),
+        phoneSignupCredential: {
+          phoneNumber: "+14303075895",
+          countryIso: "US",
+          countryDialCode: "1",
+        },
+      }),
+    }));
     expect(onBrowserStateChange).toHaveBeenCalledWith(expect.objectContaining({
       runId: result.runId,
       reason: "oauth-session-restart-replay",

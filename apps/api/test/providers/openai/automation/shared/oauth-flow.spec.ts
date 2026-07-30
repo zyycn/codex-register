@@ -230,6 +230,22 @@ describe("detectOAuthPageState", () => {
     mockedResolveFlowDelayMs.mockReturnValue(1);
   });
 
+  it("detects invalid_state session-expired pages before treating them as generic login pages", async () => {
+    const page = buildPage("https://auth.openai.com/log-in", [], {
+      evaluateResult: "会话已失效 您的登录会话已失效。请重新开始以继续。错误代码: invalid_state",
+    });
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("session_invalid");
+  });
+
   it("prefers email_otp when the code input is visible on the password page", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password", ["input[name='code']"]);
 
@@ -1671,6 +1687,24 @@ describe("waitForOAuthPasswordOtpSwitchReady", () => {
 });
 
 describe("switchToEmailOtpLogin", () => {
+  it("stops immediately when the OTP switch reaches invalid_state", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/log-in"),
+      evaluate: jest.fn(async (_fn: unknown, patterns?: string[]) => {
+        if (Array.isArray(patterns)) {
+          return true;
+        }
+        return "会话已失效 错误代码: invalid_state";
+      }),
+      $: jest.fn(async () => null),
+    };
+
+    await expect(
+      oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 1000),
+    ).rejects.toThrow("OAuth 登录会话已失效: invalid_state");
+  });
+
   it("fails instead of reporting success when the OTP switch click leaves the page on password", async () => {
     const page = {
       __flowDelayMs: 1,
@@ -1765,6 +1799,31 @@ describe("switchToEmailOtpLogin", () => {
     await expect(
       oauthFlowTestExports.switchToEmailOtpLogin(asOAuthPage(page), 1000),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("OAuth phone login recovery", () => {
+  it("uses a real mouse click for the localized phone-login option", async () => {
+    const mouseClick = jest.fn().mockResolvedValue(undefined);
+    const page = {
+      __flowDelayMs: 1,
+      mouse: { click: mouseClick },
+      url: jest.fn(() => "https://auth.openai.com/log-in"),
+      evaluate: jest.fn(async (_fn: unknown, patterns?: string[]) => {
+        expect(patterns).toContain("使用电话号码继续");
+        return {
+          x: 796,
+          y: 670,
+          text: "使用电话号码继续",
+        };
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.clickOAuthPhoneLoginOption(asOAuthPage(page), undefined),
+    ).resolves.toBe(true);
+
+    expect(mouseClick).toHaveBeenCalledWith(796, 670, expect.objectContaining({ delay: expect.any(Number) }));
   });
 });
 
@@ -4899,6 +4958,75 @@ describe("waitForAboutYouCompletion", () => {
     expect(logger.info).toHaveBeenCalledWith("AboutYou 已完成，跳过资料填写", {
       url: "https://chatgpt.com/",
       pageType: "chatgpt",
+    });
+    expect(page.on).not.toHaveBeenCalled();
+  });
+
+  it("clicks the about-you ready-page continuation and retries when the first click stalls", async () => {
+    let currentUrl = "https://auth.openai.com/about-you";
+    let clickCount = 0;
+    const completionTarget = {
+      x: 796,
+      y: 512,
+      width: 318,
+      height: 44,
+      text: "继续",
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => currentUrl),
+      evaluate: jest.fn(async (_callback: unknown, payload?: { completionTexts?: string[] }) => (
+        payload?.completionTexts ? completionTarget : ""
+      )),
+      $: jest.fn(async () => null),
+      mouse: {
+        click: jest.fn(async () => {
+          clickCount += 1;
+          if (clickCount >= 2) {
+            currentUrl = "https://chatgpt.com/";
+          }
+        }),
+      },
+      on: jest.fn(),
+      off: jest.fn(),
+    };
+    const logger = {
+      action: jest.fn(),
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+
+    await expect(completeAboutYou({
+      page: asOAuthPage(page),
+      context: {
+        email: "test@example.com",
+        password: "secret",
+        firstName: "Heather",
+        lastName: "Murray",
+        name: "Heather Murray",
+        age: "24",
+        birthdate: "2002-01-16",
+      },
+      artifactsDir: "/tmp",
+      timeoutMs: 40,
+      logger: logger as never,
+    })).resolves.toEqual(expect.objectContaining({
+      success: true,
+      skipped: true,
+      reason: "about-you-completion-confirmed",
+      currentUrl: "https://chatgpt.com/",
+      pageType: "chatgpt",
+      continuationClicked: true,
+    }));
+
+    expect(page.mouse.click).toHaveBeenCalledTimes(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      "AboutYou 完成页点击继续后仍未跳转，准备重试",
+      expect.objectContaining({ attempt: 1, clicked: true }),
+    );
+    expect(logger.info).toHaveBeenCalledWith("AboutYou 完成页已处理，继续后续 OAuth", {
+      url: "https://chatgpt.com/",
+      continuationClicked: true,
     });
     expect(page.on).not.toHaveBeenCalled();
   });

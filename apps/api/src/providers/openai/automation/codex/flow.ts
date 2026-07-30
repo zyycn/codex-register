@@ -1,6 +1,7 @@
 import {
   completeAboutYou,
   runOAuthFlow,
+  type OAuthLoginPreference,
 } from "../shared/oauth-flow";
 import {
   isSignupOAuthContinuationUrl,
@@ -64,12 +65,16 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
     if (!identity.email) {
       throw new Error("OAuth-only 模式需要可用的 email");
     }
+    const loginPreference = resolveOAuthLoginPreference(context);
     logger.info(
-      context.replayMode === "oauth-restart"
-        ? "OAuth 会话恢复：跳过注册 flow，重新开始授权链路"
-        : "OAuth-only 模式：跳过注册 flow，直接开始授权链路",
+      context.replayMode === "oauth-restart" && loginPreference === "phone-password"
+        ? "OAuth 会话恢复：使用注册手机号和密码重新登录，再继续授权"
+        : context.replayMode === "oauth-restart"
+          ? "OAuth 会话恢复：跳过注册 flow，重新开始授权链路"
+          : "OAuth-only 模式：跳过注册 flow，直接开始授权链路",
       {
-      email: identity.email,
+        email: identity.email,
+        loginPreference,
       },
     );
     identity.oauthRestartReplayEligible = true;
@@ -82,6 +87,7 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
       timeoutMs: context.timeoutMs,
       logger,
       onPreviewPage: context.setPreviewPage,
+      loginPreference,
     });
     accountCompletion = {
       aboutYou: null,
@@ -160,6 +166,16 @@ export async function runOpenAiCodexFlow(context: AutomationSourceDriverContext)
     sourceCredentialSnapshot,
     accountSnapshot,
   };
+}
+
+function resolveOAuthLoginPreference(context: AutomationSourceDriverContext): OAuthLoginPreference {
+  if (context.replayMode !== "oauth-restart" || context.config.signupScenario !== "chatgpt-phone-first") {
+    return "email-otp";
+  }
+  if (!context.identity.phoneSignupCredential?.phoneNumber) {
+    throw new Error("OAuth 会话恢复缺少手机号注册凭据，无法按手机号重新登录");
+  }
+  return "phone-password";
 }
 
 function shouldFinalizeOpenAiAccount(flowResult: { finalUrl: string; stepResults?: Array<{ name: string; skipped: boolean }> }): boolean {

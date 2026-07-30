@@ -39,6 +39,128 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.isReplacementReason("phone_account_already_exists" as any)).toBe(false);
   });
 
+  it("recognizes localized phone submit labels after the number is filled", () => {
+    expect(phoneSignupTestExports.isPhoneSignupSubmitText("使用电话号码继续")).toBe(true);
+    expect(phoneSignupTestExports.isPhoneSignupSubmitText("使用电话号码继续 使用电话号码继续")).toBe(true);
+    expect(phoneSignupTestExports.isPhoneSignupSubmitText("Continue with phone number")).toBe(true);
+    expect(phoneSignupTestExports.isPhoneSignupSubmitText("Continue with email")).toBe(false);
+  });
+
+  it("clicks the localized phone action even when it is not a standard submit control", async () => {
+    const mouseClick = jest.fn().mockResolvedValue(undefined);
+    const page = {
+      __flowDelayMs: 1,
+      frames: jest.fn().mockReturnValue([]),
+      mouse: { click: mouseClick },
+      url: jest.fn().mockReturnValue("https://chatgpt.com/"),
+      waitForLoadState: jest.fn().mockResolvedValue(undefined),
+      evaluate: jest.fn(async (callback: unknown, payload?: {
+        values?: string[];
+        phoneSubmitTexts?: string[];
+      }) => {
+        const source = String(callback);
+        if (source.includes("hasTurnstileResponse")) {
+          return "interactive";
+        }
+        if (source.includes("normalizedPhoneSubmitTexts")) {
+          expect(payload?.values).toEqual(["phone_number"]);
+          expect(payload?.phoneSubmitTexts).toContain("使用电话号码继续");
+          return {
+            x: 796,
+            y: 629,
+            width: 364,
+            height: 48,
+            text: "使用电话号码继续",
+            value: "",
+            name: "",
+            type: "button",
+            tagName: "button",
+            reason: "primary-text",
+          };
+        }
+        return undefined;
+      }),
+    };
+
+    await expect(phoneSignupTestExports.clickSubmitExact(
+      page as any,
+      ["phone_number"],
+      1000,
+      logger,
+      "Signup 手机号提交",
+    )).resolves.toBeUndefined();
+
+    expect(mouseClick).toHaveBeenCalledWith(796, 629, expect.objectContaining({ delay: expect.any(Number) }));
+    expect(logger.info).toHaveBeenCalledWith("Signup 手机号提交 已点击提交按钮", expect.objectContaining({
+      reason: "primary-text",
+      text: "使用电话号码继续",
+    }));
+  });
+
+  it("closes a stable blank ChatGPT auth dialog with a real mouse click", async () => {
+    const mouseClick = jest.fn().mockResolvedValue(undefined);
+    const localLogger = {
+      ...logger,
+      warn: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      mouse: { click: mouseClick },
+      url: jest.fn().mockReturnValue("https://chatgpt.com/"),
+      waitForLoadState: jest.fn().mockResolvedValue(undefined),
+      evaluate: jest.fn(async (callback: unknown) => {
+        if (String(callback).includes("const dialogs")) {
+          return {
+            x: 962,
+            y: 385,
+            width: 40,
+            height: 40,
+            ariaLabel: "关闭",
+            dialogWidth: 390,
+            dialogHeight: 52,
+          };
+        }
+        return undefined;
+      }),
+    };
+
+    await expect(phoneSignupTestExports.closeBlankPhoneSignupDialog(
+      page as any,
+      localLogger,
+    )).resolves.toBe(true);
+
+    expect(mouseClick).toHaveBeenCalledWith(962, 385, expect.objectContaining({ delay: expect.any(Number) }));
+    expect(localLogger.warn).toHaveBeenCalledWith(
+      "手机号优先注册：空白登录弹窗已关闭，准备重新打开注册入口",
+      expect.objectContaining({
+        closeLabel: "关闭",
+        dialogWidth: 390,
+        dialogHeight: 52,
+      }),
+    );
+  });
+
+  it("remembers the successful signup phone for OAuth session recovery", () => {
+    const context = {} as any;
+
+    phoneSignupTestExports.rememberPhoneSignupCredential(context, {
+      activationId: "act-recovery",
+      phoneNumber: "14303075895",
+      countryIso: "US",
+      countryDialCode: "1",
+      isNewActivation: true,
+      requestedAnotherSms: false,
+      round: 1,
+      waitForVerificationCode: jest.fn(),
+    });
+
+    expect(context.phoneSignupCredential).toEqual({
+      phoneNumber: "+14303075895",
+      countryIso: "US",
+      countryDialCode: "1",
+    });
+  });
+
   it("cancels the activation on SMS timeout when no phone retry remains", async () => {
     const broker = {
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),

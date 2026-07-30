@@ -26,6 +26,8 @@ const PHONE_SIGNUP_CLOUDFLARE_WAIT_MS = 90000;
 const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
 const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 15000;
+const PHONE_SIGNUP_BLANK_DIALOG_STABLE_MS = 2000;
+const PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD = 2;
 const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
 
@@ -49,6 +51,23 @@ const PHONE_ENTRY_TEXTS = [
   "电话号码",
   "電話",
   "手機",
+];
+const PHONE_SUBMIT_TEXTS = [
+  "continue with phone",
+  "continue with phone number",
+  "use phone number",
+  "使用电话号码继续",
+  "使用手机号继续",
+  "用电话号码继续",
+  "用手机号继续",
+  "电话号码继续",
+  "手机号继续",
+  "继续使用手机",
+  "继续使用手机号",
+  "继续使用电话号码",
+  "使用電話號碼繼續",
+  "使用手機號碼繼續",
+  "繼續使用電話號碼",
 ];
 const MORE_OPTIONS_TEXTS = [
   "more options",
@@ -205,6 +224,18 @@ type PhoneSignupSubmitTarget = {
   reason: string;
 };
 
+type PhoneSignupBlankDialogCloseTarget = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  ariaLabel: string;
+  dialogWidth: number;
+  dialogHeight: number;
+};
+
+type PhoneSignupEntryWaitResult = "ready" | "blank-dialog-recovered" | "not-ready";
+
 export async function runChatgptPhoneSignupFlow({
   page,
   context,
@@ -310,6 +341,7 @@ export async function runChatgptPhoneSignupFlow({
       }
 
       phoneCodeAccepted = true;
+      rememberPhoneSignupCredential(context, lease);
       await broker.releaseAttempt().catch(() => undefined);
       attemptReleasedForOAuth = true;
       await saveScreenshot(page, artifactsDir, `05-phone-code-${phoneAttempt}`);
@@ -384,8 +416,11 @@ async function acquirePhoneSignupLease(context: AutomationIdentity): Promise<Act
 }
 
 async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
+  const initialDeadline = Date.now() + timeoutMs;
+  const maximumDeadline = initialDeadline + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS * PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD;
+  let deadline = initialDeadline;
   let lastEntryOpenAttemptAt = 0;
+  let blankDialogRecoveryCount = 0;
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -417,8 +452,22 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
       const clickedSignupEntry = await clickByTextPatterns(page, SIGNUP_TEXTS, logger).catch(() => false);
       if (clickedSignupEntry) {
         lastEntryOpenAttemptAt = Date.now();
-        if (await waitForPhoneEntryOption(page, deadline, logger)) {
+        const waitResult = await waitForPhoneEntryOption(page, deadline, logger);
+        if (waitResult === "ready") {
           return;
+        }
+        if (waitResult === "blank-dialog-recovered") {
+          blankDialogRecoveryCount += 1;
+          lastEntryOpenAttemptAt = 0;
+          deadline = Math.min(
+            maximumDeadline,
+            Math.max(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS),
+          );
+          if (blankDialogRecoveryCount >= PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD) {
+            await reloadPhoneSignupEntryPage(page, deadline, logger);
+            blankDialogRecoveryCount = 0;
+          }
+          continue;
         }
       }
     }
@@ -446,18 +495,42 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
   throw new Error(`手机号优先注册入口不可达: ${page.url()}`);
 }
 
-async function waitForPhoneEntryOption(page: AutomationPage, deadline: number, logger: RunLogger): Promise<boolean> {
+async function waitForPhoneEntryOption(
+  page: AutomationPage,
+  deadline: number,
+  logger: RunLogger,
+): Promise<PhoneSignupEntryWaitResult> {
   const transitionDeadline = Math.min(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS);
+  let blankDialogObservedAt = 0;
   while (Date.now() < transitionDeadline) {
     await assertPageNotStopped(page);
     if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
-      return true;
+      return "ready";
     }
     if (await ensurePhoneSignupCloudflareCheckpoint(page, transitionDeadline, logger, "PhoneSignup 手机号入口选项")) {
       continue;
     }
     if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
-      return true;
+      return "ready";
+    }
+
+    const blankDialogTarget = await resolveBlankPhoneSignupDialogCloseTarget(page);
+    if (blankDialogTarget) {
+      if (blankDialogObservedAt <= 0) {
+        blankDialogObservedAt = Date.now();
+        logger?.warn("手机号优先注册：登录弹窗内容为空，等待页面短暂渲染", {
+          dialogWidth: Math.round(blankDialogTarget.dialogWidth),
+          dialogHeight: Math.round(blankDialogTarget.dialogHeight),
+          url: page.url(),
+        });
+      } else if (Date.now() - blankDialogObservedAt >= PHONE_SIGNUP_BLANK_DIALOG_STABLE_MS) {
+        if (await closeBlankPhoneSignupDialog(page, logger, blankDialogTarget)) {
+          return "blank-dialog-recovered";
+        }
+        blankDialogObservedAt = Date.now();
+      }
+    } else {
+      blankDialogObservedAt = 0;
     }
     await delayWithPageStopCheck(
       page,
@@ -467,7 +540,184 @@ async function waitForPhoneEntryOption(page: AutomationPage, deadline: number, l
       ),
     );
   }
-  return hasVisibleSelector(page, PHONE_INPUT_SELECTORS);
+  return await hasVisibleSelector(page, PHONE_INPUT_SELECTORS) ? "ready" : "not-ready";
+}
+
+async function resolveBlankPhoneSignupDialogCloseTarget(
+  page: AutomationPage,
+): Promise<PhoneSignupBlankDialogCloseTarget | null> {
+  return page.evaluate((): PhoneSignupBlankDialogCloseTarget | null => {
+    const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && style.opacity !== "0"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const readControlText = (element: Element) => normalize([
+      element.textContent,
+      element.getAttribute("aria-label"),
+      element.getAttribute("title"),
+    ].filter(Boolean).join(" "));
+    const isCloseControl = (element: Element) => {
+      const text = readControlText(element);
+      return ["close", "dismiss", "关闭", "關閉", "×", "✕", "✖", "x"].some(pattern => (
+        text === pattern || text.startsWith(`${pattern} `)
+      ));
+    };
+
+    const viewportWidth = Math.max(window.innerWidth, document.documentElement.clientWidth);
+    const viewportHeight = Math.max(window.innerHeight, document.documentElement.clientHeight);
+    const dialogs = Array.from(document.querySelectorAll("dialog, [role='dialog'], [aria-modal='true']"));
+    for (const dialog of dialogs) {
+      if (!isVisible(dialog)) {
+        continue;
+      }
+
+      const dialogRect = dialog.getBoundingClientRect();
+      const dialogCenterX = dialogRect.left + dialogRect.width / 2;
+      const dialogCenterY = dialogRect.top + dialogRect.height / 2;
+      const isCenteredDialog = Math.abs(dialogCenterX - viewportWidth / 2) <= viewportWidth * 0.35
+        && Math.abs(dialogCenterY - viewportHeight / 2) <= viewportHeight * 0.35;
+      if (!isCenteredDialog || dialogRect.width < 180 || dialogRect.height < 32) {
+        continue;
+      }
+
+      const controls = Array.from(dialog.querySelectorAll("button, a, [role='button'], [role='link']"))
+        .filter(isVisible);
+      const explicitCloseControl = controls.find(isCloseControl);
+      const closeControl = explicitCloseControl ?? (controls.length === 1 ? controls[0] : null);
+      if (!closeControl) {
+        continue;
+      }
+
+      const visibleFields = Array.from(dialog.querySelectorAll("input, textarea, select"))
+        .filter(isVisible);
+      const nonCloseControls = controls.filter(control => control !== closeControl);
+      const dialogText = normalize((dialog as HTMLElement).innerText);
+      const closeOnlyText = !dialogText
+        || ["close", "dismiss", "关闭", "關閉", "×", "✕", "✖", "x"].includes(dialogText);
+      if (!closeOnlyText || visibleFields.length > 0 || nonCloseControls.length > 0) {
+        continue;
+      }
+
+      const closeRect = closeControl.getBoundingClientRect();
+      return {
+        x: closeRect.left + closeRect.width / 2,
+        y: closeRect.top + closeRect.height / 2,
+        width: closeRect.width,
+        height: closeRect.height,
+        ariaLabel: String(closeControl.getAttribute("aria-label") || closeControl.textContent || "").trim(),
+        dialogWidth: dialogRect.width,
+        dialogHeight: dialogRect.height,
+      };
+    }
+    return null;
+  }).catch(() => null);
+}
+
+async function closeBlankPhoneSignupDialog(
+  page: AutomationPage,
+  logger: RunLogger,
+  resolvedTarget?: PhoneSignupBlankDialogCloseTarget,
+): Promise<boolean> {
+  await assertPageNotStopped(page);
+  const target = resolvedTarget ?? await resolveBlankPhoneSignupDialogCloseTarget(page);
+  if (!target) {
+    return false;
+  }
+
+  let clicked = false;
+  if (typeof page.mouse?.click === "function") {
+    try {
+      await page.mouse.click(target.x, target.y, {
+        delay: Math.max(20, Math.min(120, Math.round(resolveFlowDelayMs(page) / 2))),
+      });
+      clicked = true;
+    } catch (error) {
+      logger?.warn("手机号优先注册：空白登录弹窗关闭按钮鼠标点击失败，回退到 DOM click", {
+        message: errorMessage(error),
+        url: page.url(),
+      });
+    }
+  }
+
+  if (!clicked) {
+    clicked = await page.evaluate((target: PhoneSignupBlankDialogCloseTarget) => {
+      const isVisible = (element: Element) => {
+        const htmlElement = element as HTMLElement;
+        const style = window.getComputedStyle(htmlElement);
+        const rect = htmlElement.getBoundingClientRect();
+        return style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
+      };
+      const controls = Array.from(document.querySelectorAll(
+        "dialog button, dialog [role='button'], [role='dialog'] button, [role='dialog'] [role='button'], [aria-modal='true'] button, [aria-modal='true'] [role='button']",
+      ));
+      const control = controls.find((candidate) => {
+        if (!isVisible(candidate)) {
+          return false;
+        }
+        const rect = candidate.getBoundingClientRect();
+        return Math.abs((rect.left + rect.width / 2) - target.x) < 3
+          && Math.abs((rect.top + rect.height / 2) - target.y) < 3;
+      }) as HTMLElement | undefined;
+      if (!control) {
+        return false;
+      }
+      control.click();
+      return true;
+    }, target).catch(() => false);
+  }
+
+  if (!clicked) {
+    return false;
+  }
+
+  logger?.warn("手机号优先注册：空白登录弹窗已关闭，准备重新打开注册入口", {
+    closeLabel: target.ariaLabel,
+    dialogWidth: Math.round(target.dialogWidth),
+    dialogHeight: Math.round(target.dialogHeight),
+    url: page.url(),
+  });
+  await waitForPageSettled(page, 3000, {
+    timeoutMs: 3000,
+    postIdleDelayMs: resolveFlowDelayMs(page),
+  }).catch(() => undefined);
+  return true;
+}
+
+async function reloadPhoneSignupEntryPage(
+  page: AutomationPage,
+  deadline: number,
+  logger: RunLogger,
+): Promise<void> {
+  await assertPageNotStopped(page);
+  const timeoutMs = Math.min(
+    PHONE_SIGNUP_PHONE_OPTION_WAIT_MS,
+    Math.max(1000, deadline - Date.now()),
+  );
+  logger?.warn("手机号优先注册：登录弹窗连续空白，刷新首页后重试", {
+    url: page.url(),
+  });
+  try {
+    await page.reload({
+      waitUntil: "domcontentloaded",
+      timeout: timeoutMs,
+    });
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(5000, timeoutMs),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+  } catch (error) {
+    logger?.warn("手机号优先注册：首页刷新失败，继续尝试重新打开入口", {
+      message: errorMessage(error),
+      url: page.url(),
+    });
+  }
 }
 
 async function clickPhoneEntryOption(page: AutomationPage, deadline: number, logger: RunLogger): Promise<boolean> {
@@ -1159,8 +1409,15 @@ async function clickSubmitExact(
     page,
     timeoutMs,
     async () => {
-      target = await page.evaluate((values: string[]): PhoneSignupSubmitTarget | null => {
+      target = await page.evaluate(({
+        values,
+        phoneSubmitTexts,
+      }: {
+        values: string[];
+        phoneSubmitTexts: string[];
+      }): PhoneSignupSubmitTarget | null => {
         const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+        const normalizedPhoneSubmitTexts = phoneSubmitTexts.map(normalize).filter(Boolean);
         const isVisible = (element: Element) => {
           const target = element as HTMLElement;
           const style = window.getComputedStyle(target);
@@ -1202,7 +1459,8 @@ async function clickSubmitExact(
           "提交",
           "注册",
           "验证",
-        ].some(pattern => text === pattern || text.startsWith(`${pattern} `));
+        ].some(pattern => text === pattern || text.startsWith(`${pattern} `))
+          || normalizedPhoneSubmitTexts.some(pattern => text.includes(pattern));
         const toTarget = (element: Element, reason: string): PhoneSignupSubmitTarget => {
           const rect = element.getBoundingClientRect();
           const input = element as HTMLInputElement;
@@ -1244,7 +1502,10 @@ async function clickSubmitExact(
         }
 
         return null;
-      }, values);
+      }, {
+        values,
+        phoneSubmitTexts: PHONE_SUBMIT_TEXTS,
+      });
       if (!target) {
         return;
       }
@@ -1525,6 +1786,19 @@ function normalizeText(value: unknown): string {
   return String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+function rememberPhoneSignupCredential(context: AutomationIdentity, lease: ActivationLease): void {
+  context.phoneSignupCredential = {
+    phoneNumber: `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`,
+    countryIso: lease.countryIso,
+    countryDialCode: lease.countryDialCode,
+  };
+}
+
+function isPhoneSignupSubmitText(value: unknown): boolean {
+  const text = normalizeText(value);
+  return PHONE_SUBMIT_TEXTS.some(pattern => text.includes(normalizeText(pattern)));
+}
+
 function summarizeText(value: string, maxLength = 240): string {
   const text = String(value || "").replace(/\s+/g, " ").trim();
   return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}…`;
@@ -1538,13 +1812,18 @@ function errorMessage(error: unknown): string {
 
 export const __test__ = {
   assertPhoneSignupSmsWaitActive,
+  closeBlankPhoneSignupDialog,
+  clickSubmitExact,
   classifyPhoneSignupText,
   ensurePhoneSignupCloudflareCheckpoint,
   handleRetryablePhoneSignupError,
+  isPhoneSignupSubmitText,
   isReplacementReason,
   isPhoneSignupCompletionUrl,
   isPhoneSignupOAuthContinuationUrl,
   maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
+  rememberPhoneSignupCredential,
+  resolveBlankPhoneSignupDialogCloseTarget,
   runChatgptPhoneSignupFlow,
   waitForPhoneSignupSmsCode,
 };

@@ -222,6 +222,11 @@ export interface AutomationIdentity {
   reservedSmsActivation?: ActivationLease | null;
   failFastOnPhoneVerification?: boolean;
   oauthRestartReplayEligible?: boolean;
+  phoneSignupCredential?: {
+    phoneNumber: string;
+    countryIso?: string;
+    countryDialCode?: string;
+  };
   runId?: string;
   verificationCode?: string;
   assertNotStopped?: () => Promise<void>;
