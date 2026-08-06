@@ -16,6 +16,7 @@ import {
 import type { MailboxEntryRecord, MailboxImportInput } from "@/api/resources/type";
 import AppIcon from "@/components/AppIcon.vue";
 import AppEmptyState from "@/components/feedback/AppEmptyState.vue";
+import AppStatusBadge from "@/components/feedback/AppStatusBadge.vue";
 import AppFormField from "@/components/form/AppFormField.vue";
 import AppSegmentedControl from "@/components/page/AppSegmentedControl.vue";
 import AppToolbar from "@/components/page/AppToolbar.vue";
