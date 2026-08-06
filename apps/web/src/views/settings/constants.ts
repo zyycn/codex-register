@@ -14,6 +14,7 @@ export const mailOptions = [
 
 export const smsOptions = [
   { label: "不启用", value: "none" },
+  { label: "SMSCode", value: "smscode" },
   { label: "HeroSMS", value: "herosms" },
   { label: "SMSPool", value: "sms-pool" },
   { label: "SMSBower", value: "smsbower" },

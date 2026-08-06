@@ -11,6 +11,12 @@ import {
   getSmsPoolServices as fetchSmsPoolServices,
 } from "../../registration/automation/sms/sms-pool";
 import { getSmsBowerCountries as fetchSmsBowerCountries } from "../../registration/automation/sms/smsbower";
+import {
+  getSmsCodeGgCatalogCountries,
+  getSmsCodeGgCatalogOperators,
+  getSmsCodeGgCatalogProducts,
+  getSmsCodeGgCatalogServices,
+} from "../../registration/automation/sms/smscode";
 import { NodeProxyService } from "../../integrations/node-proxy/node-proxy.service";
 import { Sub2ApiService } from "../../integrations/sub2api/sub2api.service";
 import {
@@ -80,6 +86,19 @@ export class SettingsController {
       mailDomain: String(runtimeMail.domain ?? ""),
       smsProvider: normalizeSmsProvider(runtimeSms.provider),
       smsMaxSuccessfulTokenBindings: normalizeSmsMaxSuccessfulTokenBindings(runtimeSms.smsMaxSuccessfulTokenBindings),
+      smsCodeGgApiKey: String(runtimeSms.smsCodeGgApiKey ?? ""),
+      smsCodeGgBaseUrl: String(runtimeSms.smsCodeGgBaseUrl ?? "https://api.smscode.gg"),
+      smsCodeGgCountryId: normalizeNonNegativeInteger(runtimeSms.smsCodeGgCountryId, 0),
+      smsCodeGgPlatformId: normalizeNonNegativeInteger(runtimeSms.smsCodeGgPlatformId, 0),
+      smsCodeGgProductId: normalizeNonNegativeInteger(runtimeSms.smsCodeGgProductId, 0),
+      smsCodeGgCatalogProductId: normalizeNonNegativeInteger(runtimeSms.smsCodeGgCatalogProductId, 0),
+      smsCodeGgOperatorId: normalizeNonNegativeInteger(runtimeSms.smsCodeGgOperatorId, 0),
+      smsCodeGgMinPrice: normalizeUsdPrice(runtimeSms.smsCodeGgMinPrice),
+      smsCodeGgMaxPrice: normalizeUsdPrice(runtimeSms.smsCodeGgMaxPrice),
+      smsCodeGgPreferProvider: String(runtimeSms.smsCodeGgPreferProvider ?? ""),
+      smsCodeGgPolicy: normalizeSmsCodeGgPolicy(runtimeSms.smsCodeGgPolicy),
+      smsCodeGgPollAttempts: Math.round(normalizePositiveNumber(runtimeSms.smsCodeGgPollAttempts, 48)),
+      smsCodeGgPollIntervalMs: Math.round(normalizePositiveNumber(runtimeSms.smsCodeGgPollIntervalMs, 5000)),
       heroSmsApiKey: String(runtimeSms.heroSmsApiKey ?? ""),
       heroSmsBaseUrl: String(runtimeSms.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php"),
       heroSmsService: String(runtimeSms.heroSmsService ?? "dr"),
@@ -197,6 +216,78 @@ export class SettingsController {
       service,
       country,
     });
+    return { operators };
+  }
+
+  @Get("smscode/countries")
+  async getSmsCodeGgCountries(@Param("providerId") providerId?: string): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    if (normalizeSmsProvider(runtimeSms.provider) !== "smscode" || !String(runtimeSms.smsCodeGgApiKey ?? "").trim()) {
+      return { countries: [] };
+    }
+    const countries = await getSmsCodeGgCatalogCountries({
+      apiKey: String(runtimeSms.smsCodeGgApiKey),
+      baseUrl: String(runtimeSms.smsCodeGgBaseUrl ?? "https://api.smscode.gg"),
+    });
+    return { countries };
+  }
+
+  @Get("smscode/services")
+  async getSmsCodeGgServices(
+    @Query("country") countryQuery?: string,
+    @Param("providerId") providerId?: string,
+  ): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const countryId = normalizeNonNegativeInteger(countryQuery, normalizeNonNegativeInteger(runtimeSms.smsCodeGgCountryId, 0));
+    if (normalizeSmsProvider(runtimeSms.provider) !== "smscode" || !String(runtimeSms.smsCodeGgApiKey ?? "").trim() || !countryId) {
+      return { services: [] };
+    }
+    const services = await getSmsCodeGgCatalogServices({
+      apiKey: String(runtimeSms.smsCodeGgApiKey),
+      baseUrl: String(runtimeSms.smsCodeGgBaseUrl ?? "https://api.smscode.gg"),
+    }, countryId);
+    return { services };
+  }
+
+  @Get("smscode/products")
+  async getSmsCodeGgProducts(
+    @Query("country") countryQuery?: string,
+    @Query("platform") platformQuery?: string,
+    @Param("providerId") providerId?: string,
+  ): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const countryId = normalizeNonNegativeInteger(countryQuery, normalizeNonNegativeInteger(runtimeSms.smsCodeGgCountryId, 0));
+    const platformId = normalizeNonNegativeInteger(platformQuery, normalizeNonNegativeInteger(runtimeSms.smsCodeGgPlatformId, 0));
+    if (normalizeSmsProvider(runtimeSms.provider) !== "smscode" || !String(runtimeSms.smsCodeGgApiKey ?? "").trim() || !countryId || !platformId) {
+      return { products: [] };
+    }
+    const products = await getSmsCodeGgCatalogProducts({
+      apiKey: String(runtimeSms.smsCodeGgApiKey),
+      baseUrl: String(runtimeSms.smsCodeGgBaseUrl ?? "https://api.smscode.gg"),
+    }, { countryId, platformId });
+    return { products };
+  }
+
+  @Get("smscode/operators")
+  async getSmsCodeGgOperators(
+    @Query("country") countryQuery?: string,
+    @Query("platform") platformQuery?: string,
+    @Param("providerId") providerId?: string,
+  ): Promise<Record<string, unknown>> {
+    const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
+    const runtimeSms = runtimeOverrides.sms ?? {};
+    const countryId = normalizeNonNegativeInteger(countryQuery, normalizeNonNegativeInteger(runtimeSms.smsCodeGgCountryId, 0));
+    const platformId = normalizeNonNegativeInteger(platformQuery, normalizeNonNegativeInteger(runtimeSms.smsCodeGgPlatformId, 0));
+    if (normalizeSmsProvider(runtimeSms.provider) !== "smscode" || !String(runtimeSms.smsCodeGgApiKey ?? "").trim() || !countryId || !platformId) {
+      return { operators: [] };
+    }
+    const operators = await getSmsCodeGgCatalogOperators({
+      apiKey: String(runtimeSms.smsCodeGgApiKey),
+      baseUrl: String(runtimeSms.smsCodeGgBaseUrl ?? "https://api.smscode.gg"),
+    }, { countryId, platformId });
     return { operators };
   }
 
@@ -329,6 +420,45 @@ export class SettingsController {
     }
     if (body.smsMaxSuccessfulTokenBindings !== undefined) {
       runtimeSms.smsMaxSuccessfulTokenBindings = normalizeSmsMaxSuccessfulTokenBindings(body.smsMaxSuccessfulTokenBindings);
+    }
+    if (body.smsCodeGgApiKey !== undefined) {
+      runtimeSms.smsCodeGgApiKey = String(body.smsCodeGgApiKey ?? "").trim();
+    }
+    if (body.smsCodeGgBaseUrl !== undefined) {
+      runtimeSms.smsCodeGgBaseUrl = String(body.smsCodeGgBaseUrl || "https://api.smscode.gg").trim() || "https://api.smscode.gg";
+    }
+    if (body.smsCodeGgCountryId !== undefined) {
+      runtimeSms.smsCodeGgCountryId = normalizeNonNegativeInteger(body.smsCodeGgCountryId, 0);
+    }
+    if (body.smsCodeGgPlatformId !== undefined) {
+      runtimeSms.smsCodeGgPlatformId = normalizeNonNegativeInteger(body.smsCodeGgPlatformId, 0);
+    }
+    if (body.smsCodeGgProductId !== undefined) {
+      runtimeSms.smsCodeGgProductId = normalizeNonNegativeInteger(body.smsCodeGgProductId, 0);
+    }
+    if (body.smsCodeGgCatalogProductId !== undefined) {
+      runtimeSms.smsCodeGgCatalogProductId = normalizeNonNegativeInteger(body.smsCodeGgCatalogProductId, 0);
+    }
+    if (body.smsCodeGgOperatorId !== undefined) {
+      runtimeSms.smsCodeGgOperatorId = normalizeNonNegativeInteger(body.smsCodeGgOperatorId, 0);
+    }
+    if (body.smsCodeGgMinPrice !== undefined) {
+      runtimeSms.smsCodeGgMinPrice = normalizeUsdPrice(body.smsCodeGgMinPrice);
+    }
+    if (body.smsCodeGgMaxPrice !== undefined) {
+      runtimeSms.smsCodeGgMaxPrice = normalizeUsdPrice(body.smsCodeGgMaxPrice);
+    }
+    if (body.smsCodeGgPreferProvider !== undefined) {
+      runtimeSms.smsCodeGgPreferProvider = String(body.smsCodeGgPreferProvider ?? "").trim();
+    }
+    if (body.smsCodeGgPolicy !== undefined) {
+      runtimeSms.smsCodeGgPolicy = normalizeSmsCodeGgPolicy(body.smsCodeGgPolicy);
+    }
+    if (body.smsCodeGgPollAttempts !== undefined) {
+      runtimeSms.smsCodeGgPollAttempts = Math.round(normalizePositiveNumber(body.smsCodeGgPollAttempts, 48));
+    }
+    if (body.smsCodeGgPollIntervalMs !== undefined) {
+      runtimeSms.smsCodeGgPollIntervalMs = Math.round(normalizePositiveNumber(body.smsCodeGgPollIntervalMs, 5000));
     }
     if (body.heroSmsApiKey !== undefined) {
       runtimeSms.heroSmsApiKey = body.heroSmsApiKey;
@@ -723,6 +853,19 @@ function normalizeNonNegativeNumber(value: unknown, fallback: number): number {
 
 function normalizeNonNegativeInteger(value: unknown, fallback: number): number {
   return Math.round(normalizeNonNegativeNumber(value, fallback));
+}
+
+function normalizeUsdPrice(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 && /^\d+(?:\.\d+)?$/.test(raw) ? raw : "";
+}
+
+function normalizeSmsCodeGgPolicy(value: unknown): "cheapest" | "best_success" {
+  return String(value ?? "").trim().toLowerCase() === "best_success" ? "best_success" : "cheapest";
 }
 
 function normalizePhoneNumberDigits(value: unknown): string {

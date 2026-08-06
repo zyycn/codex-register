@@ -2,6 +2,12 @@ import { SettingsController } from "../../../src/administration/settings/setting
 import { getHeroSmsCountries, getHeroSmsOperators } from "../../../src/registration/automation/sms/hero-sms";
 import { getLocalSmsPoolCountries, getSmsPoolCountries, getSmsPoolPools, getSmsPoolServices } from "../../../src/registration/automation/sms/sms-pool";
 import { getSmsBowerCountries } from "../../../src/registration/automation/sms/smsbower";
+import {
+  getSmsCodeGgCatalogCountries,
+  getSmsCodeGgCatalogOperators,
+  getSmsCodeGgCatalogProducts,
+  getSmsCodeGgCatalogServices,
+} from "../../../src/registration/automation/sms/smscode";
 
 jest.mock("../../../src/registration/automation/sms/hero-sms", () => ({
   getHeroSmsCountries: jest.fn(),
@@ -30,6 +36,12 @@ jest.mock("../../../src/registration/automation/sms/sms-pool", () => ({
 jest.mock("../../../src/registration/automation/sms/smsbower", () => ({
   getSmsBowerCountries: jest.fn(),
 }));
+jest.mock("../../../src/registration/automation/sms/smscode", () => ({
+  getSmsCodeGgCatalogCountries: jest.fn(),
+  getSmsCodeGgCatalogOperators: jest.fn(),
+  getSmsCodeGgCatalogProducts: jest.fn(),
+  getSmsCodeGgCatalogServices: jest.fn(),
+}));
 
 const mockedGetHeroSmsCountries = jest.mocked(getHeroSmsCountries);
 const mockedGetHeroSmsOperators = jest.mocked(getHeroSmsOperators);
@@ -38,6 +50,10 @@ const mockedGetLocalSmsPoolCountries = jest.mocked(getLocalSmsPoolCountries);
 const mockedGetSmsPoolPools = jest.mocked(getSmsPoolPools);
 const mockedGetSmsPoolServices = jest.mocked(getSmsPoolServices);
 const mockedGetSmsBowerCountries = jest.mocked(getSmsBowerCountries);
+const mockedGetSmsCodeGgCatalogCountries = jest.mocked(getSmsCodeGgCatalogCountries);
+const mockedGetSmsCodeGgCatalogOperators = jest.mocked(getSmsCodeGgCatalogOperators);
+const mockedGetSmsCodeGgCatalogProducts = jest.mocked(getSmsCodeGgCatalogProducts);
+const mockedGetSmsCodeGgCatalogServices = jest.mocked(getSmsCodeGgCatalogServices);
 
 describe("SettingsController", () => {
   afterEach(() => {
@@ -246,6 +262,110 @@ describe("SettingsController", () => {
       heroSmsPollAttempts: 9,
       heroSmsPollIntervalMs: 1500,
     });
+  });
+
+  it("persists SMSCode v2 runtime settings in DB", async () => {
+    const setJson = jest.fn().mockResolvedValue(undefined);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        mail: { provider: "mailpool" },
+        sms: { provider: "none" },
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "",
+        sub2apiApiKey: "",
+        sub2apiGroupIds: "",
+      }),
+      setJson,
+    } as any);
+
+    await expect(controller.updateIntegrations({
+      smsProvider: "smscode",
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgBaseUrl: "https://api.smscode.gg",
+      smsCodeGgCountryId: "48",
+      smsCodeGgPlatformId: "62",
+      smsCodeGgCatalogProductId: "88",
+      smsCodeGgOperatorId: "42",
+      smsCodeGgMinPrice: "0.20",
+      smsCodeGgMaxPrice: "0.50",
+      smsCodeGgPreferProvider: "carrier-a",
+      smsCodeGgPolicy: "best_success",
+      smsCodeGgPollAttempts: "9",
+      smsCodeGgPollIntervalMs: "1500",
+    })).resolves.toEqual({ ok: true });
+
+    expect(setJson).toHaveBeenNthCalledWith(2, "runtime_sms_config", {
+      provider: "smscode",
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgBaseUrl: "https://api.smscode.gg",
+      smsCodeGgCountryId: 48,
+      smsCodeGgPlatformId: 62,
+      smsCodeGgCatalogProductId: 88,
+      smsCodeGgOperatorId: 42,
+      smsCodeGgMinPrice: "0.20",
+      smsCodeGgMaxPrice: "0.50",
+      smsCodeGgPreferProvider: "carrier-a",
+      smsCodeGgPolicy: "best_success",
+      smsCodeGgPollAttempts: 9,
+      smsCodeGgPollIntervalMs: 1500,
+    });
+  });
+
+  it("returns SMSCode catalog selections through the official SDK adapter", async () => {
+    mockedGetSmsCodeGgCatalogCountries.mockResolvedValueOnce([{
+      id: 48,
+      code: "co",
+      name: "Colombia",
+      dialCode: "57",
+      emoji: "🇨🇴",
+    }]);
+    mockedGetSmsCodeGgCatalogServices.mockResolvedValueOnce([{
+      id: 62,
+      code: "openai",
+      name: "OpenAI (ChatGPT)",
+    }]);
+    mockedGetSmsCodeGgCatalogProducts.mockResolvedValueOnce([{
+      id: 1024,
+      catalogProductId: 88,
+      name: "OpenAI (ChatGPT) - Colombia",
+      priceUsd: "0.0800",
+      available: 12,
+      operatorId: 42,
+      operatorName: "Claro",
+    }]);
+    mockedGetSmsCodeGgCatalogOperators.mockResolvedValueOnce([{
+      id: 42,
+      code: "claro",
+      name: "Claro",
+    }]);
+    const controller = new SettingsController({
+      ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sms: {
+          provider: "smscode",
+          smsCodeGgApiKey: "sc-token",
+          smsCodeGgBaseUrl: "https://api.smscode.gg",
+          smsCodeGgCountryId: 48,
+          smsCodeGgPlatformId: 62,
+        },
+      }),
+    } as any);
+
+    await expect(controller.getSmsCodeGgCountries()).resolves.toEqual({
+      countries: [expect.objectContaining({ id: 48, name: "Colombia" })],
+    });
+    await expect(controller.getSmsCodeGgServices("48")).resolves.toEqual({
+      services: [expect.objectContaining({ id: 62, name: "OpenAI (ChatGPT)" })],
+    });
+    await expect(controller.getSmsCodeGgProducts("48", "62")).resolves.toEqual({
+      products: [expect.objectContaining({ id: 1024, catalogProductId: 88, priceUsd: "0.0800" })],
+    });
+    await expect(controller.getSmsCodeGgOperators("48", "62")).resolves.toEqual({
+      operators: [expect.objectContaining({ id: 42, name: "Claro" })],
+    });
+    expect(mockedGetSmsCodeGgCatalogProducts).toHaveBeenCalledWith({
+      apiKey: "sc-token",
+      baseUrl: "https://api.smscode.gg",
+    }, { countryId: 48, platformId: 62 });
   });
 
   it("persists SMSPool runtime settings in DB", async () => {

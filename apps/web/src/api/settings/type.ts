@@ -18,6 +18,19 @@ export interface IntegrationSettings {
   mailDomain: string;
   smsProvider: string;
   smsMaxSuccessfulTokenBindings: number;
+  smsCodeGgApiKey: string;
+  smsCodeGgBaseUrl: string;
+  smsCodeGgCountryId: number;
+  smsCodeGgPlatformId: number;
+  smsCodeGgProductId: number;
+  smsCodeGgCatalogProductId: number;
+  smsCodeGgOperatorId: number;
+  smsCodeGgMinPrice: string;
+  smsCodeGgMaxPrice: string;
+  smsCodeGgPreferProvider: string;
+  smsCodeGgPolicy: "cheapest" | "best_success";
+  smsCodeGgPollAttempts: number;
+  smsCodeGgPollIntervalMs: number;
   heroSmsApiKey: string;
   heroSmsBaseUrl: string;
   heroSmsService: string;
@@ -128,6 +141,52 @@ export interface SmsPoolServicesResponse {
 
 export interface SmsPoolPoolsResponse {
   pools: SmsPoolPool[];
+}
+
+export interface SmsCodeGgCountry {
+  id: number;
+  code: string;
+  name: string;
+  dialCode: string;
+  emoji: string;
+}
+
+export interface SmsCodeGgService {
+  id: number;
+  code: string;
+  name: string;
+}
+
+export interface SmsCodeGgProduct {
+  id: number;
+  catalogProductId: number;
+  name: string;
+  priceUsd: string;
+  available: number;
+  operatorId: number;
+  operatorName: string;
+}
+
+export interface SmsCodeGgOperator {
+  id: number;
+  code: string;
+  name: string;
+}
+
+export interface SmsCodeGgCountriesResponse {
+  countries: SmsCodeGgCountry[];
+}
+
+export interface SmsCodeGgServicesResponse {
+  services: SmsCodeGgService[];
+}
+
+export interface SmsCodeGgProductsResponse {
+  products: SmsCodeGgProduct[];
+}
+
+export interface SmsCodeGgOperatorsResponse {
+  operators: SmsCodeGgOperator[];
 }
 
 export interface ScheduleSettings {

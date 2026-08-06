@@ -23,6 +23,10 @@ const {
   savingSub2Api,
   savingSchedule,
   savingNodeProxy,
+  smsCodeGgCountries,
+  smsCodeGgServices,
+  smsCodeGgProducts,
+  smsCodeGgOperators,
   heroSmsCountries,
   heroSmsOperators,
   smsPoolCountries,
@@ -32,6 +36,10 @@ const {
   grizzlySmsCountries,
   heroSmsCountriesLoading,
   heroSmsOperatorsLoading,
+  smsCodeGgCountriesLoading,
+  smsCodeGgServicesLoading,
+  smsCodeGgProductsLoading,
+  smsCodeGgOperatorsLoading,
   smsPoolCountriesLoading,
   smsPoolServicesLoading,
   smsPoolPoolsLoading,
@@ -89,6 +97,10 @@ const {
       <div v-else-if="activeSection === 'sms'" class="w-full min-w-0">
         <SmsSettingsCard
           :model-value="integrationSettings"
+          :sms-code-gg-countries="smsCodeGgCountries"
+          :sms-code-gg-services="smsCodeGgServices"
+          :sms-code-gg-products="smsCodeGgProducts"
+          :sms-code-gg-operators="smsCodeGgOperators"
           :hero-sms-countries="heroSmsCountries"
           :hero-sms-operators="heroSmsOperators"
           :sms-pool-countries="smsPoolCountries"
@@ -98,6 +110,10 @@ const {
           :grizzly-sms-countries="grizzlySmsCountries"
           :hero-sms-countries-loading="heroSmsCountriesLoading"
           :hero-sms-operators-loading="heroSmsOperatorsLoading"
+          :sms-code-gg-countries-loading="smsCodeGgCountriesLoading"
+          :sms-code-gg-services-loading="smsCodeGgServicesLoading"
+          :sms-code-gg-products-loading="smsCodeGgProductsLoading"
+          :sms-code-gg-operators-loading="smsCodeGgOperatorsLoading"
           :sms-pool-countries-loading="smsPoolCountriesLoading"
           :sms-pool-services-loading="smsPoolServicesLoading"
           :sms-pool-pools-loading="smsPoolPoolsLoading"

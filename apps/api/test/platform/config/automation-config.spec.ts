@@ -48,6 +48,19 @@ describe("automation config env loading", () => {
       MAIL_PROVIDER: "mailpool",
       SMS_PROVIDER: "herosms",
       SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS: "4",
+      SMSCODE_GG_API_KEY: "sc-token",
+      SMSCODE_GG_BASE_URL: "https://smscode.example",
+      SMSCODE_GG_COUNTRY_ID: "48",
+      SMSCODE_GG_PLATFORM_ID: "62",
+      SMSCODE_GG_PRODUCT_ID: "0",
+      SMSCODE_GG_CATALOG_PRODUCT_ID: "88",
+      SMSCODE_GG_OPERATOR_ID: "42",
+      SMSCODE_GG_MIN_PRICE: "0.20",
+      SMSCODE_GG_MAX_PRICE: "0.50",
+      SMSCODE_GG_PREFER_PROVIDER: "carrier-a",
+      SMSCODE_GG_POLICY: "best_success",
+      SMSCODE_GG_POLL_ATTEMPTS: "7",
+      SMSCODE_GG_POLL_INTERVAL_MS: "1200",
       HERO_SMS_API_KEY: "hero-key",
       HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
       HERO_SMS_SERVICE: "dr",
@@ -112,6 +125,19 @@ describe("automation config env loading", () => {
     expect(resolved.sms).toEqual({
       provider: "herosms",
       smsMaxSuccessfulTokenBindings: 4,
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgBaseUrl: "https://smscode.example",
+      smsCodeGgCountryId: 48,
+      smsCodeGgPlatformId: 62,
+      smsCodeGgProductId: 0,
+      smsCodeGgCatalogProductId: 88,
+      smsCodeGgOperatorId: 42,
+      smsCodeGgMinPrice: "0.20",
+      smsCodeGgMaxPrice: "0.50",
+      smsCodeGgPreferProvider: "carrier-a",
+      smsCodeGgPolicy: "best_success",
+      smsCodeGgPollAttempts: 7,
+      smsCodeGgPollIntervalMs: 1200,
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -160,6 +186,19 @@ describe("automation config env loading", () => {
     const defaults = defaultRuntimeOverridesFromEnv({
       SMS_PROVIDER: "herosms",
       SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS: "4",
+      SMSCODE_GG_API_KEY: "sc-token",
+      SMSCODE_GG_BASE_URL: "https://smscode.example",
+      SMSCODE_GG_COUNTRY_ID: "48",
+      SMSCODE_GG_PLATFORM_ID: "62",
+      SMSCODE_GG_PRODUCT_ID: "0",
+      SMSCODE_GG_CATALOG_PRODUCT_ID: "88",
+      SMSCODE_GG_OPERATOR_ID: "42",
+      SMSCODE_GG_MIN_PRICE: "0.20",
+      SMSCODE_GG_MAX_PRICE: "0.50",
+      SMSCODE_GG_PREFER_PROVIDER: "carrier-a",
+      SMSCODE_GG_POLICY: "best_success",
+      SMSCODE_GG_POLL_ATTEMPTS: "7",
+      SMSCODE_GG_POLL_INTERVAL_MS: "1200",
       HERO_SMS_API_KEY: "hero-key",
       HERO_SMS_BASE_URL: "https://hero.example/stubs/handler_api.php",
       HERO_SMS_SERVICE: "ot",
@@ -201,6 +240,19 @@ describe("automation config env loading", () => {
     expect(defaults.sms).toEqual({
       provider: "herosms",
       smsMaxSuccessfulTokenBindings: 4,
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgBaseUrl: "https://smscode.example",
+      smsCodeGgCountryId: 48,
+      smsCodeGgPlatformId: 62,
+      smsCodeGgProductId: 0,
+      smsCodeGgCatalogProductId: 88,
+      smsCodeGgOperatorId: 42,
+      smsCodeGgMinPrice: "0.20",
+      smsCodeGgMaxPrice: "0.50",
+      smsCodeGgPreferProvider: "carrier-a",
+      smsCodeGgPolicy: "best_success",
+      smsCodeGgPollAttempts: 7,
+      smsCodeGgPollIntervalMs: 1200,
       heroSmsApiKey: "hero-key",
       heroSmsBaseUrl: "https://hero.example/stubs/handler_api.php",
       heroSmsService: "ot",
@@ -288,10 +340,37 @@ describe("automation config env loading", () => {
     expect(resolved.sms.provider).toBe("grizzlysms");
   });
 
+  it("normalizes SMSCode aliases as the v2 SDK provider", () => {
+    const resolved = loadConfigFromEnv({
+      SMS_PROVIDER: "smscode.gg",
+      SMSCODE_GG_API_KEY: "sc-token",
+      SMSCODE_GG_CATALOG_PRODUCT_ID: "88",
+    });
+
+    expect(resolved.sms).toEqual(expect.objectContaining({
+      provider: "smscode",
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgCatalogProductId: 88,
+    }));
+  });
+
   it("defaults HeroSMS to Japan with a three-resend polling window", () => {
     const defaults = defaultRuntimeOverrides();
 
     expect(defaults.sms).toEqual(expect.objectContaining({
+      smsCodeGgApiKey: "",
+      smsCodeGgBaseUrl: "https://api.smscode.gg",
+      smsCodeGgCountryId: 0,
+      smsCodeGgPlatformId: 0,
+      smsCodeGgProductId: 0,
+      smsCodeGgCatalogProductId: 0,
+      smsCodeGgOperatorId: 0,
+      smsCodeGgMinPrice: "",
+      smsCodeGgMaxPrice: "",
+      smsCodeGgPreferProvider: "",
+      smsCodeGgPolicy: "cheapest",
+      smsCodeGgPollAttempts: 48,
+      smsCodeGgPollIntervalMs: 5000,
       heroSmsCountry: 182,
       heroSmsOperator: "",
       heroSmsMinPrice: 0,

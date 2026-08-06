@@ -8,6 +8,19 @@ function buildConfig(overrides: Partial<AutomationConfig["sms"]> = {}): Automati
     sms: {
       provider: "none",
       smsMaxSuccessfulTokenBindings: 3,
+      smsCodeGgApiKey: "",
+      smsCodeGgBaseUrl: "https://api.smscode.gg",
+      smsCodeGgCountryId: 0,
+      smsCodeGgPlatformId: 0,
+      smsCodeGgProductId: 0,
+      smsCodeGgCatalogProductId: 0,
+      smsCodeGgOperatorId: 0,
+      smsCodeGgMinPrice: "",
+      smsCodeGgMaxPrice: "",
+      smsCodeGgPreferProvider: "",
+      smsCodeGgPolicy: "cheapest",
+      smsCodeGgPollAttempts: 48,
+      smsCodeGgPollIntervalMs: 5000,
       heroSmsApiKey: "",
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -66,6 +79,52 @@ describe("SmsProviderService", () => {
 
     expect(() => service.create(buildConfig({ provider: "herosms" })))
       .toThrow("SMS_PROVIDER=herosms 时必须配置 HERO_SMS_API_KEY");
+  });
+
+  it("requires SMSCode API token when SMSCode is enabled", () => {
+    const service = createService();
+
+    expect(() => service.create(buildConfig({ provider: "smscode" })))
+      .toThrow("SMS_PROVIDER=smscode 时必须配置 SMSCODE_GG_API_KEY");
+  });
+
+  it("creates and reuses an activation broker for SMSCode v2 config", () => {
+    const service = createService();
+    const logger = { info: jest.fn() } as any;
+    const config = buildConfig({
+      provider: "smscode",
+      smsCodeGgApiKey: "sc-token",
+      smsCodeGgCatalogProductId: 88,
+      smsCodeGgOperatorId: 42,
+      smsCodeGgMinPrice: "0.20",
+      smsCodeGgMaxPrice: "0.50",
+      smsCodeGgPolicy: "best_success",
+      smsCodeGgPollAttempts: 3,
+      smsCodeGgPollIntervalMs: 10,
+    });
+
+    const firstBroker = service.create(config, logger);
+    const secondBroker = service.create(config, logger);
+
+    expect(firstBroker).toEqual(expect.objectContaining({
+      getActivation: expect.any(Function),
+      markAsSucceed: expect.any(Function),
+      markAsFailed: expect.any(Function),
+    }));
+    expect(secondBroker).toBe(firstBroker);
+    expect(logger.info).toHaveBeenCalledWith("SMSCode 接码 provider 已启用", expect.objectContaining({
+      catalogProductId: 88,
+      operatorId: 42,
+      minPrice: "0.20",
+      maxPrice: "0.50",
+      policy: "best_success",
+      pollAttempts: 3,
+      pollIntervalMs: 10,
+    }));
+    expect(logger.info).toHaveBeenLastCalledWith("SMSCode 接码 broker 已复用", expect.objectContaining({
+      catalogProductId: 88,
+      operatorId: 42,
+    }));
   });
 
   it("requires SMSPool API key when SMSPool is enabled", () => {

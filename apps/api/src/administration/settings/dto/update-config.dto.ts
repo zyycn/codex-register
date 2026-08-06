@@ -55,6 +55,51 @@ export class UpdateConfigDto {
 
   @IsOptional()
   @IsString()
+  smsCodeGgApiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  smsCodeGgBaseUrl?: string;
+
+  @IsOptional()
+  smsCodeGgCountryId?: number | string;
+
+  @IsOptional()
+  smsCodeGgPlatformId?: number | string;
+
+  @IsOptional()
+  smsCodeGgProductId?: number | string;
+
+  @IsOptional()
+  smsCodeGgCatalogProductId?: number | string;
+
+  @IsOptional()
+  smsCodeGgOperatorId?: number | string;
+
+  @IsOptional()
+  @IsString()
+  smsCodeGgMinPrice?: string;
+
+  @IsOptional()
+  @IsString()
+  smsCodeGgMaxPrice?: string;
+
+  @IsOptional()
+  @IsString()
+  smsCodeGgPreferProvider?: string;
+
+  @IsOptional()
+  @IsString()
+  smsCodeGgPolicy?: string;
+
+  @IsOptional()
+  smsCodeGgPollAttempts?: number | string;
+
+  @IsOptional()
+  smsCodeGgPollIntervalMs?: number | string;
+
+  @IsOptional()
+  @IsString()
   heroSmsApiKey?: string;
 
   @IsOptional()

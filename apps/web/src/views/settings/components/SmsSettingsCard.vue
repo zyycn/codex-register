@@ -5,15 +5,20 @@ import AppSection from "@/components/page/AppSection.vue";
 import AppSubsection from "@/components/page/AppSubsection.vue";
 import BaseInput from "@/components/ui/BaseInput.vue";
 import BaseSelect from "@/components/ui/BaseSelect.vue";
-import type { IntegrationSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
+import type { IntegrationSettings, SmsCodeGgCountry, SmsCodeGgOperator, SmsCodeGgProduct, SmsCodeGgService, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService } from "@/api/settings/type";
 import GrizzlySmsSettingsFields from "./GrizzlySmsSettingsFields.vue";
 import HeroSmsSettingsFields from "./HeroSmsSettingsFields.vue";
+import SmsCodeGgSettingsFields from "./SmsCodeGgSettingsFields.vue";
 import SmsBowerSettingsFields from "./SmsBowerSettingsFields.vue";
 import SmsPoolSettingsFields from "./SmsPoolSettingsFields.vue";
 import { smsOptions } from "../constants";
 
 const props = defineProps<{
   modelValue: IntegrationSettings;
+  smsCodeGgCountries: SmsCodeGgCountry[];
+  smsCodeGgServices: SmsCodeGgService[];
+  smsCodeGgProducts: SmsCodeGgProduct[];
+  smsCodeGgOperators: SmsCodeGgOperator[];
   heroSmsCountries: SmsCountry[];
   heroSmsOperators: SmsOperator[];
   smsPoolCountries: SmsCountry[];
@@ -23,6 +28,10 @@ const props = defineProps<{
   grizzlySmsCountries: SmsCountry[];
   heroSmsCountriesLoading: boolean;
   heroSmsOperatorsLoading: boolean;
+  smsCodeGgCountriesLoading: boolean;
+  smsCodeGgServicesLoading: boolean;
+  smsCodeGgProductsLoading: boolean;
+  smsCodeGgOperatorsLoading: boolean;
   smsPoolCountriesLoading: boolean;
   smsPoolServicesLoading: boolean;
   smsPoolPoolsLoading: boolean;
@@ -100,6 +109,20 @@ function updateField<K extends keyof IntegrationSettings>(key: K, value: Integra
           description="以下连接、取号与轮询参数仅作用于当前短信供应商。"
           icon="icon-[mdi--server-network-outline]"
         >
+          <SmsCodeGgSettingsFields
+            v-if="props.modelValue.smsProvider === 'smscode'"
+            :model-value="props.modelValue"
+            :countries="props.smsCodeGgCountries"
+            :services="props.smsCodeGgServices"
+            :products="props.smsCodeGgProducts"
+            :operators="props.smsCodeGgOperators"
+            :countries-loading="props.smsCodeGgCountriesLoading"
+            :services-loading="props.smsCodeGgServicesLoading"
+            :products-loading="props.smsCodeGgProductsLoading"
+            :operators-loading="props.smsCodeGgOperatorsLoading"
+            @update:model-value="updateSettings"
+          />
+
           <HeroSmsSettingsFields
             v-if="props.modelValue.smsProvider === 'herosms'"
             :model-value="props.modelValue"

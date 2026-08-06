@@ -1,0 +1,527 @@
+import {
+  NotFoundError,
+  OtpTimeoutError,
+  SmscodeClient,
+  type OrderV2,
+  type ProductV2,
+  type V2CreateOrderRequest,
+} from "@smscode/sdk";
+
+import type { RunLogger } from "../automation.types";
+import type { SmsActivation, SmsProvider, SmsVerificationCode, SmsWaitForCodeOptions } from "./provider";
+
+const SMSCODE_DEFAULT_BASE_URL = "https://api.smscode.gg";
+const SMSCODE_DEFAULT_POLL_ATTEMPTS = 48;
+const SMSCODE_DEFAULT_POLL_INTERVAL_MS = 5000;
+const SMSCODE_REQUEST_TIMEOUT_MS = 15000;
+const SMSCODE_REQUEST_RETRIES = 2;
+const SMSCODE_RESEND_INTERVAL_MS = 60 * 1000;
+const SMSCODE_MAX_RESEND_ATTEMPTS = 3;
+const SMSCODE_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 2 * 60 * 1000;
+const SMSCODE_ACTIVE_STATUSES = new Set(["ACTIVE", "OTP_RECEIVED"]);
+
+export interface SmsCodeGgProviderConfig {
+  apiKey: string;
+  baseUrl?: string;
+  pollAttempts?: number;
+  pollIntervalMs?: number;
+  defaultRequestOptions?: SmsCodeGgOrderRequestOptions;
+  ignoredActivationIds?: Set<string>;
+  logger?: RunLogger;
+}
+
+export interface SmsCodeGgOrderRequestOptions {
+  productId?: number;
+  catalogProductId?: number;
+  operatorId?: number;
+  minPrice?: string;
+  maxPrice?: string;
+  preferProvider?: string;
+  policy?: "cheapest" | "best_success";
+}
+
+export interface SmsCodeGgCatalogCountry {
+  id: number;
+  code: string;
+  name: string;
+  dialCode: string;
+  emoji: string;
+}
+
+export interface SmsCodeGgCatalogService {
+  id: number;
+  code: string;
+  name: string;
+}
+
+export interface SmsCodeGgCatalogProduct {
+  id: number;
+  catalogProductId: number;
+  name: string;
+  priceUsd: string;
+  available: number;
+  operatorId: number;
+  operatorName: string;
+}
+
+export interface SmsCodeGgCatalogOperator {
+  id: number;
+  code: string;
+  name: string;
+}
+
+interface SmsCodeGgActivation extends SmsActivation {
+  activationId: string;
+  phoneNumber: string;
+}
+
+interface SmsCodeGgVerificationCode extends SmsVerificationCode {
+  code: string;
+  source: "smscode";
+  rawStatus: unknown;
+}
+
+export interface SmsCodeGgProvider extends SmsProvider<SmsCodeGgActivation, SmsCodeGgVerificationCode> {
+  setLogger(logger?: RunLogger): void;
+  requestPhoneNumber(options: SmsCodeGgOrderRequestOptions): Promise<SmsCodeGgActivation>;
+  getActivationStatus(activationId: string | number): Promise<OrderV2>;
+}
+
+type ResendBaseline = {
+  code?: string;
+  revision?: number;
+};
+
+function ensureApiKeyConfigured(config: Pick<SmsCodeGgProviderConfig, "apiKey">): string {
+  const apiKey = String(config.apiKey ?? "").trim();
+  if (!apiKey) {
+    throw new Error("SMSCode API token 未配置");
+  }
+  return apiKey;
+}
+
+function ensureDefaultRequestOptionsConfigured(config: SmsCodeGgProviderConfig): SmsCodeGgOrderRequestOptions {
+  if (!config.defaultRequestOptions) {
+    throw new Error("SMSCode defaultRequestOptions 未配置，无法申请手机号");
+  }
+  return config.defaultRequestOptions;
+}
+
+function normalizeBaseUrl(config: Pick<SmsCodeGgProviderConfig, "baseUrl">): string {
+  const raw = String(config.baseUrl ?? SMSCODE_DEFAULT_BASE_URL).trim().replace(/\/+$/, "");
+  if (!raw) {
+    throw new Error("SMSCode API baseUrl 未配置");
+  }
+  return raw.replace(/\/v[12]$/i, "");
+}
+
+function createClient(config: Pick<SmsCodeGgProviderConfig, "apiKey" | "baseUrl">): SmscodeClient {
+  return new SmscodeClient({
+    token: ensureApiKeyConfigured(config),
+    baseUrl: normalizeBaseUrl(config),
+    timeoutMs: SMSCODE_REQUEST_TIMEOUT_MS,
+    maxRetries: SMSCODE_REQUEST_RETRIES,
+  });
+}
+
+export async function getSmsCodeGgCatalogCountries(
+  config: Pick<SmsCodeGgProviderConfig, "apiKey" | "baseUrl">,
+): Promise<SmsCodeGgCatalogCountry[]> {
+  const countries = await createClient(config).catalog.countries();
+  return countries
+    .filter(country => country.active)
+    .map(country => ({
+      id: country.id,
+      code: String(country.code ?? "").trim(),
+      name: country.name,
+      dialCode: String(country.dial_code ?? "").trim(),
+      emoji: String(country.emoji ?? "").trim(),
+    }));
+}
+
+export async function getSmsCodeGgCatalogServices(
+  config: Pick<SmsCodeGgProviderConfig, "apiKey" | "baseUrl">,
+  countryId: number,
+): Promise<SmsCodeGgCatalogService[]> {
+  const services = await createClient(config).catalog.services({ country_id: countryId });
+  return services
+    .filter(service => service.active)
+    .map(service => ({
+      id: service.id,
+      code: service.code,
+      name: service.name,
+    }));
+}
+
+export async function getSmsCodeGgCatalogProducts(
+  config: Pick<SmsCodeGgProviderConfig, "apiKey" | "baseUrl">,
+  filters: { countryId: number; platformId: number },
+): Promise<SmsCodeGgCatalogProduct[]> {
+  const page = await createClient(config).catalog.products({
+    country_id: filters.countryId,
+    platform_id: filters.platformId,
+    limit: 1000,
+  });
+  return page.products
+    .filter(product => product.active && product.available > 0)
+    .map(product => normalizeCatalogProduct(product));
+}
+
+export async function getSmsCodeGgCatalogOperators(
+  config: Pick<SmsCodeGgProviderConfig, "apiKey" | "baseUrl">,
+  filters: { countryId: number; platformId: number },
+): Promise<SmsCodeGgCatalogOperator[]> {
+  const operators = await createClient(config).catalog.operators({
+    country_id: filters.countryId,
+    platform_id: filters.platformId,
+  });
+  return operators.map(operator => ({
+    id: Number(operator.operator_id ?? 0),
+    code: operator.code,
+    name: String(operator.name ?? operator.local_name ?? operator.code).trim(),
+  }));
+}
+
+function normalizeCatalogProduct(product: ProductV2): SmsCodeGgCatalogProduct {
+  return {
+    id: product.id,
+    catalogProductId: Number(product.catalog_product_id ?? 0),
+    name: String(product.name ?? "").trim(),
+    priceUsd: product.price.amount,
+    available: product.available,
+    operatorId: Number(product.operator_id ?? 0),
+    operatorName: String(product.operator_name ?? "").trim(),
+  };
+}
+
+function normalizeActivationId(activationId: string | number): string {
+  const normalized = String(activationId ?? "").trim();
+  if (!normalized) {
+    throw new Error("SMSCode activationId 不能为空");
+  }
+  return normalized;
+}
+
+function toOrderId(activationId: string | number): number {
+  const parsed = Number(normalizeActivationId(activationId));
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+    throw new Error(`SMSCode activationId 无效: ${activationId}`);
+  }
+  return parsed;
+}
+
+function parsePositiveInteger(value: unknown): number | undefined {
+  const parsed = Math.round(Number(value));
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function normalizeUsdAmount(value: unknown): string | undefined {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 0 || !/^\d+(?:\.\d+)?$/.test(raw)) {
+    throw new Error(`SMSCode USD 价格无效: ${raw}`);
+  }
+  return raw;
+}
+
+function buildCreateOrderBody(options: SmsCodeGgOrderRequestOptions): V2CreateOrderRequest {
+  const productId = parsePositiveInteger(options.productId);
+  const catalogProductId = parsePositiveInteger(options.catalogProductId);
+  if (Boolean(productId) === Boolean(catalogProductId)) {
+    throw new Error("SMSCode 必须且只能配置产品 ID 或目录产品 ID 其中之一");
+  }
+
+  if (productId) {
+    return { product_id: productId, quantity: 1 };
+  }
+
+  const body: V2CreateOrderRequest = {
+    catalog_product_id: catalogProductId as number,
+    quantity: 1,
+  };
+  const operatorId = parsePositiveInteger(options.operatorId);
+  const minPrice = normalizeUsdAmount(options.minPrice);
+  const maxPrice = normalizeUsdAmount(options.maxPrice);
+  const preferProvider = String(options.preferProvider ?? "").trim();
+  if (operatorId) {
+    body.operator_id = operatorId;
+  }
+  if (minPrice) {
+    body.min_price = minPrice;
+  }
+  if (maxPrice) {
+    body.max_price = maxPrice;
+  }
+  if (preferProvider) {
+    body.prefer_provider = preferProvider;
+  }
+  if (options.policy === "best_success") {
+    body.policy = "best_success";
+  }
+  return body;
+}
+
+function parseDate(value: unknown): Date | undefined {
+  const timestamp = Date.parse(String(value ?? ""));
+  return Number.isFinite(timestamp) ? new Date(timestamp) : undefined;
+}
+
+function normalizeActivation(order: {
+  id: number;
+  phone_number?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+}): SmsCodeGgActivation {
+  const phoneNumber = String(order.phone_number ?? "").replace(/\D/g, "");
+  if (!phoneNumber) {
+    throw new Error(`SMSCode order ${order.id} 返回缺少 phone_number`);
+  }
+  return {
+    activationId: String(order.id),
+    phoneNumber,
+    activationTime: parseDate(order.created_at) ?? new Date(),
+    expiresAt: parseDate(order.expires_at),
+    canRequestAnotherSms: true,
+  };
+}
+
+function resolvePollAttempts(config: SmsCodeGgProviderConfig, options?: SmsWaitForCodeOptions): number {
+  const attempts = Number(options?.pollAttempts ?? config.pollAttempts ?? SMSCODE_DEFAULT_POLL_ATTEMPTS);
+  return Number.isFinite(attempts) && attempts > 0 ? Math.floor(attempts) : SMSCODE_DEFAULT_POLL_ATTEMPTS;
+}
+
+function resolvePollIntervalMs(config: SmsCodeGgProviderConfig, options?: SmsWaitForCodeOptions): number {
+  const intervalMs = Number(options?.pollIntervalMs ?? config.pollIntervalMs ?? SMSCODE_DEFAULT_POLL_INTERVAL_MS);
+  return Number.isFinite(intervalMs) && intervalMs > 0 ? Math.floor(intervalMs) : SMSCODE_DEFAULT_POLL_INTERVAL_MS;
+}
+
+function buildResendBaseline(order: Pick<OrderV2, "otp_code" | "sms_revision">): ResendBaseline {
+  const code = String(order.otp_code ?? "").trim();
+  const revision = Number(order.sms_revision);
+  return {
+    ...(code ? { code } : {}),
+    ...(Number.isFinite(revision) && revision >= 0 ? { revision } : {}),
+  };
+}
+
+async function sleepWithStopCheck(ms: number, assertNotStopped?: () => Promise<void>): Promise<void> {
+  let remainingMs = Math.max(0, Math.floor(ms));
+  while (remainingMs > 0) {
+    const sleepMs = Math.min(250, remainingMs);
+    await new Promise<void>((resolve) => setTimeout(resolve, sleepMs));
+    remainingMs -= sleepMs;
+    await assertNotStopped?.();
+  }
+}
+
+export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCodeGgProvider {
+  ensureApiKeyConfigured(config);
+  const client = createClient(config);
+  const ignoredActivationIds = config.ignoredActivationIds ?? new Set<string>();
+  const resendBaselines = new Map<string, ResendBaseline>();
+  config.ignoredActivationIds = ignoredActivationIds;
+
+  const provider: SmsCodeGgProvider = {
+    cancelAndWithdrawMinAgeMs: SMSCODE_CANCEL_AND_WITHDRAW_MIN_AGE_MS,
+
+    setLogger(logger?: RunLogger): void {
+      config.logger = logger;
+    },
+
+    async requestActivation(): Promise<SmsCodeGgActivation> {
+      return provider.requestPhoneNumber(ensureDefaultRequestOptionsConfigured(config));
+    },
+
+    async requestPhoneNumber(options: SmsCodeGgOrderRequestOptions): Promise<SmsCodeGgActivation> {
+      const body = buildCreateOrderBody(options);
+      config.logger?.info("SMSCode 准备购买手机号", {
+        productId: body.product_id ?? null,
+        catalogProductId: body.catalog_product_id ?? null,
+        operatorId: body.operator_id ?? null,
+        minPrice: body.min_price ?? null,
+        maxPrice: body.max_price ?? null,
+        policy: body.policy ?? "cheapest",
+      });
+      const result = await client.orders.create(body);
+      const order = result.orders[0];
+      if (!order) {
+        throw new Error("SMSCode 创建订单成功但未返回号码");
+      }
+      return normalizeActivation(order);
+    },
+
+    async restoreActivation(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<SmsCodeGgActivation | null> {
+      const activationId = normalizeActivationId(activation.activationId);
+      if (ignoredActivationIds.has(activationId)) {
+        return null;
+      }
+      try {
+        const order = await provider.getActivationStatus(activationId);
+        if (!SMSCODE_ACTIVE_STATUSES.has(String(order.status ?? "").toUpperCase())) {
+          return null;
+        }
+        return {
+          ...normalizeActivation(order),
+          reusedExisting: true,
+          requiresAnotherSms: true,
+        };
+      } catch (error) {
+        if (error instanceof NotFoundError) {
+          return null;
+        }
+        throw error;
+      }
+    },
+
+    async requestAnotherSms(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const orderId = toOrderId(normalizedActivationId);
+      const order = await client.orders.get(orderId);
+      if (!order.can_resend) {
+        throw new Error(`SMSCode 当前订单不可重发短信: activationId=${normalizedActivationId}`);
+      }
+      await client.orders.resend(orderId);
+      resendBaselines.set(normalizedActivationId, buildResendBaseline(order));
+      return "resent";
+    },
+
+    async completeActivation(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      ignoredActivationIds.add(normalizedActivationId);
+      resendBaselines.delete(normalizedActivationId);
+      const result = await client.orders.finish(toOrderId(normalizedActivationId));
+      return String(result.status ?? "COMPLETED");
+    },
+
+    ignoreActivation(activationId: string | number): void {
+      ignoredActivationIds.add(normalizeActivationId(activationId));
+    },
+
+    async cancelAndWithdraw(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const orderId = toOrderId(normalizedActivationId);
+      const order = await client.orders.get(orderId);
+      if (!order.can_cancel) {
+        throw new Error(`SMSCode 当前订单不可取消: activationId=${normalizedActivationId}`);
+      }
+      ignoredActivationIds.add(normalizedActivationId);
+      resendBaselines.delete(normalizedActivationId);
+      const result = await client.orders.cancel(orderId);
+      return String(result.status ?? "CANCELED");
+    },
+
+    async cancelActivation(activationId: string | number): Promise<string> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      try {
+        return await provider.cancelAndWithdraw(normalizedActivationId);
+      } catch (error) {
+        ignoredActivationIds.delete(normalizedActivationId);
+        throw error;
+      }
+    },
+
+    handleBackgroundCancelResult(event): void {
+      if (event.error) {
+        config.logger?.warn("SMSCode 后台取消 activation 失败，保留本地忽略避免继续复用", {
+          activationId: event.activationId,
+          reason: event.reason,
+          message: event.error instanceof Error ? event.error.message : String(event.error),
+        });
+        return;
+      }
+      config.logger?.info("SMSCode 后台取消 activation 完成", {
+        activationId: event.activationId,
+        reason: event.reason,
+        result: event.result ?? "",
+      });
+    },
+
+    async getActivationStatus(activationId: string | number): Promise<OrderV2> {
+      return client.orders.get(toOrderId(activationId));
+    },
+
+    async waitForVerificationCode(
+      activationId: string | number,
+      options: SmsWaitForCodeOptions = {},
+    ): Promise<SmsCodeGgVerificationCode> {
+      const normalizedActivationId = normalizeActivationId(activationId);
+      const orderId = toOrderId(normalizedActivationId);
+      const pollAttempts = resolvePollAttempts(config, options);
+      const pollIntervalMs = resolvePollIntervalMs(config, options);
+      const waitTimeoutMs = Number(options.waitTimeoutMs);
+      const deadline = Date.now() + (Number.isFinite(waitTimeoutMs) && waitTimeoutMs > 0
+        ? Math.floor(waitTimeoutMs)
+        : pollAttempts * pollIntervalMs);
+      const resendIntervalMs = Math.max(1, Math.floor(Number(options.resendIntervalMs) || SMSCODE_RESEND_INTERVAL_MS));
+      const maxResendAttempts = Math.max(0, Math.floor(Number(options.maxResendAttempts ?? SMSCODE_MAX_RESEND_ATTEMPTS)));
+      let resendAttempts = 0;
+      let immediateResendPending = Boolean(options.resendImmediately);
+      let nextResendAt = Date.now() + (immediateResendPending ? 0 : resendIntervalMs);
+      let baseline = resendBaselines.get(normalizedActivationId);
+
+      config.logger?.wait?.("短信验证码等待已开始", {
+        provider: "smscode",
+        activationId: normalizedActivationId,
+        pollAttempts,
+        pollIntervalMs,
+      });
+
+      while (Date.now() < deadline) {
+        await options.assertNotStopped?.();
+        const now = Date.now();
+        if ((immediateResendPending || now >= nextResendAt) && resendAttempts < maxResendAttempts) {
+          const shouldRunResendAction = !immediateResendPending || !options.suppressImmediateResendAction;
+          resendAttempts += 1;
+          immediateResendPending = false;
+          try {
+            await provider.requestAnotherSms(normalizedActivationId);
+            baseline = resendBaselines.get(normalizedActivationId);
+            if (shouldRunResendAction) {
+              await options.resendAction?.();
+            }
+          } catch (error) {
+            config.logger?.warn("SMSCode 请求下一条短信失败，继续等待验证码", {
+              activationId: normalizedActivationId,
+              attempt: resendAttempts,
+              message: error instanceof Error ? error.message : String(error),
+            });
+          }
+          nextResendAt = now + resendIntervalMs;
+        }
+
+        const nextBoundary = resendAttempts < maxResendAttempts ? nextResendAt : deadline;
+        const timeoutMs = Math.max(1, Math.min(deadline, nextBoundary) - Date.now());
+        try {
+          const result = await client.orders.waitForOtp(orderId, {
+            timeoutMs,
+            pollIntervalMs,
+            ...(baseline?.code ? { afterCode: baseline.code } : {}),
+            ...(baseline?.revision !== undefined ? { afterRevision: baseline.revision } : {}),
+            sleep: (ms) => sleepWithStopCheck(ms, options.assertNotStopped),
+          });
+          return {
+            code: result.otpCode,
+            source: "smscode",
+            text: String(result.order.otp_message ?? "").trim() || undefined,
+            receivedAt: parseDate(result.order.otp_received_at),
+            rawStatus: result.order,
+          };
+        } catch (error) {
+          if (!(error instanceof OtpTimeoutError)) {
+            throw error;
+          }
+          if (Date.now() >= deadline || resendAttempts >= maxResendAttempts) {
+            throw new Error(`SMSCode 长时间未收到验证码: activationId=${normalizedActivationId}`);
+          }
+        }
+      }
+
+      throw new Error(`SMSCode 长时间未收到验证码: activationId=${normalizedActivationId}`);
+    },
+  };
+
+  return provider;
+}

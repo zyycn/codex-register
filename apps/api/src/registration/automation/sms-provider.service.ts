@@ -11,6 +11,7 @@ import {
   type SmsBindingSuccess,
 } from "./sms/activation-broker";
 import { createHeroSmsProvider } from "./sms/hero-sms";
+import { createSmsCodeGgProvider } from "./sms/smscode";
 import { createSmsBowerProvider } from "./sms/smsbower";
 import { createSmsPoolProvider } from "./sms/sms-pool";
 import type { ActivationLease, SmsActivationBroker } from "./sms/provider";
@@ -55,6 +56,9 @@ export class SmsProviderService {
   create(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker | null {
     if (config.sms.provider === "none") {
       return null;
+    }
+    if (config.sms.provider === "smscode") {
+      return this.createSmsCodeGgBroker(config, logger);
     }
     if (config.sms.provider === "herosms") {
       return this.createHeroSmsBroker(config, logger);
@@ -140,6 +144,9 @@ export class SmsProviderService {
 
   private getCachedBroker(config: AutomationConfig): CachedSmsBroker | undefined {
     const provider = String(config.sms.provider || "none").trim().toLowerCase();
+    if (provider === "smscode") {
+      return this.brokerCache.get(buildSmsCodeGgBrokerCacheKey(config));
+    }
     if (provider === "herosms") {
       return this.brokerCache.get(buildHeroSmsBrokerCacheKey(config));
     }
@@ -153,6 +160,71 @@ export class SmsProviderService {
       return this.brokerCache.get(buildGrizzlySmsBrokerCacheKey(config));
     }
     return undefined;
+  }
+
+  private createSmsCodeGgBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
+    const apiKey = String(config.sms.smsCodeGgApiKey || "").trim();
+    if (!apiKey) {
+      throw new Error("SMS_PROVIDER=smscode 时必须配置 SMSCODE_GG_API_KEY");
+    }
+    const maxSuccessfulUses = normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings);
+    const cacheKey = buildSmsCodeGgBrokerCacheKey(config);
+    const cached = this.brokerCache.get(cacheKey);
+    if (cached) {
+      cached.setLogger(logger);
+      logger?.info("SMSCode 接码 broker 已复用", {
+        productId: config.sms.smsCodeGgProductId || null,
+        catalogProductId: config.sms.smsCodeGgCatalogProductId || null,
+        operatorId: config.sms.smsCodeGgOperatorId || null,
+        maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+      });
+      return cached.broker;
+    }
+
+    logger?.info("SMSCode 接码 provider 已启用", {
+      productId: config.sms.smsCodeGgProductId || null,
+      catalogProductId: config.sms.smsCodeGgCatalogProductId || null,
+      operatorId: config.sms.smsCodeGgOperatorId || null,
+      minPrice: config.sms.smsCodeGgMinPrice || null,
+      maxPrice: config.sms.smsCodeGgMaxPrice || null,
+      policy: config.sms.smsCodeGgPolicy,
+      pollAttempts: config.sms.smsCodeGgPollAttempts,
+      pollIntervalMs: config.sms.smsCodeGgPollIntervalMs,
+      maxSuccessfulUsesPerActivation: maxSuccessfulUses,
+    });
+
+    const bindingStore = new SqliteSmsActivationBindingStore(this.drizzle, maxSuccessfulUses);
+    const ignoredActivationIds = new Set(bindingStore.listExhaustedActivationIdsSync("smscode"));
+    if (ignoredActivationIds.size > 0) {
+      logger?.info("SMSCode 已加载本地耗尽号码忽略集", {
+        ignoredActivationCount: ignoredActivationIds.size,
+      });
+    }
+    const provider = createSmsCodeGgProvider({
+      apiKey,
+      baseUrl: config.sms.smsCodeGgBaseUrl,
+      pollAttempts: config.sms.smsCodeGgPollAttempts,
+      pollIntervalMs: config.sms.smsCodeGgPollIntervalMs,
+      defaultRequestOptions: {
+        productId: config.sms.smsCodeGgProductId,
+        catalogProductId: config.sms.smsCodeGgCatalogProductId,
+        operatorId: config.sms.smsCodeGgOperatorId,
+        minPrice: config.sms.smsCodeGgMinPrice,
+        maxPrice: config.sms.smsCodeGgMaxPrice,
+        preferProvider: config.sms.smsCodeGgPreferProvider,
+        policy: config.sms.smsCodeGgPolicy,
+      },
+      ignoredActivationIds,
+      logger,
+    });
+    const broker = new ActivationBroker(
+      provider,
+      bindingStore,
+      "smscode",
+      { maxSuccessfulUsesPerActivation: maxSuccessfulUses },
+    );
+    this.brokerCache.set(cacheKey, { broker, setLogger: (nextLogger) => provider.setLogger(nextLogger) });
+    return broker;
   }
 
   private createHeroSmsBroker(config: AutomationConfig, logger?: RunLogger): SmsActivationBroker {
@@ -861,6 +933,24 @@ export class SqliteSmsActivationBindingStore implements SmsActivationBindingStor
       })
       .run();
   }
+}
+
+function buildSmsCodeGgBrokerCacheKey(config: AutomationConfig): string {
+  return JSON.stringify({
+    provider: config.sms.provider,
+    apiKey: config.sms.smsCodeGgApiKey,
+    baseUrl: config.sms.smsCodeGgBaseUrl,
+    productId: config.sms.smsCodeGgProductId,
+    catalogProductId: config.sms.smsCodeGgCatalogProductId,
+    operatorId: config.sms.smsCodeGgOperatorId,
+    minPrice: config.sms.smsCodeGgMinPrice,
+    maxPrice: config.sms.smsCodeGgMaxPrice,
+    preferProvider: config.sms.smsCodeGgPreferProvider,
+    policy: config.sms.smsCodeGgPolicy,
+    pollAttempts: config.sms.smsCodeGgPollAttempts,
+    pollIntervalMs: config.sms.smsCodeGgPollIntervalMs,
+    maxSuccessfulUsesPerActivation: normalizeSmsMaxSuccessfulTokenBindings(config.sms.smsMaxSuccessfulTokenBindings),
+  });
 }
 
 function buildHeroSmsBrokerCacheKey(config: AutomationConfig): string {

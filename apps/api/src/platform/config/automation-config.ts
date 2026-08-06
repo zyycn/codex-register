@@ -29,6 +29,19 @@ export const DB_BACKED_MAIL_FIELDS = [
 export const DB_BACKED_SMS_FIELDS = [
   "provider",
   "smsMaxSuccessfulTokenBindings",
+  "smsCodeGgApiKey",
+  "smsCodeGgBaseUrl",
+  "smsCodeGgCountryId",
+  "smsCodeGgPlatformId",
+  "smsCodeGgProductId",
+  "smsCodeGgCatalogProductId",
+  "smsCodeGgOperatorId",
+  "smsCodeGgMinPrice",
+  "smsCodeGgMaxPrice",
+  "smsCodeGgPreferProvider",
+  "smsCodeGgPolicy",
+  "smsCodeGgPollAttempts",
+  "smsCodeGgPollIntervalMs",
   "heroSmsApiKey",
   "heroSmsBaseUrl",
   "heroSmsService",
@@ -128,6 +141,19 @@ export function defaultRuntimeOverrides(): RuntimeConfigOverrides {
     sms: {
       provider: "none",
       smsMaxSuccessfulTokenBindings: 3,
+      smsCodeGgApiKey: "",
+      smsCodeGgBaseUrl: "https://api.smscode.gg",
+      smsCodeGgCountryId: 0,
+      smsCodeGgPlatformId: 0,
+      smsCodeGgProductId: 0,
+      smsCodeGgCatalogProductId: 0,
+      smsCodeGgOperatorId: 0,
+      smsCodeGgMinPrice: "",
+      smsCodeGgMaxPrice: "",
+      smsCodeGgPreferProvider: "",
+      smsCodeGgPolicy: "cheapest",
+      smsCodeGgPollAttempts: 48,
+      smsCodeGgPollIntervalMs: 5000,
       heroSmsApiKey: "",
       heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: "dr",
@@ -207,6 +233,19 @@ function pickRuntimeSmsOverrides(config: SmsConfig): RuntimeSmsOverrides {
   return {
     provider: config.provider,
     smsMaxSuccessfulTokenBindings: config.smsMaxSuccessfulTokenBindings,
+    smsCodeGgApiKey: config.smsCodeGgApiKey,
+    smsCodeGgBaseUrl: config.smsCodeGgBaseUrl,
+    smsCodeGgCountryId: config.smsCodeGgCountryId,
+    smsCodeGgPlatformId: config.smsCodeGgPlatformId,
+    smsCodeGgProductId: config.smsCodeGgProductId,
+    smsCodeGgCatalogProductId: config.smsCodeGgCatalogProductId,
+    smsCodeGgOperatorId: config.smsCodeGgOperatorId,
+    smsCodeGgMinPrice: config.smsCodeGgMinPrice,
+    smsCodeGgMaxPrice: config.smsCodeGgMaxPrice,
+    smsCodeGgPreferProvider: config.smsCodeGgPreferProvider,
+    smsCodeGgPolicy: config.smsCodeGgPolicy,
+    smsCodeGgPollAttempts: config.smsCodeGgPollAttempts,
+    smsCodeGgPollIntervalMs: config.smsCodeGgPollIntervalMs,
     heroSmsApiKey: config.heroSmsApiKey,
     heroSmsBaseUrl: config.heroSmsBaseUrl,
     heroSmsService: config.heroSmsService,
@@ -463,6 +502,19 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
   return {
     provider: normalizeSmsProvider(source.provider),
     smsMaxSuccessfulTokenBindings: normalizeSmsMaxSuccessfulTokenBindings(source.smsMaxSuccessfulTokenBindings),
+    smsCodeGgApiKey: String(source.smsCodeGgApiKey ?? "").trim(),
+    smsCodeGgBaseUrl: String(source.smsCodeGgBaseUrl ?? "https://api.smscode.gg").trim() || "https://api.smscode.gg",
+    smsCodeGgCountryId: Math.round(resolveNonNegativeNumber(source.smsCodeGgCountryId, 0)),
+    smsCodeGgPlatformId: Math.round(resolveNonNegativeNumber(source.smsCodeGgPlatformId, 0)),
+    smsCodeGgProductId: Math.round(resolveNonNegativeNumber(source.smsCodeGgProductId, 0)),
+    smsCodeGgCatalogProductId: Math.round(resolveNonNegativeNumber(source.smsCodeGgCatalogProductId, 0)),
+    smsCodeGgOperatorId: Math.round(resolveNonNegativeNumber(source.smsCodeGgOperatorId, 0)),
+    smsCodeGgMinPrice: normalizeOptionalUsdAmount(source.smsCodeGgMinPrice),
+    smsCodeGgMaxPrice: normalizeOptionalUsdAmount(source.smsCodeGgMaxPrice),
+    smsCodeGgPreferProvider: String(source.smsCodeGgPreferProvider ?? "").trim(),
+    smsCodeGgPolicy: normalizeSmsCodeGgPolicy(source.smsCodeGgPolicy),
+    smsCodeGgPollAttempts: Math.round(resolvePositiveNumber(source.smsCodeGgPollAttempts, 48)),
+    smsCodeGgPollIntervalMs: Math.round(resolvePositiveNumber(source.smsCodeGgPollIntervalMs, 5000)),
     heroSmsApiKey: String(source.heroSmsApiKey ?? "").trim(),
     heroSmsBaseUrl: String(source.heroSmsBaseUrl ?? "https://hero-sms.com/stubs/handler_api.php").trim(),
     heroSmsService: String(source.heroSmsService ?? "dr").trim() || "dr",
@@ -505,6 +557,9 @@ function normalizeSmsConfig(sms: Record<string, unknown> | undefined): SmsConfig
 
 export function normalizeSmsProvider(value: unknown): string {
   const provider = String(value || "none").trim().toLowerCase();
+  if (provider === "smscode.gg" || provider === "smscode-gg") {
+    return "smscode";
+  }
   if (provider === "smspool") {
     return "sms-pool";
   }
@@ -514,10 +569,23 @@ export function normalizeSmsProvider(value: unknown): string {
   if (provider === "grizzly-sms" || provider === "grizzly") {
     return "grizzlysms";
   }
-  if (provider === "none" || provider === "herosms" || provider === "sms-pool" || provider === "smsbower" || provider === "grizzlysms") {
+  if (provider === "none" || provider === "smscode" || provider === "herosms" || provider === "sms-pool" || provider === "smsbower" || provider === "grizzlysms") {
     return provider;
   }
-  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / herosms / sms-pool / smsbower / grizzlysms。`);
+  throw new Error(`Unsupported sms provider: ${value}. 当前仅支持 none / smscode / herosms / sms-pool / smsbower / grizzlysms。`);
+}
+
+function normalizeOptionalUsdAmount(value: unknown): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) {
+    return "";
+  }
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 && /^\d+(?:\.\d+)?$/.test(raw) ? raw : "";
+}
+
+function normalizeSmsCodeGgPolicy(value: unknown): "cheapest" | "best_success" {
+  return String(value ?? "").trim().toLowerCase() === "best_success" ? "best_success" : "cheapest";
 }
 
 function normalizePhoneNumberDigits(value: unknown): string {
@@ -638,6 +706,19 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
     sms: {
       provider: source.SMS_PROVIDER ?? "none",
       smsMaxSuccessfulTokenBindings: resolveNumberEnv(source.SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS, 3),
+      smsCodeGgApiKey: source.SMSCODE_GG_API_KEY ?? source.SMSCODE_TOKEN ?? "",
+      smsCodeGgBaseUrl: source.SMSCODE_GG_BASE_URL ?? source.SMSCODE_BASE_URL ?? "https://api.smscode.gg",
+      smsCodeGgCountryId: resolveNumberEnv(source.SMSCODE_GG_COUNTRY_ID ?? source.SMSCODE_COUNTRY_ID, 0),
+      smsCodeGgPlatformId: resolveNumberEnv(source.SMSCODE_GG_PLATFORM_ID ?? source.SMSCODE_PLATFORM_ID, 0),
+      smsCodeGgProductId: resolveNumberEnv(source.SMSCODE_GG_PRODUCT_ID ?? source.SMSCODE_PRODUCT_ID, 0),
+      smsCodeGgCatalogProductId: resolveNumberEnv(source.SMSCODE_GG_CATALOG_PRODUCT_ID ?? source.SMSCODE_CATALOG_PRODUCT_ID, 0),
+      smsCodeGgOperatorId: resolveNumberEnv(source.SMSCODE_GG_OPERATOR_ID ?? source.SMSCODE_OPERATOR_ID, 0),
+      smsCodeGgMinPrice: source.SMSCODE_GG_MIN_PRICE ?? source.SMSCODE_MIN_PRICE ?? "",
+      smsCodeGgMaxPrice: source.SMSCODE_GG_MAX_PRICE ?? source.SMSCODE_MAX_PRICE ?? "",
+      smsCodeGgPreferProvider: source.SMSCODE_GG_PREFER_PROVIDER ?? source.SMSCODE_PREFER_PROVIDER ?? "",
+      smsCodeGgPolicy: source.SMSCODE_GG_POLICY ?? source.SMSCODE_POLICY ?? "cheapest",
+      smsCodeGgPollAttempts: resolveNumberEnv(source.SMSCODE_GG_POLL_ATTEMPTS ?? source.SMSCODE_POLL_ATTEMPTS, 48),
+      smsCodeGgPollIntervalMs: resolveNumberEnv(source.SMSCODE_GG_POLL_INTERVAL_MS ?? source.SMSCODE_POLL_INTERVAL_MS, 5000),
       heroSmsApiKey: source.HERO_SMS_API_KEY ?? "",
       heroSmsBaseUrl: source.HERO_SMS_BASE_URL ?? "https://hero-sms.com/stubs/handler_api.php",
       heroSmsService: source.HERO_SMS_SERVICE ?? "dr",

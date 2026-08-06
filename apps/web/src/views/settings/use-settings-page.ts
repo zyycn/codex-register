@@ -20,6 +20,7 @@ import {
   updateScheduleSettings,
 } from "@/api/settings";
 import type { IntegrationSettings, NodeProxySelector, NodeProxySettings, ScheduleSettings, SmsCountry, SmsOperator, SmsPoolPool, SmsPoolService, Sub2ApiGroup } from "@/api/settings/type";
+import { useSmsCodeGgCatalog } from "./use-smscode-catalog";
 
 export function useSettingsPage(providerId?: "openai" | "grok") {
   const savingMail = ref(false);
@@ -64,6 +65,19 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     mailDomain: "",
     smsProvider: "none",
     smsMaxSuccessfulTokenBindings: 3,
+    smsCodeGgApiKey: "",
+    smsCodeGgBaseUrl: "https://api.smscode.gg",
+    smsCodeGgCountryId: 0,
+    smsCodeGgPlatformId: 0,
+    smsCodeGgProductId: 0,
+    smsCodeGgCatalogProductId: 0,
+    smsCodeGgOperatorId: 0,
+    smsCodeGgMinPrice: "",
+    smsCodeGgMaxPrice: "",
+    smsCodeGgPreferProvider: "",
+    smsCodeGgPolicy: "cheapest",
+    smsCodeGgPollAttempts: 48,
+    smsCodeGgPollIntervalMs: 5000,
     heroSmsApiKey: "",
     heroSmsBaseUrl: "https://hero-sms.com/stubs/handler_api.php",
     heroSmsService: "dr",
@@ -110,6 +124,20 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     cprImportApiUrl: "",
     cprImportAdminKey: "",
   });
+  const {
+    countries: smsCodeGgCountries,
+    services: smsCodeGgServices,
+    products: smsCodeGgProducts,
+    operators: smsCodeGgOperators,
+    countriesLoading: smsCodeGgCountriesLoading,
+    servicesLoading: smsCodeGgServicesLoading,
+    productsLoading: smsCodeGgProductsLoading,
+    operatorsLoading: smsCodeGgOperatorsLoading,
+    loadCatalog: loadSmsCodeGgCatalog,
+    loadServices: loadSmsCodeGgServices,
+    loadProducts: loadSmsCodeGgProducts,
+    loadOperators: loadSmsCodeGgOperators,
+  } = useSmsCodeGgCatalog(integrationSettings, providerId);
   const scheduleSettings = ref<ScheduleSettings>({
     enabled: false,
     smsInventoryMonitorEnabled: false,
@@ -254,6 +282,7 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
 
   async function loadSmsMetadata(): Promise<void> {
     await Promise.all([
+      loadSmsCodeGgCatalog(),
       loadHeroSmsCountries(),
       loadHeroSmsOperators(),
       loadSmsPoolCountries(),
@@ -442,6 +471,12 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
   function handleIntegrationSettingsUpdate(nextSettings: IntegrationSettings): void {
     const currentSettings = integrationSettings.value;
     const providerChanged = currentSettings.smsProvider !== nextSettings.smsProvider;
+    const smsCodeGgCountryChanged = currentSettings.smsProvider === "smscode"
+      && nextSettings.smsProvider === "smscode"
+      && Number(currentSettings.smsCodeGgCountryId) !== Number(nextSettings.smsCodeGgCountryId);
+    const smsCodeGgPlatformChanged = currentSettings.smsProvider === "smscode"
+      && nextSettings.smsProvider === "smscode"
+      && Number(currentSettings.smsCodeGgPlatformId) !== Number(nextSettings.smsCodeGgPlatformId);
     const heroCountriesSourceChanged = currentSettings.smsProvider === "herosms"
       && nextSettings.smsProvider === "herosms"
       && (
@@ -483,6 +518,14 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
       void loadSmsMetadata();
       return;
     }
+    if (smsCodeGgCountryChanged) {
+      void loadSmsCodeGgServices();
+      return;
+    }
+    if (smsCodeGgPlatformChanged) {
+      void Promise.all([loadSmsCodeGgProducts(), loadSmsCodeGgOperators()]);
+      return;
+    }
     if (heroCountriesSourceChanged) {
       void Promise.all([loadHeroSmsCountries(), loadHeroSmsOperators()]);
       return;
@@ -517,6 +560,9 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
         ...(providerId ? { providerId } : {}),
       }, providerId);
       showNotice("success", integrationSaveSuccessTitle(section), "设置已同步到服务端。");
+      if (section === "sms") {
+        await loadSmsCodeGgCatalog();
+      }
       if (section === "delivery") {
         await loadSub2ApiGroups({ silent: true });
       }
@@ -830,6 +876,10 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     savingSub2Api,
     savingSchedule,
     savingNodeProxy,
+    smsCodeGgCountries,
+    smsCodeGgServices,
+    smsCodeGgProducts,
+    smsCodeGgOperators,
     heroSmsCountries,
     heroSmsOperators,
     smsPoolCountries,
@@ -839,6 +889,10 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
     grizzlySmsCountries,
     heroSmsCountriesLoading,
     heroSmsOperatorsLoading,
+    smsCodeGgCountriesLoading,
+    smsCodeGgServicesLoading,
+    smsCodeGgProductsLoading,
+    smsCodeGgOperatorsLoading,
     smsPoolCountriesLoading,
     smsPoolServicesLoading,
     smsPoolPoolsLoading,

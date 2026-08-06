@@ -7,3 +7,6 @@ allowBuilds:
   "@nestjs/core": true
   better-sqlite3: true
   unrs-resolver: true
+
+minimumReleaseAgeExclude:
+  - '@smscode/sdk@1.2.0'

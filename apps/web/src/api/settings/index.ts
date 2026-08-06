@@ -7,6 +7,10 @@ import type {
   NodeProxySelectorsResponse,
   NodeProxySettings,
   ScheduleSettings,
+  SmsCodeGgCountriesResponse,
+  SmsCodeGgOperatorsResponse,
+  SmsCodeGgProductsResponse,
+  SmsCodeGgServicesResponse,
   Sub2ApiGroupsResponse,
   SmsCountriesResponse,
   SmsOperatorsResponse,
@@ -50,6 +54,45 @@ export async function getHeroSmsOperators(input: {
   return request<SmsOperatorsResponse>({
     method: "get",
     url: settingsPath(providerId, "hero-sms/operators"),
+    params: input,
+  });
+}
+
+export async function getSmsCodeGgCountries(providerId?: string): Promise<SmsCodeGgCountriesResponse> {
+  return request<SmsCodeGgCountriesResponse>({
+    method: "get",
+    url: settingsPath(providerId, "smscode/countries"),
+  });
+}
+
+export async function getSmsCodeGgServices(input: {
+  country: number;
+}, providerId?: string): Promise<SmsCodeGgServicesResponse> {
+  return request<SmsCodeGgServicesResponse>({
+    method: "get",
+    url: settingsPath(providerId, "smscode/services"),
+    params: input,
+  });
+}
+
+export async function getSmsCodeGgProducts(input: {
+  country: number;
+  platform: number;
+}, providerId?: string): Promise<SmsCodeGgProductsResponse> {
+  return request<SmsCodeGgProductsResponse>({
+    method: "get",
+    url: settingsPath(providerId, "smscode/products"),
+    params: input,
+  });
+}
+
+export async function getSmsCodeGgOperators(input: {
+  country: number;
+  platform: number;
+}, providerId?: string): Promise<SmsCodeGgOperatorsResponse> {
+  return request<SmsCodeGgOperatorsResponse>({
+    method: "get",
+    url: settingsPath(providerId, "smscode/operators"),
     params: input,
   });
 }

@@ -103,9 +103,10 @@ CF Worker / 邮箱池使用 `mailApiBase`、管理员账号或 token、域名、
 
 ## 短信通道
 
-`SMS_PROVIDER` 支持 `none`、`herosms`、`sms-pool`、`smsbower` 和 `grizzlysms`。Provider 设置页可覆盖同名环境默认值。
+`SMS_PROVIDER` 支持 `none`、`smscode`、`herosms`、`sms-pool`、`smsbower` 和 `grizzlysms`。Provider 设置页可覆盖同名环境默认值。
 
 - 通用：`SMS_MAX_SUCCESSFUL_TOKEN_BINDINGS`。
+- SMSCode：使用官方 `@smscode/sdk` 的 v2 客户端。保存 Token 后，管理端会从 SDK catalog 提供国家、服务、精确产品、目录产品和运营商下拉，并保存 `SMSCODE_GG_COUNTRY_ID`、`SMSCODE_GG_PLATFORM_ID` 与选择的产品 ID。`SMSCODE_GG_PRODUCT_ID` 或 `SMSCODE_GG_CATALOG_PRODUCT_ID` 必须二选一；后者可额外设置运营商、USD 价格范围、供应商偏好和策略。`SMSCODE_GG_BASE_URL` 仅填源站，不要加 `/v2`。SDK 负责创建、重发、验证码等待、完成和取消订单。
 - HeroSMS：`HERO_SMS_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`OPERATOR`、价格和轮询参数。
 - SMSPool：`SMS_POOL_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`POOL`、`MAX_PRICE`、`PRICING_OPTION` 和轮询参数。
 - SMSBower：`SMSBOWER_API_KEY`、`BASE_URL`、`SERVICE`、`COUNTRY`、`PREFERRED_PHONE_NUMBER`、价格和轮询参数。

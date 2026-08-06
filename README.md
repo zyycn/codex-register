@@ -70,6 +70,8 @@ pnpm start
 
 CatchMail 默认 API 为 `https://api.catchmail.io`，自定义域名在 Provider 的邮件设置中维护。配置字段和优先级见 [运行配置](docs/configuration.md)。
 
+SMSCode 接码使用官方 `@smscode/sdk` 的 v2 客户端；在短信设置中选择 `smscode`，并填写 API Token 与产品或目录产品 ID。
+
 ## Docker
 
 ```bash

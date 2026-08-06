@@ -85,6 +85,19 @@ export interface MailConfig {
 export interface SmsConfig {
   provider: string;
   smsMaxSuccessfulTokenBindings: number;
+  smsCodeGgApiKey: string;
+  smsCodeGgBaseUrl: string;
+  smsCodeGgCountryId: number;
+  smsCodeGgPlatformId: number;
+  smsCodeGgProductId: number;
+  smsCodeGgCatalogProductId: number;
+  smsCodeGgOperatorId: number;
+  smsCodeGgMinPrice: string;
+  smsCodeGgMaxPrice: string;
+  smsCodeGgPreferProvider: string;
+  smsCodeGgPolicy: "cheapest" | "best_success";
+  smsCodeGgPollAttempts: number;
+  smsCodeGgPollIntervalMs: number;
   heroSmsApiKey: string;
   heroSmsBaseUrl: string;
   heroSmsService: string;
