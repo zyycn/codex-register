@@ -152,6 +152,7 @@ describe("waitForCloudflareClear", () => {
       getAttribute: () => "",
       parentElement: null,
     };
+    const bringToFront = jest.fn(async () => undefined);
     Object.defineProperty(globalThis, "document", {
       configurable: true,
       value: {
@@ -168,6 +169,7 @@ describe("waitForCloudflareClear", () => {
           url: () => "https://challenges.cloudflare.com/turnstile/v0/if/ov2/av0",
         },
       ],
+      bringToFront,
       __flowDelayMs: 0,
     };
 
@@ -177,9 +179,10 @@ describe("waitForCloudflareClear", () => {
       ).resolves.toBe(false);
 
       expect(logger.warn).toHaveBeenCalledWith(
-        expect.stringContaining("未找到可点击验证框"),
+        expect.stringContaining("需要人工验证"),
         expect.objectContaining({
           url: "https://auth.openai.com/api/accounts/authorize",
+          manualActionRequired: true,
           diagnostics: expect.objectContaining({
             challengeUrl: true,
             playwrightFrameCount: 1,
@@ -201,6 +204,7 @@ describe("waitForCloudflareClear", () => {
           }),
         }),
       );
+      expect(bringToFront).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(globalThis, "document", {
         configurable: true,

@@ -191,6 +191,7 @@ export async function runBrowserSessionStage(params: {
         setPreviewPage(nextPage);
       },
     });
+    page.__artifactsDir = artifactsDir;
     setPageFlowDelay(page, config.package.flowDelayMs);
     page.__recordRunEvent = (event) => Promise.resolve(options.onEvent?.({
       runId,

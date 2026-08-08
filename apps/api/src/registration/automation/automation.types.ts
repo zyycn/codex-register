@@ -206,6 +206,7 @@ interface RunEventPayload {
 
 export interface AutomationPage extends Page {
   __assertNotStopped?: () => Promise<void>;
+  __artifactsDir?: string;
   __recordRunEvent?: (event: RunEventPayload) => Promise<void> | void;
   __replaceTargetPage?: (nextPage: AutomationPage) => Promise<AutomationPage>;
   __getTargetPage?: () => AutomationPage;

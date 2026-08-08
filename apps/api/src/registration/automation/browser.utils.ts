@@ -1067,31 +1067,52 @@ export async function waitForCloudflareClear(
     url: safeCloudflareLogUrl(page),
   });
 
-  let missingClickTargetLogged = false;
+  let automaticClickAttempted = false;
+  let manualActionLogged = false;
   while (Date.now() < deadline) {
     if (!(await isCloudflareChallengePage(page))) {
-      logger?.success(`${label} Cloudflare 已放行`, {
-        url: safeCloudflareLogUrl(page),
-      });
-      return true;
+      await delay(Math.min(750, Math.max(250, resolveFlowDelayMs(page) * 2)));
+      if (!(await isCloudflareChallengePage(page))) {
+        logger?.success(`${label} Cloudflare 已放行`, {
+          url: safeCloudflareLogUrl(page),
+        });
+        return true;
+      }
     }
 
-    const clicked = await clickCloudflareCheckbox(page, logger, label);
-    if (clicked) {
-      await delay(Math.max(120, resolveFlowDelayMs(page)));
-      continue;
+    if (!automaticClickAttempted) {
+      automaticClickAttempted = true;
+      const clicked = await clickCloudflareCheckbox(page, logger, label);
+      if (clicked) {
+        await delay(Math.max(1000, resolveFlowDelayMs(page) * 4));
+        continue;
+      }
     }
 
-    if (!missingClickTargetLogged) {
-      missingClickTargetLogged = true;
+    if (!manualActionLogged) {
+      manualActionLogged = true;
+      const targetPage = typeof page.__getTargetPage === "function"
+        ? page.__getTargetPage()
+        : page;
+      await targetPage.bringToFront?.().catch(() => undefined);
       const diagnostics = await collectCloudflareClickDiagnostics(page);
-      logger?.warn(`${label} Cloudflare 未找到可点击验证框，继续等待自动放行`, {
+      logger?.warn(`${label} Cloudflare 需要人工验证，请在浏览器中点击验证框；放行后流程会自动继续`, {
         url: safeCloudflareLogUrl(page),
+        manualActionRequired: true,
+        timeoutRemainingMs: Math.max(0, deadline - Date.now()),
         diagnostics,
       });
+      const artifactsDir = String(page.__artifactsDir || targetPage.__artifactsDir || "").trim();
+      if (artifactsDir) {
+        const artifactName = `cloudflare-manual-${createRuntimeTimestamp()}`;
+        void Promise.all([
+          saveHtmlSnapshot(page, artifactsDir, artifactName).catch(() => []),
+          saveScreenshot(page, artifactsDir, artifactName).catch(() => null),
+        ]).catch(() => undefined);
+      }
     }
 
-    await delay(Math.max(120, resolveFlowDelayMs(page)));
+    await delay(Math.max(500, resolveFlowDelayMs(page) * 2));
   }
 
   if (!(await isCloudflareChallengePage(page))) {
@@ -1101,9 +1122,10 @@ export async function waitForCloudflareClear(
     return true;
   }
 
-  logger?.warn(`${label} Cloudflare 放行确认未完成`, {
+  logger?.warn(`${label} Cloudflare 人工验证等待超时，当前会话不可继续`, {
     url: safeCloudflareLogUrl(page),
     timeoutMs,
+    manualActionRequired: manualActionLogged,
   });
 
   return false;
