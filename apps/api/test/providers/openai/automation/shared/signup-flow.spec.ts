@@ -27,6 +27,13 @@ const asRunLogger = <T extends object>(logger: T) => {
 
 const testGlobals = globalThis as Record<string, unknown>;
 
+describe("signup startup timeout", () => {
+  it("uses at least 90 seconds for the homepage navigation and Cloudflare checkpoint", () => {
+    expect(signupFlowTestExports.resolveSignupStartupTimeoutMs(30000)).toBe(90000);
+    expect(signupFlowTestExports.resolveSignupStartupTimeoutMs(120000)).toBe(120000);
+  });
+});
+
 describe("signup flow password step gating", () => {
   it("runs on the create-account password page even before selectors settle", async () => {
     const page = {

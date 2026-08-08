@@ -23,7 +23,7 @@ export type AutomationSourceRunOutcome = {
   mailAccountUsed?: boolean;
 };
 
-export type AutomationSourceReplayMode = "oauth-restart";
+export type AutomationSourceReplayMode = "browser-restart" | "oauth-restart";
 
 export type AutomationSourceDriverContext = {
   config: AutomationConfig;

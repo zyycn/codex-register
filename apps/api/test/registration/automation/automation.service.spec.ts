@@ -937,6 +937,50 @@ describe("AutomationService.runOnce", () => {
     expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
   });
 
+  it("marks a mailbox as used before returning a failure once OAuth binding was committed", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.mail.provider = "mailpool";
+
+    const page = { url: () => "https://auth.openai.com/add-email" };
+    const browserContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const mailboxAccount = { email: "committed@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxUsed = jest.fn().mockResolvedValue(undefined);
+    const browserService = {
+      launch: jest.fn().mockResolvedValue({
+        browserContext,
+        page,
+        artifactsDir: path.join(baseDir, "artifacts", "run-mailbox-committed"),
+        runId: "run-mailbox-committed",
+        browserInfo: { browserVersion: "test", actualExecutablePath: "mock" },
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+    };
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockImplementation(async (params: any) => {
+      params.context.mailboxBindingCommitted = true;
+      throw new Error("OAuth callback 返回错误: access_denied: consent_verifier has already been used");
+    });
+
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxUsed,
+      },
+    });
+
+    const result = await service.runOnce({ config, oauthOnly: true });
+
+    expect(result.status).toBe("failed");
+    expect(markMailboxUsed).toHaveBeenCalledWith(config, mailboxAccount);
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
+  });
+
   it("puts a mailpool mailbox into cooldown after a terminal mailbox error", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
@@ -1283,7 +1327,11 @@ describe("AutomationService.runOnce", () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);
     config.signupScenario = "chatgpt-phone-first";
+    config.mail.provider = "mailpool";
     const onBrowserStateChange = jest.fn();
+    const mailboxAccount = { email: "oauth-replay@example.com" };
+    const releaseInbox = jest.fn().mockResolvedValue(undefined);
+    const markMailboxUsed = jest.fn().mockResolvedValue(undefined);
 
     const firstPage = {
       url: () => "https://chatgpt.com/",
@@ -1334,7 +1382,10 @@ describe("AutomationService.runOnce", () => {
       reason: "about-you-not-found",
     } as any);
     const runOAuthFlowSpy = jest.spyOn(oauthFlow, "runOAuthFlow")
-      .mockRejectedValueOnce(new Error("OAuth callback 返回错误: invalid_state: 您的登录会话已失效。请重新开始以继续。"))
+      .mockImplementationOnce(async (params: any) => {
+        params.context.mailboxBindingCommitted = true;
+        throw new Error("OAuth callback 返回错误: invalid_state: 您的登录会话已失效。请重新开始以继续。");
+      })
       .mockResolvedValueOnce({
         callbackUrl: "https://chatgpt.com/",
         tokens: {
@@ -1346,7 +1397,16 @@ describe("AutomationService.runOnce", () => {
         },
       } as any);
 
-    const service = createService({ browserService });
+    const service = createService({
+      browserService,
+      mailProviderService: {
+        create: jest.fn().mockReturnValue({
+          createInbox: jest.fn().mockResolvedValue(mailboxAccount),
+          releaseInbox,
+        }),
+        markMailboxUsed,
+      },
+    });
     const result = await service.runOnce({ config, oauthOnly: false, onBrowserStateChange });
 
     expect(result.status).toBe("completed");
@@ -1370,6 +1430,9 @@ describe("AutomationService.runOnce", () => {
     }));
     expect(firstContext.close).toHaveBeenCalledTimes(1);
     expect(firstPage.close).toHaveBeenCalledTimes(1);
+    expect(markMailboxUsed).toHaveBeenCalledTimes(1);
+    expect(markMailboxUsed).toHaveBeenCalledWith(config, mailboxAccount);
+    expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
   });
 
   it("restarts browser once and replays signup flow after replayable startup failure", async () => {
@@ -1508,8 +1571,13 @@ describe("AutomationService.runOnce", () => {
       url: () => "chrome-error://chromewebdata/",
       close: jest.fn().mockResolvedValue(undefined),
     };
+    const thirdPage = {
+      url: () => "chrome-error://chromewebdata/",
+      close: jest.fn().mockResolvedValue(undefined),
+    };
     const firstContext = { close: jest.fn().mockResolvedValue(undefined) };
     const secondContext = { close: jest.fn().mockResolvedValue(undefined) };
+    const thirdContext = { close: jest.fn().mockResolvedValue(undefined) };
     const browserService = {
       launch: jest
         .fn()
@@ -1526,6 +1594,13 @@ describe("AutomationService.runOnce", () => {
           artifactsDir: session.artifactsDir,
           runId: session.runId,
           browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9224 },
+        }))
+        .mockImplementationOnce(async (_config: AutomationConfig, session: any) => ({
+          browserContext: thirdContext,
+          page: thirdPage,
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: { browserVersion: "test", actualExecutablePath: "mock", debugPort: 9226 },
         })),
       saveScreenshot: jest.fn().mockResolvedValue(null),
       waitForPageSettled: jest.fn().mockResolvedValue(undefined),
@@ -1541,6 +1616,11 @@ describe("AutomationService.runOnce", () => {
         "https://chatgpt.com",
         new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
         secondPage as any,
+      ))
+      .mockRejectedValueOnce(createStartupNavigationReplayableError(
+        "https://chatgpt.com",
+        new Error("page.goto: net::ERR_CONNECTION_CLOSED"),
+        thirdPage as any,
       ));
 
     const service = createService({ browserService });
@@ -1548,9 +1628,10 @@ describe("AutomationService.runOnce", () => {
 
     expect(result.status).toBe("failed");
     expect(result.error).toContain("起始页面打开失败，浏览器重启后仍未恢复");
-    expect(browserService.launch).toHaveBeenCalledTimes(2);
+    expect(browserService.launch).toHaveBeenCalledTimes(3);
     expect(firstContext.close).toHaveBeenCalledTimes(1);
     expect(secondContext.close).toHaveBeenCalledTimes(1);
+    expect(thirdContext.close).toHaveBeenCalledTimes(1);
   });
 
   it("closes the browser for HeroSMS phone-provider failures unless debug preservation is enabled", async () => {

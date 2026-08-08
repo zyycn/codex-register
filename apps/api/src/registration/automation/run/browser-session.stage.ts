@@ -42,6 +42,7 @@ import type { MailProviderService } from "../mail-provider.service";
 import type { ActiveRunRegistry } from "./active-run-registry";
 import {
   markMailboxFailureStage,
+  markMailboxCommittedStage,
   markMailboxSuccessStage,
 } from "./resource-stages";
 import type { AutomationRunOptions } from "./run.types";
@@ -120,7 +121,7 @@ export async function runBrowserSessionStage(params: {
   let lastBrowserReplayReason = "";
   let onStartNotified = false;
   const maxBrowserLaunchRetries = 1;
-  const maxBrowserRestartReplays = sourceMode === "oauth-only" ? 0 : 1;
+  const maxBrowserRestartReplays = sourceMode === "oauth-only" ? 0 : 2;
   const maxOAuthRestartReplays = 1;
 
   while (true) {
@@ -404,6 +405,13 @@ export async function runBrowserSessionStage(params: {
       const sourceError = sourceContext
         ? sourceDriver.classifyError?.(error, sourceContext) ?? null
         : null;
+      await markMailboxCommittedStage({
+        plan,
+        config,
+        identity,
+        mailProviderService,
+        logger,
+      });
       if (sourceError?.status === "warning") {
         const message = sourceError.message;
         artifactState.status = "warning";
@@ -449,26 +457,37 @@ export async function runBrowserSessionStage(params: {
       const shouldReplayOAuthFlow = sourceReplay === "oauth-restart"
         && oauthRestartReplayCount < maxOAuthRestartReplays
         && !keepBrowserOpenFromConfig;
+      const shouldReplaySourceFlow = sourceReplay === "browser-restart"
+        && browserRestartReplayCount < maxBrowserRestartReplays
+        && !keepBrowserOpenFromConfig;
 
-      if (shouldReplayStartupFlow) {
+      if (shouldReplayStartupFlow || shouldReplaySourceFlow) {
         browserRestartReplayCount += 1;
         replayStartupFlow = true;
         sourceReplayMode = undefined;
-        lastBrowserReplayReason = "startup-navigation-replay";
+        lastBrowserReplayReason = shouldReplaySourceFlow
+          ? "source-browser-restart-replay"
+          : "startup-navigation-replay";
         keepBrowserOpenForDebug = false;
         artifactState.browserRestartReplayCount = browserRestartReplayCount;
         artifactState.logs = logger.entries;
-        logger.warn("起始页面打开失败，准备重启浏览器后整段重放", {
+        logger.warn(shouldReplaySourceFlow
+          ? "OpenAI 页面状态异常，准备重启浏览器后整段重放"
+          : "起始页面打开失败，准备重启浏览器后整段重放", {
           startUrl: resolveStartUrl(config, sourceDriver),
           launchAttempt: browserLaunchAttempt,
           replayCount: browserRestartReplayCount,
           message: error.message,
         });
         await recordPageSnapshot(page, {
-          label: "startup-replay-before-restart",
+          label: shouldReplaySourceFlow
+            ? "source-replay-before-restart"
+            : "startup-replay-before-restart",
           level: "warn",
           emoji: "♻️",
-          message: "起始页面恢复失败，准备重启浏览器整段重放",
+          message: shouldReplaySourceFlow
+            ? "OpenAI 页面状态异常，准备重启浏览器整段重放"
+            : "起始页面恢复失败，准备重启浏览器整段重放",
           meta: {
             error: error.message,
             launchAttempt: browserLaunchAttempt,
@@ -484,7 +503,9 @@ export async function runBrowserSessionStage(params: {
         keepBrowserOpenForDebug = false;
         artifactState.oauthSessionRestartReplayCount = oauthRestartReplayCount;
         artifactState.logs = logger.entries;
-        logger.warn("OAuth 会话失效，准备重启浏览器后重走 OAuth", {
+        logger.warn(error.message.includes("invalid_state") || error.message.includes("会话已失效")
+          ? "OAuth 会话失效，准备重启浏览器后重走 OAuth"
+          : "OAuth 绑定阶段可恢复错误，准备重启浏览器后用手机号密码重走 OAuth", {
           launchAttempt: browserLaunchAttempt,
           replayCount: oauthRestartReplayCount,
           message: error.message,
@@ -493,7 +514,9 @@ export async function runBrowserSessionStage(params: {
           label: "oauth-session-replay-before-restart",
           level: "warn",
           emoji: "♻️",
-          message: "OAuth 会话失效，准备重启浏览器后重走 OAuth",
+          message: error.message.includes("invalid_state") || error.message.includes("会话已失效")
+            ? "OAuth 会话失效，准备重启浏览器后重走 OAuth"
+            : "OAuth 绑定阶段可恢复错误，准备重启浏览器后用手机号密码重走 OAuth",
           meta: {
             error: error.message,
             launchAttempt: browserLaunchAttempt,

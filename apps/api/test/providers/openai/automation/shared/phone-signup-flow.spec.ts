@@ -39,6 +39,63 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.isReplacementReason("phone_account_already_exists" as any)).toBe(false);
   });
 
+  it("does not reject a transient login-password route before it stabilizes", async () => {
+    let urlChecks = 0;
+    const localLogger = {
+      ...logger,
+      wait: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => {
+        urlChecks += 1;
+        return urlChecks < 3
+          ? "https://auth.openai.com/log-in/password"
+          : "https://auth.openai.com/create-account/password";
+      }),
+      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
+        if (typeof payload === "string") {
+          return payload.includes("current-password");
+        }
+        return "Enter your password Phone number";
+      }),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      1000,
+      localLogger,
+    )).resolves.toBeUndefined();
+
+    expect(localLogger.wait).toHaveBeenCalledWith(
+      "Cloudflare 放行后进入手机号登录密码页，等待稳定确认",
+      expect.objectContaining({ requiredStablePasses: 3 }),
+    );
+  });
+
+  it("classifies a stable login-password page as an existing phone account", async () => {
+    const localLogger = {
+      ...logger,
+      wait: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://auth.openai.com/log-in/password"),
+      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
+        if (typeof payload === "string") {
+          return payload.includes("current-password");
+        }
+        return "Enter your password Phone number";
+      }),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      1000,
+      localLogger,
+    )).rejects.toThrow("phone_account_already_exists");
+  });
+
   it("recognizes localized phone submit labels after the number is filled", () => {
     expect(phoneSignupTestExports.isPhoneSignupSubmitText("使用电话号码继续")).toBe(true);
     expect(phoneSignupTestExports.isPhoneSignupSubmitText("使用电话号码继续 使用电话号码继续")).toBe(true);
@@ -58,11 +115,25 @@ describe("phone signup flow", () => {
       __flowDelayMs: 1,
       url: () => "https://chatgpt.com/",
       frames: () => [],
+      waitForLoadState: jest.fn(async () => undefined),
       evaluate: jest.fn(async (callback: unknown) => {
         const source = String(callback);
         if (source.includes("hasTurnstileResponse")) {
           challengeChecks += 1;
           return challengeChecks === 1 ? "challenge" : "interactive";
+        }
+        if (source.includes("pendingStylesheetCount")) {
+          return {
+            url: "https://chatgpt.com/",
+            readyState: "complete",
+            fontsLoaded: true,
+            pendingStylesheetCount: 0,
+            pendingImageCount: 0,
+            resourcesReady: true,
+            control: "phone-input",
+            controlText: "",
+            signature: "https://chatgpt.com/|phone-input|796|500|340|52",
+          };
         }
         if (source.includes("targetSelector")) {
           selectorChecks += 1;
@@ -79,8 +150,175 @@ describe("phone signup flow", () => {
     expect(challengeChecks).toBeGreaterThan(0);
     expect(selectorChecks).toBeGreaterThan(0);
     expect(localLogger.warn).toHaveBeenCalledWith(
-      "PhoneSignup 入口页 触发 Cloudflare 验证",
+      "PhoneSignup 首页资源 触发 Cloudflare 验证",
       expect.any(Object),
+    );
+  });
+
+  it("waits for critical homepage resources and a stable action control", async () => {
+    let readinessChecks = 0;
+    const localLogger = {
+      ...logger,
+      wait: jest.fn(),
+      success: jest.fn(),
+      warn: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://chatgpt.com/"),
+      frames: jest.fn(() => []),
+      waitForLoadState: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (callback: unknown) => {
+        const source = String(callback);
+        if (source.includes("hasTurnstileResponse")) {
+          return "interactive";
+        }
+        if (!source.includes("pendingStylesheetCount")) {
+          return undefined;
+        }
+        readinessChecks += 1;
+        if (readinessChecks === 1) {
+          return {
+            url: "https://chatgpt.com/",
+            readyState: "interactive",
+            fontsLoaded: false,
+            pendingStylesheetCount: 1,
+            pendingImageCount: 1,
+            resourcesReady: false,
+            control: "signup-entry",
+            controlText: "sign up for free",
+            signature: "loading",
+          };
+        }
+        const signature = readinessChecks === 2
+          ? "signup-moving"
+          : "signup-stable";
+        return {
+          url: "https://chatgpt.com/",
+          readyState: "complete",
+          fontsLoaded: true,
+          pendingStylesheetCount: 0,
+          pendingImageCount: 0,
+          resourcesReady: true,
+          control: "signup-entry",
+          controlText: "sign up for free",
+          signature,
+        };
+      }),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhoneSignupHomepageReady(
+      page as any,
+      Date.now() + 4000,
+      localLogger,
+    )).resolves.toEqual(expect.objectContaining({
+      resourcesReady: true,
+      control: "signup-entry",
+      signature: "signup-stable",
+    }));
+
+    expect(readinessChecks).toBe(5);
+    expect(page.waitForLoadState).toHaveBeenCalledWith("load", expect.any(Object));
+    expect(localLogger.success).toHaveBeenCalledWith(
+      "手机号优先注册：首页资源与表单入口已稳定",
+      expect.objectContaining({ stablePasses: 3 }),
+    );
+  });
+
+  it("does not click the homepage signup action until readiness is stable", async () => {
+    let readinessChecks = 0;
+    let phoneInputVisible = false;
+    const mouseClick = jest.fn(async () => {
+      expect(readinessChecks).toBeGreaterThanOrEqual(5);
+      phoneInputVisible = true;
+    });
+    const localLogger = {
+      entries: [],
+      info: jest.fn(),
+      step: jest.fn(),
+      action: jest.fn(),
+      mail: jest.fn(),
+      wait: jest.fn(),
+      success: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://chatgpt.com/"),
+      frames: jest.fn(() => []),
+      mouse: { click: mouseClick },
+      waitForLoadState: jest.fn(async () => undefined),
+      evaluate: jest.fn(async (callback: unknown, payload?: string | string[]) => {
+        const source = String(callback);
+        if (source.includes("hasTurnstileResponse")) {
+          return "interactive";
+        }
+        if (source.includes("pendingStylesheetCount")) {
+          readinessChecks += 1;
+          if (readinessChecks === 1) {
+            return {
+              url: "https://chatgpt.com/",
+              readyState: "interactive",
+              fontsLoaded: false,
+              pendingStylesheetCount: 1,
+              pendingImageCount: 0,
+              resourcesReady: false,
+              control: "signup-entry",
+              controlText: "sign up for free",
+              signature: "loading",
+            };
+          }
+          const signature = readinessChecks === 2
+            ? "signup-moving"
+            : "signup-stable";
+          return {
+            url: "https://chatgpt.com/",
+            readyState: "complete",
+            fontsLoaded: true,
+            pendingStylesheetCount: 0,
+            pendingImageCount: 0,
+            resourcesReady: true,
+            control: "signup-entry",
+            controlText: "sign up for free",
+            signature,
+          };
+        }
+        if (source.includes("targetSelector")) {
+          return phoneInputVisible;
+        }
+        if (source.includes("normalizedPatterns")) {
+          const patterns = Array.isArray(payload) ? payload : [];
+          if (!patterns.some(pattern => pattern === "sign up")) {
+            return null;
+          }
+          return {
+            x: 1508,
+            y: 26,
+            width: 122,
+            height: 36,
+            text: "sign up for free",
+            action: "",
+            tagName: "button",
+          };
+        }
+        return undefined;
+      }),
+    };
+
+    await expect(phoneSignupTestExports.ensurePhoneSignupEntry(
+      page as any,
+      4000,
+      localLogger,
+    )).resolves.toBeUndefined();
+
+    expect(readinessChecks).toBeGreaterThanOrEqual(5);
+    expect(mouseClick).toHaveBeenCalledTimes(1);
+    expect(localLogger.info).toHaveBeenCalledWith(
+      "手机号优先注册：点击页面入口",
+      expect.objectContaining({
+        target: expect.objectContaining({ text: "sign up for free" }),
+      }),
     );
   });
 
@@ -276,11 +514,13 @@ describe("phone signup flow", () => {
       countryIso: "US",
       countryDialCode: "1",
     });
+    expect(context.oauthRestartReplayEligible).toBe(true);
   });
 
   it("cancels the activation on SMS timeout when no phone retry remains", async () => {
     const broker = {
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      releaseAttempt: jest.fn().mockResolvedValue(undefined),
       discardCurrentActivationForReplacement: jest.fn().mockResolvedValue(undefined),
       discardCurrentActivationIfUnused: jest.fn().mockResolvedValue(true),
       markAsFailed: jest.fn().mockResolvedValue(undefined),
@@ -347,6 +587,7 @@ describe("phone signup flow", () => {
   it("does not replace the phone number after an SMS code has been received", async () => {
     const broker = {
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      releaseAttempt: jest.fn().mockResolvedValue(undefined),
     };
     const page = {
       evaluate: jest.fn().mockResolvedValue(""),
@@ -370,7 +611,8 @@ describe("phone signup flow", () => {
       logger,
     })).resolves.toBe(false);
 
-    expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_failed");
+    expect(broker.releaseAttempt).toHaveBeenCalledTimes(1);
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
   });
 
   it("cancels the phone attempt when the page says SMS cannot be sent", async () => {

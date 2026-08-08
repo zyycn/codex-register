@@ -227,18 +227,44 @@ export async function markMailboxSuccessStage(params: {
     mailAccountUsed,
   } = params;
 
-  if (!hasRunStage(plan, "mailbox-success") || !mailAccountUsed || !identity.mailboxAccount) {
+  if (
+    !hasRunStage(plan, "mailbox-success")
+    || !mailAccountUsed
+    || !identity.mailboxAccount
+    || identity.mailboxMarkedUsed
+  ) {
     return;
   }
 
   try {
     await mailProviderService.markMailboxUsed(config, identity.mailboxAccount);
+    identity.mailboxMarkedUsed = true;
   } catch (error) {
     logger.warn("邮箱池成功标记失败", {
       email: identity.mailboxAccount?.email || "",
       message: errorMessage(error),
     });
   }
+}
+
+export async function markMailboxCommittedStage(params: {
+  plan: AutomationSourceRunPlan;
+  config: AutomationConfig;
+  identity: AutomationIdentity;
+  mailProviderService: MailProviderService;
+  logger: RunLogger;
+}): Promise<void> {
+  if (!params.identity.mailboxBindingCommitted || params.identity.mailboxMarkedUsed) {
+    return;
+  }
+
+  params.logger.warn("邮箱绑定已进入不可逆阶段，提前将邮箱标记为已使用", {
+    email: params.identity.mailboxAccount?.email || params.identity.email || "",
+  });
+  await markMailboxSuccessStage({
+    ...params,
+    mailAccountUsed: true,
+  });
 }
 
 export async function markMailboxFailureStage(params: {

@@ -24,13 +24,19 @@ const PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS = 90000;
 const PHONE_SIGNUP_CODE_TRANSITION_WAIT_MS = 90000;
 const PHONE_SIGNUP_COMPLETION_WAIT_MS = 90000;
 const PHONE_SIGNUP_CLOUDFLARE_WAIT_MS = 90000;
+const PHONE_SIGNUP_ENTRY_WAIT_MS = 90000;
+const PHONE_SIGNUP_HOMEPAGE_READY_WAIT_MS = 90000;
+const PHONE_SIGNUP_HOMEPAGE_LOAD_WAIT_SLICE_MS = 3000;
+const PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES = 3;
+const PHONE_SIGNUP_HOMEPAGE_READY_CHECK_INTERVAL_MS = 500;
 const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
 const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
-const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 15000;
+const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 30000;
 const PHONE_SIGNUP_BLANK_DIALOG_STABLE_MS = 2000;
 const PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD = 2;
 const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
+const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES = 3;
 
 const PHONE_ENTRY_TEXTS = [
   "使用电话号码继续",
@@ -110,6 +116,10 @@ const PASSWORD_INPUT_SELECTORS = [
   "input[name='new-password']",
   "input[name='password']",
   "input[type='password']",
+];
+const LOGIN_PASSWORD_INPUT_SELECTORS = [
+  "input[name='current-password']",
+  "input[autocomplete*='current-password']",
 ];
 const PHONE_CODE_INPUT_SELECTORS = [
   "input[name='code']",
@@ -239,11 +249,39 @@ type PhoneSignupBlankDialogCloseTarget = {
 
 type PhoneSignupEntryWaitResult = "ready" | "blank-dialog-recovered" | "not-ready";
 
+type PhoneSignupHomepageControl =
+  | "phone-input"
+  | "phone-entry"
+  | "more-options"
+  | "signup-entry"
+  | "none";
+
+type PhoneSignupHomepageReadiness = {
+  url: string;
+  readyState: string;
+  fontsLoaded: boolean;
+  pendingStylesheetCount: number;
+  pendingImageCount: number;
+  resourcesReady: boolean;
+  control: PhoneSignupHomepageControl;
+  controlText: string;
+  signature: string;
+};
+
+type PhoneSignupTextClickTarget = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  action: string;
+  tagName: string;
+};
+
 export async function runChatgptPhoneSignupFlow({
   page,
   context,
   artifactsDir,
-  startUrl = "https://chatgpt.com",
   timeoutMs,
   logger,
   stepResults,
@@ -251,7 +289,6 @@ export async function runChatgptPhoneSignupFlow({
   page: AutomationPage;
   context: AutomationIdentity;
   artifactsDir: string;
-  startUrl?: string;
   timeoutMs: number;
   logger: RunLogger;
   stepResults: SignupStepResult[];
@@ -273,7 +310,7 @@ export async function runChatgptPhoneSignupFlow({
     }).catch(() => undefined);
     await ensurePhoneSignupCloudflareCheckpoint(
       page,
-      Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_CLOUDFLARE_WAIT_MS),
+      Date.now() + Math.max(timeoutMs, PHONE_SIGNUP_CLOUDFLARE_WAIT_MS),
       logger,
       "PhoneSignup 入口页提交前",
     );
@@ -347,6 +384,9 @@ export async function runChatgptPhoneSignupFlow({
       });
       smsCodeReceived = true;
       context.verificationCode = verification.code;
+      rememberPhoneSignupCredential(context, lease);
+      await broker.releaseAttempt().catch(() => undefined);
+      attemptReleasedForOAuth = true;
       logger?.mail("手机号优先注册：短信验证码已获取", {
         activationId: lease.activationId,
         phoneNumber: phoneNumber,
@@ -375,9 +415,6 @@ export async function runChatgptPhoneSignupFlow({
       }
 
       phoneCodeAccepted = true;
-      rememberPhoneSignupCredential(context, lease);
-      await broker.releaseAttempt().catch(() => undefined);
-      attemptReleasedForOAuth = true;
       await saveScreenshot(page, artifactsDir, `05-phone-code-${phoneAttempt}`);
 
       await completeAboutYou({
@@ -386,12 +423,6 @@ export async function runChatgptPhoneSignupFlow({
         artifactsDir,
         timeoutMs,
         logger,
-      }).catch((error) => {
-        logger?.warn("手机号优先注册 AboutYou 处理失败，继续交给后续 OAuth 阶段判定", {
-          message: errorMessage(error),
-          url: page.url(),
-        });
-        return null;
       });
       await waitForPhoneSignupCompletion(page, timeoutMs, logger);
       await saveScreenshot(page, artifactsDir, `06-phone-signup-complete-${phoneAttempt}`);
@@ -418,15 +449,9 @@ export async function runChatgptPhoneSignupFlow({
         allowPhoneReplacementRetry: !smsCodeReceived && phoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
         logger,
       })) {
-        await openPhoneSignupRetryPage({
-          page,
-          startUrl,
-          artifactsDir,
-          timeoutMs,
-          logger,
-          nextPhoneAttempt: phoneAttempt + 1,
-        });
-        continue;
+        // 换号前先销毁整个浏览器。认证页在手机号失败后经常保留半成品
+        // session，同一 context 继续点会把下一次请求带进脏状态。
+        throw createPhoneSignupBrowserRestartError(error);
       }
 
       throw error;
@@ -450,7 +475,7 @@ async function acquirePhoneSignupLease(context: AutomationIdentity): Promise<Act
 }
 
 async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
-  const initialDeadline = Date.now() + timeoutMs;
+  const initialDeadline = Date.now() + Math.max(timeoutMs, PHONE_SIGNUP_ENTRY_WAIT_MS);
   const maximumDeadline = initialDeadline + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS * PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD;
   let deadline = initialDeadline;
   let lastEntryOpenAttemptAt = 0;
@@ -458,52 +483,66 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
+    const homepageReadiness = await waitForPhoneSignupHomepageReady(page, deadline, logger);
+    if (!homepageReadiness) {
+      break;
+    }
+
+    // readiness 返回后再次检查，防止 CF 在最后一轮资源探测与点击之间重新出现。
     if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 入口页")) {
       continue;
     }
 
-    if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
+    if (
+      homepageReadiness.control === "phone-input"
+      && await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)
+    ) {
       return;
     }
 
-    await dismissCookieBanner(page).catch(() => undefined);
-
-    if (await clickPhoneEntryOption(page, deadline, logger)) {
-      return;
-    }
-
-    const clickedMoreOptions = await clickByTextPatterns(page, MORE_OPTIONS_TEXTS, logger).catch(() => false);
-    if (clickedMoreOptions) {
+    if (await dismissCookieBanner(page).catch(() => false)) {
+      // Cookie banner 会改变弹窗位置，重新做一轮稳定性确认后再点击注册入口。
       await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
-      if (await clickPhoneEntryOption(page, deadline, logger)) {
-        return;
+      continue;
+    }
+
+    let waitResult: PhoneSignupEntryWaitResult | null = null;
+    if (homepageReadiness.control === "phone-entry") {
+      waitResult = await waitForPhoneEntryOption(page, deadline, logger);
+    }
+
+    if (homepageReadiness.control === "more-options") {
+      const clickedMoreOptions = await clickByTextPatterns(page, MORE_OPTIONS_TEXTS, logger).catch(() => false);
+      if (clickedMoreOptions) {
+        waitResult = await waitForPhoneEntryOption(page, deadline, logger);
       }
     }
 
     const canRetryEntryClick = lastEntryOpenAttemptAt <= 0
       || Date.now() - lastEntryOpenAttemptAt >= Math.min(timeoutMs, PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS);
-    if (canRetryEntryClick) {
+    if (!waitResult && homepageReadiness.control === "signup-entry" && canRetryEntryClick) {
       const clickedSignupEntry = await clickByTextPatterns(page, SIGNUP_TEXTS, logger).catch(() => false);
       if (clickedSignupEntry) {
         lastEntryOpenAttemptAt = Date.now();
-        const waitResult = await waitForPhoneEntryOption(page, deadline, logger);
-        if (waitResult === "ready") {
-          return;
-        }
-        if (waitResult === "blank-dialog-recovered") {
-          blankDialogRecoveryCount += 1;
-          lastEntryOpenAttemptAt = 0;
-          deadline = Math.min(
-            maximumDeadline,
-            Math.max(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS),
-          );
-          if (blankDialogRecoveryCount >= PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD) {
-            await reloadPhoneSignupEntryPage(page, deadline, logger);
-            blankDialogRecoveryCount = 0;
-          }
-          continue;
-        }
+        waitResult = await waitForPhoneEntryOption(page, deadline, logger);
       }
+    }
+
+    if (waitResult === "ready") {
+      return;
+    }
+    if (waitResult === "blank-dialog-recovered") {
+      blankDialogRecoveryCount += 1;
+      lastEntryOpenAttemptAt = 0;
+      deadline = Math.min(
+        maximumDeadline,
+        Math.max(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS),
+      );
+      if (blankDialogRecoveryCount >= PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD) {
+        await reloadPhoneSignupEntryPage(page, deadline, logger);
+        blankDialogRecoveryCount = 0;
+      }
+      continue;
     }
 
     await delayWithPageStopCheck(
@@ -529,6 +568,255 @@ async function ensurePhoneSignupEntry(page: AutomationPage, timeoutMs: number, l
   throw new Error(`手机号优先注册入口不可达: ${page.url()}`);
 }
 
+async function waitForPhoneSignupHomepageReady(
+  page: AutomationPage,
+  deadline: number,
+  logger: RunLogger,
+): Promise<PhoneSignupHomepageReadiness | null> {
+  const readyDeadline = Math.min(
+    deadline,
+    Date.now() + PHONE_SIGNUP_HOMEPAGE_READY_WAIT_MS,
+  );
+  let stablePasses = 0;
+  let lastSignature = "";
+  let lastSnapshot: PhoneSignupHomepageReadiness | null = null;
+  let lastDiagnosticKey = "";
+  let loadStateUrl = "";
+  let loadStateConfirmed = false;
+
+  logger?.wait("手机号优先注册：等待首页资源与表单入口稳定", {
+    timeoutMs: Math.max(0, readyDeadline - Date.now()),
+    url: page.url(),
+    requiredStablePasses: PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES,
+  });
+
+  while (Date.now() < readyDeadline) {
+    await assertPageNotStopped(page);
+    const currentUrl = page.url();
+    if (currentUrl !== loadStateUrl) {
+      loadStateUrl = currentUrl;
+      loadStateConfirmed = false;
+      stablePasses = 0;
+      lastSignature = "";
+    }
+
+    if (await ensurePhoneSignupCloudflareCheckpoint(page, readyDeadline, logger, "PhoneSignup 首页资源")) {
+      // CF 放行可能会替换整棵 DOM；之前的可见控件不能沿用。
+      stablePasses = 0;
+      lastSignature = "";
+      loadStateUrl = "";
+      loadStateConfirmed = false;
+      continue;
+    }
+
+    if (!loadStateConfirmed && typeof page.waitForLoadState === "function") {
+      const loadWaitMs = Math.min(
+        PHONE_SIGNUP_HOMEPAGE_LOAD_WAIT_SLICE_MS,
+        Math.max(40, readyDeadline - Date.now()),
+      );
+      if (loadWaitMs > 0) {
+        loadStateConfirmed = await page.waitForLoadState("load", {
+          timeout: loadWaitMs,
+        }).then(() => true).catch(() => false);
+      }
+    }
+
+    const snapshot = await readPhoneSignupHomepageReadiness(page);
+    lastSnapshot = snapshot;
+    const signature = snapshot.signature;
+    if (snapshot.resourcesReady && snapshot.control !== "none" && signature) {
+      stablePasses = signature === lastSignature ? stablePasses + 1 : 1;
+      lastSignature = signature;
+      if (stablePasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES) {
+        logger?.success("手机号优先注册：首页资源与表单入口已稳定", {
+          url: snapshot.url,
+          control: snapshot.control,
+          controlText: snapshot.controlText,
+          readyState: snapshot.readyState,
+          pendingStylesheetCount: snapshot.pendingStylesheetCount,
+          pendingImageCount: snapshot.pendingImageCount,
+          stablePasses,
+        });
+        return snapshot;
+      }
+    } else {
+      stablePasses = 0;
+      lastSignature = "";
+    }
+
+    const diagnosticKey = [
+      snapshot.readyState,
+      snapshot.fontsLoaded ? "fonts-loaded" : "fonts-loading",
+      snapshot.pendingStylesheetCount,
+      snapshot.pendingImageCount,
+      snapshot.control,
+      snapshot.controlText,
+    ].join("|");
+    if (diagnosticKey !== lastDiagnosticKey) {
+      lastDiagnosticKey = diagnosticKey;
+      logger?.wait("手机号优先注册：首页仍在加载或入口仍在抖动", {
+        url: snapshot.url,
+        readyState: snapshot.readyState,
+        fontsLoaded: snapshot.fontsLoaded,
+        pendingStylesheetCount: snapshot.pendingStylesheetCount,
+        pendingImageCount: snapshot.pendingImageCount,
+        control: snapshot.control,
+        controlText: snapshot.controlText,
+        stablePasses,
+      });
+    }
+
+    await delayWithPageStopCheck(
+      page,
+      Math.min(
+        resolvePhoneSignupHomepageCheckIntervalMs(page),
+        Math.max(40, readyDeadline - Date.now()),
+      ),
+    );
+  }
+
+  logger?.warn("手机号优先注册：首页资源或表单入口未在独立等待窗口内稳定", {
+    url: page.url(),
+    timeoutMs: PHONE_SIGNUP_HOMEPAGE_READY_WAIT_MS,
+    lastSnapshot,
+  });
+  return null;
+}
+
+async function readPhoneSignupHomepageReadiness(
+  page: AutomationPage,
+): Promise<PhoneSignupHomepageReadiness> {
+  return page.evaluate((payload: {
+    phoneInputSelectors: string[];
+    phoneEntryPatterns: string[];
+    moreOptionsPatterns: string[];
+    signupPatterns: string[];
+  }): PhoneSignupHomepageReadiness => {
+    const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && style.opacity !== "0"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const isEnabled = (element: Element) => {
+      const target = element as HTMLButtonElement | HTMLInputElement | HTMLSelectElement;
+      return !target.disabled && normalize(target.getAttribute("aria-disabled")) !== "true";
+    };
+    const controlDescription = (element: Element, control: PhoneSignupHomepageControl) => {
+      const rect = element.getBoundingClientRect();
+      const text = normalize([
+        element.textContent,
+        element.getAttribute("aria-label"),
+        element.getAttribute("title"),
+      ].filter(Boolean).join(" "));
+      return {
+        control,
+        text,
+        signature: [
+          window.location.href,
+          control,
+          text,
+          Math.round(rect.left),
+          Math.round(rect.top),
+          Math.round(rect.width),
+          Math.round(rect.height),
+        ].join("|"),
+      };
+    };
+    const findInput = () => {
+      for (const selector of payload.phoneInputSelectors) {
+        const element = document.querySelector(selector);
+        if (element && isVisible(element) && isEnabled(element)) {
+          return controlDescription(element, "phone-input");
+        }
+      }
+      return null;
+    };
+    const findTextControl = (patterns: string[], control: Exclude<PhoneSignupHomepageControl, "phone-input" | "none">) => {
+      const normalizedPatterns = patterns.map(normalize).filter(Boolean);
+      const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label"))
+        .filter(element => isVisible(element) && isEnabled(element))
+        .map((element) => {
+          const text = normalize([
+            element.textContent,
+            element.getAttribute("aria-label"),
+            element.getAttribute("title"),
+          ].filter(Boolean).join(" "));
+          const matchedPattern = normalizedPatterns.find(pattern => text === pattern)
+            || normalizedPatterns.find(pattern => text.startsWith(`${pattern} `))
+            || normalizedPatterns.find(pattern => text.includes(pattern))
+            || "";
+          const action = normalize(element.getAttribute("data-mobile-auth-entry-action"));
+          const score = action === "signup" && normalizedPatterns.some(pattern => pattern.includes("sign up") || pattern.includes("注册"))
+            ? -100
+            : text === matchedPattern
+              ? 0
+              : text.startsWith(`${matchedPattern} `)
+                ? 10
+                : 20;
+          return { element, text, matchedPattern, score };
+        })
+        .filter(candidate => Boolean(candidate.matchedPattern))
+        .sort((left, right) => left.score - right.score);
+      return candidates[0] ? controlDescription(candidates[0].element, control) : null;
+    };
+
+    const input = findInput();
+    const phoneEntry = findTextControl(payload.phoneEntryPatterns, "phone-entry");
+    const moreOptions = findTextControl(payload.moreOptionsPatterns, "more-options");
+    const signupEntry = findTextControl(payload.signupPatterns, "signup-entry");
+    const selected = input || phoneEntry || moreOptions || signupEntry;
+    const readyState = String(document.readyState || "");
+    const fontsLoaded = !document.fonts || document.fonts.status === "loaded";
+    const pendingStylesheetCount = Array.from(document.querySelectorAll("link[rel~='stylesheet']"))
+      .filter((element) => {
+        const link = element as HTMLLinkElement;
+        if (link.disabled || (link.media && !window.matchMedia(link.media).matches)) {
+          return false;
+        }
+        return !link.sheet;
+      }).length;
+    const pendingImageCount = Array.from(document.images)
+      .filter((image) => image.getAttribute("loading")?.toLowerCase() !== "lazy" && !image.complete)
+      .length;
+    const resourcesReady = readyState === "complete"
+      && fontsLoaded
+      && pendingStylesheetCount === 0
+      && pendingImageCount === 0;
+    return {
+      url: window.location.href,
+      readyState,
+      fontsLoaded,
+      pendingStylesheetCount,
+      pendingImageCount,
+      resourcesReady,
+      control: selected?.control || "none",
+      controlText: selected?.text || "",
+      signature: selected?.signature || "",
+    };
+  }, {
+    phoneInputSelectors: PHONE_INPUT_SELECTORS,
+    phoneEntryPatterns: PHONE_ENTRY_TEXTS,
+    moreOptionsPatterns: MORE_OPTIONS_TEXTS,
+    signupPatterns: SIGNUP_TEXTS,
+  }).catch(() => ({
+    url: page.url(),
+    readyState: "",
+    fontsLoaded: false,
+    pendingStylesheetCount: Number.MAX_SAFE_INTEGER,
+    pendingImageCount: Number.MAX_SAFE_INTEGER,
+    resourcesReady: false,
+    control: "none" as const,
+    controlText: "",
+    signature: "",
+  }));
+}
+
 async function waitForPhoneEntryOption(
   page: AutomationPage,
   deadline: number,
@@ -536,16 +824,54 @@ async function waitForPhoneEntryOption(
 ): Promise<PhoneSignupEntryWaitResult> {
   const transitionDeadline = Math.min(deadline, Date.now() + PHONE_SIGNUP_PHONE_OPTION_WAIT_MS);
   let blankDialogObservedAt = 0;
+  let stablePhoneInputPasses = 0;
+  let stablePhoneEntryPasses = 0;
+  let lastPhoneEntrySignature = "";
   while (Date.now() < transitionDeadline) {
     await assertPageNotStopped(page);
     if (await ensurePhoneSignupCloudflareCheckpoint(page, transitionDeadline, logger, "PhoneSignup 手机号入口选项")) {
+      stablePhoneInputPasses = 0;
+      stablePhoneEntryPasses = 0;
+      lastPhoneEntrySignature = "";
       continue;
     }
     if (await hasVisibleSelector(page, PHONE_INPUT_SELECTORS)) {
-      return "ready";
+      stablePhoneInputPasses += 1;
+      if (stablePhoneInputPasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES) {
+        return "ready";
+      }
+    } else {
+      stablePhoneInputPasses = 0;
     }
-    if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
-      return "ready";
+
+    const phoneEntryTarget = await resolvePhoneSignupTextClickTarget(page, PHONE_ENTRY_TEXTS);
+    if (phoneEntryTarget) {
+      const signature = [
+        phoneEntryTarget.text,
+        Math.round(phoneEntryTarget.x),
+        Math.round(phoneEntryTarget.y),
+        Math.round(phoneEntryTarget.width),
+        Math.round(phoneEntryTarget.height),
+      ].join("|");
+      stablePhoneEntryPasses = signature === lastPhoneEntrySignature
+        ? stablePhoneEntryPasses + 1
+        : 1;
+      lastPhoneEntrySignature = signature;
+      if (stablePhoneEntryPasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES) {
+        if (await clickPhoneEntryOption(page, transitionDeadline, logger)) {
+          stablePhoneInputPasses = 1;
+          stablePhoneEntryPasses = 0;
+          lastPhoneEntrySignature = "";
+          blankDialogObservedAt = 0;
+          await delayWithPageStopCheck(page, resolvePhoneSignupHomepageCheckIntervalMs(page));
+          continue;
+        }
+        stablePhoneEntryPasses = 0;
+        lastPhoneEntrySignature = "";
+      }
+    } else {
+      stablePhoneEntryPasses = 0;
+      lastPhoneEntrySignature = "";
     }
 
     const blankDialogTarget = await resolveBlankPhoneSignupDialogCloseTarget(page);
@@ -570,11 +896,12 @@ async function waitForPhoneEntryOption(
       page,
       Math.min(
         PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS,
+        resolvePhoneSignupHomepageCheckIntervalMs(page),
         Math.max(40, transitionDeadline - Date.now()),
       ),
     );
   }
-  return await hasVisibleSelector(page, PHONE_INPUT_SELECTORS) ? "ready" : "not-ready";
+  return "not-ready";
 }
 
 async function resolveBlankPhoneSignupDialogCloseTarget(
@@ -739,7 +1066,7 @@ async function reloadPhoneSignupEntryPage(
   });
   try {
     await page.reload({
-      waitUntil: "domcontentloaded",
+      waitUntil: "load",
       timeout: timeoutMs,
     });
     await waitForPageSettled(page, timeoutMs, {
@@ -908,61 +1235,6 @@ async function syncPhoneSignupPhoneNumber(
   }, phoneInput).catch(() => false);
 }
 
-async function openPhoneSignupRetryPage({
-  page,
-  startUrl,
-  artifactsDir,
-  timeoutMs,
-  logger,
-  nextPhoneAttempt,
-}: {
-  page: AutomationPage;
-  startUrl: string;
-  artifactsDir: string;
-  timeoutMs: number;
-  logger: RunLogger;
-  nextPhoneAttempt: number;
-}): Promise<void> {
-  await assertPageNotStopped(page);
-  const activePage = typeof page.__getTargetPage === "function" ? page.__getTargetPage() : page;
-  const replaceTargetPage = page.__replaceTargetPage;
-  const browserContext = typeof activePage.context === "function" ? activePage.context() : null;
-
-  if (browserContext && typeof browserContext.newPage === "function" && typeof replaceTargetPage === "function") {
-    const nextPage = await browserContext.newPage() as AutomationPage;
-    await nextPage.bringToFront?.().catch(() => undefined);
-    await replaceTargetPage(nextPage);
-    logger?.warn("手机号优先注册：换号重试已切换到新标签页", {
-      nextPhoneAttempt,
-      url: startUrl,
-    });
-  } else {
-    logger?.warn("手机号优先注册：无法新建标签页，改用当前页换号重试", {
-      nextPhoneAttempt,
-      url: startUrl,
-    });
-  }
-
-  logger?.action("手机号优先注册：换号后重新打开起始页面", {
-    nextPhoneAttempt,
-    url: startUrl,
-  });
-  await page.goto(startUrl, {
-    waitUntil: "domcontentloaded",
-    timeout: timeoutMs,
-  });
-  await waitForCloudflareClear(page, timeoutMs, logger, "PhoneSignup 换号重试首页");
-  await waitForPageSettled(page, timeoutMs, {
-    timeoutMs: 5000,
-    postIdleDelayMs: resolveFlowDelayMs(page),
-  }).catch(() => undefined);
-  await saveScreenshot(page, artifactsDir, `01-opened-phone-retry-${nextPhoneAttempt}`).catch(() => undefined);
-  logger?.success("手机号优先注册：换号重试首页已打开", {
-    nextPhoneAttempt,
-    url: page.url(),
-  });
-}
-
 async function waitForPhonePasswordStep(
   page: AutomationPage,
   timeoutMs: number,
@@ -972,6 +1244,7 @@ async function waitForPhonePasswordStep(
   const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS);
   let nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
   let submitRetryAttempts = 0;
+  let loginPasswordStablePasses = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const pageError = await readPhoneSignupPageError(page);
@@ -980,8 +1253,23 @@ async function waitForPhonePasswordStep(
     }
     const currentUrl = page.url();
     if (currentUrl.includes("/log-in/password")) {
-      throw new Error(`手机号优先注册手机号已存在或进入登录密码页: ${currentUrl}`);
+      const currentPasswordVisible = await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS);
+      loginPasswordStablePasses = currentPasswordVisible
+        ? loginPasswordStablePasses + 1
+        : 0;
+      if (loginPasswordStablePasses === 1) {
+        logger?.wait("Cloudflare 放行后进入手机号登录密码页，等待稳定确认", {
+          requiredStablePasses: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES,
+          url: currentUrl,
+        });
+      }
+      if (loginPasswordStablePasses >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES) {
+        throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${currentUrl}`);
+      }
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      continue;
     }
+    loginPasswordStablePasses = 0;
     if (currentUrl.includes("/create-account/password") || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)) {
       return;
     }
@@ -1015,6 +1303,9 @@ async function waitForPhonePasswordStep(
   const finalPageError = await readPhoneSignupPageError(page);
   if (finalPageError.reason) {
     throw new Error(`手机号优先注册手机号提交失败: ${finalPageError.reason}: ${finalPageError.text}`);
+  }
+  if (page.url().includes("/log-in/password")) {
+    throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${page.url()}`);
   }
   throw new Error(`手机号提交后未进入创建密码页: ${page.url()}`);
 }
@@ -1228,6 +1519,8 @@ async function waitForPhoneSignupCompletion(page: AutomationPage, timeoutMs: num
     }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
+
+  throw new Error(`手机号优先注册完成页长时间未就绪: ${page.url()}`);
 }
 
 async function ensurePhoneSignupCloudflareCheckpoint(
@@ -1278,6 +1571,16 @@ async function handleRetryablePhoneSignupError({
   const pageError = await readPhoneSignupPageError(page).catch(() => ({ reason: "", text: "" }) as PhoneSignupPageError);
   const reason = pageError.reason || classifyPhoneSignupError(error);
   const phoneNumber = `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`;
+  if (smsCodeReceived) {
+    logger?.warn("手机号优先注册已收到短信验证码，保留手机号凭据并交由新浏览器登录恢复", {
+      activationId: lease.activationId,
+      phoneNumber,
+      message: errorMessage(error),
+      url: page.url(),
+    });
+    await broker.releaseAttempt().catch(() => undefined);
+    return false;
+  }
   const canRetryWithReplacement = allowPhoneReplacementRetry && !smsCodeReceived;
   const retryOrStopText = canRetryWithReplacement ? "准备换号重试" : "终止任务";
   const logReplacementRetry = (fallbackReason: string) => {
@@ -1665,13 +1968,74 @@ async function dismissCookieBanner(page: AutomationPage): Promise<boolean> {
   return clickByTextPatterns(page, COOKIE_BANNER_TEXTS);
 }
 
+async function resolvePhoneSignupTextClickTarget(
+  page: AutomationPage,
+  patterns: string[],
+): Promise<PhoneSignupTextClickTarget | null> {
+  return page.evaluate((patterns: string[]): PhoneSignupTextClickTarget | null => {
+    const normalizedPatterns = patterns
+      .map(pattern => String(pattern || "").replace(/\s+/g, " ").trim().toLowerCase())
+      .filter(Boolean);
+    const normalize = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const isVisible = (element: Element) => {
+      const target = element as HTMLElement;
+      const style = window.getComputedStyle(target);
+      const rect = target.getBoundingClientRect();
+      return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0"
+        && rect.width > 0 && rect.height > 0;
+    };
+    const isEnabled = (element: Element) => {
+      const target = element as HTMLButtonElement | HTMLInputElement;
+      return !target.disabled && normalize(element.getAttribute("aria-disabled")) !== "true";
+    };
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label"))
+      .filter(element => isVisible(element) && isEnabled(element))
+      .map((element) => {
+        const text = normalize([
+          element.textContent,
+          element.getAttribute("aria-label"),
+          element.getAttribute("title"),
+        ].filter(Boolean).join(" "));
+        const matchedPattern = normalizedPatterns.find(pattern => text === pattern)
+          || normalizedPatterns.find(pattern => text.startsWith(`${pattern} `))
+          || normalizedPatterns.find(pattern => text.includes(pattern))
+          || "";
+        const action = normalize(element.getAttribute("data-mobile-auth-entry-action"));
+        const score = action === "signup" && normalizedPatterns.some(pattern => pattern.includes("sign up") || pattern.includes("注册"))
+          ? -100
+          : text === matchedPattern
+            ? 0
+            : text.startsWith(`${matchedPattern} `)
+              ? 10
+              : 20;
+        return { element, text, matchedPattern, action, score: score + Math.min(text.length, 200) / 1000 };
+      })
+      .filter(candidate => Boolean(candidate.matchedPattern))
+      .sort((left, right) => left.score - right.score);
+    const selected = candidates[0];
+    if (!selected) {
+      return null;
+    }
+    const rect = selected.element.getBoundingClientRect();
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      width: rect.width,
+      height: rect.height,
+      text: selected.text,
+      action: selected.action,
+      tagName: selected.element.tagName.toLowerCase(),
+    };
+  }, patterns).catch(() => null);
+}
+
 async function clickByTextPatterns(
   page: AutomationPage,
   patterns: string[],
   logger?: RunLogger,
 ): Promise<boolean> {
   await assertPageNotStopped(page);
-  const clicked = await page.evaluate((patterns: string[]) => {
+  const target = await page.evaluate((patterns: string[]): PhoneSignupTextClickTarget | null => {
     const normalizedPatterns = patterns
       .map(pattern => String(pattern || "").replace(/\s+/g, " ").trim().toLowerCase())
       .filter(Boolean);
@@ -1687,31 +2051,91 @@ async function clickByTextPatterns(
       const ariaDisabled = normalize(element.getAttribute("aria-disabled"));
       return !target.disabled && ariaDisabled !== "true";
     };
-    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label, div, span"));
-    for (const element of candidates) {
-      if (!isVisible(element) || !isEnabled(element)) {
-        continue;
-      }
-      const text = normalize([
-        element.textContent,
-        element.getAttribute("aria-label"),
-        element.getAttribute("title"),
-      ].filter(Boolean).join(" "));
-      if (!text || !normalizedPatterns.some(pattern => text.includes(pattern))) {
-        continue;
-      }
-      const clickable = element.closest("button, a, [role='button'], [role='link'], label");
-      if (!clickable || !isVisible(clickable) || !isEnabled(clickable)) {
-        continue;
-      }
-      (clickable as HTMLElement).click();
-      return true;
+    const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label"))
+      .filter(element => isVisible(element) && isEnabled(element))
+      .map((element) => {
+        const text = normalize([
+          element.textContent,
+          element.getAttribute("aria-label"),
+          element.getAttribute("title"),
+        ].filter(Boolean).join(" "));
+        const matchedPattern = normalizedPatterns.find(pattern => text === pattern)
+          || normalizedPatterns.find(pattern => text.startsWith(`${pattern} `))
+          || normalizedPatterns.find(pattern => text.includes(pattern))
+          || "";
+        const action = normalize(element.getAttribute("data-mobile-auth-entry-action"));
+        const score = action === "signup" && normalizedPatterns.some(pattern => pattern.includes("sign up") || pattern.includes("注册"))
+          ? -100
+          : text === matchedPattern
+            ? 0
+            : text.startsWith(`${matchedPattern} `)
+              ? 10
+              : 20;
+        return {
+          element,
+          text,
+          matchedPattern,
+          action,
+          score: score + Math.min(text.length, 200) / 1000,
+        };
+      })
+      .filter(candidate => Boolean(candidate.matchedPattern))
+      .sort((left, right) => left.score - right.score);
+    const selected = candidates[0];
+    if (!selected) {
+      return null;
     }
+    const rect = selected.element.getBoundingClientRect();
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+      width: rect.width,
+      height: rect.height,
+      text: selected.text,
+      action: selected.action,
+      tagName: selected.element.tagName.toLowerCase(),
+    };
+  }, patterns).catch(() => null);
+  if (!target) {
     return false;
-  }, patterns).catch(() => false);
+  }
+
+  let clicked = false;
+  if (typeof page.mouse?.click === "function") {
+    try {
+      await page.mouse.click(target.x, target.y, {
+        delay: Math.max(20, Math.min(120, Math.round(resolveFlowDelayMs(page) / 2))),
+      });
+      clicked = true;
+    } catch (error) {
+      logger?.warn("手机号优先注册：可信鼠标点击页面入口失败，回退到 DOM click", {
+        message: errorMessage(error),
+        target,
+        url: page.url(),
+      });
+    }
+  }
+
+  if (!clicked) {
+    clicked = await page.evaluate((target: PhoneSignupTextClickTarget) => {
+      const candidates = Array.from(document.querySelectorAll("button, a, [role='button'], [role='link'], label"));
+      const element = candidates.find((candidate) => {
+        const rect = candidate.getBoundingClientRect();
+        return Math.abs((rect.left + rect.width / 2) - target.x) < 3
+          && Math.abs((rect.top + rect.height / 2) - target.y) < 3;
+      }) as HTMLElement | undefined;
+      if (!element) {
+        return false;
+      }
+      element.click();
+      return true;
+    }, target).catch(() => false);
+  }
+
   if (clicked) {
     logger?.info("手机号优先注册：点击页面入口", {
       patterns,
+      target,
       url: page.url(),
     });
     await waitForPageSettled(page, 5000, {
@@ -1836,6 +2260,13 @@ async function assertPageNotStopped(page: AutomationPage): Promise<void> {
   }
 }
 
+function resolvePhoneSignupHomepageCheckIntervalMs(page: AutomationPage): number {
+  return Math.min(
+    PHONE_SIGNUP_HOMEPAGE_READY_CHECK_INTERVAL_MS,
+    Math.max(40, resolveFlowDelayMs(page) * 2),
+  );
+}
+
 async function delayWithPageStopCheck(page: AutomationPage, timeoutMs: number): Promise<void> {
   const totalMs = Math.max(0, Number(timeoutMs) || 0);
   const chunkMs = Math.min(250, Math.max(50, totalMs || 50));
@@ -1864,6 +2295,7 @@ function normalizeText(value: unknown): string {
 }
 
 function rememberPhoneSignupCredential(context: AutomationIdentity, lease: ActivationLease): void {
+  context.oauthRestartReplayEligible = true;
   context.phoneSignupCredential = {
     phoneNumber: `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`,
     countryIso: lease.countryIso,
@@ -1887,9 +2319,18 @@ function errorMessage(error: unknown): string {
     : String(error || "");
 }
 
+function createPhoneSignupBrowserRestartError(cause: unknown): Error {
+  const error = new Error(errorMessage(cause) || "手机号优先注册需要重启浏览器后重试");
+  Object.assign(error, {
+    code: "phone_signup_browser_restart",
+  });
+  return error;
+}
+
 export const __test__ = {
   assertPhoneSignupSmsWaitActive,
   closeBlankPhoneSignupDialog,
+  clickByTextPatterns,
   clickSubmitExact,
   classifyPhoneSignupText,
   ensurePhoneSignupEntry,
@@ -1901,7 +2342,10 @@ export const __test__ = {
   isPhoneSignupOAuthContinuationUrl,
   maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
   rememberPhoneSignupCredential,
+  readPhoneSignupHomepageReadiness,
   resolveBlankPhoneSignupDialogCloseTarget,
   runChatgptPhoneSignupFlow,
+  waitForPhoneSignupHomepageReady,
+  waitForPhonePasswordStep,
   waitForPhoneSignupSmsCode,
 };

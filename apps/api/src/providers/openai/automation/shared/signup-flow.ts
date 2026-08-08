@@ -154,6 +154,7 @@ const SIGNUP_ENTRY_TYPE_TIMING = {
   preSettleMs: 300,
   postSettleMs: 500,
 };
+const SIGNUP_STARTUP_WAIT_MS = 90000;
 const SIGNUP_AUTHORIZE_TRANSITION_STABLE_MS = 30000;
 const SIGNUP_CLOUDFLARE_TRANSITION_WAIT_MS = 60000;
 const SIGNUP_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
@@ -206,10 +207,11 @@ export async function runSignupFlow({
     url: startUrl,
     scenario,
   });
-  await navigateWithRetry(page, startUrl, timeoutMs, logger, {
+  const startupTimeoutMs = resolveSignupStartupTimeoutMs(timeoutMs);
+  await navigateWithRetry(page, startUrl, startupTimeoutMs, logger, {
     allowBrowserRestartReplay: true,
   });
-  await waitForCloudflareClear(page, timeoutMs, logger, "Signup");
+  await waitForCloudflareClear(page, startupTimeoutMs, logger, "Signup");
   await saveScreenshot(page, artifactsDir, "01-opened");
   logger?.success("起始页面已打开", {
     url: page.url(),
@@ -230,7 +232,6 @@ export async function runSignupFlow({
       page,
       context,
       artifactsDir,
-      startUrl,
       timeoutMs,
       logger,
       stepResults,
@@ -2512,6 +2513,14 @@ function errorMessage(error: unknown): string {
     : String(error || "");
 }
 
+function resolveSignupStartupTimeoutMs(timeoutMs: number): number {
+  const normalizedTimeoutMs = Number(timeoutMs);
+  return Math.max(
+    SIGNUP_STARTUP_WAIT_MS,
+    Number.isFinite(normalizedTimeoutMs) && normalizedTimeoutMs > 0 ? normalizedTimeoutMs : 0,
+  );
+}
+
 export const __test__ = {
   clickSignupFormSubmit,
   clickSignupContinueSubmit,
@@ -2521,6 +2530,7 @@ export const __test__ = {
   ensureSignupEntryOpened,
   hasInvalidSignupOtpError,
   isSignupEmailVerifiedConfirmationPage,
+  resolveSignupStartupTimeoutMs,
   resolveExternalSignupAuthHost,
   runChatgptSignup,
   submitSignupOtpAndInlineProfile,

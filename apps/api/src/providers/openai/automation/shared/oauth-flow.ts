@@ -291,12 +291,25 @@ const OAUTH_OTP_LOGIN_TEXTS = [
 ];
 const OAUTH_PASSWORD_SWITCH_STABLE_PASSES = 3;
 const OAUTH_PASSWORD_OTP_SWITCH_MAX_ATTEMPTS = 3;
-const OAUTH_CLOUDFLARE_WAIT_MS = 60000;
+const OAUTH_CLOUDFLARE_WAIT_MS = 90000;
 const OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS = 90000;
 const OAUTH_OTP_SWITCH_TRANSITION_WAIT_MS = 90000;
 const OAUTH_CONSENT_SUBMISSION_WAIT_MS = 150000;
 const OAUTH_CONSENT_SUBMISSION_PROGRESS_LOG_MS = 15000;
 const OAUTH_PASSWORD_SUBMISSION_WAIT_MS = 90000;
+const OAUTH_PHONE_LOGIN_OPTION_RECLICK_MS = 5000;
+const ABOUT_YOU_PRESENCE_WAIT_MS = 90000;
+const OAUTH_EMAIL_BINDING_URL_MARKERS = [
+  "/add-email",
+  "/email-required",
+];
+const OAUTH_EMAIL_BINDING_TEXT_MARKERS = [
+  "email required",
+  "email address is required",
+  "you’ll be able to log in with this email",
+  "you'll be able to log in with this email",
+  "you will be able to log in with this email",
+];
 
 export async function completeAboutYou({
   page,
@@ -311,15 +324,48 @@ export async function completeAboutYou({
   timeoutMs: number;
   logger: RunLogger;
 }): Promise<Record<string, unknown>> {
-  const aboutYouPresent = await waitForAboutYouPresence(page, timeoutMs);
+  const initialUrl = page.url();
+  const initialPageType = inferPageTypeFromUrl(initialUrl);
+  if (initialPageType && initialPageType !== "about_you") {
+    logger?.info("AboutYou 已完成，跳过资料填写", {
+      url: initialUrl,
+      pageType: initialPageType,
+    });
+    return {
+      success: true,
+      skipped: true,
+      reason: "about-you-already-completed",
+      currentUrl: initialUrl,
+      continueUrl: initialUrl,
+      pageType: initialPageType,
+    };
+  }
+
+  const aboutYouPresent = await waitForAboutYouPresence(page, timeoutMs, logger);
   if (!aboutYouPresent) {
-    logger?.warn("未检测到 AboutYou 页面，跳过资料填写", {
-      url: page.url(),
+    const currentUrl = page.url();
+    const currentPageType = inferPageTypeFromUrl(currentUrl);
+    if (currentPageType && currentPageType !== "about_you") {
+      logger?.info("AboutYou 已完成，跳过资料填写", {
+        url: currentUrl,
+        pageType: currentPageType,
+      });
+      return {
+        success: true,
+        skipped: true,
+        reason: "about-you-already-completed",
+        currentUrl,
+        continueUrl: currentUrl,
+        pageType: currentPageType,
+      };
+    }
+    logger?.warn?.("未检测到 AboutYou 页面，跳过资料填写", {
+      url: currentUrl,
     });
     return {
       skipped: true,
       reason: "about-you-not-found",
-      url: page.url(),
+      url: currentUrl,
     };
   }
 
@@ -348,7 +394,7 @@ export async function completeAboutYou({
     };
   };
 
-  const aboutYouReady = await waitForAboutYouNameInputOrCompletion(page, timeoutMs);
+  const aboutYouReady = await waitForAboutYouNameInputOrCompletion(page, timeoutMs, logger);
   if (aboutYouReady.status === "completed") {
     logger?.info("AboutYou 已完成，跳过资料填写", {
       url: aboutYouReady.url,
@@ -521,7 +567,7 @@ export async function runOAuthFlow({
     await navigateWithRetry(oauthPage, oauthStart.authUrl, oauthTimeoutMs, logger, "OAuth");
     await oauthPage.bringToFront().catch(() => {});
     await waitForPageSettled(oauthPage, oauthTimeoutMs, {
-      timeoutMs: 5000,
+      timeoutMs: Math.min(15000, oauthTimeoutMs),
       postIdleDelayMs: resolveFlowDelayMs(oauthPage),
     });
     await ensureOAuthCloudflareCheckpoint(
@@ -565,19 +611,30 @@ export async function runOAuthFlow({
         continue;
       }
 
-      const next = await handleOAuthState({
-        state,
-        oauthPage,
-        oauthTimeoutMs,
-        artifactsDir,
-        context,
-        logger,
-        callbackState,
-        stepIndex,
-        runtimeBudget,
-        loginPreference,
-        consentPathFragment: oauthConfig.consentPathFragment,
-      });
+      let next: OAuthStateHandleResult;
+      try {
+        next = await handleOAuthState({
+          state,
+          oauthPage,
+          oauthTimeoutMs,
+          artifactsDir,
+          context,
+          logger,
+          callbackState,
+          stepIndex,
+          runtimeBudget,
+          loginPreference,
+          consentPathFragment: oauthConfig.consentPathFragment,
+        });
+      } catch (error) {
+        // 表单动作抛错时，页面可能已经跳到了 callback（包括 error callback）。
+        // 先捕获结果再离开当前窗口，避免把已提交邮箱当成可复用资源。
+        if (await captureOAuthCallbackAfterActionError(oauthPage, callbackState, 500)) {
+          next = { action: "break", stepIndex };
+        } else {
+          throw error;
+        }
+      }
       stepIndex = next.stepIndex;
       if (next.action === "break") {
         break;
@@ -605,6 +662,8 @@ export async function runOAuthFlow({
     if (!callbackState.callbackUrl) {
       throw new Error(`OAuth 流程未拿到 callback_url，当前页面: ${oauthPage.url()}`);
     }
+
+    commitOAuthMailboxBinding(context, logger, "oauth_callback");
 
     logger?.success("OAuth callback 已捕获", {
       callbackUrl: callbackState.callbackUrl,
@@ -655,6 +714,7 @@ type OAuthPageState =
   | "about_you"
   | "cloudflare"
   | "email"
+  | "email_binding"
   | "password"
   | "email_otp"
   | "consent"
@@ -721,6 +781,8 @@ async function handleOAuthState(params: OAuthStateHandlerParams & {
       return handleOAuthCloudflareState(shared);
     case "email":
       return handleOAuthEmailState(shared);
+    case "email_binding":
+      return handleOAuthEmailBindingState(shared);
     case "password":
       return handleOAuthPasswordEntryState(shared);
     case "email_otp":
@@ -1545,7 +1607,10 @@ function resolveOAuthPhoneCodeReadyTimeoutMs(oauthTimeoutMs: number): number {
 export const __test__ = {
   clickOAuthPhoneLoginOption,
   continueFromAboutYouCompletionPage,
+  commitOAuthMailboxBinding,
+  ensureOAuthPhoneLoginInput,
   handleOAuthAddPhoneState,
+  handleOAuthEmailBindingState,
   handleOAuthPhoneLoginState,
   resolveOAuthPhoneCodeReadyTimeoutMs,
   ensureOAuthSmsDeliveryChannel,
@@ -1652,15 +1717,22 @@ async function handleOAuthAccountDeactivatedState(params: OAuthStateHandlerParam
 }
 
 async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth AboutYou 填写", async () => {
-    await completeAboutYou({
-      page: params.oauthPage,
-      context: params.context,
-      artifactsDir: params.artifactsDir,
-      timeoutMs: params.oauthTimeoutMs,
-      logger: params.logger,
-    });
-  });
+  await retryAction(
+    params.oauthPage,
+    params.oauthTimeoutMs,
+    params.logger,
+    "OAuth AboutYou 填写",
+    async () => {
+      await completeAboutYou({
+        page: params.oauthPage,
+        context: params.context,
+        artifactsDir: params.artifactsDir,
+        timeoutMs: params.oauthTimeoutMs,
+        logger: params.logger,
+      });
+    },
+    { reloadOnFailure: params.loginPreference !== "phone-password" },
+  );
   const nextStepIndex = params.stepIndex + 1;
   await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-about-you-${nextStepIndex}`);
   return { action: "continue", stepIndex: nextStepIndex };
@@ -1745,22 +1817,85 @@ async function handleOAuthEmailState(params: OAuthStateHandlerParams): Promise<O
   return { action: "continue", stepIndex: nextStepIndex };
 }
 
+async function handleOAuthEmailBindingState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  const email = String(params.context.email || "").trim();
+  if (!email) {
+    throw new Error("OAuth 绑定邮箱缺少邮箱地址");
+  }
+
+  await retryAction(
+    params.oauthPage,
+    params.oauthTimeoutMs,
+    params.logger,
+    "OAuth 绑定邮箱输入",
+    async () => {
+      await fillFirstVisibleSelector(
+        params.oauthPage,
+        OAUTH_EMAIL_SELECTORS,
+        email,
+        params.oauthTimeoutMs,
+      );
+      params.context.mailVerificationRequestedAtMs = Date.now();
+      await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+    },
+    { reloadOnFailure: false },
+  );
+
+  const nextStepIndex = params.stepIndex + 1;
+  const nextState = await waitForOAuthEmailSubmissionTransition(
+    params.oauthPage,
+    params.consentPathFragment,
+    params.oauthTimeoutMs,
+    params.logger,
+    { initialState: "email_binding" },
+  );
+  await saveScreenshot(params.oauthPage, params.artifactsDir, `11-oauth-email-binding-${nextStepIndex}`);
+
+  if (nextState === "password") {
+    const advancedStepIndex = await handleOAuthPasswordState({
+      oauthPage: params.oauthPage,
+      oauthTimeoutMs: params.oauthTimeoutMs,
+      artifactsDir: params.artifactsDir,
+      logger: params.logger,
+      stepIndex: nextStepIndex,
+      runtimeBudget: params.runtimeBudget,
+      context: params.context,
+      loginPreference: params.loginPreference,
+      consentPathFragment: params.consentPathFragment,
+    });
+    return { action: "continue", stepIndex: advancedStepIndex };
+  }
+
+  if (!["email_otp", "consent", "callback", "about_you", "add_phone"].includes(nextState)) {
+    throw new Error(`OAuth 绑定邮箱提交后未进入验证码页: ${params.oauthPage.url()}`);
+  }
+
+  return { action: "continue", stepIndex: nextStepIndex };
+}
+
 async function handleOAuthPhoneLoginState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   const credential = params.context.phoneSignupCredential;
   if (!credential?.phoneNumber) {
     throw new Error("OAuth 会话恢复缺少手机号注册凭据，无法使用手机号重新登录");
   }
 
-  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 手机号登录", async () => {
-    await ensureOAuthPhoneLoginInput(params.oauthPage, params.oauthTimeoutMs, params.logger);
-    await fillOAuthPhoneNumber(
-      params.oauthPage,
-      resolveOAuthPhoneInput(credential.phoneNumber, credential),
-      params.oauthTimeoutMs,
-      params.logger,
-    );
-    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-  });
+  await retryAction(
+    params.oauthPage,
+    params.oauthTimeoutMs,
+    params.logger,
+    "OAuth 手机号登录",
+    async () => {
+      await ensureOAuthPhoneLoginInput(params.oauthPage, params.oauthTimeoutMs, params.logger);
+      await fillOAuthPhoneNumber(
+        params.oauthPage,
+        resolveOAuthPhoneInput(credential.phoneNumber, credential),
+        params.oauthTimeoutMs,
+        params.logger,
+      );
+      await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+    },
+    { reloadOnFailure: false },
+  );
 
   const nextStepIndex = params.stepIndex + 1;
   const nextState = await waitForOAuthEmailSubmissionTransition(
@@ -1786,7 +1921,7 @@ async function handleOAuthPhoneLoginState(params: OAuthStateHandlerParams): Prom
     return { action: "continue", stepIndex: advancedStepIndex };
   }
 
-  if (["callback", "consent", "about_you", "add_phone"].includes(nextState)) {
+  if (["callback", "consent", "about_you", "add_phone", "email_binding"].includes(nextState)) {
     return { action: "continue", stepIndex: nextStepIndex };
   }
 
@@ -1815,10 +1950,18 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
     page: params.oauthPage,
     timeoutMs: MAIL_VERIFICATION_TIMEOUT_MS,
   });
-  await retryAction(params.oauthPage, params.oauthTimeoutMs, params.logger, "OAuth 验证码输入", async () => {
-    await fillFirstVisibleSelector(params.oauthPage, OAUTH_CODE_SELECTORS, code, params.oauthTimeoutMs);
-    await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
-  });
+  await retryAction(
+    params.oauthPage,
+    params.oauthTimeoutMs,
+    params.logger,
+    "OAuth 验证码输入",
+    async () => {
+      await fillFirstVisibleSelector(params.oauthPage, OAUTH_CODE_SELECTORS, code, params.oauthTimeoutMs);
+      await submitPrimaryAction(params.oauthPage, params.oauthTimeoutMs);
+    },
+    { reloadOnFailure: false },
+  );
+  commitOAuthMailboxBinding(params.context, params.logger, "oauth_email_otp_submitted");
   await waitForOAuthOtpSubmissionTransition(
     params.oauthPage,
     params.consentPathFragment,
@@ -1830,7 +1973,7 @@ async function handleOAuthEmailOtpState(params: OAuthStateHandlerParams): Promis
 }
 
 async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
-  const attempts = 3;
+  const attempts = 1;
   let lastError: unknown = null;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -1871,14 +2014,11 @@ async function handleOAuthConsentState(params: OAuthStateHandlerParams): Promise
       if (cloudflareCleared) {
         continue;
       }
-      params.logger?.warn("OAuth 操作失败，准备重试", {
+      params.logger?.warn("OAuth 授权确认失败，交由新浏览器恢复", {
         step: "OAuth 授权确认",
         attempt,
         message: errorMessage(error),
       });
-      if (attempt < attempts) {
-        await safeReload(params.oauthPage, params.oauthTimeoutMs, params.logger);
-      }
     }
   }
 
@@ -1960,10 +2100,17 @@ async function handleOAuthPasswordState(params: {
     logger?.info("OAuth 会话恢复：手机号已确认，开始输入密码", {
       url: oauthPage.url(),
     });
-    await retryAction(oauthPage, oauthTimeoutMs, logger, "OAuth 手机号密码登录", async () => {
-      await fillFirstVisibleSelector(oauthPage, OAUTH_PASSWORD_SELECTORS, password, oauthTimeoutMs);
-      await submitPrimaryAction(oauthPage, oauthTimeoutMs);
-    });
+    await retryAction(
+      oauthPage,
+      oauthTimeoutMs,
+      logger,
+      "OAuth 手机号密码登录",
+      async () => {
+        await fillFirstVisibleSelector(oauthPage, OAUTH_PASSWORD_SELECTORS, password, oauthTimeoutMs);
+        await submitPrimaryAction(oauthPage, oauthTimeoutMs);
+      },
+      { reloadOnFailure: false },
+    );
     await waitForOAuthPasswordSubmissionTransition(
       oauthPage,
       params.consentPathFragment || DEFAULT_OAUTH_CONSENT_URL_FRAGMENT,
@@ -2034,9 +2181,14 @@ async function waitForOAuthPasswordSubmissionTransition(
       throw new Error(`OAuth 手机号登录被导向创建账号密码页: ${currentUrl}`);
     }
 
+    const pageText = await readOAuthPageText(page);
+    if (isOAuthEmailBindingPage(currentUrl, pageText)) {
+      return;
+    }
+
     const passwordVisible = await hasVisibleSelector(page, OAUTH_PASSWORD_SELECTORS, probeTimeoutMs);
     if (
-      containsCallbackCode(currentUrl)
+      containsCallbackResult(currentUrl)
       || currentUrl.includes(consentPathFragment)
       || currentUrl.includes("/about-you")
       || currentUrl.includes("/add-phone")
@@ -2047,7 +2199,6 @@ async function waitForOAuthPasswordSubmissionTransition(
       return;
     }
 
-    const pageText = await readOAuthPageText(page);
     if (OAUTH_PASSWORD_LOGIN_ERROR_PATTERNS.some(pattern => pageText.includes(pattern))) {
       throw new Error(`OAuth 手机号密码登录失败: ${summarizeDiagnosticText(pageText)}`);
     }
@@ -2164,7 +2315,7 @@ export async function detectOAuthPageState(
   const cloudflareActive = await isCloudflareChallengePage(page);
   const cloudflareUrl = isCloudflareChallengeUrl(url);
 
-  if (containsCallbackCode(url)) {
+  if (containsCallbackResult(url)) {
     return "callback";
   }
 
@@ -2210,6 +2361,10 @@ export async function detectOAuthPageState(
 
   if (hasEmailOtp) {
     return "email_otp";
+  }
+
+  if (isOAuthEmailBindingPage(url, pageText)) {
+    return "email_binding";
   }
 
   if (isOAuthAuthorizeUrl(url, oauth)) {
@@ -2270,7 +2425,7 @@ export async function waitForOAuthOtpSubmissionTransition(
     const currentUrl = String(page.url?.() || "").trim();
 
     if (
-      containsCallbackCode(currentUrl)
+      containsCallbackResult(currentUrl)
       || currentUrl.includes(consentPathFragment)
       || currentUrl.includes("/about-you")
       || currentUrl.includes("/add-phone")
@@ -2345,7 +2500,7 @@ async function waitForOAuthPhoneOtpSubmissionTransition(
     const currentUrl = String(page.url?.() || "").trim();
 
     if (
-      containsCallbackCode(currentUrl)
+      containsCallbackResult(currentUrl)
       || currentUrl.includes(consentPathFragment)
       || currentUrl.includes("/about-you")
       || (!currentUrl.includes("/add-phone") && !currentUrl.includes("/phone-verification"))
@@ -2615,6 +2770,7 @@ async function reloadOAuthAddPhonePage(page: AutomationPage, timeoutMs: number, 
 
 type OAuthEmailSubmissionState =
   | "email"
+  | "email_binding"
   | "password"
   | "email_otp"
   | "consent"
@@ -2628,6 +2784,7 @@ export async function waitForOAuthEmailSubmissionTransition(
   consentPathFragment: string,
   timeoutMs: number,
   logger?: RunLogger,
+  options: { initialState?: "email" | "email_binding" } = {},
 ): Promise<OAuthEmailSubmissionState> {
   const deadline = Date.now() + Math.min(timeoutMs, OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS);
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
@@ -2637,7 +2794,7 @@ export async function waitForOAuthEmailSubmissionTransition(
     await assertOAuthSessionValid(page);
     const currentUrl = String(page.url?.() || "").trim();
 
-    if (containsCallbackCode(currentUrl)) {
+    if (containsCallbackResult(currentUrl)) {
       return "callback";
     }
     if (currentUrl.includes(consentPathFragment)) {
@@ -2648,6 +2805,10 @@ export async function waitForOAuthEmailSubmissionTransition(
     }
     if (currentUrl.includes("/add-phone")) {
       return "add_phone";
+    }
+    const pageText = await readOAuthPageText(page);
+    if (options.initialState !== "email_binding" && isOAuthEmailBindingPage(currentUrl, pageText)) {
+      return "email_binding";
     }
     if (currentUrl.includes("/log-in/password")) {
       return "password";
@@ -2768,15 +2929,8 @@ async function ensureOAuthPhoneLoginInput(
   const waitMs = Math.min(timeoutMs, OAUTH_EMAIL_SUBMISSION_TRANSITION_WAIT_MS);
   const deadline = Date.now() + waitMs;
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
-
-  if (await hasVisibleSelector(page, OAUTH_PHONE_SELECTORS, probeTimeoutMs)) {
-    return;
-  }
-
-  const clicked = await clickOAuthPhoneLoginOption(page, logger);
-  if (!clicked) {
-    throw new Error("OAuth 登录页未找到使用电话号码继续入口");
-  }
+  let phoneLoginOptionClicked = false;
+  let lastPhoneLoginOptionClickAt = 0;
 
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -2787,10 +2941,24 @@ async function ensureOAuthPhoneLoginInput(
     if (await waitForOAuthTransientChallenge(page, deadline, logger, "OAuth 手机号登录入口")) {
       continue;
     }
+
+    const now = Date.now();
+    if (
+      !phoneLoginOptionClicked
+      || now - lastPhoneLoginOptionClickAt >= OAUTH_PHONE_LOGIN_OPTION_RECLICK_MS
+    ) {
+      const clicked = await clickOAuthPhoneLoginOption(page, logger);
+      if (clicked) {
+        phoneLoginOptionClicked = true;
+        lastPhoneLoginOptionClickAt = Date.now();
+      }
+    }
     await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
   }
 
-  throw new Error("OAuth 点击使用电话号码继续后未出现手机号输入框");
+  throw new Error(phoneLoginOptionClicked
+    ? "OAuth 点击使用电话号码继续后未出现手机号输入框"
+    : `OAuth 登录页未在 ${waitMs}ms 内找到使用电话号码继续入口`);
 }
 
 async function clickOAuthPhoneLoginOption(page: AutomationPage, logger?: RunLogger): Promise<boolean> {
@@ -2882,6 +3050,16 @@ async function isOAuthEmailOtpPage(page: AutomationPage, probeTimeoutMs: number)
     (pageText.includes("检查您的收件箱") || pageText.includes("check your inbox"))
     && (pageText.includes("验证码") || pageText.includes("code"))
   );
+}
+
+function isOAuthEmailBindingPage(url: string, pageText: string): boolean {
+  const normalizedUrl = String(url || "").trim().toLowerCase();
+  if (OAUTH_EMAIL_BINDING_URL_MARKERS.some(marker => normalizedUrl.includes(marker))) {
+    return true;
+  }
+
+  const normalizedText = String(pageText || "").replace(/\s+/g, " ").trim().toLowerCase();
+  return OAUTH_EMAIL_BINDING_TEXT_MARKERS.some(marker => normalizedText.includes(marker));
 }
 
 async function hasReadyEmailOtpSwitch(page: AutomationPage): Promise<boolean> {
@@ -3490,6 +3668,18 @@ async function waitForAboutYouCompletion(
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const currentUrl = page.url();
+    const pageType = inferPageTypeFromUrl(currentUrl);
+    if (pageType && pageType !== "about_you") {
+      return {
+        success: true,
+        skipped: true,
+        reason: "about-you-already-completed",
+        currentUrl,
+        continueUrl: currentUrl,
+        pageType,
+      };
+    }
+    await assertAboutYouPageHealthy(page, logger);
 
     if (!extendedForCreateAccount && createAccountState.status === 200) {
       deadline = Math.max(deadline, Date.now() + 45000);
@@ -3524,6 +3714,10 @@ async function waitForAboutYouCompletion(
       };
     }
 
+    if (createAccountState.error) {
+      throw new Error(createAccountState.error);
+    }
+
     const pageText = await readPageInnerText(page, 1000);
     if (isOpenAIUserAlreadyExistsError(pageText)) {
       logger?.warn("AboutYou 页面提示邮箱已存在，按已有账号继续 OAuth", {
@@ -3538,7 +3732,7 @@ async function waitForAboutYouCompletion(
       };
     }
 
-    if (containsCallbackCode(currentUrl) || currentUrl.includes(DEFAULT_OAUTH_CONSENT_URL_FRAGMENT)) {
+    if (containsCallbackResult(currentUrl) || currentUrl.includes(DEFAULT_OAUTH_CONSENT_URL_FRAGMENT)) {
       return {
         success: true,
         currentUrl,
@@ -3605,6 +3799,31 @@ function isOpenAIUserAlreadyExistsError(value: string): boolean {
 async function readPageInnerText(page: AutomationPage, maxLength: number): Promise<string> {
   return page.evaluate((limit: number) => String(document.body?.innerText || "").slice(0, limit), maxLength)
     .catch(() => "");
+}
+
+async function assertAboutYouPageHealthy(page: AutomationPage, logger?: RunLogger): Promise<void> {
+  const currentUrl = String(page.url?.() || "").trim();
+  const title = String(await page.title?.().catch(() => "") || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const pageText = await readOAuthPageText(page);
+  const diagnosticText = `${title}\n${pageText}`;
+  const explicitErrorPage = [
+    "route error",
+    "invalid content type",
+    "oops, an error occurred",
+    "gateway time-out",
+    "gateway timeout",
+    "the web server reported a gateway time-out error",
+  ].some(marker => diagnosticText.includes(marker));
+  if (!explicitErrorPage) {
+    return;
+  }
+
+  const diagnostic = summarizeDiagnosticText(pageText, 260);
+  logger?.warn?.("AboutYou 检测到 OpenAI 错误页，立即交由新浏览器恢复", {
+    url: currentUrl,
+    body: diagnostic,
+  });
+  throw new Error(`OpenAI 页面异常: ${diagnostic || currentUrl}`);
 }
 
 async function exchangeCodeForTokens({
@@ -3795,9 +4014,25 @@ function captureCallbackCandidate(state: { callbackUrl: string }, candidate: str
     return;
   }
 
-  if (containsCallbackCode(value)) {
+  if (containsCallbackResult(value)) {
     state.callbackUrl = value;
   }
+}
+
+function commitOAuthMailboxBinding(
+  context: AutomationIdentity,
+  logger: RunLogger,
+  stage: "oauth_email_otp_submitted" | "oauth_callback",
+): void {
+  if (context.mailboxBindingCommitted) {
+    return;
+  }
+
+  context.mailboxBindingCommitted = true;
+  logger?.warn("邮箱绑定已进入不可逆阶段，后续失败不再复用该邮箱", {
+    stage,
+    email: context.mailboxAccount?.email || context.email || "",
+  });
 }
 
 export async function captureOAuthCallbackAfterActionError(
@@ -3891,9 +4126,23 @@ function parseJwtPayload(token: string): JsonObject {
   }
 }
 
-function containsCallbackCode(value: string): boolean {
+function containsCallbackResult(value: string): boolean {
   const text = String(value || "").trim();
-  return text.includes("code=") && text.includes("state=");
+  if (!text) {
+    return false;
+  }
+
+  try {
+    const parsed = parseCallbackUrl(text);
+    const normalizedText = text.toLowerCase();
+    const callbackLocation = normalizedText.includes("/auth/callback")
+      || text.startsWith("?")
+      || (!text.includes("://") && (normalizedText.includes("state=") || normalizedText.includes("error=") || normalizedText.includes("code=")));
+    return callbackLocation
+      && Boolean(parsed.code || parsed.error);
+  } catch (error) {
+    return false;
+  }
 }
 
 function inferPageTypeFromUrl(url: string): string {
@@ -3907,7 +4156,10 @@ function inferPageTypeFromUrl(url: string): string {
   if (value.includes("/add-phone")) {
     return "add_phone";
   }
-  if (containsCallbackCode(value)) {
+  if (OAUTH_EMAIL_BINDING_URL_MARKERS.some(marker => value.toLowerCase().includes(marker))) {
+    return "email_binding";
+  }
+  if (containsCallbackResult(value)) {
     return "oauth_callback";
   }
   if (isChatGptAppCompletionUrl(value)) {
@@ -4124,11 +4376,16 @@ async function continueFromAboutYouCompletionPage(
   return false;
 }
 
-async function waitForAboutYouNameInputOrCompletion(page: AutomationPage, timeoutMs: number): Promise<AboutYouNameInputReadiness> {
+async function waitForAboutYouNameInputOrCompletion(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<AboutYouNameInputReadiness> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const currentUrl = page.url();
+    await assertAboutYouPageHealthy(page, logger);
     const pageType = inferPageTypeFromUrl(currentUrl);
     if (pageType && pageType !== "about_you") {
       return { status: "completed", url: currentUrl, pageType };
@@ -4148,6 +4405,7 @@ async function waitForAboutYouNameInputOrCompletion(page: AutomationPage, timeou
   }
 
   const currentUrl = page.url();
+  await assertAboutYouPageHealthy(page, logger);
   const pageType = inferPageTypeFromUrl(currentUrl);
   if (pageType && pageType !== "about_you") {
     return { status: "completed", url: currentUrl, pageType };
@@ -4723,12 +4981,25 @@ async function readFirstInputValue(page: AutomationPage, selectors: string[]): P
   }, selectors).catch(() => "");
 }
 
-async function waitForAboutYouPresence(page: AutomationPage, timeoutMs: number): Promise<boolean> {
-  const deadline = Date.now() + Math.min(timeoutMs, 15000);
+async function waitForAboutYouPresence(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger?: RunLogger,
+): Promise<boolean> {
+  const waitMs = timeoutMs >= 5000
+    ? Math.min(Math.max(timeoutMs, ABOUT_YOU_PRESENCE_WAIT_MS), ABOUT_YOU_PRESENCE_WAIT_MS)
+    : timeoutMs;
+  const deadline = Date.now() + waitMs;
   const probeTimeoutMs = resolveStateProbeTimeoutMs(page);
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
-    if (page.url().includes("/about-you")) {
+    const currentUrl = page.url();
+    const pageType = inferPageTypeFromUrl(currentUrl);
+    if (pageType && pageType !== "about_you") {
+      return false;
+    }
+    await assertAboutYouPageHealthy(page, logger);
+    if (currentUrl.includes("/about-you")) {
       return true;
     }
     if (await hasVisibleSelector(page, NAME_SELECTORS, probeTimeoutMs)) {
@@ -4740,7 +5011,9 @@ async function waitForAboutYouPresence(page: AutomationPage, timeoutMs: number):
 }
 
 async function isStillOnAboutYou(page: AutomationPage): Promise<boolean> {
-  if (page.url().includes("/about-you")) {
+  const currentUrl = page.url();
+  await assertAboutYouPageHealthy(page);
+  if (currentUrl.includes("/about-you")) {
     return true;
   }
   return hasVisibleSelector(page, NAME_SELECTORS, resolveStateProbeTimeoutMs(page));
@@ -5025,6 +5298,7 @@ async function retryAction(
   logger: RunLogger,
   label: string,
   execute: () => Promise<void>,
+  options: { reloadOnFailure?: boolean } = {},
 ): Promise<void> {
   const attempts = 3;
   let lastError: unknown = null;
@@ -5059,7 +5333,7 @@ async function retryAction(
           error: errorMessage(error),
         },
       }).catch(() => undefined);
-      if (attempt < attempts) {
+      if (attempt < attempts && options.reloadOnFailure !== false) {
         await safeReload(page, timeoutMs, logger);
       }
     }

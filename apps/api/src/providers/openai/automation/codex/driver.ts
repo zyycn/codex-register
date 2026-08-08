@@ -60,10 +60,10 @@ export const openAiCodexDriver: AutomationSourceDriver = {
   },
 
   canReplay(error, context) {
-    if (!context.identity.oauthRestartReplayEligible) {
-      return null;
+    if (context.identity.oauthRestartReplayEligible && context.identity.phoneSignupCredential?.phoneNumber) {
+      return isOAuthBrowserRestartReplayableError(error) ? "oauth-restart" : null;
     }
-    return isOAuthSessionRestartReplayableError(error) ? "oauth-restart" : null;
+    return isOpenAiBrowserRestartReplayableError(error) ? "browser-restart" : null;
   },
 
   async run(context: AutomationSourceDriverContext): Promise<AutomationSourceRunOutcome> {
@@ -102,13 +102,47 @@ export const openAiCodexDriver: AutomationSourceDriver = {
   },
 };
 
-function isOAuthSessionRestartReplayableError(error: Error): boolean {
+function isOAuthBrowserRestartReplayableError(error: Error): boolean {
   const message = String(error?.message || "").trim();
   if (!message) {
     return false;
   }
-  return message.includes("invalid_state")
-    || message.includes("会话已失效")
-    || message.includes("OAuth callback state 不匹配")
-    || message.includes("OAuth callback 返回错误: invalid_state");
+
+  const normalized = message.toLowerCase();
+  const terminalMarkers = [
+    "account_deactivated",
+    "账号已被停用",
+    "账户已被删除或停用",
+    "phone_max_usage_exceeded",
+    "phone_number_in_use",
+    "unsupported_country",
+    "不支持的国家",
+    "任务已停止",
+    "任务运行超过最大时长",
+  ];
+  return !terminalMarkers.some(marker => normalized.includes(marker.toLowerCase()));
+}
+
+function isOpenAiBrowserRestartReplayableError(error: Error): boolean {
+  const message = String(error?.message || "").trim().toLowerCase();
+  if (!message) {
+    return false;
+  }
+
+  const code = String((error as Error & { code?: unknown })?.code || "").trim().toLowerCase();
+  if (code === "phone_signup_browser_restart") {
+    return true;
+  }
+
+  return [
+    "手机号优先注册入口不可达",
+    "cloudflare 人机验证未在",
+    "route error",
+    "invalid content type",
+    "oops, an error occurred",
+    "openai 页面异常",
+    "oauth 登录页未找到使用电话号码继续入口",
+    "oauth 点击使用电话号码继续后未出现手机号输入框",
+    "oauth 手机号提交后未进入密码页",
+  ].some(marker => message.includes(marker.toLowerCase()));
 }

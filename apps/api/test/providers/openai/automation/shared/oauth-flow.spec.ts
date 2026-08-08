@@ -14,6 +14,7 @@ jest.mock("../../../../../src/registration/automation/browser.utils", () => ({
       || url.includes("__cf_chl")
       || url.includes("cf_chl_");
   }),
+  isOpenAiErrorPage: jest.fn(async () => false),
   recordPageSnapshot: jest.fn(async () => undefined),
   resolveFlowDelayMs: jest.fn(() => 1),
   runGuardedPageAction: jest.fn(async (_page: unknown, _timeoutMs: number, execute: () => Promise<void>) => execute()),
@@ -532,6 +533,37 @@ describe("detectOAuthPageState", () => {
     ).resolves.toBe("password");
   });
 
+  it("detects the post-phone Email required page as an email-binding step", async () => {
+    const page = buildPage("https://auth.openai.com/add-email", ["input[name='email']", "button[type='submit']"], {
+      evaluateResult: "Email required You’ll be able to log in with this email.",
+    });
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("email_binding");
+  });
+
+  it("recognizes callback error results immediately", async () => {
+    const callbackUrl = "http://localhost:1455/auth/callback?error=access_denied&error_description=consent_verifier%20has%20already%20been%20used&state=test-state";
+    const page = buildPage(callbackUrl, [], { evaluateResult: "" });
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("callback");
+  });
+
   it("detects unsupported-country OAuth pages", async () => {
     const page = buildPage("https://auth.openai.com/oauth/authorize?foo=bar", [], {
       evaluateResult: "{\"error\":{\"code\":\"unsupported_country_region_territory\",\"message\":\"Country, region, or territory not supported\"}}",
@@ -592,7 +624,7 @@ describe("ensureOAuthCloudflareCheckpoint", () => {
 
     expect(mockedWaitForCloudflareClear).toHaveBeenCalledWith(
       page,
-      60_000,
+      90_000,
       logger,
       "OAuth 邮箱步骤前",
     );
@@ -1824,6 +1856,50 @@ describe("OAuth phone login recovery", () => {
     ).resolves.toBe(true);
 
     expect(mouseClick).toHaveBeenCalledWith(796, 670, expect.objectContaining({ delay: expect.any(Number) }));
+  });
+
+  it("waits and retries when the phone-login option renders late", async () => {
+    let phoneInputVisible = false;
+    let optionProbeCount = 0;
+    const mouseClick = jest.fn(async () => {
+      phoneInputVisible = true;
+    });
+    const page = {
+      __flowDelayMs: 1,
+      mouse: { click: mouseClick },
+      url: jest.fn(() => "https://auth.openai.com/log-in"),
+      evaluate: jest.fn(async (_fn: unknown, patterns?: string[]) => {
+        if (!Array.isArray(patterns)) {
+          return "";
+        }
+        optionProbeCount += 1;
+        if (optionProbeCount < 2) {
+          return null;
+        }
+        return {
+          x: 796,
+          y: 670,
+          text: "continue with phone",
+        };
+      }),
+      $: jest.fn(async (selector: string) => {
+        if (!phoneInputVisible || selector !== "input[name='phone_number']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
+
+    await expect(
+      oauthFlowTestExports.ensureOAuthPhoneLoginInput(asOAuthPage(page), 1500),
+    ).resolves.toBeUndefined();
+
+    expect(optionProbeCount).toBeGreaterThanOrEqual(2);
+    expect(mouseClick).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -4904,8 +4980,45 @@ describe("about-you checkbox handling", () => {
 });
 
 describe("waitForAboutYouCompletion", () => {
+  it("fails immediately on the AboutYou Route Error page", async () => {
+    const page = buildPage("https://auth.openai.com/about-you", [], {
+      evaluateResult: "Oops, an error occurred! Route Error (400 Invalid content type: text/html; charset=UTF-8)",
+    });
+
+    await expect(
+      oauthFlowTestExports.waitForAboutYouNameInputOrCompletion(asOAuthPage(page), 1000),
+    ).rejects.toThrow("OpenAI 页面异常");
+  });
+
   it("waits for the name input while still on about-you", async () => {
     const page = buildPage("https://auth.openai.com/about-you", ["input[name='name']"]);
+
+    await expect(
+      oauthFlowTestExports.waitForAboutYouNameInputOrCompletion(asOAuthPage(page), 1000),
+    ).resolves.toEqual({
+      status: "input",
+      selector: "input[name='name']",
+    });
+  });
+
+  it("does not treat ordinary help text containing error and try again as an error shell", async () => {
+    const page = {
+      url: jest.fn(() => "https://auth.openai.com/about-you"),
+      title: jest.fn(async () => "Tell us about you - OpenAI"),
+      evaluate: jest.fn(async (fn: unknown) => String(fn).includes("document.body?.innerText")
+        ? "If you see a validation error, correct the field and try again."
+        : null),
+      $: jest.fn(async (selector: string) => {
+        if (selector !== "input[name='name']") {
+          return null;
+        }
+        return {
+          boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 20 }),
+          isVisible: async () => true,
+          dispose: async () => undefined,
+        };
+      }),
+    };
 
     await expect(
       oauthFlowTestExports.waitForAboutYouNameInputOrCompletion(asOAuthPage(page), 1000),
@@ -4960,6 +5073,51 @@ describe("waitForAboutYouCompletion", () => {
       pageType: "chatgpt",
     });
     expect(page.on).not.toHaveBeenCalled();
+  });
+
+  it("skips AboutYou immediately when phone signup already completed on ChatGPT", async () => {
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => "https://chatgpt.com/"),
+      $: jest.fn(async () => null),
+      on: jest.fn(),
+      off: jest.fn(),
+    };
+    const logger = {
+      info: jest.fn(),
+      warn: jest.fn(),
+    };
+
+    await expect(completeAboutYou({
+      page: asOAuthPage(page),
+      context: {
+        email: "test@example.com",
+        password: "secret",
+        firstName: "Heather",
+        lastName: "Murray",
+        name: "Heather Murray",
+        age: "24",
+        birthdate: "2002-01-16",
+      },
+      artifactsDir: "/tmp",
+      timeoutMs: 90000,
+      logger: logger as never,
+    })).resolves.toEqual({
+      success: true,
+      skipped: true,
+      reason: "about-you-already-completed",
+      currentUrl: "https://chatgpt.com/",
+      continueUrl: "https://chatgpt.com/",
+      pageType: "chatgpt",
+    });
+
+    expect(page.$).not.toHaveBeenCalled();
+    expect(page.on).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith("AboutYou 已完成，跳过资料填写", {
+      url: "https://chatgpt.com/",
+      pageType: "chatgpt",
+    });
   });
 
   it("clicks the about-you ready-page continuation and retries when the first click stalls", async () => {
@@ -5112,6 +5270,22 @@ describe("waitForAboutYouCompletion", () => {
 });
 
 describe("captureOAuthCallbackAfterActionError", () => {
+  it("commits the mailbox binding only once after an irreversible OAuth step", () => {
+    const context = {
+      email: "binding@example.com",
+      mailboxBindingCommitted: false,
+    } as any;
+    const logger = {
+      warn: jest.fn(),
+    };
+
+    oauthFlowTestExports.commitOAuthMailboxBinding(context, logger as never, "oauth_email_otp_submitted");
+    oauthFlowTestExports.commitOAuthMailboxBinding(context, logger as never, "oauth_callback");
+
+    expect(context.mailboxBindingCommitted).toBe(true);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
   it("treats a consent click error as success once the page has already reached the callback url", async () => {
     const state = {
       callbackUrl: "",
