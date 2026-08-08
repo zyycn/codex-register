@@ -20,6 +20,8 @@ import {
 import type { AutomationIdentity, AutomationPage, RunLogger } from "../../../../registration/automation/automation.types";
 
 const PHONE_SIGNUP_MAX_PHONE_ATTEMPTS = 3;
+const PHONE_SIGNUP_BROWSER_RESTART_CODE = "phone_signup_browser_restart";
+const PHONE_SIGNUP_PHONE_REPLACEMENT_RESTART_CODE = "phone_signup_phone_replacement_restart";
 const PHONE_SIGNUP_FIRST_SMS_CODE_WAIT_TIMEOUT_MS = 180000;
 const PHONE_SIGNUP_SMS_CODE_WAIT_TIMEOUT_MS = 240000;
 const PHONE_SIGNUP_SMS_CODE_RESEND_INTERVAL_MS = 60000;
@@ -145,6 +147,8 @@ const PHONE_ACCOUNT_EXISTS_PATTERNS = [
   "an account linked to this phone number already exists",
   "an account already exists for this phone number",
   "incorrect phone number or password",
+  "we've found a passkey or security key for your account",
+  "continue with passkey",
   "与此电话号码相关联的账户已存在",
   "与此手机号相关联的账户已存在",
   "与该电话号码相关联的账户已存在",
@@ -237,6 +241,8 @@ type PhoneSignupPageError = {
   text: string;
 };
 
+type PhoneSignupRetryAction = "restart-reuse-current-phone" | "restart-with-new-phone";
+
 type PhoneSignupSubmitTarget = {
   x: number;
   y: number;
@@ -318,6 +324,10 @@ export async function runChatgptPhoneSignupFlow({
 
   let lastError: unknown = null;
   for (let phoneAttempt = 1; phoneAttempt <= PHONE_SIGNUP_MAX_PHONE_ATTEMPTS; phoneAttempt += 1) {
+    const effectivePhoneAttempt = Math.max(
+      1,
+      Math.floor(Number(context.phoneSignupReplacementReplayCount || 0)) + phoneAttempt,
+    );
     await ensurePhoneSignupEntry(page, timeoutMs, logger);
     await waitForPageSettled(page, timeoutMs, {
       timeoutMs: Math.min(1500, timeoutMs),
@@ -329,10 +339,10 @@ export async function runChatgptPhoneSignupFlow({
       logger,
       "PhoneSignup 入口页提交前",
     );
-    stepResults.push(createStepResult(page, `open-phone-signup-entry-${phoneAttempt}`, "navigate", false));
-    await saveScreenshot(page, artifactsDir, phoneAttempt === 1
+    stepResults.push(createStepResult(page, `open-phone-signup-entry-${effectivePhoneAttempt}`, "navigate", false));
+    await saveScreenshot(page, artifactsDir, effectivePhoneAttempt === 1
       ? "02-phone-signup-entry"
-      : `02-phone-signup-entry-retry-${phoneAttempt}`);
+      : `02-phone-signup-entry-retry-${effectivePhoneAttempt}`);
 
     const lease = await acquirePhoneSignupLease(context);
     if (context.runId && context.email) {
@@ -357,7 +367,7 @@ export async function runChatgptPhoneSignupFlow({
         isNewActivation: lease.isNewActivation,
         requestedAnotherSms: lease.requestedAnotherSms,
         round: lease.round,
-        phoneAttempt,
+        phoneAttempt: effectivePhoneAttempt,
         maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
       });
 
@@ -382,13 +392,13 @@ export async function runChatgptPhoneSignupFlow({
           PHONE_INPUT_SELECTORS,
         );
       });
-      await saveScreenshot(page, artifactsDir, `03-phone-submitted-${phoneAttempt}`);
+      await saveScreenshot(page, artifactsDir, `03-phone-submitted-${effectivePhoneAttempt}`);
 
       await fillPasswordAndSubmit(page, context.password, timeoutMs, logger);
       stepResults.push(createStepResult(page, "fill-password", "type", false));
       stepResults.push(createStepResult(page, "submit-password-step", "click", false));
       await waitForPhoneCodeReadyAfterPassword(page, timeoutMs, logger);
-      await saveScreenshot(page, artifactsDir, `04-phone-password-${phoneAttempt}`);
+      await saveScreenshot(page, artifactsDir, `04-phone-password-${effectivePhoneAttempt}`);
 
       const verification = await waitForPhoneSignupSmsCode({
         page,
@@ -430,7 +440,7 @@ export async function runChatgptPhoneSignupFlow({
       }
 
       phoneCodeAccepted = true;
-      await saveScreenshot(page, artifactsDir, `05-phone-code-${phoneAttempt}`);
+      await saveScreenshot(page, artifactsDir, `05-phone-code-${effectivePhoneAttempt}`);
 
       await completeAboutYou({
         page,
@@ -440,7 +450,7 @@ export async function runChatgptPhoneSignupFlow({
         logger,
       });
       await waitForPhoneSignupCompletion(page, timeoutMs, logger);
-      await saveScreenshot(page, artifactsDir, `06-phone-signup-complete-${phoneAttempt}`);
+      await saveScreenshot(page, artifactsDir, `06-phone-signup-complete-${effectivePhoneAttempt}`);
       logger?.success("手机号优先注册阶段已完成", {
         url: page.url(),
         activationId: lease.activationId,
@@ -453,20 +463,21 @@ export async function runChatgptPhoneSignupFlow({
         throw error;
       }
 
-      await recordPhoneSignupFailureEvidence(page, artifactsDir, phoneAttempt, error).catch(() => undefined);
+      await recordPhoneSignupFailureEvidence(page, artifactsDir, effectivePhoneAttempt, error).catch(() => undefined);
 
-      if (await handleRetryablePhoneSignupError({
+      const retryAction = await handleRetryablePhoneSignupError({
         page,
         context,
         lease,
         error,
         smsCodeReceived,
-        allowPhoneReplacementRetry: !smsCodeReceived && phoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
+        allowPhoneReplacementRetry: !smsCodeReceived && effectivePhoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
         logger,
-      })) {
+      });
+      if (retryAction) {
         // 认证页异常后销毁整个浏览器；是否复用当前号码由错误处理器决定。
         // 同一 context 继续点会把下一次请求带进半成品 session。
-        throw createPhoneSignupBrowserRestartError(error);
+        throw createPhoneSignupBrowserRestartError(error, retryAction);
       }
 
       throw error;
@@ -1712,10 +1723,14 @@ async function handleRetryablePhoneSignupError({
   smsCodeReceived: boolean;
   allowPhoneReplacementRetry?: boolean;
   logger: RunLogger;
-}): Promise<boolean> {
+}): Promise<PhoneSignupRetryAction | null> {
   const broker = context.smsActivationBroker;
   if (!broker) {
-    return false;
+    return null;
+  }
+  if (isPhoneSignupStopError(error)) {
+    reservePhoneSignupActivation(context, lease);
+    return null;
   }
 
   const pageError = await readPhoneSignupPageError(page).catch(() => ({ reason: "", text: "" }) as PhoneSignupPageError);
@@ -1729,15 +1744,17 @@ async function handleRetryablePhoneSignupError({
       url: page.url(),
     });
     await broker.releaseAttempt().catch(() => undefined);
-    return false;
+    return null;
   }
   const canRetryWithReplacement = allowPhoneReplacementRetry && !smsCodeReceived;
-  const retryOrStopText = canRetryWithReplacement ? "准备换号重试" : "终止任务";
+  const retryOrStopText = canRetryWithReplacement
+    ? "准备换号重试"
+    : `已达到 ${PHONE_SIGNUP_MAX_PHONE_ATTEMPTS} 个号码尝试上限，终止任务`;
   const logReplacementRetry = (fallbackReason: string) => {
     if (!canRetryWithReplacement) {
       return;
     }
-    logger?.warn("手机号优先注册验证码获取前失败，准备换号并新标签重试", {
+    logger?.warn("手机号优先注册验证码获取前失败，准备重启浏览器并换号重试", {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       reason: reason || fallbackReason,
@@ -1753,7 +1770,7 @@ async function handleRetryablePhoneSignupError({
       retryAfterSeconds: error.retryAfterSeconds,
     });
     preservePhoneSignupActivationForBrowserReplay(context, lease, "sms_resend_cooldown", logger);
-    return true;
+    return "restart-reuse-current-phone";
   }
 
   if (error instanceof SmsCodeSendNotStartedError) {
@@ -1763,7 +1780,7 @@ async function handleRetryablePhoneSignupError({
       message: errorMessage(error),
     });
     preservePhoneSignupActivationForBrowserReplay(context, lease, "sms_code_send_not_started", logger);
-    return true;
+    return "restart-reuse-current-phone";
   }
 
   if (!smsCodeReceived && isSmsWaitTimeoutError(error)) {
@@ -1774,7 +1791,7 @@ async function handleRetryablePhoneSignupError({
     });
     await broker.discardAndCancelCurrentActivation("phone_signup_sms_timeout").catch(() => undefined);
     logReplacementRetry("phone_signup_sms_timeout");
-    return canRetryWithReplacement;
+    return canRetryWithReplacement ? "restart-with-new-phone" : null;
   }
 
   if (reason === "phone_account_already_exists") {
@@ -1791,7 +1808,7 @@ async function handleRetryablePhoneSignupError({
       await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
     }
     logReplacementRetry(reason);
-    return canRetryWithReplacement;
+    return canRetryWithReplacement ? "restart-with-new-phone" : null;
   }
 
   if (reason === "phone_signup_route_error") {
@@ -1804,7 +1821,7 @@ async function handleRetryablePhoneSignupError({
       url: page.url(),
     });
     preservePhoneSignupActivationForBrowserReplay(context, lease, reason, logger);
-    return true;
+    return "restart-reuse-current-phone";
   }
 
   if (isReplacementReason(reason)) {
@@ -1817,7 +1834,7 @@ async function handleRetryablePhoneSignupError({
     });
     await discardPhoneSignupActivationForReason(broker, reason);
     logReplacementRetry(reason);
-    return canRetryWithReplacement;
+    return canRetryWithReplacement ? "restart-with-new-phone" : null;
   }
 
   logger?.warn("手机号优先注册遇到非短信超时页面错误，保留当前号码并重启浏览器", {
@@ -1833,7 +1850,18 @@ async function handleRetryablePhoneSignupError({
     reason || "phone_signup_failed",
     logger,
   );
-  return true;
+  return "restart-reuse-current-phone";
+}
+
+function reservePhoneSignupActivation(
+  context: AutomationIdentity,
+  lease: ActivationLease,
+): void {
+  context.reservedSmsActivation = {
+    ...lease,
+    isNewActivation: false,
+    reusedExisting: true,
+  };
 }
 
 function preservePhoneSignupActivationForBrowserReplay(
@@ -1842,11 +1870,7 @@ function preservePhoneSignupActivationForBrowserReplay(
   reason: string,
   logger: RunLogger,
 ): void {
-  context.reservedSmsActivation = {
-    ...lease,
-    isNewActivation: false,
-    reusedExisting: true,
-  };
+  reservePhoneSignupActivation(context, lease);
   logger?.info("浏览器重放将保留当前 SMS attempt 并复用 activation，不重新申请手机号", {
     activationId: lease.activationId,
     phoneNumber: `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`,
@@ -1879,9 +1903,18 @@ function classifyPhoneSignupError(error: unknown): PhoneSignupPageErrorReason {
 async function readPhoneSignupPageError(page: AutomationPage): Promise<PhoneSignupPageError> {
   const text = await readPageText(page, 1600).catch(() => "");
   return {
-    reason: classifyPhoneSignupText(text),
+    reason: isPhoneSignupExistingAccountChallengeUrl(page.url())
+      ? "phone_account_already_exists"
+      : classifyPhoneSignupText(text),
     text: String(text || "").replace(/\s+/g, " ").trim(),
   };
+}
+
+function isPhoneSignupExistingAccountChallengeUrl(value: string): boolean {
+  const url = normalizeText(value);
+  return url.includes("/auth_challenge/passkey")
+    || url.includes("/auth_challenge/security-key")
+    || url.includes("/auth_challenge/webauthn");
 }
 
 function classifyPhoneSignupText(value: string): PhoneSignupPageErrorReason {
@@ -1937,6 +1970,12 @@ function isSmsWaitTimeoutError(error: unknown): boolean {
     "sms verification code timeout",
     "sms code wait timeout",
   ].some(marker => message.includes(normalizeText(marker)));
+}
+
+function isPhoneSignupStopError(error: unknown): boolean {
+  const message = normalizeText(errorMessage(error));
+  return message === "任务已停止"
+    || message.includes("任务运行超过最大时长");
 }
 
 async function clickSubmitExact(
@@ -2518,10 +2557,15 @@ function errorMessage(error: unknown): string {
     : String(error || "");
 }
 
-function createPhoneSignupBrowserRestartError(cause: unknown): Error {
+function createPhoneSignupBrowserRestartError(
+  cause: unknown,
+  retryAction: PhoneSignupRetryAction,
+): Error {
   const error = new Error(errorMessage(cause) || "手机号优先注册需要重启浏览器后重试");
   Object.assign(error, {
-    code: "phone_signup_browser_restart",
+    code: retryAction === "restart-with-new-phone"
+      ? PHONE_SIGNUP_PHONE_REPLACEMENT_RESTART_CODE
+      : PHONE_SIGNUP_BROWSER_RESTART_CODE,
   });
   return error;
 }
@@ -2536,6 +2580,7 @@ export const __test__ = {
   ensurePhoneSignupCloudflareCheckpoint,
   handleRetryablePhoneSignupError,
   isPhoneSignupSubmitText,
+  isPhoneSignupExistingAccountChallengeUrl,
   isReplacementReason,
   isPhoneSignupCompletionUrl,
   isPhoneSignupOAuthContinuationUrl,

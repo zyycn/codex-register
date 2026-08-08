@@ -116,12 +116,14 @@ export async function runBrowserSessionStage(params: {
   let browserLaunchAttempt = 0;
   let browserLaunchRetryCount = 0;
   let browserRestartReplayCount = 0;
+  let phoneReplacementRestartReplayCount = 0;
   let oauthRestartReplayCount = 0;
   let sourceReplayMode: AutomationSourceReplayMode | undefined;
   let lastBrowserReplayReason = "";
   let onStartNotified = false;
   const maxBrowserLaunchRetries = 1;
   const maxBrowserRestartReplays = sourceMode === "oauth-only" ? 0 : 2;
+  const maxPhoneReplacementRestartReplays = 2;
   const maxOAuthRestartReplays = 1;
 
   while (true) {
@@ -458,41 +460,61 @@ export async function runBrowserSessionStage(params: {
       const shouldReplayOAuthFlow = sourceReplay === "oauth-restart"
         && oauthRestartReplayCount < maxOAuthRestartReplays
         && !keepBrowserOpenFromConfig;
+      const shouldReplayPhoneReplacementFlow = sourceReplay === "phone-replacement-restart"
+        && phoneReplacementRestartReplayCount < maxPhoneReplacementRestartReplays
+        && !keepBrowserOpenFromConfig;
       const shouldReplaySourceFlow = sourceReplay === "browser-restart"
         && browserRestartReplayCount < maxBrowserRestartReplays
         && !keepBrowserOpenFromConfig;
 
-      if (shouldReplayStartupFlow || shouldReplaySourceFlow) {
-        browserRestartReplayCount += 1;
+      if (shouldReplayStartupFlow || shouldReplaySourceFlow || shouldReplayPhoneReplacementFlow) {
+        const replayCount = shouldReplayPhoneReplacementFlow
+          ? ++phoneReplacementRestartReplayCount
+          : ++browserRestartReplayCount;
+        if (shouldReplayPhoneReplacementFlow) {
+          identity.phoneSignupReplacementReplayCount = phoneReplacementRestartReplayCount;
+        }
         replayStartupFlow = true;
         sourceReplayMode = undefined;
-        lastBrowserReplayReason = shouldReplaySourceFlow
-          ? "source-browser-restart-replay"
-          : "startup-navigation-replay";
+        lastBrowserReplayReason = shouldReplayPhoneReplacementFlow
+          ? "phone-replacement-replay"
+          : shouldReplaySourceFlow
+            ? "source-browser-restart-replay"
+            : "startup-navigation-replay";
         keepBrowserOpenForDebug = false;
-        artifactState.browserRestartReplayCount = browserRestartReplayCount;
+        if (shouldReplayPhoneReplacementFlow) {
+          artifactState.phoneReplacementRestartReplayCount = phoneReplacementRestartReplayCount;
+        } else {
+          artifactState.browserRestartReplayCount = browserRestartReplayCount;
+        }
         artifactState.logs = logger.entries;
-        logger.warn(shouldReplaySourceFlow
-          ? "OpenAI 页面状态异常，准备重启浏览器后整段重放"
-          : "起始页面打开失败，准备重启浏览器后整段重放", {
+        logger.warn(shouldReplayPhoneReplacementFlow
+          ? "当前手机号不可用于注册，准备重启浏览器并换号重试"
+          : shouldReplaySourceFlow
+            ? "OpenAI 页面状态异常，准备重启浏览器后整段重放"
+            : "起始页面打开失败，准备重启浏览器后整段重放", {
           startUrl: resolveStartUrl(config, sourceDriver),
           launchAttempt: browserLaunchAttempt,
-          replayCount: browserRestartReplayCount,
+          replayCount,
           message: error.message,
         });
         await recordPageSnapshot(page, {
-          label: shouldReplaySourceFlow
-            ? "source-replay-before-restart"
-            : "startup-replay-before-restart",
+          label: shouldReplayPhoneReplacementFlow
+            ? "phone-replacement-before-restart"
+            : shouldReplaySourceFlow
+              ? "source-replay-before-restart"
+              : "startup-replay-before-restart",
           level: "warn",
           emoji: "♻️",
-          message: shouldReplaySourceFlow
-            ? "OpenAI 页面状态异常，准备重启浏览器整段重放"
-            : "起始页面恢复失败，准备重启浏览器整段重放",
+          message: shouldReplayPhoneReplacementFlow
+            ? "当前手机号不可用于注册，准备重启浏览器并换号"
+            : shouldReplaySourceFlow
+              ? "OpenAI 页面状态异常，准备重启浏览器整段重放"
+              : "起始页面恢复失败，准备重启浏览器整段重放",
           meta: {
             error: error.message,
             launchAttempt: browserLaunchAttempt,
-            replayCount: browserRestartReplayCount,
+            replayCount,
           },
         }).catch(() => {});
         writeRunRecord(artifactsDir, { ...artifactState, logs: logger.entries });

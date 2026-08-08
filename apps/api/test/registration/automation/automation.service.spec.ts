@@ -1435,6 +1435,108 @@ describe("AutomationService.runOnce", () => {
     expect(releaseInbox).toHaveBeenCalledWith(mailboxAccount);
   });
 
+  it("keeps phone replacement restarts independent from ordinary browser replay budget", async () => {
+    const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
+    const config = buildConfig(baseDir);
+    config.signupScenario = "chatgpt-phone-first";
+    const onBrowserStateChange = jest.fn();
+    const pages = Array.from({ length: 5 }, (_, index) => ({
+      url: () => index === 4
+        ? "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup"
+        : "https://chatgpt.com/",
+      close: jest.fn().mockResolvedValue(undefined),
+    }));
+    const browserContexts = Array.from({ length: 5 }, () => ({
+      close: jest.fn().mockResolvedValue(undefined),
+    }));
+    let launchIndex = 0;
+    const browserService = {
+      launch: jest.fn().mockImplementation(async (_config: AutomationConfig, session: any) => {
+        const index = launchIndex;
+        launchIndex += 1;
+        return {
+          browserContext: browserContexts[index],
+          page: pages[index],
+          artifactsDir: session.artifactsDir,
+          runId: session.runId,
+          browserInfo: {
+            browserVersion: "test",
+            actualExecutablePath: "mock",
+            debugPort: 9222 + index * 2,
+          },
+        };
+      }),
+      saveScreenshot: jest.fn().mockResolvedValue(null),
+      waitForPageSettled: jest.fn().mockResolvedValue(undefined),
+      saveActiveScreenshot: jest.fn().mockResolvedValue(null),
+    };
+    const observedReplacementCounts: Array<number | undefined> = [];
+    let signupCall = 0;
+    const runSignupFlowSpy = jest.spyOn(signupFlow, "runSignupFlow").mockImplementation(async (params: any) => {
+      observedReplacementCounts.push(params.context.phoneSignupReplacementReplayCount);
+      signupCall += 1;
+      if (signupCall <= 2) {
+        throw Object.assign(new Error("当前手机号已有账号，需要换号"), {
+          code: "phone_signup_phone_replacement_restart",
+        });
+      }
+      if (signupCall <= 4) {
+        throw Object.assign(new Error("OpenAI 页面异常，需要复用当前手机号重放"), {
+          code: "phone_signup_browser_restart",
+        });
+      }
+      return {
+        finalUrl: "https://auth.openai.com/api/accounts/authorize?screen_hint=login_or_signup",
+        stepResults: [
+          {
+            name: "submit-phone",
+            action: "click",
+            url: "https://auth.openai.com/api/accounts/authorize",
+            skipped: false,
+          },
+        ],
+      } as any;
+    });
+    jest.spyOn(oauthFlow, "completeAboutYou").mockResolvedValue({
+      skipped: true,
+      reason: "about-you-not-found",
+    } as any);
+    jest.spyOn(oauthFlow, "runOAuthFlow").mockResolvedValue({
+      callbackUrl: "https://chatgpt.com/",
+      tokens: {
+        accessToken: "access",
+        refreshToken: "refresh",
+        idToken: "id",
+        expiresIn: 3600,
+        accountId: "acc",
+      },
+    } as any);
+
+    const service = createService({ browserService });
+    const result = await service.runOnce({
+      config,
+      oauthOnly: false,
+      onBrowserStateChange,
+    });
+
+    expect(result.status).toBe("completed");
+    expect(browserService.launch).toHaveBeenCalledTimes(5);
+    expect(runSignupFlowSpy).toHaveBeenCalledTimes(5);
+    expect(observedReplacementCounts).toEqual([undefined, 1, 2, 2, 2]);
+    expect(onBrowserStateChange.mock.calls.map(([event]) => event.reason)).toEqual([
+      "phone-replacement-replay",
+      "phone-replacement-replay",
+      "source-browser-restart-replay",
+      "source-browser-restart-replay",
+    ]);
+    for (const browserContext of browserContexts.slice(0, -1)) {
+      expect(browserContext.close).toHaveBeenCalledTimes(1);
+    }
+    for (const page of pages.slice(0, -1)) {
+      expect(page.close).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("restarts browser once and replays signup flow after replayable startup failure", async () => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "automation-"));
     const config = buildConfig(baseDir);

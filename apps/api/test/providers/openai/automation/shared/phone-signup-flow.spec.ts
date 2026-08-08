@@ -35,6 +35,10 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.classifyPhoneSignupText("phone_max_usage_exceeded")).toBe("phone_max_usage_exceeded");
     expect(phoneSignupTestExports.classifyPhoneSignupText("与此电话号码相关联的账户已存在")).toBe("phone_account_already_exists");
     expect(phoneSignupTestExports.classifyPhoneSignupText("Incorrect phone number or password")).toBe("phone_account_already_exists");
+    expect(phoneSignupTestExports.classifyPhoneSignupText("We've found a passkey or security key for your account")).toBe("phone_account_already_exists");
+    expect(phoneSignupTestExports.isPhoneSignupExistingAccountChallengeUrl(
+      "https://auth.openai.com/auth_challenge/passkey",
+    )).toBe(true);
     expect(phoneSignupTestExports.classifyPhoneSignupText("invalid phone number")).toBe("phone_number_invalid");
     expect(phoneSignupTestExports.classifyPhoneSignupText("无法向此电话号码发送文本消息")).toBe("phone_code_send_unavailable");
     expect(phoneSignupTestExports.classifyPhoneSignupText("cannot send a code to this phone number")).toBe("phone_code_send_unavailable");
@@ -81,6 +85,21 @@ describe("phone signup flow", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("rejects a passkey challenge immediately so the next browser can use a new phone", async () => {
+    const page = {
+      url: jest.fn().mockReturnValue("https://auth.openai.com/auth_challenge/passkey"),
+      evaluate: jest.fn().mockResolvedValue(""),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      15000,
+      logger,
+    )).rejects.toThrow("phone_account_already_exists");
+
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
   });
 
   it("classifies a stable login-password page as an existing phone account", async () => {
@@ -660,7 +679,7 @@ describe("phone signup flow", () => {
       error: new Error("waiting for sms timeout"),
       smsCodeReceived: false,
       logger,
-    })).resolves.toBe(false);
+    })).resolves.toBeNull();
 
     expect(phoneSignupTestExports.maxPhoneAttempts).toBe(3);
     expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_sms_timeout");
@@ -696,7 +715,7 @@ describe("phone signup flow", () => {
       smsCodeReceived: false,
       allowPhoneReplacementRetry: true,
       logger,
-    })).resolves.toBe(true);
+    })).resolves.toBe("restart-reuse-current-phone");
 
     expect(context.reservedSmsActivation).toEqual(expect.objectContaining({
       activationId: "act-4",
@@ -733,7 +752,7 @@ describe("phone signup flow", () => {
       smsCodeReceived: true,
       allowPhoneReplacementRetry: true,
       logger,
-    })).resolves.toBe(false);
+    })).resolves.toBeNull();
 
     expect(broker.releaseAttempt).toHaveBeenCalledTimes(1);
     expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
@@ -762,9 +781,135 @@ describe("phone signup flow", () => {
       error: new Error("手机号优先注册短信等待期间页面失败"),
       smsCodeReceived: false,
       logger,
-    })).resolves.toBe(false);
+    })).resolves.toBeNull();
 
     expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_code_send_unavailable");
+  });
+
+  it("replaces a phone immediately when OpenAI routes to a passkey challenge", async () => {
+    const broker = {
+      blockCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+    };
+    const localLogger = {
+      ...logger,
+      warn: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      evaluate: jest.fn().mockResolvedValue(""),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/auth_challenge/passkey"),
+    };
+
+    await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
+      page: page as any,
+      context: { smsActivationBroker: broker } as any,
+      lease: {
+        activationId: "act-passkey",
+        phoneNumber: "14172605845",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+      error: new Error("手机号提交后进入账号安全验证"),
+      smsCodeReceived: false,
+      allowPhoneReplacementRetry: true,
+      logger: localLogger,
+    })).resolves.toBe("restart-with-new-phone");
+
+    expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_account_already_exists");
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
+    expect(localLogger.warn).toHaveBeenCalledWith(
+      "手机号优先注册验证码获取前失败，准备重启浏览器并换号重试",
+      expect.objectContaining({
+        activationId: "act-passkey",
+        reason: "phone_account_already_exists",
+      }),
+    );
+  });
+
+  it("stops after the third existing-account phone without claiming another replacement", async () => {
+    const broker = {
+      blockCurrentActivation: jest.fn().mockResolvedValue(undefined),
+    };
+    const warn = jest.fn();
+    const localLogger = {
+      ...logger,
+      warn,
+    } as unknown as RunLogger;
+    const page = {
+      evaluate: jest.fn().mockResolvedValue("Enter your password Phone number"),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/log-in/password"),
+    };
+
+    await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
+      page: page as any,
+      context: { smsActivationBroker: broker } as any,
+      lease: {
+        activationId: "act-third",
+        phoneNumber: "14172605846",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+      error: new Error("phone_account_already_exists"),
+      smsCodeReceived: false,
+      allowPhoneReplacementRetry: false,
+      logger: localLogger,
+    })).resolves.toBeNull();
+
+    expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_account_already_exists");
+    expect(localLogger.warn).toHaveBeenCalledWith(
+      "手机号优先注册判定该手机号已有账号，已达到 3 个号码尝试上限，终止任务",
+      expect.objectContaining({ activationId: "act-third" }),
+    );
+    expect(warn.mock.calls.map(call => call[0])).not.toContain(
+      "手机号优先注册验证码获取前失败，准备重启浏览器并换号重试",
+    );
+  });
+
+  it("preserves the activation silently when the run is stopped", async () => {
+    const broker = {
+      releaseAttempt: jest.fn().mockResolvedValue(undefined),
+      discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+    };
+    const context = { smsActivationBroker: broker } as any;
+    const localLogger = {
+      ...logger,
+      warn: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      evaluate: jest.fn().mockResolvedValue(""),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/contact-verification"),
+    };
+
+    await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
+      page: page as any,
+      context,
+      lease: {
+        activationId: "act-stopped",
+        phoneNumber: "14172605847",
+        isNewActivation: true,
+        requestedAnotherSms: false,
+        round: 1,
+        waitForVerificationCode: jest.fn(),
+      },
+      error: new Error("任务已停止"),
+      smsCodeReceived: false,
+      allowPhoneReplacementRetry: true,
+      logger: localLogger,
+    })).resolves.toBeNull();
+
+    expect(context.reservedSmsActivation).toEqual(expect.objectContaining({
+      activationId: "act-stopped",
+      isNewActivation: false,
+      reusedExisting: true,
+    }));
+    expect(page.evaluate).not.toHaveBeenCalled();
+    expect(broker.releaseAttempt).not.toHaveBeenCalled();
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
+    expect(localLogger.warn).not.toHaveBeenCalled();
   });
 
   it("resends once after 60s during the first phone signup SMS wait", async () => {

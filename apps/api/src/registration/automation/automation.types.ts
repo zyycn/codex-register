@@ -236,6 +236,7 @@ export interface AutomationIdentity {
   reservedSmsActivation?: ActivationLease | null;
   failFastOnPhoneVerification?: boolean;
   oauthRestartReplayEligible?: boolean;
+  phoneSignupReplacementReplayCount?: number;
   mailboxBindingCommitted?: boolean;
   mailboxMarkedUsed?: boolean;
   phoneSignupCredential?: {

@@ -63,6 +63,9 @@ export const openAiCodexDriver: AutomationSourceDriver = {
     if (context.identity.oauthRestartReplayEligible && context.identity.phoneSignupCredential?.phoneNumber) {
       return isOAuthBrowserRestartReplayableError(error) ? "oauth-restart" : null;
     }
+    if (isPhoneReplacementBrowserRestartError(error)) {
+      return "phone-replacement-restart";
+    }
     return isOpenAiBrowserRestartReplayableError(error) ? "browser-restart" : null;
   },
 
@@ -145,4 +148,9 @@ function isOpenAiBrowserRestartReplayableError(error: Error): boolean {
     "oauth 点击使用电话号码继续后未出现手机号输入框",
     "oauth 手机号提交后未进入密码页",
   ].some(marker => message.includes(marker.toLowerCase()));
+}
+
+function isPhoneReplacementBrowserRestartError(error: Error): boolean {
+  return String((error as Error & { code?: unknown })?.code || "").trim().toLowerCase()
+    === "phone_signup_phone_replacement_restart";
 }
