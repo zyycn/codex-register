@@ -13,7 +13,7 @@ const props = defineProps<{
   previews: RuntimeRun[];
   previewOpen: boolean;
   activePreview: RuntimeRun | null;
-  previewStreamUrl: (run: RuntimeRun) => string;
+  previewImageUrl: (run: RuntimeRun) => string;
   ensureTakeoverReady: () => Promise<boolean>;
   takeoverPending: boolean;
 }>();
@@ -100,9 +100,10 @@ watch(
           @click="openMonitor(preview)"
         >
           <img
-            :src="props.previewStreamUrl(preview)"
+            :src="props.previewImageUrl(preview)"
             width="1280"
             height="720"
+            decoding="async"
             class="block h-full w-full object-cover object-[center_10%]"
             :alt="`${preview.email || preview.id} 的浏览器实时预览`"
           />
@@ -174,9 +175,10 @@ watch(
         class="h-[70vh] w-full overflow-hidden rounded-xl bg-black"
       >
         <img
-          :src="props.previewStreamUrl(props.activePreview)"
+          :src="props.previewImageUrl(props.activePreview)"
           width="1280"
           height="720"
+          decoding="async"
           class="h-full w-full object-contain"
           :alt="`${props.activePreview.email || props.activePreview.id} 的浏览器放大预览`"
         />

@@ -79,6 +79,25 @@ describe("DashboardController", () => {
     expect(runs.getLogs).toHaveBeenCalledWith("run-2");
   });
 
+  it("keeps only the latest 200 dashboard log entries", async () => {
+    const { controller, jobs, runs } = createController();
+    jobs.getWorkerSnapshot.mockResolvedValue({ intervalMs: 5000 });
+    jobs.listDashboardActiveJobs.mockResolvedValue([]);
+    runs.listDashboardRuns.mockResolvedValue([
+      { id: "run-logs", status: "running", startedAt: "2026-04-18T10:00:00.000Z" },
+    ]);
+    runs.getStats.mockResolvedValue({ total: 1, completed: 0, failed: 0, running: 1 });
+    runs.getLogs.mockResolvedValue(Array.from({ length: 205 }, (_, index) => ({
+      message: `log-${index}`,
+    })));
+
+    const snapshot = await controller.getSnapshot();
+
+    expect(snapshot.logs).toHaveLength(200);
+    expect(snapshot.logs[0]).toEqual({ message: "log-5" });
+    expect(snapshot.logs[snapshot.logs.length - 1]).toEqual({ message: "log-204" });
+  });
+
   it("does not start takeover when the port is already ready", async () => {
     const { controller } = createController();
     const isTakeoverReady = jest.spyOn(controller as any, "isTakeoverReady").mockResolvedValue(true);

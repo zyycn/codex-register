@@ -29,7 +29,7 @@ const {
   pendingRunAction,
   previewOpen,
   previews,
-  previewStreamUrl,
+  previewImageUrl,
   setLogFilter,
   stopWorker,
   successCount,
@@ -114,7 +114,7 @@ const {
         :previews="previews"
         :preview-open="previewOpen"
         :active-preview="activePreview"
-        :preview-stream-url="previewStreamUrl"
+        :preview-image-url="previewImageUrl"
         :ensure-takeover-ready="ensureTakeoverReady"
         :takeover-pending="takeoverPending"
         @open-preview="openPreview"

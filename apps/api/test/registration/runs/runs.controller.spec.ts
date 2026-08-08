@@ -64,3 +64,27 @@ describe("RunsController.stream", () => {
     res.emitClose();
   });
 });
+
+describe("RunsController.preview", () => {
+  it("serves static previews without browser caching", async () => {
+    const runs = {
+      getPreviewPath: jest.fn().mockResolvedValue("/tmp/run-1/live.png"),
+    };
+    const controller = new RunsController(runs as any);
+    const res = {
+      set: jest.fn(),
+      sendFile: jest.fn(),
+      status: jest.fn().mockReturnThis(),
+      end: jest.fn(),
+    };
+
+    await controller.preview("run-1", res as any);
+
+    expect(res.set).toHaveBeenCalledWith({
+      "Cache-Control": "no-cache, no-store, must-revalidate",
+      Pragma: "no-cache",
+      Expires: "0",
+    });
+    expect(res.sendFile).toHaveBeenCalledWith("/tmp/run-1/live.png");
+  });
+});

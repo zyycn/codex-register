@@ -12,6 +12,7 @@ import { RunsService } from "../../registration/runs/runs.service";
 
 const DASHBOARD_STREAM_POLL_MS = 1000;
 const DASHBOARD_HEARTBEAT_MS = 15000;
+const DASHBOARD_LOG_LIMIT = 200;
 const TAKEOVER_PORT = 6080;
 const TAKEOVER_READY_TIMEOUT_MS = 5000;
 const TAKEOVER_POLL_MS = 200;
@@ -56,7 +57,7 @@ export class DashboardController {
       jobs,
       runs,
       stats,
-      logs: Array.isArray(logs) ? logs : [],
+      logs: Array.isArray(logs) ? logs.slice(-DASHBOARD_LOG_LIMIT) : [],
     };
   }
 
