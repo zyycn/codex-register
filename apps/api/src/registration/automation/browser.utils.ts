@@ -2231,12 +2231,16 @@ export async function isCloudflareChallengePage(
   if (pageState === false) {
     return challengeUrl;
   }
-  if (pageState === "solved" || pageState === "interactive" || pageState === "clear") {
+  if (pageState === "solved") {
     return false;
   }
-  return pageState === "challenge"
-    || hasChallengeFrame
-    || (challengeUrl && (pageState === "empty" || pageState === "unknown"));
+  if (pageState === "challenge" || hasChallengeFrame) {
+    return true;
+  }
+  if (pageState === "interactive" || pageState === "clear") {
+    return false;
+  }
+  return challengeUrl && (pageState === "empty" || pageState === "unknown");
 }
 
 export function isCloudflareChallengeUrl(rawUrl: string): boolean {

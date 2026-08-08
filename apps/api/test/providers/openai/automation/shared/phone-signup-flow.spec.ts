@@ -169,6 +169,7 @@ describe("phone signup flow", () => {
   });
 
   it("checks Cloudflare before accepting a visible homepage phone input", async () => {
+    jest.useFakeTimers();
     let challengeChecks = 0;
     let selectorChecks = 0;
     const localLogger = {
@@ -208,19 +209,24 @@ describe("phone signup flow", () => {
       }),
     };
 
-    await expect(
-      phoneSignupTestExports.ensurePhoneSignupEntry(page as any, 2000, localLogger),
-    ).resolves.toBeUndefined();
+    try {
+      const entryPromise = phoneSignupTestExports.ensurePhoneSignupEntry(page as any, 10000, localLogger);
+      await jest.advanceTimersByTimeAsync(7000);
+      await expect(entryPromise).resolves.toBeUndefined();
 
-    expect(challengeChecks).toBeGreaterThan(0);
-    expect(selectorChecks).toBeGreaterThan(0);
-    expect(localLogger.warn).toHaveBeenCalledWith(
-      "PhoneSignup 首页资源 触发 Cloudflare 验证",
-      expect.any(Object),
-    );
+      expect(challengeChecks).toBeGreaterThan(0);
+      expect(selectorChecks).toBeGreaterThan(0);
+      expect(localLogger.warn).toHaveBeenCalledWith(
+        "PhoneSignup 首页资源 触发 Cloudflare 验证",
+        expect.any(Object),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("waits for critical homepage resources and a stable action control", async () => {
+    jest.useFakeTimers();
     let readinessChecks = 0;
     const localLogger = {
       ...logger,
@@ -272,25 +278,40 @@ describe("phone signup flow", () => {
       }),
     };
 
-    await expect(phoneSignupTestExports.waitForPhoneSignupHomepageReady(
-      page as any,
-      Date.now() + 4000,
-      localLogger,
-    )).resolves.toEqual(expect.objectContaining({
-      resourcesReady: true,
-      control: "signup-entry",
-      signature: "signup-stable",
-    }));
+    try {
+      const readinessPromise = phoneSignupTestExports.waitForPhoneSignupHomepageReady(
+        page as any,
+        Date.now() + 10000,
+        localLogger,
+      );
+      await jest.advanceTimersByTimeAsync(7000);
+      await expect(readinessPromise).resolves.toEqual(expect.objectContaining({
+        resourcesReady: true,
+        control: "signup-entry",
+        signature: "signup-stable",
+      }));
 
-    expect(readinessChecks).toBe(5);
-    expect(page.waitForLoadState).toHaveBeenCalledWith("load", expect.any(Object));
-    expect(localLogger.success).toHaveBeenCalledWith(
-      "手机号优先注册：首页资源与表单入口已稳定",
-      expect.objectContaining({ stablePasses: 3 }),
-    );
+      expect(readinessChecks).toBeGreaterThanOrEqual(5);
+      expect(page.waitForLoadState).toHaveBeenCalledWith("load", expect.any(Object));
+      expect(localLogger.wait).toHaveBeenCalledWith(
+        "手机号优先注册：首页表单已稳定，继续观察迟到的 Cloudflare 验证",
+        expect.objectContaining({ remainingMs: expect.any(Number) }),
+      );
+      expect(localLogger.success).toHaveBeenCalledWith(
+        "手机号优先注册：首页资源与表单入口已稳定",
+        expect.objectContaining({
+          stablePasses: expect.any(Number),
+          stableForMs: expect.any(Number),
+          cloudflareObservationMs: 5000,
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("does not click the homepage signup action until readiness is stable", async () => {
+    jest.useFakeTimers();
     let readinessChecks = 0;
     let phoneInputVisible = false;
     const mouseClick = jest.fn(async () => {
@@ -371,20 +392,26 @@ describe("phone signup flow", () => {
       }),
     };
 
-    await expect(phoneSignupTestExports.ensurePhoneSignupEntry(
-      page as any,
-      4000,
-      localLogger,
-    )).resolves.toBeUndefined();
+    try {
+      const entryPromise = phoneSignupTestExports.ensurePhoneSignupEntry(
+        page as any,
+        10000,
+        localLogger,
+      );
+      await jest.advanceTimersByTimeAsync(10000);
+      await expect(entryPromise).resolves.toBeUndefined();
 
-    expect(readinessChecks).toBeGreaterThanOrEqual(5);
-    expect(mouseClick).toHaveBeenCalledTimes(1);
-    expect(localLogger.info).toHaveBeenCalledWith(
-      "手机号优先注册：点击页面入口",
-      expect.objectContaining({
-        target: expect.objectContaining({ text: "sign up for free" }),
-      }),
-    );
+      expect(readinessChecks).toBeGreaterThanOrEqual(5);
+      expect(mouseClick).toHaveBeenCalledTimes(1);
+      expect(localLogger.info).toHaveBeenCalledWith(
+        "手机号优先注册：点击页面入口",
+        expect.objectContaining({
+          target: expect.objectContaining({ text: "sign up for free" }),
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("clicks the localized phone action even when it is not a standard submit control", async () => {

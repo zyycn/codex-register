@@ -502,6 +502,19 @@ describe("waitForCloudflareClear", () => {
     }
   });
 
+  it("prioritizes a real Cloudflare child frame over an interactive homepage DOM", async () => {
+    const page = {
+      url: () => "https://chatgpt.com/",
+      evaluate: async () => "interactive",
+      frames: () => [
+        { url: () => "https://chatgpt.com/" },
+        { url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile" },
+      ],
+    };
+
+    await expect(isCloudflareChallengePage(asBrowserPage(page))).resolves.toBe(true);
+  });
+
   it("rechecks clearance at the timeout edge before logging incomplete Cloudflare clearance", async () => {
     let urlChecks = 0;
     const logger = {

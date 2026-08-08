@@ -29,6 +29,7 @@ const PHONE_SIGNUP_HOMEPAGE_READY_WAIT_MS = 90000;
 const PHONE_SIGNUP_HOMEPAGE_LOAD_WAIT_SLICE_MS = 3000;
 const PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES = 3;
 const PHONE_SIGNUP_HOMEPAGE_READY_CHECK_INTERVAL_MS = 500;
+const PHONE_SIGNUP_HOMEPAGE_CLOUDFLARE_OBSERVATION_MS = 5000;
 const PHONE_SIGNUP_ENTRY_CHECK_INTERVAL_MS = 1000;
 const PHONE_SIGNUP_ENTRY_RETRY_CLICK_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_PHONE_OPTION_WAIT_MS = 30000;
@@ -591,11 +592,14 @@ async function waitForPhoneSignupHomepageReady(
   let lastDiagnosticKey = "";
   let loadStateUrl = "";
   let loadStateConfirmed = false;
+  let stableSince = 0;
+  let cloudflareObservationLogged = false;
 
   logger?.wait("手机号优先注册：等待首页资源与表单入口稳定", {
     timeoutMs: Math.max(0, readyDeadline - Date.now()),
     url: page.url(),
     requiredStablePasses: PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES,
+    cloudflareObservationMs: PHONE_SIGNUP_HOMEPAGE_CLOUDFLARE_OBSERVATION_MS,
   });
 
   while (Date.now() < readyDeadline) {
@@ -606,6 +610,8 @@ async function waitForPhoneSignupHomepageReady(
       loadStateConfirmed = false;
       stablePasses = 0;
       lastSignature = "";
+      stableSince = 0;
+      cloudflareObservationLogged = false;
     }
 
     if (await ensurePhoneSignupCloudflareCheckpoint(page, readyDeadline, logger, "PhoneSignup 首页资源")) {
@@ -614,6 +620,8 @@ async function waitForPhoneSignupHomepageReady(
       lastSignature = "";
       loadStateUrl = "";
       loadStateConfirmed = false;
+      stableSince = 0;
+      cloudflareObservationLogged = false;
       continue;
     }
 
@@ -633,9 +641,20 @@ async function waitForPhoneSignupHomepageReady(
     lastSnapshot = snapshot;
     const signature = snapshot.signature;
     if (snapshot.resourcesReady && snapshot.control !== "none" && signature) {
-      stablePasses = signature === lastSignature ? stablePasses + 1 : 1;
+      if (signature === lastSignature) {
+        stablePasses += 1;
+      } else {
+        stablePasses = 1;
+        stableSince = Date.now();
+        cloudflareObservationLogged = false;
+      }
       lastSignature = signature;
-      if (stablePasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES) {
+      const stableForMs = stableSince > 0 ? Date.now() - stableSince : 0;
+      const cloudflareObservationComplete = stableForMs >= PHONE_SIGNUP_HOMEPAGE_CLOUDFLARE_OBSERVATION_MS;
+      if (
+        stablePasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES
+        && cloudflareObservationComplete
+      ) {
         logger?.success("手机号优先注册：首页资源与表单入口已稳定", {
           url: snapshot.url,
           control: snapshot.control,
@@ -644,12 +663,29 @@ async function waitForPhoneSignupHomepageReady(
           pendingStylesheetCount: snapshot.pendingStylesheetCount,
           pendingImageCount: snapshot.pendingImageCount,
           stablePasses,
+          stableForMs,
+          cloudflareObservationMs: PHONE_SIGNUP_HOMEPAGE_CLOUDFLARE_OBSERVATION_MS,
         });
         return snapshot;
+      }
+      if (
+        stablePasses >= PHONE_SIGNUP_HOMEPAGE_READY_STABLE_PASSES
+        && !cloudflareObservationComplete
+        && !cloudflareObservationLogged
+      ) {
+        cloudflareObservationLogged = true;
+        logger?.wait("手机号优先注册：首页表单已稳定，继续观察迟到的 Cloudflare 验证", {
+          url: snapshot.url,
+          stablePasses,
+          stableForMs,
+          remainingMs: Math.max(0, PHONE_SIGNUP_HOMEPAGE_CLOUDFLARE_OBSERVATION_MS - stableForMs),
+        });
       }
     } else {
       stablePasses = 0;
       lastSignature = "";
+      stableSince = 0;
+      cloudflareObservationLogged = false;
     }
 
     const diagnosticKey = [
