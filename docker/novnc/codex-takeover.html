@@ -50,15 +50,14 @@
       const target = `${protocol}://${host}${port ? `:${port}` : ""}/${path}`;
       const screen = document.getElementById("screen");
       const rfb = new RFB(screen, target);
-      const viewOnly = readQueryVariable("viewOnly", "false") === "true";
 
       // Keep the remote desktop sized to the actual viewport so we avoid any CSS scaling layer.
       rfb.scaleViewport = false;
       rfb.clipViewport = false;
       rfb.resizeSession = true;
-      rfb.viewOnly = viewOnly;
+      rfb.viewOnly = false;
       rfb.showDotCursor = true;
-      rfb.focusOnClick = !viewOnly;
+      rfb.focusOnClick = true;
 
     </script>
   </head>

@@ -38,6 +38,11 @@ describe("RunsController.stream", () => {
     const res = createResponse();
 
     const existsSpy = jest.spyOn(fs, "existsSync").mockReturnValue(false);
+    jest.spyOn(fs, "statSync").mockReturnValue({
+      isFile: () => true,
+      mtimeMs: 1,
+      size: 10,
+    } as fs.Stats);
 
     await controller.stream("run-1", res as any);
 
@@ -61,6 +66,43 @@ describe("RunsController.stream", () => {
     await jest.advanceTimersByTimeAsync(1000);
 
     expect(res.end).toHaveBeenCalled();
+    res.emitClose();
+  });
+
+  it("sends a preview frame only when live.png changes", async () => {
+    const run = { id: "run-1", status: "running", artifactsDir: "/tmp/run-1" };
+    const runs = {
+      getPreviewState: jest.fn().mockImplementation(() => Promise.resolve(run)),
+      getPreviewPath: jest.fn().mockResolvedValue("/tmp/run-1/live.png"),
+    };
+    const controller = new RunsController(runs as any);
+    const res = createResponse();
+    jest.spyOn(fs, "existsSync").mockReturnValue(true);
+    jest.spyOn(fs, "readFileSync").mockReturnValue(Buffer.from("fake-image"));
+    const statSpy = jest.spyOn(fs, "statSync").mockReturnValue({
+      isFile: () => true,
+      mtimeMs: 1,
+      size: 10,
+    } as fs.Stats);
+
+    await controller.stream("run-1", res as any);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(res.write.mock.calls.filter(([value]) => Buffer.isBuffer(value))).toHaveLength(1);
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(res.write.mock.calls.filter(([value]) => Buffer.isBuffer(value))).toHaveLength(1);
+
+    statSpy.mockReturnValue({
+      isFile: () => true,
+      mtimeMs: 2,
+      size: 10,
+    } as fs.Stats);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(res.write.mock.calls.filter(([value]) => Buffer.isBuffer(value))).toHaveLength(2);
+
+    run.status = "completed";
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(res.end).toHaveBeenCalledTimes(1);
     res.emitClose();
   });
 });

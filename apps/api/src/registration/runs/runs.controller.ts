@@ -70,6 +70,7 @@ export class RunsController {
 
     let interval: NodeJS.Timeout | null = null;
     let closed = false;
+    let lastFrameSignature = "";
 
     const tick = async (): Promise<void> => {
       if (closed || res.writableEnded || res.destroyed) {
@@ -91,7 +92,17 @@ export class RunsController {
         return;
       }
 
+      const metadata = fs.statSync(target);
+      if (!metadata.isFile()) {
+        return;
+      }
+      const frameSignature = `${metadata.mtimeMs}:${metadata.size}`;
+      if (frameSignature === lastFrameSignature) {
+        return;
+      }
+
       const image = fs.readFileSync(target);
+      lastFrameSignature = frameSignature;
       res.write(`--frame\r\nContent-Type: image/png\r\nContent-Length: ${image.length}\r\n\r\n`);
       res.write(image);
       res.write("\r\n");

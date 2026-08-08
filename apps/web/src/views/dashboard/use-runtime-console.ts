@@ -35,18 +35,14 @@ export function useRuntimeConsole() {
   const previewOpen = shallowRef(false);
   const activePreview = shallowRef<RuntimeRun | null>(null);
   const takeoverPending = shallowRef(false);
-  const previewRevision = shallowRef(Date.now());
 
   let configNoticeTimer: ReturnType<typeof setTimeout> | null = null;
-  let previewRefreshTimer: ReturnType<typeof setInterval> | null = null;
   let dashboardStream: EventSource | null = null;
   let snapshotController: AbortController | null = null;
   let takeoverStartPromise: Promise<boolean> | null = null;
   let disposed = false;
 
   const maxRetainedLogs = 200;
-  const previewRefreshIntervalMs = 2000;
-
   const activeRuns = computed<RuntimeRun[]>(() =>
     runs.value
       .filter(run => String(run?.status || "") === "running")
@@ -208,23 +204,8 @@ export function useRuntimeConsole() {
     logFilter.value = next;
   }
 
-  function previewImageUrl(run: RuntimeRun): string {
-    return withAuthToken(
-      `/api/runs/${encodeURIComponent(run.id)}/preview?revision=${previewRevision.value}`,
-    );
-  }
-
-  function refreshPreviewImages(): void {
-    if (document.hidden || activeRuns.value.length === 0) {
-      return;
-    }
-    previewRevision.value = Date.now();
-  }
-
-  function handleVisibilityChange(): void {
-    if (!document.hidden) {
-      refreshPreviewImages();
-    }
+  function previewStreamUrl(run: RuntimeRun): string {
+    return withAuthToken(`/api/runs/${encodeURIComponent(run.id)}/stream`);
   }
 
   function openPreview(preview: RuntimeRun): void {
@@ -264,8 +245,6 @@ export function useRuntimeConsole() {
       return;
     }
     connectDashboardStream();
-    previewRefreshTimer = setInterval(refreshPreviewImages, previewRefreshIntervalMs);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
   });
 
   onUnmounted(() => {
@@ -273,11 +252,6 @@ export function useRuntimeConsole() {
     snapshotController?.abort();
     dashboardStream?.close();
     dashboardStream = null;
-    if (previewRefreshTimer) {
-      clearInterval(previewRefreshTimer);
-      previewRefreshTimer = null;
-    }
-    document.removeEventListener("visibilitychange", handleVisibilityChange);
     hideConfigNotice();
   });
 
@@ -297,7 +271,7 @@ export function useRuntimeConsole() {
     pendingRunAction,
     previewOpen,
     previews,
-    previewImageUrl,
+    previewStreamUrl,
     setLogFilter,
     stopWorker,
     successCount,
