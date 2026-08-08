@@ -8,6 +8,7 @@ import AppSection from "@/components/page/AppSection.vue";
 import BaseButton from "@/components/ui/BaseButton.vue";
 import BaseDialog from "@/components/ui/BaseDialog.vue";
 import type { RuntimeRun } from "../types";
+import RuntimePreviewImage from "./RuntimePreviewImage.vue";
 
 const props = defineProps<{
   previews: RuntimeRun[];
@@ -24,11 +25,17 @@ const emit = defineEmits<{
 }>();
 
 const controlMode = shallowRef(false);
+const livePreviewMode = shallowRef(false);
 const takeoverUrl = "/takeover/codex-takeover.html?path=takeover/websockify";
+const livePreviewUrl = "/takeover/codex-takeover.html?path=takeover/websockify&viewOnly=true";
 
-function openMonitor(preview: RuntimeRun): void {
+async function openMonitor(preview: RuntimeRun): Promise<void> {
   controlMode.value = false;
+  livePreviewMode.value = false;
   emit("openPreview", preview);
+  if (await props.ensureTakeoverReady()) {
+    livePreviewMode.value = true;
+  }
 }
 
 async function openTakeover(preview: RuntimeRun): Promise<void> {
@@ -38,6 +45,7 @@ async function openTakeover(preview: RuntimeRun): Promise<void> {
   if (!(await props.ensureTakeoverReady())) {
     return;
   }
+  livePreviewMode.value = false;
   controlMode.value = true;
   emit("openPreview", preview);
 }
@@ -54,6 +62,7 @@ async function openTakeoverWindow(): Promise<void> {
 
 function closeDialog(): void {
   controlMode.value = false;
+  livePreviewMode.value = false;
   emit("closePreview");
 }
 
@@ -62,6 +71,7 @@ watch(
   (open) => {
     if (!open) {
       controlMode.value = false;
+      livePreviewMode.value = false;
     }
   },
 );
@@ -99,12 +109,9 @@ watch(
           :aria-label="`放大查看 ${preview.email || preview.id} 的浏览器画面`"
           @click="openMonitor(preview)"
         >
-          <img
+          <RuntimePreviewImage
             :src="props.previewImageUrl(preview)"
-            width="1280"
-            height="720"
-            decoding="async"
-            class="block h-full w-full object-cover object-[center_10%]"
+            image-class="block h-full w-full object-cover object-[center_10%]"
             :alt="`${preview.email || preview.id} 的浏览器实时预览`"
           />
         </button>
@@ -174,12 +181,16 @@ watch(
         v-if="props.activePreview"
         class="h-[70vh] w-full overflow-hidden rounded-xl bg-black"
       >
-        <img
+        <iframe
+          v-if="livePreviewMode"
+          :src="livePreviewUrl"
+          class="block h-full w-full border-0"
+          title="浏览器实时画面"
+        />
+        <RuntimePreviewImage
+          v-else
           :src="props.previewImageUrl(props.activePreview)"
-          width="1280"
-          height="720"
-          decoding="async"
-          class="h-full w-full object-contain"
+          image-class="block h-full w-full object-contain"
           :alt="`${props.activePreview.email || props.activePreview.id} 的浏览器放大预览`"
         />
       </div>
