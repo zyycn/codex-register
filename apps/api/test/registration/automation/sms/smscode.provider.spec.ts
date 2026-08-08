@@ -265,7 +265,7 @@ describe("createSmsCodeGgProvider", () => {
       { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
       expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
       expect.any(Date),
-      5 * 60 * 1000,
+      2 * 60 * 1000,
     );
     expect(productStrategyStore.recordOtpTimeout).not.toHaveBeenCalled();
   });

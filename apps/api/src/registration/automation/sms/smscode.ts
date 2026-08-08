@@ -39,6 +39,7 @@ const SMSCODE_RESEND_INTERVAL_MS = 60 * 1000;
 const SMSCODE_MAX_RESEND_ATTEMPTS = 3;
 const SMSCODE_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 2 * 60 * 1000;
 const SMSCODE_MAX_NO_OFFER_PRODUCT_ATTEMPTS = 3;
+const SMSCODE_NO_OFFER_BACKOFF_MS = 2 * 60 * 1000;
 const SMSCODE_ACTIVE_STATUSES = new Set(["ACTIVE", "OTP_RECEIVED"]);
 
 export interface SmsCodeGgProviderConfig {
@@ -617,7 +618,7 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
         const strategy = await resolveProductSelection(config, client, options, noOfferProductIds);
         if (!strategy && noOfferProductIds.size > 0) {
           throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt ?? new Date(
-            Date.now() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS),
+            Date.now() + SMSCODE_NO_OFFER_BACKOFF_MS,
           ));
         }
         const body = strategy
@@ -667,10 +668,10 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
             strategy.scope,
             strategy.product,
             observedAt,
-            config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS,
+            SMSCODE_NO_OFFER_BACKOFF_MS,
           );
           lastNoOfferRetryAt = noOffer?.cooldownUntil
-            ?? new Date(observedAt.getTime() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS));
+            ?? new Date(observedAt.getTime() + SMSCODE_NO_OFFER_BACKOFF_MS);
           noOfferProductIds.add(strategy.product.productId);
           config.logger?.warn("SMSCode 产品段下单时无可购号码，短暂退避并改试其他段", {
             productId: strategy.product.productId,
@@ -688,7 +689,7 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
       }
 
       throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt ?? new Date(
-        Date.now() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS),
+        Date.now() + SMSCODE_NO_OFFER_BACKOFF_MS,
       ));
     },
 
