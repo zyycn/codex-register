@@ -51,7 +51,12 @@ import { Sub2ApiService, type Sub2ApiUploadResult } from "../../integrations/sub
 import type { NodeProxySelection } from "../../integrations/node-proxy/node-proxy.service";
 import { ProviderRegistryService } from "../providers/provider-registry.service";
 import { RegistrationResourcesService } from "../resources/registration-resources.service";
-import { appendRunLogEvent, appendSequencedRunEvent, syncRunLogEvents } from "../runs/run-events";
+import {
+  appendRunLogEvent,
+  appendSequencedRunEvent,
+  syncRunLogEvents,
+  type RunEventType,
+} from "../runs/run-events";
 
 const ACTIVE_JOB_STATUSES = ["starting", "running"] as const;
 const ACTIVE_JOB_STATUS_VALUES = [...ACTIVE_JOB_STATUSES];
@@ -2455,10 +2460,19 @@ function deriveStepEventFromLogEntry(entry: LoggerEntry): {
   return null;
 }
 
-function normalizeRunEventType(value: string): "log" | "browser" | "status" | "step" | "artifact" {
+function normalizeRunEventType(value: string): RunEventType {
   const normalized = String(value || "").trim().toLowerCase();
-  if (normalized === "browser" || normalized === "status" || normalized === "step" || normalized === "artifact") {
-    return normalized;
+  if ([
+    "log",
+    "browser",
+    "status",
+    "step",
+    "artifact",
+    "page",
+    "integration",
+    "network",
+  ].includes(normalized)) {
+    return normalized as RunEventType;
   }
   return "log";
 }

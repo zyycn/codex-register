@@ -37,6 +37,8 @@ const PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD = 2;
 const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
 const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES = 3;
+const PHONE_SIGNUP_CREATE_PASSWORD_STABLE_PASSES = 5;
+const PHONE_SIGNUP_PASSWORD_RESPONSE_WAIT_MS = 10000;
 
 const PHONE_ENTRY_TEXTS = [
   "使用电话号码继续",
@@ -199,6 +201,11 @@ const PHONE_CODE_INVALID_PATTERNS = [
   "incorrect code",
   "wrong code",
 ];
+const PHONE_SIGNUP_ROUTE_ERROR_PATTERNS = [
+  "oops, an error occurred",
+  "route error",
+  "invalid content type: text/html",
+];
 
 type SignupStepResult = {
   name: string;
@@ -208,6 +215,7 @@ type SignupStepResult = {
 };
 
 type PhoneSignupPageErrorReason =
+  | "phone_signup_route_error"
   | "phone_account_already_exists"
   | "phone_max_usage_exceeded"
   | "phone_number_used"
@@ -1245,6 +1253,7 @@ async function waitForPhonePasswordStep(
   let nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
   let submitRetryAttempts = 0;
   let loginPasswordStablePasses = 0;
+  let createPasswordStablePasses = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
     const pageError = await readPhoneSignupPageError(page);
@@ -1253,13 +1262,14 @@ async function waitForPhonePasswordStep(
     }
     const currentUrl = page.url();
     if (currentUrl.includes("/log-in/password")) {
-      const currentPasswordVisible = await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS);
-      loginPasswordStablePasses = currentPasswordVisible
-        ? loginPasswordStablePasses + 1
-        : 0;
+      createPasswordStablePasses = 0;
+      const currentPasswordVisible = await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS)
+        || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
+      loginPasswordStablePasses += 1;
       if (loginPasswordStablePasses === 1) {
         logger?.wait("Cloudflare 放行后进入手机号登录密码页，等待稳定确认", {
           requiredStablePasses: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES,
+          passwordVisible: currentPasswordVisible,
           url: currentUrl,
         });
       }
@@ -1270,9 +1280,37 @@ async function waitForPhonePasswordStep(
       continue;
     }
     loginPasswordStablePasses = 0;
-    if (currentUrl.includes("/create-account/password") || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)) {
-      return;
+    const createPasswordVisible = await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
+    if (currentUrl.includes("/create-account/password") && createPasswordVisible) {
+      createPasswordStablePasses += 1;
+      if (createPasswordStablePasses === 1) {
+        logger?.wait("手机号优先注册已进入创建密码页，等待路由与表单稳定", {
+          requiredStablePasses: PHONE_SIGNUP_CREATE_PASSWORD_STABLE_PASSES,
+          url: currentUrl,
+        });
+      }
+      if (createPasswordStablePasses >= PHONE_SIGNUP_CREATE_PASSWORD_STABLE_PASSES) {
+        await waitForPageSettled(page, timeoutMs, {
+          timeoutMs: Math.min(5000, timeoutMs),
+          postIdleDelayMs: Math.max(500, resolveFlowDelayMs(page)),
+        }).catch(() => undefined);
+        const confirmedUrl = page.url();
+        if (
+          confirmedUrl.includes("/create-account/password")
+          && await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS)
+        ) {
+          logger?.success("手机号优先注册创建密码页已稳定", {
+            stablePasses: createPasswordStablePasses,
+            url: confirmedUrl,
+          });
+          return;
+        }
+        createPasswordStablePasses = 0;
+      }
+      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      continue;
     }
+    createPasswordStablePasses = 0;
     if (await ensurePhoneSignupCloudflareCheckpoint(page, deadline, logger, "PhoneSignup 创建密码页")) {
       continue;
     }
@@ -1336,6 +1374,10 @@ async function fillPasswordAndSubmit(
       postSettleMs: 500,
     },
   );
+  const passwordResponsePromise = waitForPhonePasswordSubmissionResponse(
+    page,
+    Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_RESPONSE_WAIT_MS),
+  );
   await clickSubmitExact(
     page,
     ["validate"],
@@ -1344,6 +1386,48 @@ async function fillPasswordAndSubmit(
     "PhoneSignup 密码提交",
     PASSWORD_INPUT_SELECTORS,
   );
+  const passwordResponse = await passwordResponsePromise;
+  if (passwordResponse && passwordResponse.status >= 400) {
+    throw new Error([
+      "OpenAI 密码提交 Route Error",
+      `${passwordResponse.status}`,
+      passwordResponse.path,
+      passwordResponse.contentType,
+    ].filter(Boolean).join(": "));
+  }
+}
+
+async function waitForPhonePasswordSubmissionResponse(
+  page: AutomationPage,
+  timeoutMs: number,
+): Promise<{ status: number; path: string; contentType: string } | null> {
+  if (typeof page.waitForResponse !== "function") {
+    return null;
+  }
+
+  return page.waitForResponse((response) => isPhonePasswordSubmissionEndpoint(response.url()), {
+    timeout: Math.max(1000, timeoutMs),
+  }).then((response) => {
+    const rawUrl = String(response.url() || "");
+    let path = rawUrl;
+    try {
+      path = new URL(rawUrl).pathname;
+    } catch (error) {
+      // 保留无法解析的原始值用于诊断。
+    }
+    const headers = response.headers();
+    return {
+      status: Number(response.status() || 0),
+      path,
+      contentType: String(headers["content-type"] || ""),
+    };
+  }).catch(() => null);
+}
+
+function isPhonePasswordSubmissionEndpoint(value: string): boolean {
+  const url = String(value || "").toLowerCase();
+  return url.includes("/api/accounts/user/register")
+    || url.includes("/api/accounts/password/verify");
 }
 
 async function waitForPhoneCodeReadyAfterPassword(page: AutomationPage, timeoutMs: number, logger: RunLogger): Promise<void> {
@@ -1646,6 +1730,20 @@ async function handleRetryablePhoneSignupError({
     return canRetryWithReplacement;
   }
 
+  if (reason === "phone_signup_route_error") {
+    logger?.warn(`手机号优先注册遇到 OpenAI Route Error，取消当前号码并${retryOrStopText}`, {
+      activationId: lease.activationId,
+      phoneNumber: phoneNumber,
+      reason,
+      pageText: summarizeText(pageError.text),
+      message: errorMessage(error),
+      url: page.url(),
+    });
+    await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
+    logReplacementRetry(reason);
+    return canRetryWithReplacement;
+  }
+
   if (isReplacementReason(reason)) {
     logger?.warn(`手机号优先注册当前号码不可用，取消当前号码并${retryOrStopText}`, {
       activationId: lease.activationId,
@@ -1697,6 +1795,9 @@ function classifyPhoneSignupText(value: string): PhoneSignupPageErrorReason {
   const text = normalizeText(value);
   if (!text) {
     return "";
+  }
+  if (PHONE_SIGNUP_ROUTE_ERROR_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
+    return "phone_signup_route_error";
   }
   if (PHONE_CODE_INVALID_PATTERNS.some(pattern => text.includes(normalizeText(pattern)))) {
     return "phone_code_invalid";
@@ -2340,6 +2441,7 @@ export const __test__ = {
   isReplacementReason,
   isPhoneSignupCompletionUrl,
   isPhoneSignupOAuthContinuationUrl,
+  isPhonePasswordSubmissionEndpoint,
   maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
   rememberPhoneSignupCredential,
   readPhoneSignupHomepageReadiness,
@@ -2347,5 +2449,6 @@ export const __test__ = {
   runChatgptPhoneSignupFlow,
   waitForPhoneSignupHomepageReady,
   waitForPhonePasswordStep,
+  waitForPhonePasswordSubmissionResponse,
   waitForPhoneSignupSmsCode,
 };

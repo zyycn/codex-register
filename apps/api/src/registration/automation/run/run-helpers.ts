@@ -255,6 +255,10 @@ function shouldIgnoreNetworkFailure(params: {
     return true;
   }
 
+  if (isOpenAiTelemetryNoiseUrl(normalizedUrl)) {
+    return true;
+  }
+
   return false;
 }
 
@@ -274,11 +278,19 @@ function shouldIgnoreNetworkResponse(params: {
     return true;
   }
 
+  if (isOpenAiTelemetryNoiseUrl(normalizedUrl)) {
+    return true;
+  }
+
   return false;
 }
 
 function isCloudflareChallengeUrl(url: string): boolean {
   return url.includes("/cdn-cgi/challenge-platform/");
+}
+
+function isOpenAiTelemetryNoiseUrl(url: string): boolean {
+  return url.includes("auth.openai.com/awe/api/v2/rum");
 }
 
 function asString(value: unknown): string {

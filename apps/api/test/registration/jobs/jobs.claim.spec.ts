@@ -1284,6 +1284,18 @@ describe("JobsService.claimNextJob", () => {
             meta: {},
           }],
         });
+        await options.onEvent({
+          runId: options.runId,
+          eventType: "network",
+          timestamp: "2026-04-15T03:34:25.000Z",
+          level: "warn",
+          emoji: "⚠️",
+          message: "网络响应异常",
+          meta: {
+            url: "https://auth.openai.com/api/accounts/user/register",
+            status: 403,
+          },
+        });
         await options.onLog({
           index: 1,
           entry: {
@@ -1370,6 +1382,7 @@ describe("JobsService.claimNextJob", () => {
     expect(eventRows.some((item) => item.eventType === "status" && item.message === "运行开始")).toBe(true);
     expect(eventRows.some((item) => item.eventType === "browser" && item.message === "浏览器已连接")).toBe(true);
     expect(eventRows.some((item) => item.eventType === "step" && item.message === "步骤开始: fill-email")).toBe(true);
+    expect(eventRows.some((item) => item.eventType === "network" && item.message === "网络响应异常")).toBe(true);
 
     sqlite.close();
   });

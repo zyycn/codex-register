@@ -29,6 +29,9 @@ describe("phone signup flow", () => {
   });
 
   it("classifies rejected phone numbers", () => {
+    expect(phoneSignupTestExports.classifyPhoneSignupText(
+      "Oops, an error occurred! Route Error (400 Invalid content type: text/html; charset=UTF-8)",
+    )).toBe("phone_signup_route_error");
     expect(phoneSignupTestExports.classifyPhoneSignupText("phone_max_usage_exceeded")).toBe("phone_max_usage_exceeded");
     expect(phoneSignupTestExports.classifyPhoneSignupText("与此电话号码相关联的账户已存在")).toBe("phone_account_already_exists");
     expect(phoneSignupTestExports.classifyPhoneSignupText("Incorrect phone number or password")).toBe("phone_account_already_exists");
@@ -55,7 +58,7 @@ describe("phone signup flow", () => {
       }),
       evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
         if (typeof payload === "string") {
-          return payload.includes("current-password");
+          return payload.includes("current-password") || payload.includes("new-password");
         }
         return "Enter your password Phone number";
       }),
@@ -94,6 +97,68 @@ describe("phone signup flow", () => {
       1000,
       localLogger,
     )).rejects.toThrow("phone_account_already_exists");
+  });
+
+  it("does not accept a create-password page that changes into login-password", async () => {
+    let urlChecks = 0;
+    const localLogger = {
+      ...logger,
+      wait: jest.fn(),
+      success: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      __flowDelayMs: 1,
+      url: jest.fn(() => {
+        urlChecks += 1;
+        return urlChecks <= 3
+          ? "https://auth.openai.com/create-account/password"
+          : "https://auth.openai.com/log-in/password";
+      }),
+      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
+        if (typeof payload === "string") {
+          return payload.includes("password");
+        }
+        return "Enter your password Phone number";
+      }),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      1000,
+      localLogger,
+    )).rejects.toThrow("phone_account_already_exists");
+
+    expect(localLogger.success).not.toHaveBeenCalledWith(
+      "手机号优先注册创建密码页已稳定",
+      expect.anything(),
+    );
+  });
+
+  it("captures the critical password submission response without matching telemetry", async () => {
+    const telemetryResponse = {
+      url: () => "https://auth.openai.com/awe/api/v2/rum",
+    };
+    const registerResponse = {
+      url: () => "https://auth.openai.com/api/accounts/user/register",
+      status: () => 403,
+      headers: () => ({ "content-type": "text/html; charset=UTF-8" }),
+    };
+    const page = {
+      waitForResponse: jest.fn(async (predicate: (response: any) => boolean) => {
+        expect(predicate(telemetryResponse)).toBe(false);
+        expect(predicate(registerResponse)).toBe(true);
+        return registerResponse;
+      }),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordSubmissionResponse(
+      page as any,
+      1000,
+    )).resolves.toEqual({
+      status: 403,
+      path: "/api/accounts/user/register",
+      contentType: "text/html; charset=UTF-8",
+    });
   });
 
   it("recognizes localized phone submit labels after the number is filled", () => {

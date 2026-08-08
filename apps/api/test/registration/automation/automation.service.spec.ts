@@ -2435,6 +2435,14 @@ describe("AutomationService.runOnce", () => {
             resourceType: () => "fetch",
           }),
         });
+        handler({
+          status: () => 403,
+          url: () => "https://auth.openai.com/awe/api/v2/rum?ddsource=browser",
+          request: () => ({
+            method: () => "POST",
+            resourceType: () => "fetch",
+          }),
+        });
       }
       return {
         callbackUrl: "https://chatgpt.com/",
@@ -2468,6 +2476,13 @@ describe("AutomationService.runOnce", () => {
       meta: expect.objectContaining({
         url: "https://auth.openai.com/api/challenge",
         status: 429,
+      }),
+    }));
+    expect(onEvent).not.toHaveBeenCalledWith(expect.objectContaining({
+      runId: result.runId,
+      eventType: "network",
+      meta: expect.objectContaining({
+        url: expect.stringContaining("/awe/api/v2/rum"),
       }),
     }));
   });
