@@ -1,4 +1,5 @@
 import {
+  NoOfferAvailableError,
   NotFoundError,
   OtpTimeoutError,
   SmscodeClient,
@@ -25,6 +26,7 @@ import {
   type SmsCodeProductSelection,
   type SmsCodeProductStrategyScope,
   type SmsCodeProductStrategyStore,
+  SmsCodeProductNoOfferBackoffError,
   SmsCodeProductSegmentsBackoffError,
 } from "./smscode-product-strategy";
 
@@ -36,6 +38,7 @@ const SMSCODE_REQUEST_RETRIES = 2;
 const SMSCODE_RESEND_INTERVAL_MS = 60 * 1000;
 const SMSCODE_MAX_RESEND_ATTEMPTS = 3;
 const SMSCODE_CANCEL_AND_WITHDRAW_MIN_AGE_MS = 2 * 60 * 1000;
+const SMSCODE_MAX_NO_OFFER_PRODUCT_ATTEMPTS = 3;
 const SMSCODE_ACTIVE_STATUSES = new Set(["ACTIVE", "OTP_RECEIVED"]);
 
 export interface SmsCodeGgProviderConfig {
@@ -366,6 +369,7 @@ async function resolveProductSelection(
   config: SmsCodeGgProviderConfig,
   client: SmscodeClient,
   options: SmsCodeGgOrderRequestOptions,
+  excludedProductIds: ReadonlySet<number> = new Set(),
 ): Promise<ResolvedProductSelection | null> {
   const strategyStore = config.productStrategyStore;
   const countryId = parsePositiveInteger(options.countryId);
@@ -410,6 +414,7 @@ async function resolveProductSelection(
 
     const candidates: SmsCodeProductCandidate[] = catalogProducts
       .filter(product => product.catalogProductId === catalogProductId)
+      .filter(product => !excludedProductIds.has(product.id))
       .map(product => ({
         productId: product.id,
         catalogProductId: product.catalogProductId,
@@ -423,6 +428,7 @@ async function resolveProductSelection(
         countryId,
         platformId,
         catalogProductId,
+        excludedProductIds: [...excludedProductIds],
       });
       return null;
     }
@@ -604,42 +610,86 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
     },
 
     async requestPhoneNumber(options: SmsCodeGgOrderRequestOptions): Promise<SmsCodeGgActivation> {
-      const strategy = await resolveProductSelection(config, client, options);
-      const body = strategy
-        ? { product_id: strategy.product.productId, quantity: 1 } satisfies V2CreateOrderRequest
-        : buildCreateOrderBody(options);
-      config.logger?.info("SMSCode 准备购买手机号", {
-        countryId: options.countryId ?? null,
-        platformId: options.platformId ?? null,
-        productId: body.product_id ?? null,
-        catalogProductId: body.catalog_product_id ?? null,
-        operatorId: body.operator_id ?? null,
-        minPrice: body.min_price ?? null,
-        maxPrice: body.max_price ?? null,
-        policy: body.policy ?? "cheapest",
-        selectionReason: strategy?.selection.reason ?? null,
-        selectedProductId: strategy?.product.productId ?? null,
-        selectedPriceUsd: strategy?.product.priceUsd ?? null,
-      });
-      const result = await client.orders.create(body);
-      const order = result.orders[0];
-      if (!order) {
-        throw new Error("SMSCode 创建订单成功但未返回号码");
-      }
-      const activation = normalizeActivation(order);
-      const tracked = buildTrackedProduct(options, order, strategy);
-      if (tracked) {
-        trackedProducts.set(activation.activationId, tracked);
-        config.logger?.info("SMSCode 手机号购买成功，记录产品段", {
-          activationId: activation.activationId,
-          productId: tracked.product.productId,
-          catalogProductId: tracked.product.catalogProductId,
-          priceUsd: tracked.product.priceUsd,
+      const noOfferProductIds = new Set<number>();
+      let lastNoOfferRetryAt: Date | null = null;
+
+      for (let attempt = 1; attempt <= SMSCODE_MAX_NO_OFFER_PRODUCT_ATTEMPTS; attempt += 1) {
+        const strategy = await resolveProductSelection(config, client, options, noOfferProductIds);
+        if (!strategy && noOfferProductIds.size > 0) {
+          throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt ?? new Date(
+            Date.now() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS),
+          ));
+        }
+        const body = strategy
+          ? { product_id: strategy.product.productId, quantity: 1 } satisfies V2CreateOrderRequest
+          : buildCreateOrderBody(options);
+        config.logger?.info("SMSCode 准备购买手机号", {
+          countryId: options.countryId ?? null,
+          platformId: options.platformId ?? null,
+          productId: body.product_id ?? null,
+          catalogProductId: body.catalog_product_id ?? null,
+          operatorId: body.operator_id ?? null,
+          minPrice: body.min_price ?? null,
+          maxPrice: body.max_price ?? null,
+          policy: body.policy ?? "cheapest",
           selectionReason: strategy?.selection.reason ?? null,
-          strategyScope: buildSmsCodeProductStrategyScopeKey(tracked.scope),
+          selectedProductId: strategy?.product.productId ?? null,
+          selectedPriceUsd: strategy?.product.priceUsd ?? null,
+          noOfferAttempt: strategy ? attempt : null,
         });
+        try {
+          const result = await client.orders.create(body);
+          const order = result.orders[0];
+          if (!order) {
+            throw new Error("SMSCode 创建订单成功但未返回号码");
+          }
+          const activation = normalizeActivation(order);
+          const tracked = buildTrackedProduct(options, order, strategy);
+          if (tracked) {
+            trackedProducts.set(activation.activationId, tracked);
+            config.logger?.info("SMSCode 手机号购买成功，记录产品段", {
+              activationId: activation.activationId,
+              productId: tracked.product.productId,
+              catalogProductId: tracked.product.catalogProductId,
+              priceUsd: tracked.product.priceUsd,
+              selectionReason: strategy?.selection.reason ?? null,
+              strategyScope: buildSmsCodeProductStrategyScopeKey(tracked.scope),
+            });
+          }
+          return activation;
+        } catch (error) {
+          if (!(error instanceof NoOfferAvailableError) || !strategy) {
+            throw error;
+          }
+
+          const observedAt = new Date();
+          const noOffer = await config.productStrategyStore?.recordNoOffer(
+            strategy.scope,
+            strategy.product,
+            observedAt,
+            config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS,
+          );
+          lastNoOfferRetryAt = noOffer?.cooldownUntil
+            ?? new Date(observedAt.getTime() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS));
+          noOfferProductIds.add(strategy.product.productId);
+          config.logger?.warn("SMSCode 产品段下单时无可购号码，短暂退避并改试其他段", {
+            productId: strategy.product.productId,
+            catalogProductId: strategy.product.catalogProductId,
+            priceUsd: strategy.product.priceUsd,
+            noOfferAttempt: attempt,
+            maxNoOfferProductAttempts: SMSCODE_MAX_NO_OFFER_PRODUCT_ATTEMPTS,
+            retryAt: lastNoOfferRetryAt.toISOString(),
+            strategyScope: buildSmsCodeProductStrategyScopeKey(strategy.scope),
+          });
+          if (attempt >= SMSCODE_MAX_NO_OFFER_PRODUCT_ATTEMPTS) {
+            throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt);
+          }
+        }
       }
-      return activation;
+
+      throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt ?? new Date(
+        Date.now() + (config.productBackoffMs ?? SMSCODE_PRODUCT_BACKOFF_MS),
+      ));
     },
 
     async restoreActivation(activation: Pick<SmsActivation, "activationId" | "phoneNumber">): Promise<SmsCodeGgActivation | null> {

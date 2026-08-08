@@ -9,6 +9,7 @@ import {
   buildSmsCodeProductStrategyScopeKey,
   type SmsCodeProductCandidate,
   type SmsCodeProductFailureResult,
+  type SmsCodeProductNoOfferResult,
   type SmsCodeProductSelectionReason,
   type SmsCodeProductStrategyScope,
   type SmsCodeProductStrategySnapshot,
@@ -182,6 +183,25 @@ export class SqliteSmsCodeProductStrategyStore implements SmsCodeProductStrategy
       consecutiveFailures,
       cooldownUntil,
     };
+  }
+
+  async recordNoOffer(
+    scope: SmsCodeProductStrategyScope,
+    product: SmsCodeProductCandidate,
+    observedAt: Date,
+    backoffMs: number,
+  ): Promise<SmsCodeProductNoOfferResult> {
+    const observedAtIso = observedAt.toISOString();
+    const normalizedBackoffMs = Math.max(1, Math.floor(Number(backoffMs) || 1));
+    const cooldownUntil = new Date(observedAt.getTime() + normalizedBackoffMs);
+    await this.ensureScope(scope, observedAtIso);
+    await this.upsertProduct(scope, {
+      ...product,
+      available: 0,
+    }, observedAtIso, {
+      cooldownUntil: cooldownUntil.toISOString(),
+    });
+    return { cooldownUntil };
   }
 
   private async ensureScope(scope: SmsCodeProductStrategyScope, updatedAt: string): Promise<void> {

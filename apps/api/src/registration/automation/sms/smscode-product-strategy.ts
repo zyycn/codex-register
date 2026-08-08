@@ -48,6 +48,10 @@ export type SmsCodeProductFailureResult = {
   cooldownUntil: Date | null;
 };
 
+export type SmsCodeProductNoOfferResult = {
+  cooldownUntil: Date;
+};
+
 export interface SmsCodeProductStrategyStore {
   getSnapshot(scope: SmsCodeProductStrategyScope): Promise<SmsCodeProductStrategySnapshot>;
   recordSelection(
@@ -68,6 +72,12 @@ export interface SmsCodeProductStrategyStore {
     failureThreshold: number,
     backoffMs: number,
   ): Promise<SmsCodeProductFailureResult>;
+  recordNoOffer(
+    scope: SmsCodeProductStrategyScope,
+    product: SmsCodeProductCandidate,
+    observedAt: Date,
+    backoffMs: number,
+  ): Promise<SmsCodeProductNoOfferResult>;
 }
 
 export class SmsCodeProductSegmentsBackoffError extends Error {
@@ -76,6 +86,16 @@ export class SmsCodeProductSegmentsBackoffError extends Error {
   constructor(retryAt: Date) {
     super(`SMSCode 当前价格范围内的产品段均在退避，最早可于 ${retryAt.toISOString()} 重试`);
     this.name = "SmsCodeProductSegmentsBackoffError";
+    this.retryAt = retryAt;
+  }
+}
+
+export class SmsCodeProductNoOfferBackoffError extends Error {
+  readonly retryAt: Date;
+
+  constructor(retryAt: Date) {
+    super(`SMSCode 连续产品段均无可购号码，最早可于 ${retryAt.toISOString()} 重试`);
+    this.name = "SmsCodeProductNoOfferBackoffError";
     this.retryAt = retryAt;
   }
 }

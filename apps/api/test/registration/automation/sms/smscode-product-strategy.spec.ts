@@ -174,4 +174,31 @@ describe("SMSCode product strategy", () => {
       })],
     }));
   });
+
+  it("backs off a product with no purchasable offer without changing its OTP timeout count", async () => {
+    const db = createInMemoryDb();
+    const store = new SqliteSmsCodeProductStrategyStore(db as any);
+    const product = products[0];
+    const startedAt = new Date("2026-08-08T14:00:00.000Z");
+
+    await store.recordOtpTimeout(scope, product, startedAt, 3, 5 * 60 * 1000);
+    await store.recordOtpTimeout(scope, product, new Date(startedAt.getTime() + 1000), 3, 5 * 60 * 1000);
+    const noOffer = await store.recordNoOffer(
+      scope,
+      product,
+      new Date(startedAt.getTime() + 2000),
+      5 * 60 * 1000,
+    );
+
+    expect(noOffer).toEqual({
+      cooldownUntil: new Date(startedAt.getTime() + 2000 + 5 * 60 * 1000),
+    });
+    await expect(store.getSnapshot(scope)).resolves.toEqual(expect.objectContaining({
+      products: [expect.objectContaining({
+        productId: product.productId,
+        consecutiveFailures: 2,
+        cooldownUntil: noOffer.cooldownUntil,
+      })],
+    }));
+  });
 });

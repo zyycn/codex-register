@@ -1,10 +1,11 @@
 jest.mock("@smscode/sdk", () => ({
   SmscodeClient: jest.fn(),
+  NoOfferAvailableError: class NoOfferAvailableError extends Error {},
   OtpTimeoutError: class OtpTimeoutError extends Error {},
   NotFoundError: class NotFoundError extends Error {},
 }));
 
-import { OtpTimeoutError, SmscodeClient } from "@smscode/sdk";
+import { NoOfferAvailableError, OtpTimeoutError, SmscodeClient } from "@smscode/sdk";
 
 import {
   createSmsCodeGgProvider,
@@ -14,6 +15,7 @@ import {
   getSmsCodeGgCatalogServices,
 } from "../../../../src/registration/automation/sms/smscode";
 import { SmsVerificationCodeTimeoutError } from "../../../../src/registration/automation/sms/provider";
+import { SmsCodeProductNoOfferBackoffError } from "../../../../src/registration/automation/sms/smscode-product-strategy";
 
 const mockedSmscodeClient = jest.mocked(SmscodeClient);
 
@@ -69,6 +71,9 @@ function createProductStrategyStore(snapshot: Record<string, unknown>) {
     recordOtpTimeout: jest.fn().mockResolvedValue({
       consecutiveFailures: 1,
       cooldownUntil: null,
+    }),
+    recordNoOffer: jest.fn().mockResolvedValue({
+      cooldownUntil: new Date("2026-08-08T14:05:00.000Z"),
     }),
   };
 }
@@ -224,6 +229,65 @@ describe("createSmsCodeGgProvider", () => {
       "cheaper_probe",
       expect.any(Date),
     );
+  });
+
+  it("backs off a product with no purchasable offer and tries another segment", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockOrders.create
+      .mockRejectedValueOnce(new NoOfferAvailableError("NO_OFFER_AVAILABLE"))
+      .mockResolvedValueOnce({
+        orders: [{
+          id: 502,
+          phone_number: "+34 612 345 679",
+          product_id: 102,
+          catalog_product_id: 2889,
+          amount: { amount: "0.0948" },
+        }],
+      });
+    const productStrategyStore = createProductStrategyStore({});
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      catalogProductId: 2889,
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "502",
+      productId: 102,
+    }));
+
+    expect(mockOrders.create).toHaveBeenNthCalledWith(1, { product_id: 101, quantity: 1 });
+    expect(mockOrders.create).toHaveBeenNthCalledWith(2, { product_id: 102, quantity: 1 });
+    expect(productStrategyStore.recordNoOffer).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
+      expect.any(Date),
+      5 * 60 * 1000,
+    );
+    expect(productStrategyStore.recordOtpTimeout).not.toHaveBeenCalled();
+  });
+
+  it("stops after all available product segments report no purchasable offer", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockOrders.create.mockRejectedValue(new NoOfferAvailableError("NO_OFFER_AVAILABLE"));
+    const productStrategyStore = createProductStrategyStore({});
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      catalogProductId: 2889,
+    })).rejects.toBeInstanceOf(SmsCodeProductNoOfferBackoffError);
+
+    expect(mockOrders.create).toHaveBeenCalledTimes(2);
+    expect(productStrategyStore.recordNoOffer).toHaveBeenCalledTimes(2);
+    expect(productStrategyStore.recordOtpTimeout).not.toHaveBeenCalled();
   });
 
   it("promotes the selected product only after an OTP is actually received", async () => {
