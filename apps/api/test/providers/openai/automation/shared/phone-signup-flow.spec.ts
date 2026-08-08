@@ -36,8 +36,14 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.classifyPhoneSignupText("与此电话号码相关联的账户已存在")).toBe("phone_account_already_exists");
     expect(phoneSignupTestExports.classifyPhoneSignupText("Incorrect phone number or password")).toBe("phone_account_already_exists");
     expect(phoneSignupTestExports.classifyPhoneSignupText("We've found a passkey or security key for your account")).toBe("phone_account_already_exists");
+    expect(phoneSignupTestExports.classifyPhoneSignupText(
+      "You can't log in or sign up with this phone number. Use your email address or another method.",
+    )).toBe("phone_account_already_exists");
     expect(phoneSignupTestExports.isPhoneSignupExistingAccountChallengeUrl(
       "https://auth.openai.com/auth_challenge/passkey",
+    )).toBe(true);
+    expect(phoneSignupTestExports.isPhoneSignupExistingAccountChallengeUrl(
+      "https://auth.openai.com/log-in?error=phone_account_conflict",
     )).toBe(true);
     expect(phoneSignupTestExports.classifyPhoneSignupText("invalid phone number")).toBe("phone_number_invalid");
     expect(phoneSignupTestExports.classifyPhoneSignupText("无法向此电话号码发送文本消息")).toBe("phone_code_send_unavailable");
@@ -91,6 +97,23 @@ describe("phone signup flow", () => {
     const page = {
       url: jest.fn().mockReturnValue("https://auth.openai.com/auth_challenge/passkey"),
       evaluate: jest.fn().mockResolvedValue(""),
+    };
+
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      15000,
+      logger,
+    )).rejects.toThrow("phone_account_already_exists");
+
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a phone-account-conflict route immediately so the current number is not replayed", async () => {
+    const page = {
+      url: jest.fn().mockReturnValue("https://auth.openai.com/log-in?error=phone_account_conflict"),
+      evaluate: jest.fn().mockResolvedValue(
+        "You can't log in or sign up with this phone number. Use your email address or another method.",
+      ),
     };
 
     await expect(phoneSignupTestExports.waitForPhonePasswordStep(

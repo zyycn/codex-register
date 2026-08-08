@@ -149,6 +149,8 @@ const PHONE_ACCOUNT_EXISTS_PATTERNS = [
   "incorrect phone number or password",
   "we've found a passkey or security key for your account",
   "continue with passkey",
+  "you can't log in or sign up with this phone number",
+  "use your email address or another method",
   "与此电话号码相关联的账户已存在",
   "与此手机号相关联的账户已存在",
   "与该电话号码相关联的账户已存在",
@@ -1912,7 +1914,8 @@ async function readPhoneSignupPageError(page: AutomationPage): Promise<PhoneSign
 
 function isPhoneSignupExistingAccountChallengeUrl(value: string): boolean {
   const url = normalizeText(value);
-  return url.includes("/auth_challenge/passkey")
+  return url.includes("phone_account_conflict")
+    || url.includes("/auth_challenge/passkey")
     || url.includes("/auth_challenge/security-key")
     || url.includes("/auth_challenge/webauthn");
 }
