@@ -43,19 +43,17 @@ describe("phone signup flow", () => {
   });
 
   it("does not reject a transient login-password route before it stabilizes", async () => {
-    let urlChecks = 0;
+    jest.useFakeTimers();
+    const startedAt = Date.now();
     const localLogger = {
       ...logger,
       wait: jest.fn(),
     } as unknown as RunLogger;
     const page = {
       __flowDelayMs: 1,
-      url: jest.fn(() => {
-        urlChecks += 1;
-        return urlChecks < 3
-          ? "https://auth.openai.com/log-in/password"
-          : "https://auth.openai.com/create-account/password";
-      }),
+      url: jest.fn(() => Date.now() - startedAt < 2500
+        ? "https://auth.openai.com/log-in/password"
+        : "https://auth.openai.com/create-account/password"),
       evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
         if (typeof payload === "string") {
           return payload.includes("current-password") || payload.includes("new-password");
@@ -64,19 +62,29 @@ describe("phone signup flow", () => {
       }),
     };
 
-    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
-      page as any,
-      1000,
-      localLogger,
-    )).resolves.toBeUndefined();
+    try {
+      const transition = phoneSignupTestExports.waitForPhonePasswordStep(
+        page as any,
+        15000,
+        localLogger,
+      );
+      await jest.advanceTimersByTimeAsync(5000);
+      await expect(transition).resolves.toBeUndefined();
 
-    expect(localLogger.wait).toHaveBeenCalledWith(
-      "Cloudflare 放行后进入手机号登录密码页，等待稳定确认",
-      expect.objectContaining({ requiredStablePasses: 3 }),
-    );
+      expect(localLogger.wait).toHaveBeenCalledWith(
+        "Cloudflare 放行后进入手机号登录密码页，等待稳定确认",
+        expect.objectContaining({
+          requiredStablePasses: 3,
+          requiredStableMs: 10000,
+        }),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("classifies a stable login-password page as an existing phone account", async () => {
+    jest.useFakeTimers();
     const localLogger = {
       ...logger,
       wait: jest.fn(),
@@ -92,14 +100,29 @@ describe("phone signup flow", () => {
       }),
     };
 
-    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
-      page as any,
-      1000,
-      localLogger,
-    )).rejects.toThrow("phone_account_already_exists");
+    try {
+      let settled = false;
+      const transition = phoneSignupTestExports.waitForPhonePasswordStep(
+        page as any,
+        15000,
+        localLogger,
+      );
+      void transition.then(
+        () => { settled = true; },
+        () => { settled = true; },
+      );
+
+      await jest.advanceTimersByTimeAsync(9500);
+      expect(settled).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(transition).rejects.toThrow("phone_account_already_exists");
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
-  it("does not accept a create-password page that changes into login-password", async () => {
+  it("does not classify a late login-password transition before the stable window", async () => {
     let urlChecks = 0;
     const localLogger = {
       ...logger,
@@ -126,7 +149,7 @@ describe("phone signup flow", () => {
       page as any,
       1000,
       localLogger,
-    )).rejects.toThrow("phone_account_already_exists");
+    )).rejects.toThrow("登录密码页未稳定确认");
 
     expect(localLogger.success).not.toHaveBeenCalledWith(
       "手机号优先注册创建密码页已稳定",
@@ -647,10 +670,12 @@ describe("phone signup flow", () => {
     expect(broker.completeCurrentActivation).not.toHaveBeenCalled();
   });
 
-  it("allows a fresh phone attempt before an SMS code has been received", async () => {
+  it("reuses the current activation after a non-SMS-timeout page error", async () => {
     const broker = {
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
+      releaseUnusedAttempt: jest.fn().mockResolvedValue(undefined),
     };
+    const context = { smsActivationBroker: broker } as any;
     const page = {
       evaluate: jest.fn().mockResolvedValue(""),
       url: jest.fn().mockReturnValue("https://chatgpt.com/"),
@@ -658,7 +683,7 @@ describe("phone signup flow", () => {
 
     await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
       page: page as any,
-      context: { smsActivationBroker: broker } as any,
+      context,
       lease: {
         activationId: "act-4",
         phoneNumber: "14172605845",
@@ -673,7 +698,14 @@ describe("phone signup flow", () => {
       logger,
     })).resolves.toBe(true);
 
-    expect(broker.discardAndCancelCurrentActivation).toHaveBeenCalledWith("phone_signup_failed");
+    expect(context.reservedSmsActivation).toEqual(expect.objectContaining({
+      activationId: "act-4",
+      phoneNumber: "14172605845",
+      isNewActivation: false,
+      reusedExisting: true,
+    }));
+    expect(broker.releaseUnusedAttempt).not.toHaveBeenCalled();
+    expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
   });
 
   it("does not replace the phone number after an SMS code has been received", async () => {

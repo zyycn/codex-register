@@ -36,6 +36,16 @@ export class SmsCodeSendNotStartedError extends Error {
   }
 }
 
+export class SmsVerificationCodeTimeoutError extends Error {
+  readonly activationId?: string;
+
+  constructor(message: string, activationId?: string) {
+    super(message);
+    this.name = "SmsVerificationCodeTimeoutError";
+    this.activationId = activationId;
+  }
+}
+
 export interface SmsWaitForCodeOptions {
   resendAction?: () => Promise<unknown>;
   waitTimeoutMs?: number;

@@ -284,6 +284,51 @@ export const smsActivationBindings = sqliteTable("resource_sms_bindings", {
   ),
 }));
 
+export const smsCodeProductStrategyScopes = sqliteTable("resource_smscode_product_scopes", {
+  scopeKey: text("scope_key").primaryKey(),
+  countryId: integer("country_id").notNull(),
+  platformId: integer("platform_id").notNull(),
+  catalogProductId: integer("catalog_product_id").notNull(),
+  operatorId: integer("operator_id").notNull(),
+  preferredProductId: integer("preferred_product_id"),
+  lastCheaperProbeAt: text("last_cheaper_probe_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  countryPlatformIndex: index("resource_smscode_product_scopes_country_platform_index").on(
+    table.countryId,
+    table.platformId,
+  ),
+}));
+
+export const smsCodeProductStats = sqliteTable("resource_smscode_product_stats", {
+  id: text("id").primaryKey(),
+  scopeKey: text("scope_key").notNull(),
+  productId: integer("product_id").notNull(),
+  catalogProductId: integer("catalog_product_id").notNull(),
+  priceUsd: text("price_usd").notNull(),
+  available: integer("available").notNull(),
+  operatorId: integer("operator_id").notNull(),
+  successCount: integer("success_count").notNull(),
+  timeoutCount: integer("timeout_count").notNull(),
+  consecutiveTimeouts: integer("consecutive_timeouts").notNull(),
+  cooldownUntil: text("cooldown_until"),
+  lastSelectedAt: text("last_selected_at"),
+  lastSuccessAt: text("last_success_at"),
+  lastTimeoutAt: text("last_timeout_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (table) => ({
+  scopeProductKey: uniqueIndex("resource_smscode_product_stats_scope_product_key").on(
+    table.scopeKey,
+    table.productId,
+  ),
+  cooldownIndex: index("resource_smscode_product_stats_cooldown_index").on(
+    table.scopeKey,
+    table.cooldownUntil,
+  ),
+}));
+
 export const mailboxPoolEntries = sqliteTable("resource_mailboxes", {
   id: text("id").primaryKey(),
   providerId: text("provider_id").notNull(),

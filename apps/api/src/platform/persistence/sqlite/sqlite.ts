@@ -299,6 +299,41 @@ function ensureSchema(sqlite: Database.Database): void {
       ON resource_sms_bindings(run_id);
     CREATE UNIQUE INDEX IF NOT EXISTS resource_sms_bindings_activation_email_key
       ON resource_sms_bindings(activation_id, email);
+    CREATE TABLE IF NOT EXISTS resource_smscode_product_scopes (
+      scope_key TEXT PRIMARY KEY,
+      country_id INTEGER NOT NULL,
+      platform_id INTEGER NOT NULL,
+      catalog_product_id INTEGER NOT NULL,
+      operator_id INTEGER NOT NULL,
+      preferred_product_id INTEGER,
+      last_cheaper_probe_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS resource_smscode_product_scopes_country_platform_index
+      ON resource_smscode_product_scopes(country_id, platform_id);
+    CREATE TABLE IF NOT EXISTS resource_smscode_product_stats (
+      id TEXT PRIMARY KEY,
+      scope_key TEXT NOT NULL,
+      product_id INTEGER NOT NULL,
+      catalog_product_id INTEGER NOT NULL,
+      price_usd TEXT NOT NULL,
+      available INTEGER NOT NULL,
+      operator_id INTEGER NOT NULL,
+      success_count INTEGER NOT NULL,
+      timeout_count INTEGER NOT NULL,
+      consecutive_timeouts INTEGER NOT NULL,
+      cooldown_until TEXT,
+      last_selected_at TEXT,
+      last_success_at TEXT,
+      last_timeout_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS resource_smscode_product_stats_scope_product_key
+      ON resource_smscode_product_stats(scope_key, product_id);
+    CREATE INDEX IF NOT EXISTS resource_smscode_product_stats_cooldown_index
+      ON resource_smscode_product_stats(scope_key, cooldown_until);
     CREATE TABLE IF NOT EXISTS resource_mailboxes (
       id TEXT PRIMARY KEY,
       provider_id TEXT NOT NULL,

@@ -12,7 +12,11 @@ import {
 import { completeAboutYou, resolveOAuthPhoneInput, submitPrimaryAction, waitForOAuthPhoneCodeReady } from "./oauth-flow";
 import { clickVerificationResendButton } from "../../../../registration/automation/verification-code";
 import type { ActivationLease, SmsVerificationCode } from "../../../../registration/automation/sms/provider";
-import { SmsCodeSendNotStartedError, SmsResendCooldownError } from "../../../../registration/automation/sms/provider";
+import {
+  SmsCodeSendNotStartedError,
+  SmsResendCooldownError,
+  SmsVerificationCodeTimeoutError,
+} from "../../../../registration/automation/sms/provider";
 import type { AutomationIdentity, AutomationPage, RunLogger } from "../../../../registration/automation/automation.types";
 
 const PHONE_SIGNUP_MAX_PHONE_ATTEMPTS = 3;
@@ -38,6 +42,8 @@ const PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD = 2;
 const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
 const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES = 3;
+const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS = 10000;
+const PHONE_SIGNUP_LOGIN_PASSWORD_CHECK_INTERVAL_MS = 500;
 const PHONE_SIGNUP_CREATE_PASSWORD_STABLE_PASSES = 5;
 const PHONE_SIGNUP_PASSWORD_RESPONSE_WAIT_MS = 10000;
 
@@ -458,8 +464,8 @@ export async function runChatgptPhoneSignupFlow({
         allowPhoneReplacementRetry: !smsCodeReceived && phoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
         logger,
       })) {
-        // 换号前先销毁整个浏览器。认证页在手机号失败后经常保留半成品
-        // session，同一 context 继续点会把下一次请求带进脏状态。
+        // 认证页异常后销毁整个浏览器；是否复用当前号码由错误处理器决定。
+        // 同一 context 继续点会把下一次请求带进半成品 session。
         throw createPhoneSignupBrowserRestartError(error);
       }
 
@@ -1289,6 +1295,7 @@ async function waitForPhonePasswordStep(
   let nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
   let submitRetryAttempts = 0;
   let loginPasswordStablePasses = 0;
+  let loginPasswordStableSince = 0;
   let createPasswordStablePasses = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1301,21 +1308,44 @@ async function waitForPhonePasswordStep(
       createPasswordStablePasses = 0;
       const currentPasswordVisible = await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS)
         || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
+      if (loginPasswordStableSince === 0) {
+        loginPasswordStableSince = Date.now();
+      }
       loginPasswordStablePasses += 1;
       if (loginPasswordStablePasses === 1) {
         logger?.wait("Cloudflare 放行后进入手机号登录密码页，等待稳定确认", {
           requiredStablePasses: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES,
+          requiredStableMs: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS,
           passwordVisible: currentPasswordVisible,
           url: currentUrl,
         });
       }
-      if (loginPasswordStablePasses >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES) {
-        throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${currentUrl}`);
+      if (
+        loginPasswordStablePasses >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES
+        && Date.now() - loginPasswordStableSince >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS
+      ) {
+        await waitForPageSettled(page, timeoutMs, {
+          timeoutMs: Math.min(5000, timeoutMs),
+          postIdleDelayMs: Math.max(500, resolveFlowDelayMs(page)),
+        }).catch(() => undefined);
+        const confirmedUrl = page.url();
+        if (
+          confirmedUrl.includes("/log-in/password")
+          && await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS)
+        ) {
+          throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${confirmedUrl}`);
+        }
+        loginPasswordStablePasses = 0;
+        loginPasswordStableSince = 0;
       }
-      await delayWithPageStopCheck(page, resolveFlowDelayMs(page));
+      await delayWithPageStopCheck(page, Math.max(
+        PHONE_SIGNUP_LOGIN_PASSWORD_CHECK_INTERVAL_MS,
+        resolveFlowDelayMs(page),
+      ));
       continue;
     }
     loginPasswordStablePasses = 0;
+    loginPasswordStableSince = 0;
     const createPasswordVisible = await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
     if (currentUrl.includes("/create-account/password") && createPasswordVisible) {
       createPasswordStablePasses += 1;
@@ -1379,7 +1409,7 @@ async function waitForPhonePasswordStep(
     throw new Error(`手机号优先注册手机号提交失败: ${finalPageError.reason}: ${finalPageError.text}`);
   }
   if (page.url().includes("/log-in/password")) {
-    throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${page.url()}`);
+    throw new Error(`手机号优先注册登录密码页未稳定确认，需重启浏览器重试: ${page.url()}`);
   }
   throw new Error(`手机号提交后未进入创建密码页: ${page.url()}`);
 }
@@ -1717,25 +1747,23 @@ async function handleRetryablePhoneSignupError({
   };
 
   if (error instanceof SmsResendCooldownError) {
-    logger?.warn(`手机号优先注册短信 resend 冷却中，取消当前号码并${retryOrStopText}`, {
+    logger?.warn("手机号优先注册短信 resend 冷却中，保留当前号码并重启浏览器", {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       retryAfterSeconds: error.retryAfterSeconds,
     });
-    await broker.discardAndCancelCurrentActivation("sms_resend_cooldown").catch(() => undefined);
-    logReplacementRetry("sms_resend_cooldown");
-    return canRetryWithReplacement;
+    preservePhoneSignupActivationForBrowserReplay(context, lease, "sms_resend_cooldown", logger);
+    return true;
   }
 
   if (error instanceof SmsCodeSendNotStartedError) {
-    logger?.warn(`手机号优先注册判定短信发送未成立，取消当前号码并${retryOrStopText}`, {
+    logger?.warn("手机号优先注册判定短信发送未成立，保留当前号码并重启浏览器重试", {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       message: errorMessage(error),
     });
-    await broker.discardAndCancelCurrentActivation("sms_code_send_not_started").catch(() => undefined);
-    logReplacementRetry("sms_code_send_not_started");
-    return canRetryWithReplacement;
+    preservePhoneSignupActivationForBrowserReplay(context, lease, "sms_code_send_not_started", logger);
+    return true;
   }
 
   if (!smsCodeReceived && isSmsWaitTimeoutError(error)) {
@@ -1767,7 +1795,7 @@ async function handleRetryablePhoneSignupError({
   }
 
   if (reason === "phone_signup_route_error") {
-    logger?.warn(`手机号优先注册遇到 OpenAI Route Error，取消当前号码并${retryOrStopText}`, {
+    logger?.warn("手机号优先注册遇到 OpenAI Route Error，保留当前号码并重启浏览器", {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       reason,
@@ -1775,9 +1803,8 @@ async function handleRetryablePhoneSignupError({
       message: errorMessage(error),
       url: page.url(),
     });
-    await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
-    logReplacementRetry(reason);
-    return canRetryWithReplacement;
+    preservePhoneSignupActivationForBrowserReplay(context, lease, reason, logger);
+    return true;
   }
 
   if (isReplacementReason(reason)) {
@@ -1793,9 +1820,39 @@ async function handleRetryablePhoneSignupError({
     return canRetryWithReplacement;
   }
 
-  await broker.discardAndCancelCurrentActivation("phone_signup_failed").catch(() => undefined);
-  logReplacementRetry("phone_signup_failed");
-  return canRetryWithReplacement;
+  logger?.warn("手机号优先注册遇到非短信超时页面错误，保留当前号码并重启浏览器", {
+    activationId: lease.activationId,
+    phoneNumber,
+    reason: reason || "phone_signup_failed",
+    message: errorMessage(error),
+    url: page.url(),
+  });
+  preservePhoneSignupActivationForBrowserReplay(
+    context,
+    lease,
+    reason || "phone_signup_failed",
+    logger,
+  );
+  return true;
+}
+
+function preservePhoneSignupActivationForBrowserReplay(
+  context: AutomationIdentity,
+  lease: ActivationLease,
+  reason: string,
+  logger: RunLogger,
+): void {
+  context.reservedSmsActivation = {
+    ...lease,
+    isNewActivation: false,
+    reusedExisting: true,
+  };
+  logger?.info("浏览器重放将保留当前 SMS attempt 并复用 activation，不重新申请手机号", {
+    activationId: lease.activationId,
+    phoneNumber: `+${String(lease.phoneNumber || "").replace(/^\+/, "")}`,
+    reason,
+    round: lease.round,
+  });
 }
 
 async function discardPhoneSignupActivationForReason(
@@ -1868,13 +1925,18 @@ function isReplacementReason(reason: PhoneSignupPageErrorReason): boolean {
 }
 
 function isSmsWaitTimeoutError(error: unknown): boolean {
+  if (error instanceof SmsVerificationCodeTimeoutError) {
+    return true;
+  }
   const message = normalizeText(errorMessage(error));
-  return message.includes("超时")
-    || message.includes("timeout")
-    || message.includes("timed out")
-    || message.includes("长时间未收到验证码")
-    || message.includes("waiting for sms")
-    || message.includes("wait for sms");
+  return [
+    "长时间未收到验证码",
+    "短信验证码等待超时",
+    "waiting for sms timeout",
+    "wait for sms timeout",
+    "sms verification code timeout",
+    "sms code wait timeout",
+  ].some(marker => message.includes(normalizeText(marker)));
 }
 
 async function clickSubmitExact(

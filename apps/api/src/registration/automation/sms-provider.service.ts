@@ -12,6 +12,7 @@ import {
 } from "./sms/activation-broker";
 import { createHeroSmsProvider } from "./sms/hero-sms";
 import { createSmsCodeGgProvider } from "./sms/smscode";
+import { SqliteSmsCodeProductStrategyStore } from "./sms/smscode-product-strategy.store";
 import { createSmsBowerProvider } from "./sms/smsbower";
 import { createSmsPoolProvider } from "./sms/sms-pool";
 import type { ActivationLease, SmsActivationBroker } from "./sms/provider";
@@ -173,6 +174,8 @@ export class SmsProviderService {
     if (cached) {
       cached.setLogger(logger);
       logger?.info("SMSCode 接码 broker 已复用", {
+        countryId: config.sms.smsCodeGgCountryId || null,
+        platformId: config.sms.smsCodeGgPlatformId || null,
         productId: config.sms.smsCodeGgProductId || null,
         catalogProductId: config.sms.smsCodeGgCatalogProductId || null,
         operatorId: config.sms.smsCodeGgOperatorId || null,
@@ -182,6 +185,8 @@ export class SmsProviderService {
     }
 
     logger?.info("SMSCode 接码 provider 已启用", {
+      countryId: config.sms.smsCodeGgCountryId || null,
+      platformId: config.sms.smsCodeGgPlatformId || null,
       productId: config.sms.smsCodeGgProductId || null,
       catalogProductId: config.sms.smsCodeGgCatalogProductId || null,
       operatorId: config.sms.smsCodeGgOperatorId || null,
@@ -206,6 +211,8 @@ export class SmsProviderService {
       pollAttempts: config.sms.smsCodeGgPollAttempts,
       pollIntervalMs: config.sms.smsCodeGgPollIntervalMs,
       defaultRequestOptions: {
+        countryId: config.sms.smsCodeGgCountryId,
+        platformId: config.sms.smsCodeGgPlatformId,
         productId: config.sms.smsCodeGgProductId,
         catalogProductId: config.sms.smsCodeGgCatalogProductId,
         operatorId: config.sms.smsCodeGgOperatorId,
@@ -215,6 +222,7 @@ export class SmsProviderService {
         policy: config.sms.smsCodeGgPolicy,
       },
       ignoredActivationIds,
+      productStrategyStore: new SqliteSmsCodeProductStrategyStore(this.drizzle),
       logger,
     });
     const broker = new ActivationBroker(
@@ -940,6 +948,8 @@ function buildSmsCodeGgBrokerCacheKey(config: AutomationConfig): string {
     provider: config.sms.provider,
     apiKey: config.sms.smsCodeGgApiKey,
     baseUrl: config.sms.smsCodeGgBaseUrl,
+    countryId: config.sms.smsCodeGgCountryId,
+    platformId: config.sms.smsCodeGgPlatformId,
     productId: config.sms.smsCodeGgProductId,
     catalogProductId: config.sms.smsCodeGgCatalogProductId,
     operatorId: config.sms.smsCodeGgOperatorId,

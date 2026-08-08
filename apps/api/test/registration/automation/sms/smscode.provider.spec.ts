@@ -4,7 +4,7 @@ jest.mock("@smscode/sdk", () => ({
   NotFoundError: class NotFoundError extends Error {},
 }));
 
-import { SmscodeClient } from "@smscode/sdk";
+import { OtpTimeoutError, SmscodeClient } from "@smscode/sdk";
 
 import {
   createSmsCodeGgProvider,
@@ -13,6 +13,7 @@ import {
   getSmsCodeGgCatalogProducts,
   getSmsCodeGgCatalogServices,
 } from "../../../../src/registration/automation/sms/smscode";
+import { SmsVerificationCodeTimeoutError } from "../../../../src/registration/automation/sms/provider";
 
 const mockedSmscodeClient = jest.mocked(SmscodeClient);
 
@@ -31,6 +32,58 @@ const mockCatalog = {
   products: jest.fn(),
   operators: jest.fn(),
 };
+
+const routedProducts = [
+  {
+    id: 101,
+    catalog_product_id: 2889,
+    name: "OpenAI low price",
+    price: { amount: "0.0550" },
+    available: 10,
+    active: true,
+    operator_id: 0,
+    operator_name: "",
+  },
+  {
+    id: 102,
+    catalog_product_id: 2889,
+    name: "OpenAI sticky",
+    price: { amount: "0.0948" },
+    available: 20,
+    active: true,
+    operator_id: 0,
+    operator_name: "",
+  },
+];
+
+function createProductStrategyStore(snapshot: Record<string, unknown>) {
+  return {
+    getSnapshot: jest.fn().mockResolvedValue({
+      preferredProductId: null,
+      lastCheaperProbeAt: null,
+      products: [],
+      ...snapshot,
+    }),
+    recordSelection: jest.fn().mockResolvedValue(undefined),
+    recordOtpSuccess: jest.fn().mockResolvedValue(undefined),
+    recordOtpTimeout: jest.fn().mockResolvedValue({
+      consecutiveFailures: 1,
+      cooldownUntil: null,
+    }),
+  };
+}
+
+function mockRoutedOrder(productId: number, priceUsd: string) {
+  mockOrders.create.mockResolvedValue({
+    orders: [{
+      id: 501,
+      phone_number: "+34 612 345 678",
+      product_id: productId,
+      catalog_product_id: 2889,
+      amount: { amount: priceUsd },
+    }],
+  });
+}
 
 describe("createSmsCodeGgProvider", () => {
   beforeEach(() => {
@@ -112,6 +165,135 @@ describe("createSmsCodeGgProvider", () => {
       pollIntervalMs: 25,
       sleep: expect.any(Function),
     }));
+  });
+
+  it("keeps ordering the OTP-successful product while its sticky window is active", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockRoutedOrder(102, "0.0948");
+    const productStrategyStore = createProductStrategyStore({
+      preferredProductId: 102,
+      lastCheaperProbeAt: new Date(),
+    });
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      catalogProductId: 2889,
+      maxPrice: "0.1000",
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "501",
+      productId: 102,
+      priceUsd: "0.0948",
+    }));
+
+    expect(mockOrders.create).toHaveBeenCalledWith({ product_id: 102, quantity: 1 });
+    expect(productStrategyStore.recordSelection).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 102, priceUsd: "0.0948" }),
+      "sticky",
+      expect.any(Date),
+    );
+  });
+
+  it("periodically probes a cheaper product instead of staying on one segment forever", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockRoutedOrder(101, "0.0550");
+    const productStrategyStore = createProductStrategyStore({
+      preferredProductId: 102,
+      lastCheaperProbeAt: new Date(Date.now() - 5 * 60 * 1000),
+    });
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      catalogProductId: 2889,
+    });
+
+    expect(mockOrders.create).toHaveBeenCalledWith({ product_id: 101, quantity: 1 });
+    expect(productStrategyStore.recordSelection).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
+      "cheaper_probe",
+      expect.any(Date),
+    );
+  });
+
+  it("promotes the selected product only after an OTP is actually received", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockRoutedOrder(102, "0.0948");
+    const productStrategyStore = createProductStrategyStore({});
+    mockOrders.waitForOtp
+      .mockRejectedValueOnce(new OtpTimeoutError(501, 1000))
+      .mockResolvedValueOnce({
+        otpCode: "654321",
+        order: {
+          otp_message: "Your code is 654321",
+          otp_received_at: "2026-08-08T14:00:00.000Z",
+        },
+      });
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+    const activation = await provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      productId: 102,
+    });
+
+    await expect(provider.waitForVerificationCode(activation.activationId, {
+      waitTimeoutMs: 5000,
+      pollIntervalMs: 25,
+      resendIntervalMs: 1000,
+      maxResendAttempts: 1,
+    })).resolves.toEqual(expect.objectContaining({ code: "654321" }));
+
+    expect(productStrategyStore.recordOtpTimeout).not.toHaveBeenCalled();
+    expect(productStrategyStore.recordOtpSuccess).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 102, priceUsd: "0.0948" }),
+      new Date("2026-08-08T14:00:00.000Z"),
+    );
+  });
+
+  it("counts a product failure only when the final OTP wait times out", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockRoutedOrder(102, "0.0948");
+    const productStrategyStore = createProductStrategyStore({});
+    mockOrders.waitForOtp.mockRejectedValue(new OtpTimeoutError(501, 1000));
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+    const activation = await provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      productId: 102,
+    });
+
+    await expect(provider.waitForVerificationCode(activation.activationId, {
+      waitTimeoutMs: 1000,
+      pollIntervalMs: 25,
+      maxResendAttempts: 0,
+    })).rejects.toBeInstanceOf(SmsVerificationCodeTimeoutError);
+
+    expect(productStrategyStore.recordOtpSuccess).not.toHaveBeenCalled();
+    expect(productStrategyStore.recordOtpTimeout).toHaveBeenCalledTimes(1);
+    expect(productStrategyStore.recordOtpTimeout).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 102, priceUsd: "0.0948" }),
+      expect.any(Date),
+      3,
+      5 * 60 * 1000,
+    );
   });
 
   it("does not resend when the server capability says the order cannot be resent", async () => {

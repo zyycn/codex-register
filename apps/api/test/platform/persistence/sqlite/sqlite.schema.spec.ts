@@ -34,6 +34,8 @@ describe("sqlite schema", () => {
       "resource_mailboxes",
       "resource_oauth_mailboxes",
       "resource_sms_bindings",
+      "resource_smscode_product_scopes",
+      "resource_smscode_product_stats",
       "system_settings",
     ]);
 
@@ -83,6 +85,7 @@ describe("sqlite schema", () => {
     expect(readUniqueIndexColumns(sqlite, "openai_oauth_credentials")).toContainEqual(["run_id"]);
     expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["run_id"]);
     expect(readUniqueIndexColumns(sqlite, "resource_sms_bindings")).toContainEqual(["activation_id", "email"]);
+    expect(readUniqueIndexColumns(sqlite, "resource_smscode_product_stats")).toContainEqual(["scope_key", "product_id"]);
     expect(readUniqueIndexColumns(sqlite, "resource_mailboxes")).toContainEqual(["provider_id", "email"]);
     expect(readUniqueIndexColumns(sqlite, "resource_oauth_mailboxes")).not.toContainEqual(["email"]);
     expect(readUniqueIndexColumns(sqlite, "grok_accounts")).toContainEqual(["email"]);
