@@ -185,6 +185,7 @@ const OAUTH_PHONE_CODE_INVALID_PATTERNS = [
   "wrong code",
 ];
 const OPENAI_USER_ALREADY_EXISTS_CODE = "user_already_exists";
+const OPENAI_EMAIL_ALREADY_IN_USE_CODE = "email_already_in_use";
 const OAUTH_PHONE_NUMBER_IN_USE_PATTERNS = [
   "phone_number_in_use",
   "此电话号码近期已被使用",
@@ -710,6 +711,7 @@ type OAuthPageState =
   | "add_phone"
   | "phone_verification"
   | "account_deactivated"
+  | "email_already_in_use"
   | "unsupported_country"
   | "about_you"
   | "cloudflare"
@@ -773,6 +775,8 @@ async function handleOAuthState(params: OAuthStateHandlerParams & {
       return handleOAuthPhoneVerificationState(shared);
     case "account_deactivated":
       return handleOAuthAccountDeactivatedState(shared);
+    case "email_already_in_use":
+      return handleOAuthEmailAlreadyInUseState(shared);
     case "unsupported_country":
       return handleOAuthUnsupportedCountryState(shared);
     case "about_you":
@@ -1716,6 +1720,25 @@ async function handleOAuthAccountDeactivatedState(params: OAuthStateHandlerParam
   throw new Error("OpenAI 账号已被停用（account_deactivated）");
 }
 
+async function handleOAuthEmailAlreadyInUseState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
+  const title = await params.oauthPage.title().catch(() => "");
+  const body = await params.oauthPage.evaluate(() => String(document.body?.innerText || "")).catch(() => "");
+  await recordPageSnapshot(params.oauthPage, {
+    label: "oauth-email-already-in-use",
+    level: "error",
+    emoji: "⛔",
+    message: "OpenAI 邮箱已被使用",
+    meta: {
+      url: params.oauthPage.url(),
+      title,
+      body: summarizeDiagnosticText(body),
+      errorCode: OPENAI_EMAIL_ALREADY_IN_USE_CODE,
+    },
+  });
+  await saveScreenshot(params.oauthPage, params.artifactsDir, `13-oauth-email-already-in-use-${params.stepIndex + 1}`).catch(() => {});
+  throw new Error(`OpenAI 邮箱已被使用（${OPENAI_EMAIL_ALREADY_IN_USE_CODE}）`);
+}
+
 async function handleOAuthAboutYouState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
   await retryAction(
     params.oauthPage,
@@ -2323,6 +2346,10 @@ export async function detectOAuthPageState(
     return "session_invalid";
   }
 
+  if (isOAuthEmailAlreadyInUseText(pageText)) {
+    return "email_already_in_use";
+  }
+
   if (
     cloudflareActive
     || (cloudflareUrl && !hasEmailOtp && !hasEmailInput && !hasPasswordInput && !hasSubmitControl)
@@ -2888,6 +2915,10 @@ function isOAuthAccountDeactivatedText(pageText: string): boolean {
     || pageText.includes("该账户已被删除或停用")
     || pageText.includes("账户已被删除或停用")
     || pageText.includes("account has been deleted or deactivated");
+}
+
+function isOAuthEmailAlreadyInUseText(pageText: string): boolean {
+  return pageText.includes(OPENAI_EMAIL_ALREADY_IN_USE_CODE);
 }
 
 function isOAuthSessionInvalidUrl(url: string): boolean {

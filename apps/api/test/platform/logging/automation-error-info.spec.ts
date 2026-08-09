@@ -229,6 +229,16 @@ describe("automation error info", () => {
     }));
   });
 
+  it("classifies an email_already_in_use page as a retryable mailbox failure", () => {
+    expect(classifyAutomationError("OpenAI 邮箱已被使用（email_already_in_use）")).toEqual(
+      expect.objectContaining({
+        code: "openai_email_already_in_use",
+        category: "mailbox",
+        retryable: true,
+      }),
+    );
+  });
+
   it("merges error info into a result payload", () => {
     expect(mergeErrorInfoIntoResult({ finalUrl: "https://chatgpt.com" }, "任务已停止")).toEqual({
       finalUrl: "https://chatgpt.com",

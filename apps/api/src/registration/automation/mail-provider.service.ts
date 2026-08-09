@@ -150,6 +150,22 @@ export class MailProviderService {
     );
   }
 
+  async markMailboxDisabledOnOpenAiEmailAlreadyInUse(
+    config: AutomationConfig,
+    mailboxAccount: MailboxAccount,
+    error: unknown,
+    logger?: RunLogger,
+  ): Promise<boolean> {
+    return this.markMailboxDisabledForErrorCode(
+      config,
+      mailboxAccount,
+      error,
+      "openai_email_already_in_use",
+      "OpenAI 邮箱已被使用，已停用邮箱池条目，重试将换用新邮箱",
+      logger,
+    );
+  }
+
   private async markMailboxDisabledForErrorCode(
     config: AutomationConfig,
     mailboxAccount: MailboxAccount,

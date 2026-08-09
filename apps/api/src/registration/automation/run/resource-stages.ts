@@ -341,6 +341,17 @@ export async function markMailboxFailureStage(params: {
     ),
     logger,
   });
+  await markMailboxFailureDisposition({
+    label: "OpenAI 已使用邮箱停用标记失败",
+    mailboxAccount: identity.mailboxAccount,
+    execute: () => mailProviderService.markMailboxDisabledOnOpenAiEmailAlreadyInUse(
+      config,
+      identity.mailboxAccount as MailboxAccount,
+      error,
+      logger,
+    ),
+    logger,
+  });
 }
 
 export async function releasePreparedResourcesStage(params: {

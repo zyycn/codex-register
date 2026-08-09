@@ -247,6 +247,22 @@ describe("detectOAuthPageState", () => {
     ).resolves.toBe("session_invalid");
   });
 
+  it("detects email_already_in_use before retrying the OAuth email page", async () => {
+    const page = buildPage("https://auth.openai.com/log-in", [], {
+      evaluateResult: "Oops, an error occurred! An account already exists for this email address. error_code: email_already_in_use",
+    });
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("email_already_in_use");
+  });
+
   it("prefers email_otp when the code input is visible on the password page", async () => {
     const page = buildPage("https://auth.openai.com/log-in/password", ["input[name='code']"]);
 

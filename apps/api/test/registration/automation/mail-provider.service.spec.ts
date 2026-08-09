@@ -160,6 +160,24 @@ describe("MailProviderService", () => {
     });
   });
 
+  it("disables the selected OAuth mailbox when OpenAI reports email_already_in_use", async () => {
+    const resources = {
+      applyMailInventory: jest.fn(),
+      markOAuthMailboxPoolEntryDisabledById: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const service = new MailProviderService(resources);
+
+    await expect(service.markMailboxDisabledOnOpenAiEmailAlreadyInUse(
+      { providerId: "openai", mail: { provider: "oauth-mailpool" } } as any,
+      { email: "used@example.com", poolEntryId: "entry-used" },
+      new Error("OpenAI 邮箱已被使用（email_already_in_use）"),
+    )).resolves.toBe(true);
+
+    expect(resources.markOAuthMailboxPoolEntryDisabledById).toHaveBeenCalledWith("entry-used", {
+      reason: "openai_email_already_in_use",
+    }, "openai");
+  });
+
   it("disables a mailpool mailbox when verification code times out", async () => {
     const resources = {
       applyMailInventory: jest.fn(),

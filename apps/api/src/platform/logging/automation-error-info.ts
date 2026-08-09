@@ -208,6 +208,15 @@ export function classifyAutomationError(error: unknown): AutomationErrorInfo | n
     };
   }
 
+  if (detail.includes("email_already_in_use")) {
+    return {
+      code: "openai_email_already_in_use",
+      category: "mailbox",
+      retryable: true,
+      detail,
+    };
+  }
+
   if (
     detail.includes("user_already_exists")
     || detail.toLowerCase().includes("an account already exists for this email address")
