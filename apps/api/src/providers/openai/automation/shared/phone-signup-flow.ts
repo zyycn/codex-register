@@ -243,7 +243,10 @@ type PhoneSignupPageError = {
   text: string;
 };
 
-type PhoneSignupRetryAction = "restart-reuse-current-phone" | "restart-with-new-phone";
+type PhoneSignupRetryAction =
+  | "restart-reuse-current-phone"
+  | "restart-with-new-phone"
+  | "retry-with-new-phone";
 
 type PhoneSignupSubmitTarget = {
   x: number;
@@ -476,9 +479,15 @@ export async function runChatgptPhoneSignupFlow({
         allowPhoneReplacementRetry: !smsCodeReceived && effectivePhoneAttempt < PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
         logger,
       });
+      if (retryAction === "retry-with-new-phone") {
+        const recovered = await recoverPhoneSignupEntryForReplacement(page, timeoutMs, logger);
+        if (recovered) {
+          continue;
+        }
+        throw createPhoneSignupBrowserRestartError(error, "restart-with-new-phone");
+      }
       if (retryAction) {
-        // 认证页异常后销毁整个浏览器；是否复用当前号码由错误处理器决定。
-        // 同一 context 继续点会把下一次请求带进半成品 session。
+        // 仅页面本身不可恢复时重启浏览器；换号优先保留当前会话。
         throw createPhoneSignupBrowserRestartError(error, retryAction);
       }
 
@@ -487,6 +496,42 @@ export async function runChatgptPhoneSignupFlow({
   }
 
   throw lastError ?? new Error("手机号优先注册失败");
+}
+
+async function recoverPhoneSignupEntryForReplacement(
+  page: AutomationPage,
+  timeoutMs: number,
+  logger: RunLogger,
+): Promise<boolean> {
+  const entryUrl = "https://chatgpt.com/";
+  logger?.info("手机号优先注册：当前浏览器回到入口后换号", {
+    fromUrl: page.url(),
+    entryUrl,
+  });
+
+  try {
+    await assertPageNotStopped(page);
+    await page.goto(entryUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: Math.max(timeoutMs, PHONE_SIGNUP_ENTRY_WAIT_MS),
+    });
+    await waitForPageSettled(page, timeoutMs, {
+      timeoutMs: Math.min(1500, timeoutMs),
+      postIdleDelayMs: resolveFlowDelayMs(page),
+    }).catch(() => undefined);
+    await ensurePhoneSignupEntry(page, timeoutMs, logger);
+    logger?.success("手机号优先注册：当前浏览器入口已恢复，继续换号", {
+      url: page.url(),
+    });
+    return true;
+  } catch (recoveryError) {
+    logger?.warn("手机号优先注册：当前浏览器入口恢复失败，改为重启浏览器换号", {
+      fromUrl: page.url(),
+      entryUrl,
+      message: errorMessage(recoveryError),
+    });
+    return false;
+  }
 }
 
 async function acquirePhoneSignupLease(context: AutomationIdentity): Promise<ActivationLease> {
@@ -1756,7 +1801,7 @@ async function handleRetryablePhoneSignupError({
     if (!canRetryWithReplacement) {
       return;
     }
-    logger?.warn("手机号优先注册验证码获取前失败，准备重启浏览器并换号重试", {
+    logger?.warn("手机号优先注册验证码获取前失败，准备在当前浏览器换号重试", {
       activationId: lease.activationId,
       phoneNumber: phoneNumber,
       reason: reason || fallbackReason,
@@ -1793,7 +1838,7 @@ async function handleRetryablePhoneSignupError({
     });
     await broker.discardAndCancelCurrentActivation("phone_signup_sms_timeout").catch(() => undefined);
     logReplacementRetry("phone_signup_sms_timeout");
-    return canRetryWithReplacement ? "restart-with-new-phone" : null;
+    return canRetryWithReplacement ? "retry-with-new-phone" : null;
   }
 
   if (reason === "phone_account_already_exists") {
@@ -1810,7 +1855,7 @@ async function handleRetryablePhoneSignupError({
       await broker.discardAndCancelCurrentActivation(reason).catch(() => undefined);
     }
     logReplacementRetry(reason);
-    return canRetryWithReplacement ? "restart-with-new-phone" : null;
+    return canRetryWithReplacement ? "retry-with-new-phone" : null;
   }
 
   if (reason === "phone_signup_route_error") {
@@ -1836,7 +1881,7 @@ async function handleRetryablePhoneSignupError({
     });
     await discardPhoneSignupActivationForReason(broker, reason);
     logReplacementRetry(reason);
-    return canRetryWithReplacement ? "restart-with-new-phone" : null;
+    return canRetryWithReplacement ? "retry-with-new-phone" : null;
   }
 
   logger?.warn("手机号优先注册遇到非短信超时页面错误，保留当前号码并重启浏览器", {
@@ -2562,7 +2607,7 @@ function errorMessage(error: unknown): string {
 
 function createPhoneSignupBrowserRestartError(
   cause: unknown,
-  retryAction: PhoneSignupRetryAction,
+  retryAction: Exclude<PhoneSignupRetryAction, "retry-with-new-phone">,
 ): Error {
   const error = new Error(errorMessage(cause) || "手机号优先注册需要重启浏览器后重试");
   Object.assign(error, {
@@ -2591,6 +2636,7 @@ export const __test__ = {
   maxPhoneAttempts: PHONE_SIGNUP_MAX_PHONE_ATTEMPTS,
   rememberPhoneSignupCredential,
   readPhoneSignupHomepageReadiness,
+  recoverPhoneSignupEntryForReplacement,
   resolveBlankPhoneSignupDialogCloseTarget,
   runChatgptPhoneSignupFlow,
   waitForPhoneSignupHomepageReady,

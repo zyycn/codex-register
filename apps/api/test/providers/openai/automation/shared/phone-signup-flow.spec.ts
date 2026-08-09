@@ -838,16 +838,42 @@ describe("phone signup flow", () => {
       smsCodeReceived: false,
       allowPhoneReplacementRetry: true,
       logger: localLogger,
-    })).resolves.toBe("restart-with-new-phone");
+    })).resolves.toBe("retry-with-new-phone");
 
     expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_account_already_exists");
     expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
     expect(localLogger.warn).toHaveBeenCalledWith(
-      "手机号优先注册验证码获取前失败，准备重启浏览器并换号重试",
+      "手机号优先注册验证码获取前失败，准备在当前浏览器换号重试",
       expect.objectContaining({
         activationId: "act-passkey",
         reason: "phone_account_already_exists",
       }),
+    );
+  });
+
+  it("uses browser restart only when the current-session entry recovery fails", async () => {
+    const localLogger = {
+      ...logger,
+      info: jest.fn(),
+      warn: jest.fn(),
+    } as unknown as RunLogger;
+    const page = {
+      url: jest.fn().mockReturnValue("https://auth.openai.com/log-in/password"),
+      goto: jest.fn().mockRejectedValue(new Error("navigation failed")),
+    };
+
+    await expect(phoneSignupTestExports.recoverPhoneSignupEntryForReplacement(
+      page as any,
+      1000,
+      localLogger,
+    )).resolves.toBe(false);
+
+    expect(page.goto).toHaveBeenCalledWith("https://chatgpt.com/", expect.objectContaining({
+      waitUntil: "domcontentloaded",
+    }));
+    expect(localLogger.warn).toHaveBeenCalledWith(
+      "手机号优先注册：当前浏览器入口恢复失败，改为重启浏览器换号",
+      expect.objectContaining({ message: "navigation failed" }),
     );
   });
 
