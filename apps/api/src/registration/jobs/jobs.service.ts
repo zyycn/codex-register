@@ -2070,7 +2070,11 @@ export class JobsService {
   private async appendReplacementJob(batch: JobBatchRow): Promise<void> {
     const now = nowIso();
     const payload = parsePayload(batch.payloadTemplateJson);
-    const { __config: _config, ...jobPayload } = payload;
+    const {
+      __config: _config,
+      smsActivationReservation: _smsActivationReservation,
+      ...jobPayload
+    } = payload;
     const maxSequence = this.drizzle.db
       .select({ max: sql<number>`max(${jobs.sequenceIndex})` })
       .from(jobs)

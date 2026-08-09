@@ -3139,6 +3139,17 @@ describe("JobsService.claimNextJob", () => {
       name: "Schedule-sms-fail",
       mode: "sequential",
       count: 1,
+      payload: {
+        smsActivationReservation: {
+          reservationId: "reservation-consumed",
+          provider: "herosms",
+          activationId: "activation-1",
+          phoneNumber: "573180878967",
+          isNewActivation: true,
+          requestedAnotherSms: false,
+          round: 1,
+        },
+      },
       worker: { intervalMs: 0 },
       completionTarget: { kind: "sms-bindings", count: 1 },
     });
@@ -3199,6 +3210,7 @@ describe("JobsService.claimNextJob", () => {
     expect(batchJobs[0]?.status).toBe("failed");
     expect(batchJobs[1]?.status).toBe("pending");
     expect(batchJobs[1]?.sequenceIndex).toBe(2);
+    expect(JSON.parse(batchJobs[1]?.payloadJson || "{}")).not.toHaveProperty("smsActivationReservation");
     expect(updatedBatch?.completedCount).toBe(0);
     expect(updatedBatch?.totalCount).toBe(1);
     expect(updatedBatch?.status).toBe("running");
