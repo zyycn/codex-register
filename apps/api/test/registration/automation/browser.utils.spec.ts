@@ -140,6 +140,214 @@ describe("waitForCloudflareClear", () => {
     expect(page.reload).not.toHaveBeenCalled();
   });
 
+  it("retries an OOPIF after its checkbox mounts late", async () => {
+    let challengeActive = true;
+    let checkboxProbeCount = 0;
+    const click = jest.fn(async () => {
+      challengeActive = false;
+    });
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0",
+          $: async (selector: string) => {
+            if (selector !== "input[type='checkbox']") {
+              return null;
+            }
+            checkboxProbeCount += 1;
+            if (checkboxProbeCount < 2) {
+              return null;
+            }
+            return {
+              isVisible: async () => true,
+              isChecked: async () => false,
+              scrollIntoViewIfNeeded: async () => undefined,
+              click,
+              dispose: async () => undefined,
+            };
+          },
+        },
+      ],
+    };
+    const logger = {
+      wait: jest.fn(),
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 3000, asRunLogger(logger), "PhoneSignup 创建密码页"),
+    ).resolves.toBe(true);
+
+    expect(checkboxProbeCount).toBeGreaterThanOrEqual(2);
+    expect(click).toHaveBeenCalledWith({ timeout: 3000 });
+    expect(logger.wait).toHaveBeenCalledWith(
+      expect.stringContaining("暂未发现可操作控件"),
+      expect.objectContaining({ automaticRetry: true }),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("需要人工验证"),
+      expect.anything(),
+    );
+  });
+
+  it("trusted-clicks an OOPIF frame element when its outer iframe is not in the DOM", async () => {
+    let challengeActive = true;
+    const mouseClicks: Array<{ x: number; y: number }> = [];
+    const frameElement = {
+      boundingBox: async () => ({ x: 348, y: 304, width: 300, height: 65 }),
+      dispose: async () => undefined,
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0",
+          $: async () => null,
+          frameElement: async () => frameElement,
+        },
+      ],
+      mouse: {
+        click: async (x: number, y: number) => {
+          mouseClicks.push({ x, y });
+          challengeActive = false;
+        },
+      },
+    };
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 2000, asRunLogger(logger), "PhoneSignup 创建密码页"),
+    ).resolves.toBe(true);
+
+    expect(mouseClicks).toEqual([{ x: 384, y: 336.5 }]);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("已定位到 OOPIF 宿主"),
+      expect.objectContaining({
+        box: { x: 348, y: 304, width: 300, height: 65 },
+        pendingClearance: false,
+      }),
+    );
+  });
+
+  it("does not report a pending OOPIF host click as an unresolved control", async () => {
+    let challengeActive = true;
+    let clickCount = 0;
+    const frameElement = {
+      boundingBox: async () => ({ x: 348, y: 304, width: 300, height: 65 }),
+      dispose: async () => undefined,
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async () => challengeActive),
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/g/turnstile/f/av0",
+          $: async () => null,
+          frameElement: async () => frameElement,
+        },
+      ],
+      mouse: {
+        click: async () => {
+          clickCount += 1;
+          if (clickCount >= 2) {
+            challengeActive = false;
+          }
+        },
+      },
+    };
+    const logger = {
+      wait: jest.fn(),
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 6500, asRunLogger(logger), "PhoneSignup 创建密码页"),
+    ).resolves.toBe(true);
+
+    expect(clickCount).toBe(2);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining("等待放行确认"),
+      expect.objectContaining({ pendingClearance: true }),
+    );
+    expect(logger.wait).not.toHaveBeenCalledWith(
+      expect.stringContaining("暂未发现可操作控件"),
+      expect.anything(),
+    );
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("需要人工验证"),
+      expect.anything(),
+    );
+  });
+
+  it("retries a trusted opaque OOPIF click until the challenge actually clears", async () => {
+    let challengeActive = true;
+    let mouseReleaseCount = 0;
+    const send = jest.fn(async (_method: string, params: { type?: string }) => {
+      if (params.type === "mouseReleased") {
+        mouseReleaseCount += 1;
+        if (mouseReleaseCount >= 2) {
+          challengeActive = false;
+        }
+      }
+      return {};
+    });
+    const detach = jest.fn().mockResolvedValue(undefined);
+    const context = {
+      newCDPSession: jest.fn().mockResolvedValue({ send, detach }),
+    };
+    const targetPage = {
+      context: () => context,
+    };
+    const page = {
+      __flowDelayMs: 1,
+      url: () => "https://auth.openai.com/api/accounts/authorize",
+      evaluate: jest.fn(async (callback: unknown) => {
+        if (String(callback).includes("isOpaqueCloudflareHost")) {
+          return {
+            x: 220,
+            y: 468,
+            host: { x: 200, y: 436, width: 300, height: 64 },
+          };
+        }
+        return challengeActive;
+      }),
+      $: async () => null,
+      frames: () => [
+        {
+          url: () => "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile/f/av0",
+          $: async () => null,
+        },
+      ],
+      __getTargetPage: () => targetPage,
+    };
+    const logger = {
+      warn: jest.fn(),
+      success: jest.fn(),
+    };
+
+    await expect(
+      waitForCloudflareClear(asBrowserPage(page), 6500, asRunLogger(logger), "PhoneSignup 首页资源"),
+    ).resolves.toBe(true);
+
+    expect(mouseReleaseCount).toBe(2);
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining("需要人工验证"),
+      expect.anything(),
+    );
+  });
+
   it("records a redacted DOM topology when no Cloudflare click target is available", async () => {
     const previousDocument = globalThis.document;
     const logger = {

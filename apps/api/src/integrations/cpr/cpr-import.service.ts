@@ -172,9 +172,9 @@ function buildOpenAiOAuthDocument(credential: CprOpenAiOAuthSnapshot): Record<st
       platform: "openai",
       type: "oauth",
       credentials: {
-        access_token: credential.accessToken,
-        refresh_token: credential.refreshToken,
-        id_token: credential.idToken,
+        accessToken: credential.accessToken,
+        refreshToken: credential.refreshToken,
+        idToken: credential.idToken,
         email: credential.email,
         chatgpt_account_id: String(auth.chatgpt_account_id || credential.accountId || "").trim(),
         chatgpt_user_id: String(auth.chatgpt_user_id || "").trim(),

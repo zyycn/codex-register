@@ -599,7 +599,7 @@ function normalizeOAuthConfig(oauth: Record<string, unknown> | undefined): OAuth
     issuer: String(source.issuer ?? "https://auth.openai.com").trim(),
     clientId: String(source.clientId ?? "app_EMoamEEZ73f0CkXaXp7hrann").trim(),
     redirectUri: String(source.redirectUri ?? "http://localhost:1455/auth/callback").trim(),
-    scope: String(source.scope ?? "openid profile email offline_access").trim(),
+    scope: String(source.scope ?? "openid profile email offline_access api.connectors.read api.connectors.invoke").trim(),
     consentPathFragment: String(source.consentPathFragment ?? "/sign-in-with-chatgpt/codex/consent").trim(),
   };
 }
@@ -760,7 +760,7 @@ function buildRawConfigFromEnv(source: Record<string, string | undefined>): Reco
       issuer: source.OAUTH_ISSUER ?? "https://auth.openai.com",
       clientId: source.OAUTH_CLIENT_ID ?? "app_EMoamEEZ73f0CkXaXp7hrann",
       redirectUri: source.OAUTH_REDIRECT_URI ?? "http://localhost:1455/auth/callback",
-      scope: source.OAUTH_SCOPE ?? "openid profile email offline_access",
+      scope: source.OAUTH_SCOPE ?? "openid profile email offline_access api.connectors.read api.connectors.invoke",
       consentPathFragment: source.OAUTH_CONSENT_PATH_FRAGMENT ?? "/sign-in-with-chatgpt/codex/consent",
     },
   };

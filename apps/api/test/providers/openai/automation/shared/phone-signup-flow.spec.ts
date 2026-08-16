@@ -39,6 +39,9 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.classifyPhoneSignupText(
       "You can't log in or sign up with this phone number. Use your email address or another method.",
     )).toBe("phone_account_already_exists");
+    expect(phoneSignupTestExports.classifyPhoneSignupText(
+      "Enter your password Phone number Edit Password Forgot password? Continue Don't have an account? Sign up",
+    )).toBe("");
     expect(phoneSignupTestExports.isPhoneSignupExistingAccountChallengeUrl(
       "https://auth.openai.com/auth_challenge/passkey",
     )).toBe(true);
@@ -52,45 +55,17 @@ describe("phone signup flow", () => {
     expect(phoneSignupTestExports.isReplacementReason("phone_account_already_exists" as any)).toBe(false);
   });
 
-  it("does not reject a transient login-password route before it stabilizes", async () => {
-    jest.useFakeTimers();
-    const startedAt = Date.now();
-    const localLogger = {
-      ...logger,
-      wait: jest.fn(),
-    } as unknown as RunLogger;
+  it("classifies the initial login-password route as an existing phone account", async () => {
     const page = {
-      __flowDelayMs: 1,
-      url: jest.fn(() => Date.now() - startedAt < 2500
-        ? "https://auth.openai.com/log-in/password"
-        : "https://auth.openai.com/create-account/password"),
-      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
-        if (typeof payload === "string") {
-          return payload.includes("current-password") || payload.includes("new-password");
-        }
-        return "Enter your password Phone number";
-      }),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/log-in/password"),
+      evaluate: jest.fn().mockResolvedValue("Enter your password Phone number"),
     };
 
-    try {
-      const transition = phoneSignupTestExports.waitForPhonePasswordStep(
-        page as any,
-        15000,
-        localLogger,
-      );
-      await jest.advanceTimersByTimeAsync(5000);
-      await expect(transition).resolves.toBeUndefined();
-
-      expect(localLogger.wait).toHaveBeenCalledWith(
-        "Cloudflare 放行后进入手机号登录密码页，等待稳定确认",
-        expect.objectContaining({
-          requiredStablePasses: 3,
-          requiredStableMs: 10000,
-        }),
-      );
-    } finally {
-      jest.useRealTimers();
-    }
+    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
+      page as any,
+      15000,
+      logger,
+    )).rejects.toThrow("phone_account_already_exists");
   });
 
   it("rejects a passkey challenge immediately so the next browser can use a new phone", async () => {
@@ -123,80 +98,6 @@ describe("phone signup flow", () => {
     )).rejects.toThrow("phone_account_already_exists");
 
     expect(page.evaluate).toHaveBeenCalledTimes(1);
-  });
-
-  it("classifies a stable login-password page as an existing phone account", async () => {
-    jest.useFakeTimers();
-    const localLogger = {
-      ...logger,
-      wait: jest.fn(),
-    } as unknown as RunLogger;
-    const page = {
-      __flowDelayMs: 1,
-      url: jest.fn(() => "https://auth.openai.com/log-in/password"),
-      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
-        if (typeof payload === "string") {
-          return payload.includes("current-password");
-        }
-        return "Enter your password Phone number";
-      }),
-    };
-
-    try {
-      let settled = false;
-      const transition = phoneSignupTestExports.waitForPhonePasswordStep(
-        page as any,
-        15000,
-        localLogger,
-      );
-      void transition.then(
-        () => { settled = true; },
-        () => { settled = true; },
-      );
-
-      await jest.advanceTimersByTimeAsync(9500);
-      expect(settled).toBe(false);
-
-      await jest.advanceTimersByTimeAsync(1000);
-      await expect(transition).rejects.toThrow("phone_account_already_exists");
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it("does not classify a late login-password transition before the stable window", async () => {
-    let urlChecks = 0;
-    const localLogger = {
-      ...logger,
-      wait: jest.fn(),
-      success: jest.fn(),
-    } as unknown as RunLogger;
-    const page = {
-      __flowDelayMs: 1,
-      url: jest.fn(() => {
-        urlChecks += 1;
-        return urlChecks <= 3
-          ? "https://auth.openai.com/create-account/password"
-          : "https://auth.openai.com/log-in/password";
-      }),
-      evaluate: jest.fn(async (_callback: unknown, payload?: string | number) => {
-        if (typeof payload === "string") {
-          return payload.includes("password");
-        }
-        return "Enter your password Phone number";
-      }),
-    };
-
-    await expect(phoneSignupTestExports.waitForPhonePasswordStep(
-      page as any,
-      1000,
-      localLogger,
-    )).rejects.toThrow("登录密码页未稳定确认");
-
-    expect(localLogger.success).not.toHaveBeenCalledWith(
-      "手机号优先注册创建密码页已稳定",
-      expect.anything(),
-    );
   });
 
   it("captures the critical password submission response without matching telemetry", async () => {
@@ -712,15 +613,18 @@ describe("phone signup flow", () => {
     expect(broker.completeCurrentActivation).not.toHaveBeenCalled();
   });
 
-  it("reuses the current activation after a non-SMS-timeout page error", async () => {
+  it("blocks and replaces the current activation when phone submission reaches login-password", async () => {
     const broker = {
+      blockCurrentActivation: jest.fn().mockResolvedValue(undefined),
       discardAndCancelCurrentActivation: jest.fn().mockResolvedValue(undefined),
       releaseUnusedAttempt: jest.fn().mockResolvedValue(undefined),
     };
     const context = { smsActivationBroker: broker } as any;
     const page = {
-      evaluate: jest.fn().mockResolvedValue(""),
-      url: jest.fn().mockReturnValue("https://chatgpt.com/"),
+      evaluate: jest.fn().mockResolvedValue(
+        "Enter your password Phone number Edit Password Forgot password? Continue Don't have an account? Sign up",
+      ),
+      url: jest.fn().mockReturnValue("https://auth.openai.com/log-in/password"),
     };
 
     await expect(phoneSignupTestExports.handleRetryablePhoneSignupError({
@@ -734,18 +638,13 @@ describe("phone signup flow", () => {
         round: 1,
         waitForVerificationCode: jest.fn(),
       },
-      error: new Error("手机号提交后未进入创建密码页: https://chatgpt.com/"),
+      error: new Error("手机号优先注册手机号提交失败: phone_account_already_exists: https://auth.openai.com/log-in/password"),
       smsCodeReceived: false,
       allowPhoneReplacementRetry: true,
       logger,
-    })).resolves.toBe("restart-reuse-current-phone");
+    })).resolves.toBe("retry-with-new-phone");
 
-    expect(context.reservedSmsActivation).toEqual(expect.objectContaining({
-      activationId: "act-4",
-      phoneNumber: "14172605845",
-      isNewActivation: false,
-      reusedExisting: true,
-    }));
+    expect(broker.blockCurrentActivation).toHaveBeenCalledWith("phone_account_already_exists");
     expect(broker.releaseUnusedAttempt).not.toHaveBeenCalled();
     expect(broker.discardAndCancelCurrentActivation).not.toHaveBeenCalled();
   });

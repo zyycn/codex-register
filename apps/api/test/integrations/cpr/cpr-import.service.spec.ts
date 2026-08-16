@@ -84,7 +84,7 @@ describe("CprImportService", () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe("http://localhost:5173/dev/api/admin/accounts/import");
   });
 
-  it("imports OpenAI OAuth with CPR account and user identity fields", async () => {
+  it("imports OpenAI OAuth with current CPR token and identity fields", async () => {
     const fetchMock = jest.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(importResponse({
         importedCount: 1,
@@ -121,11 +121,17 @@ describe("CprImportService", () => {
       platform: "openai",
       type: "oauth",
       credentials: expect.objectContaining({
-        refresh_token: "openai-refresh",
+        accessToken: expect.any(String),
+        refreshToken: "openai-refresh",
+        idToken: "openai-id",
         chatgpt_account_id: "chatgpt-account",
         chatgpt_user_id: "chatgpt-user",
       }),
     }));
+    const credentials = (request.data as any).accounts[0].credentials;
+    expect(credentials).not.toHaveProperty("access_token");
+    expect(credentials).not.toHaveProperty("refresh_token");
+    expect(credentials).not.toHaveProperty("id_token");
   });
 
   it("imports OpenAI Agent Identity as its own CPR credential kind", async () => {

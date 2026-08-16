@@ -247,6 +247,20 @@ describe("detectOAuthPageState", () => {
     ).resolves.toBe("session_invalid");
   });
 
+  it("keeps the Codex Desktop entry URL in the authorize state while it redirects", async () => {
+    const page = buildPage("https://chatgpt.com/codex/desktop-auth?authorize_url=https%3A%2F%2Fauth.openai.com%2Foauth%2Fauthorize");
+
+    await expect(
+      detectOAuthPageState(asOAuthPage(page), {
+        issuer: "https://auth.openai.com",
+        clientId: "test",
+        redirectUri: "http://localhost:1455/auth/callback",
+        scope: "openid",
+        consentPathFragment: "/consent",
+      }),
+    ).resolves.toBe("authorize");
+  });
+
   it("detects email_already_in_use before retrying the OAuth email page", async () => {
     const page = buildPage("https://auth.openai.com/log-in", [], {
       evaluateResult: "Oops, an error occurred! An account already exists for this email address. error_code: email_already_in_use",
@@ -673,27 +687,67 @@ describe("ensureOAuthCloudflareCheckpoint", () => {
 });
 
 describe("generateOAuthStart", () => {
-  it("matches the current OpenAI OAuth query shape", () => {
+  it("matches the Codex Desktop OAuth query shape", () => {
     const oauthStart = generateOAuthStart({
       issuer: "https://auth.openai.com",
       clientId: "app_EMoamEEZ73f0CkXaXp7hrann",
       redirectUri: "http://localhost:1455/auth/callback",
-      scope: "openid profile email offline_access",
+      scope: "openid profile email offline_access api.connectors.read api.connectors.invoke",
       consentPathFragment: "/sign-in-with-chatgpt/codex/consent",
     });
 
-    const url = new URL(oauthStart.authUrl);
+    const outer = new URL(oauthStart.authUrl);
+    const authorizeUrl = outer.searchParams.get("authorize_url");
 
-    expect(`${url.origin}${url.pathname}`).toBe("https://auth.openai.com/oauth/authorize");
-    expect(url.searchParams.get("client_id")).toBe("app_EMoamEEZ73f0CkXaXp7hrann");
-    expect(url.searchParams.get("redirect_uri")).toBe("http://localhost:1455/auth/callback");
-    expect(url.searchParams.get("response_type")).toBe("code");
-    expect(url.searchParams.get("scope")).toBe("openid profile email offline_access");
-    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-    expect(url.searchParams.get("codex_cli_simplified_flow")).toBe("true");
-    expect(url.searchParams.get("id_token_add_organizations")).toBe("true");
-    expect(url.searchParams.get("state")).toMatch(/^[a-f0-9]{64}$/);
-    expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(`${outer.origin}${outer.pathname}`).toBe("https://chatgpt.com/codex/desktop-auth");
+    expect([...outer.searchParams.keys()]).toEqual([
+      "authorize_url",
+      "codex_streamlined_login",
+      "no_universal_links",
+    ]);
+    expect(outer.searchParams.get("codex_streamlined_login")).toBe("true");
+    expect(outer.searchParams.get("no_universal_links")).toBe("1");
+    expect(authorizeUrl).not.toBeNull();
+
+    const inner = new URL(authorizeUrl!);
+    expect(`${inner.origin}${inner.pathname}`).toBe("https://auth.openai.com/oauth/authorize");
+    expect([...inner.searchParams.keys()]).toEqual([
+      "response_type",
+      "client_id",
+      "redirect_uri",
+      "scope",
+      "code_challenge",
+      "code_challenge_method",
+      "id_token_add_organizations",
+      "codex_cli_simplified_flow",
+      "state",
+      "originator",
+      "codex_app_version",
+      "source_surface_stable_id",
+      "codex_origin_stable_id",
+      "codex_streamlined_login",
+    ]);
+    expect(inner.searchParams.get("client_id")).toBe("app_EMoamEEZ73f0CkXaXp7hrann");
+    expect(inner.searchParams.get("redirect_uri")).toBe("http://localhost:1455/auth/callback");
+    expect(inner.searchParams.get("response_type")).toBe("code");
+    expect(inner.searchParams.get("scope")).toBe("openid profile email offline_access api.connectors.read api.connectors.invoke");
+    expect(inner.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(inner.searchParams.get("codex_cli_simplified_flow")).toBe("true");
+    expect(inner.searchParams.get("id_token_add_organizations")).toBe("true");
+    expect(inner.searchParams.get("state")).toBe(oauthStart.state);
+    expect(oauthStart.state).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(oauthStart.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(inner.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(inner.searchParams.get("originator")).toBe("Codex Desktop");
+    expect(inner.searchParams.get("codex_app_version")).toBe("26.803.81509");
+    expect(inner.searchParams.get("source_surface_stable_id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    expect(inner.searchParams.get("codex_origin_stable_id")).toBe(inner.searchParams.get("source_surface_stable_id"));
+    expect(inner.searchParams.get("codex_streamlined_login")).toBe("true");
+  });
+
+  it("derives surface stable IDs with the Codex Desktop domain separator", () => {
+    expect(oauthFlowTestExports.deriveCodexDesktopSurfaceStableId("00112233-4455-6677-8899-aabbccddeeff"))
+      .toBe("d8d5f47b-77d9-4348-9061-4965d18bc844");
   });
 });
 

@@ -35,8 +35,15 @@ import { clickVerificationResendButton, MAIL_VERIFICATION_TIMEOUT_MS, waitForVer
 const DEFAULT_OAUTH_ISSUER = "https://auth.openai.com";
 const DEFAULT_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const DEFAULT_OAUTH_REDIRECT_URI = "http://localhost:1455/auth/callback";
-const DEFAULT_OAUTH_SCOPE = "openid profile email offline_access";
+const DEFAULT_OAUTH_SCOPE = "openid profile email offline_access api.connectors.read api.connectors.invoke";
 const DEFAULT_OAUTH_CONSENT_URL_FRAGMENT = "/sign-in-with-chatgpt/codex/consent";
+const CODEX_DESKTOP_AUTH_ORIGIN = "https://chatgpt.com";
+const CODEX_DESKTOP_AUTH_PATH = "/codex/desktop-auth";
+const CODEX_DESKTOP_AUTH_ENDPOINT = `${CODEX_DESKTOP_AUTH_ORIGIN}${CODEX_DESKTOP_AUTH_PATH}`;
+const CODEX_DESKTOP_ORIGINATOR = "Codex Desktop";
+const CODEX_DESKTOP_VERSION = "26.803.81509";
+const CODEX_DESKTOP_STREAMLINED_LOGIN_QUERY = "codex_streamlined_login";
+const CODEX_DESKTOP_SURFACE_STABLE_ID_DOMAIN = "openai/codex-desktop/surface-stable-id/v1\0";
 
 export type OAuthLoginPreference = "email-otp" | "phone-password";
 
@@ -1637,6 +1644,7 @@ export const __test__ = {
   handleOAuthConsentState,
   ensureOAuthCloudflareCheckpoint,
   waitForOAuthPasswordSubmissionTransition,
+  deriveCodexDesktopSurfaceStableId,
 };
 
 async function handleOAuthPhoneVerificationState(params: OAuthStateHandlerParams): Promise<OAuthStateHandleResult> {
@@ -2281,6 +2289,10 @@ function captureAuthorizeObservation(
 }
 
 function isOAuthAuthorizeUrl(candidate: string, oauth: AutomationConfig["oauth"]): boolean {
+  if (isCodexDesktopAuthUrl(candidate)) {
+    return true;
+  }
+
   const url = String(candidate || "").trim().toLowerCase();
   const issuer = String(oauth.issuer || "").trim().toLowerCase();
   if (!url || !issuer || !url.startsWith(issuer)) {
@@ -2289,26 +2301,45 @@ function isOAuthAuthorizeUrl(candidate: string, oauth: AutomationConfig["oauth"]
   return isOAuthAuthorizePath(url);
 }
 
+function isCodexDesktopAuthUrl(candidate: string): boolean {
+  try {
+    const url = new URL(String(candidate || "").trim());
+    return url.origin === CODEX_DESKTOP_AUTH_ORIGIN && url.pathname === CODEX_DESKTOP_AUTH_PATH;
+  } catch {
+    return false;
+  }
+}
+
 function isOAuthAuthorizePath(candidate: string): boolean {
   const url = String(candidate || "").trim().toLowerCase();
   return url.includes("/oauth/authorize") || url.includes("/api/accounts/authorize");
 }
 
 export function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl: string; state: string; codeVerifier: string } {
-  const state = crypto.randomBytes(32).toString("hex");
-  const codeVerifier = crypto.randomBytes(48).toString("base64url");
+  const state = crypto.randomBytes(32).toString("base64url");
+  const codeVerifier = crypto.randomBytes(32).toString("base64url");
   const codeChallenge = crypto.createHash("sha256").update(codeVerifier).digest("base64url");
-  const params = new URLSearchParams({
-    client_id: oauth.clientId,
-    response_type: "code",
-    redirect_uri: oauth.redirectUri,
-    scope: oauth.scope,
-    state,
-    code_challenge: codeChallenge,
-    code_challenge_method: "S256",
-    id_token_add_organizations: "true",
-    codex_cli_simplified_flow: "true",
-  });
+  const stableId = deriveCodexDesktopSurfaceStableId(crypto.randomUUID());
+  const authorizeParams = new URLSearchParams();
+  authorizeParams.append("response_type", "code");
+  authorizeParams.append("client_id", oauth.clientId);
+  authorizeParams.append("redirect_uri", oauth.redirectUri);
+  authorizeParams.append("scope", oauth.scope);
+  authorizeParams.append("code_challenge", codeChallenge);
+  authorizeParams.append("code_challenge_method", "S256");
+  authorizeParams.append("id_token_add_organizations", "true");
+  authorizeParams.append("codex_cli_simplified_flow", "true");
+  authorizeParams.append("state", state);
+  authorizeParams.append("originator", CODEX_DESKTOP_ORIGINATOR);
+  authorizeParams.append("codex_app_version", CODEX_DESKTOP_VERSION);
+  authorizeParams.append("source_surface_stable_id", stableId);
+  authorizeParams.append("codex_origin_stable_id", stableId);
+  authorizeParams.append(CODEX_DESKTOP_STREAMLINED_LOGIN_QUERY, "true");
+  const authorizeUrl = `${oauth.issuer}/oauth/authorize?${authorizeParams.toString()}`;
+  const desktopParams = new URLSearchParams();
+  desktopParams.append("authorize_url", authorizeUrl);
+  desktopParams.append(CODEX_DESKTOP_STREAMLINED_LOGIN_QUERY, "true");
+  desktopParams.append("no_universal_links", "1");
 
   registerOAuthPkceSession({
     state,
@@ -2317,10 +2348,28 @@ export function generateOAuthStart(oauth: AutomationConfig["oauth"]): { authUrl:
   });
 
   return {
-    authUrl: `${oauth.issuer}/oauth/authorize?${params.toString()}`,
+    authUrl: `${CODEX_DESKTOP_AUTH_ENDPOINT}?${desktopParams.toString()}`,
     state,
     codeVerifier,
   };
+}
+
+function deriveCodexDesktopSurfaceStableId(installationId: string): string {
+  const installationBytes = Buffer.from(String(installationId || "").replace(/-/g, ""), "hex");
+  if (installationBytes.length !== 16) {
+    throw new Error("Codex Desktop installation ID must be a UUID");
+  }
+
+  const bytes = crypto
+    .createHash("sha256")
+    .update(CODEX_DESKTOP_SURFACE_STABLE_ID_DOMAIN)
+    .update(installationBytes)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 export async function detectOAuthPageState(

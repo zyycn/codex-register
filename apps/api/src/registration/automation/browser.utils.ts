@@ -26,9 +26,16 @@ const MAX_NETWORK_IDLE_SETTLE_MS = 1200;
 const ACTION_CHALLENGE_TIMEOUT_MS = 15000;
 const MAX_HTML_SNAPSHOT_FRAMES = 8;
 const MAX_HTML_SNAPSHOT_CHARS = 2 * 1024 * 1024;
+const CLOUDFLARE_CLICK_RETRY_MS = 750;
+const CLOUDFLARE_CLICK_SETTLE_RETRY_MS = 2500;
+const MAX_CLOUDFLARE_AUTOMATIC_CLICK_ATTEMPTS = 3;
+const CLOUDFLARE_MANUAL_PROMPT_AFTER_MS = 6000;
 const CLOUDFLARE_OPAQUE_HOST_CLICK_COOLDOWN_MS = 1500;
+const CLOUDFLARE_FRAME_ELEMENT_CLICK_COOLDOWN_MS = 2500;
+const CLOUDFLARE_TEXT_TARGET_TIMEOUT_MS = 250;
 const execFileAsync = promisify(execFile);
 const cloudflareOpaqueHostClickAt = new WeakMap<object, number>();
+const cloudflareFrameElementClickAt = new WeakMap<object, number>();
 
 type BrowserLaunchSessionOptions = {
   runId?: string;
@@ -1067,7 +1074,9 @@ export async function waitForCloudflareClear(
     url: safeCloudflareLogUrl(page),
   });
 
-  let automaticClickAttempted = false;
+  let automaticClickAttempts = 0;
+  let nextAutomaticClickAt = startedAt;
+  let automaticRetryLogged = false;
   let manualActionLogged = false;
   while (Date.now() < deadline) {
     if (!(await isCloudflareChallengePage(page))) {
@@ -1080,36 +1089,35 @@ export async function waitForCloudflareClear(
       }
     }
 
-    if (!automaticClickAttempted) {
-      automaticClickAttempted = true;
+    if (
+      automaticClickAttempts < MAX_CLOUDFLARE_AUTOMATIC_CLICK_ATTEMPTS
+      && Date.now() >= nextAutomaticClickAt
+    ) {
       const clicked = await clickCloudflareCheckbox(page, logger, label);
       if (clicked) {
+        automaticClickAttempts += 1;
+        nextAutomaticClickAt = Date.now() + CLOUDFLARE_CLICK_SETTLE_RETRY_MS;
         await delay(Math.max(1000, resolveFlowDelayMs(page) * 4));
         continue;
       }
+
+      nextAutomaticClickAt = Date.now() + CLOUDFLARE_CLICK_RETRY_MS;
+
+      if (!automaticRetryLogged) {
+        automaticRetryLogged = true;
+        logger?.wait?.(`${label} Cloudflare 暂未发现可操作控件，继续等待控件挂载`, {
+          url: safeCloudflareLogUrl(page),
+          automaticRetry: true,
+          retryInMs: CLOUDFLARE_CLICK_RETRY_MS,
+        });
+      }
     }
 
-    if (!manualActionLogged) {
+    const manualPromptDue = Date.now() - startedAt >= CLOUDFLARE_MANUAL_PROMPT_AFTER_MS
+      || deadline - Date.now() <= Math.min(1000, Math.max(0, Math.floor(timeoutMs / 3)));
+    if (!manualActionLogged && manualPromptDue) {
       manualActionLogged = true;
-      const targetPage = typeof page.__getTargetPage === "function"
-        ? page.__getTargetPage()
-        : page;
-      await targetPage.bringToFront?.().catch(() => undefined);
-      const diagnostics = await collectCloudflareClickDiagnostics(page);
-      logger?.warn(`${label} Cloudflare 需要人工验证，请在浏览器中点击验证框；放行后流程会自动继续`, {
-        url: safeCloudflareLogUrl(page),
-        manualActionRequired: true,
-        timeoutRemainingMs: Math.max(0, deadline - Date.now()),
-        diagnostics,
-      });
-      const artifactsDir = String(page.__artifactsDir || targetPage.__artifactsDir || "").trim();
-      if (artifactsDir) {
-        const artifactName = `cloudflare-manual-${createRuntimeTimestamp()}`;
-        void Promise.all([
-          saveHtmlSnapshot(page, artifactsDir, artifactName).catch(() => []),
-          saveScreenshot(page, artifactsDir, artifactName).catch(() => null),
-        ]).catch(() => undefined);
-      }
+      await recordCloudflareManualAction(page, deadline, logger, label);
     }
 
     await delay(Math.max(500, resolveFlowDelayMs(page) * 2));
@@ -1122,6 +1130,11 @@ export async function waitForCloudflareClear(
     return true;
   }
 
+  if (!manualActionLogged) {
+    manualActionLogged = true;
+    await recordCloudflareManualAction(page, deadline, logger, label);
+  }
+
   logger?.warn(`${label} Cloudflare 人工验证等待超时，当前会话不可继续`, {
     url: safeCloudflareLogUrl(page),
     timeoutMs,
@@ -1129,6 +1142,35 @@ export async function waitForCloudflareClear(
   });
 
   return false;
+}
+
+async function recordCloudflareManualAction(
+  page: AutomationPage,
+  deadline: number,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<void> {
+  const targetPage = typeof page.__getTargetPage === "function"
+    ? page.__getTargetPage()
+    : page;
+  await targetPage.bringToFront?.().catch(() => undefined);
+  const diagnostics = await collectCloudflareClickDiagnostics(page);
+  logger?.warn(`${label} Cloudflare 需要人工验证，尚未确认放行；请在浏览器中完成验证，流程会继续重试`, {
+    url: safeCloudflareLogUrl(page),
+    manualActionRequired: true,
+    timeoutRemainingMs: Math.max(0, deadline - Date.now()),
+    diagnostics,
+  });
+  const artifactsDir = String(page.__artifactsDir || targetPage.__artifactsDir || "").trim();
+  if (!artifactsDir) {
+    return;
+  }
+
+  const artifactName = `cloudflare-manual-${createRuntimeTimestamp()}`;
+  void Promise.all([
+    saveHtmlSnapshot(page, artifactsDir, artifactName).catch(() => []),
+    saveScreenshot(page, artifactsDir, artifactName).catch(() => null),
+  ]).catch(() => undefined);
 }
 
 export async function runGuardedPageAction(
@@ -1246,6 +1288,10 @@ async function clickCloudflareCheckbox(page: AutomationPage, logger?: RunLogger,
   }
 
   if (await clickCloudflareOpaqueTurnstileHost(page, logger, label)) {
+    return true;
+  }
+
+  if (await clickCloudflareFrameElementHost(page, logger, label)) {
     return true;
   }
 
@@ -1669,6 +1715,50 @@ async function clickCloudflareOpaqueTurnstileHost(
   return true;
 }
 
+async function clickCloudflareFrameElementHost(
+  page: AutomationPage,
+  logger?: RunLogger,
+  label = "Cloudflare",
+): Promise<boolean> {
+  const targetPage = typeof page.__getTargetPage === "function"
+    ? page.__getTargetPage()
+    : page;
+  const lastClickAt = cloudflareFrameElementClickAt.get(targetPage) || 0;
+  if (Date.now() - lastClickAt < CLOUDFLARE_FRAME_ELEMENT_CLICK_COOLDOWN_MS) {
+    return false;
+  }
+
+  const boxes = await collectCloudflareFrameElementBoxes(page);
+  const box = boxes[0];
+  if (!box) {
+    return false;
+  }
+
+  const point = {
+    x: box.x + Math.max(18, Math.min(36, box.width * 0.12)),
+    y: box.y + box.height / 2,
+  };
+  if (!(await dispatchCloudflareTrustedMouseClick(page, point))) {
+    return false;
+  }
+
+  cloudflareFrameElementClickAt.set(targetPage, Date.now());
+  await delay(Math.max(120, resolveFlowDelayMs(page)));
+  const cleared = !(await isCloudflareChallengePage(page));
+  logger?.warn(`${label} Cloudflare 已定位到 OOPIF 宿主，已尝试可信点击${cleared ? "" : "，等待放行确认"}`, {
+    url: safeCloudflareLogUrl(page),
+    box: {
+      x: Math.round(box.x),
+      y: Math.round(box.y),
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+    },
+    point: { x: Math.round(point.x), y: Math.round(point.y) },
+    pendingClearance: !cleared,
+  });
+  return true;
+}
+
 async function dispatchCloudflareTrustedMouseClick(
   page: AutomationPage,
   point: { x: number; y: number },
@@ -1741,7 +1831,7 @@ async function clickCloudflareTextTarget(
   }
 
   const locator = scope.locator(selector).first();
-  const box = await locator.boundingBox({ timeout: 500 }).catch(() => null);
+  const box = await locator.boundingBox({ timeout: CLOUDFLARE_TEXT_TARGET_TIMEOUT_MS }).catch(() => null);
   if (!box || box.width <= 0 || box.height <= 0) {
     return false;
   }
@@ -1836,6 +1926,42 @@ async function collectCloudflareIframeBoxes(page: AutomationPage): Promise<Array
       }
     } finally {
       await handle.dispose().catch(() => {});
+    }
+  }
+
+  return boxes;
+}
+
+async function collectCloudflareFrameElementBoxes(
+  page: AutomationPage,
+): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
+  const frames = getCloudflareScopes(page).filter((scope) => {
+    return scope !== page && isCloudflareChallengeUrl(safeFrameUrl(scope));
+  });
+  const boxes: Array<{ x: number; y: number; width: number; height: number }> = [];
+
+  for (const frame of frames) {
+    const frameElement = (frame as AutomationPageScope & {
+      frameElement?: () => Promise<{
+        boundingBox: () => Promise<{ x: number; y: number; width: number; height: number } | null>;
+        dispose?: () => Promise<void>;
+      }>;
+    }).frameElement;
+    if (typeof frameElement !== "function") {
+      continue;
+    }
+
+    const handle = await frameElement.call(frame).catch(() => null);
+    if (!handle) {
+      continue;
+    }
+    try {
+      const box = await handle.boundingBox().catch(() => null);
+      if (box && box.width > 0 && box.height > 0) {
+        boxes.push(box);
+      }
+    } finally {
+      await handle.dispose?.().catch(() => {});
     }
   }
 

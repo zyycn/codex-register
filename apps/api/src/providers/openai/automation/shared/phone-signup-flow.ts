@@ -43,9 +43,6 @@ const PHONE_SIGNUP_BLANK_DIALOG_STABLE_MS = 2000;
 const PHONE_SIGNUP_BLANK_DIALOG_REFRESH_THRESHOLD = 2;
 const PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS = 5000;
 const PHONE_SIGNUP_SUBMIT_MAX_RECLICK_ATTEMPTS = 3;
-const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES = 3;
-const PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS = 10000;
-const PHONE_SIGNUP_LOGIN_PASSWORD_CHECK_INTERVAL_MS = 500;
 const PHONE_SIGNUP_CREATE_PASSWORD_STABLE_PASSES = 5;
 const PHONE_SIGNUP_PASSWORD_RESPONSE_WAIT_MS = 10000;
 
@@ -127,10 +124,6 @@ const PASSWORD_INPUT_SELECTORS = [
   "input[name='new-password']",
   "input[name='password']",
   "input[type='password']",
-];
-const LOGIN_PASSWORD_INPUT_SELECTORS = [
-  "input[name='current-password']",
-  "input[autocomplete*='current-password']",
 ];
 const PHONE_CODE_INPUT_SELECTORS = [
   "input[name='code']",
@@ -1352,8 +1345,6 @@ async function waitForPhonePasswordStep(
   const deadline = Date.now() + Math.min(timeoutMs, PHONE_SIGNUP_PASSWORD_TRANSITION_WAIT_MS);
   let nextSubmitRetryAt = Date.now() + PHONE_SIGNUP_SUBMIT_RETRY_INTERVAL_MS;
   let submitRetryAttempts = 0;
-  let loginPasswordStablePasses = 0;
-  let loginPasswordStableSince = 0;
   let createPasswordStablePasses = 0;
   while (Date.now() < deadline) {
     await assertPageNotStopped(page);
@@ -1363,47 +1354,8 @@ async function waitForPhonePasswordStep(
     }
     const currentUrl = page.url();
     if (currentUrl.includes("/log-in/password")) {
-      createPasswordStablePasses = 0;
-      const currentPasswordVisible = await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS)
-        || await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
-      if (loginPasswordStableSince === 0) {
-        loginPasswordStableSince = Date.now();
-      }
-      loginPasswordStablePasses += 1;
-      if (loginPasswordStablePasses === 1) {
-        logger?.wait("Cloudflare 放行后进入手机号登录密码页，等待稳定确认", {
-          requiredStablePasses: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES,
-          requiredStableMs: PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS,
-          passwordVisible: currentPasswordVisible,
-          url: currentUrl,
-        });
-      }
-      if (
-        loginPasswordStablePasses >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_PASSES
-        && Date.now() - loginPasswordStableSince >= PHONE_SIGNUP_LOGIN_PASSWORD_STABLE_MS
-      ) {
-        await waitForPageSettled(page, timeoutMs, {
-          timeoutMs: Math.min(5000, timeoutMs),
-          postIdleDelayMs: Math.max(500, resolveFlowDelayMs(page)),
-        }).catch(() => undefined);
-        const confirmedUrl = page.url();
-        if (
-          confirmedUrl.includes("/log-in/password")
-          && await hasVisibleSelector(page, LOGIN_PASSWORD_INPUT_SELECTORS)
-        ) {
-          throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${confirmedUrl}`);
-        }
-        loginPasswordStablePasses = 0;
-        loginPasswordStableSince = 0;
-      }
-      await delayWithPageStopCheck(page, Math.max(
-        PHONE_SIGNUP_LOGIN_PASSWORD_CHECK_INTERVAL_MS,
-        resolveFlowDelayMs(page),
-      ));
-      continue;
+      throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${currentUrl}`);
     }
-    loginPasswordStablePasses = 0;
-    loginPasswordStableSince = 0;
     const createPasswordVisible = await hasVisibleSelector(page, PASSWORD_INPUT_SELECTORS);
     if (currentUrl.includes("/create-account/password") && createPasswordVisible) {
       createPasswordStablePasses += 1;
@@ -1467,7 +1419,7 @@ async function waitForPhonePasswordStep(
     throw new Error(`手机号优先注册手机号提交失败: ${finalPageError.reason}: ${finalPageError.text}`);
   }
   if (page.url().includes("/log-in/password")) {
-    throw new Error(`手机号优先注册登录密码页未稳定确认，需重启浏览器重试: ${page.url()}`);
+    throw new Error(`手机号优先注册手机号提交失败: phone_account_already_exists: ${page.url()}`);
   }
   throw new Error(`手机号提交后未进入创建密码页: ${page.url()}`);
 }
