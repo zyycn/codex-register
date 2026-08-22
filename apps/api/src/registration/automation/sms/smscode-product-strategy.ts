@@ -124,10 +124,31 @@ export function selectSmsCodeProduct(params: {
   const stateByProductId = new Map(
     params.snapshot.products.map(state => [state.productId, state]),
   );
-  const candidates = params.candidates
+  const availableCandidates = params.candidates
     .filter(product => product.available > 0)
-    .filter(product => isPriceWithinRange(product.priceUsd, params.minPrice, params.maxPrice))
     .sort(compareProductsByPrice);
+
+  const configuredProductId = normalizePositiveInteger(params.configuredProductId);
+  if (configuredProductId) {
+    const configuredProduct = availableCandidates.find(product => product.productId === configuredProductId) ?? null;
+    if (configuredProduct) {
+      const configuredState = stateByProductId.get(configuredProduct.productId);
+      if (isProductCoolingDown(configuredState, nowMs)) {
+        const retryAt = configuredState?.cooldownUntil && Number.isFinite(configuredState.cooldownUntil.getTime())
+          ? configuredState.cooldownUntil
+          : new Date(nowMs + SMSCODE_PRODUCT_BACKOFF_MS);
+        throw new SmsCodeProductSegmentsBackoffError(retryAt);
+      }
+      return {
+        product: configuredProduct,
+        reason: "configured",
+        preferredProductId: params.snapshot.preferredProductId,
+      };
+    }
+  }
+
+  const candidates = availableCandidates
+    .filter(product => isPriceWithinRange(product.priceUsd, params.minPrice, params.maxPrice));
   const usableCandidates = candidates.filter(product => !isProductCoolingDown(
     stateByProductId.get(product.productId),
     nowMs,
@@ -165,18 +186,6 @@ export function selectSmsCodeProduct(params: {
       product: preferredProduct,
       reason: "sticky",
       preferredProductId: preferredProduct.productId,
-    };
-  }
-
-  const configuredProductId = normalizePositiveInteger(params.configuredProductId);
-  const configuredProduct = configuredProductId
-    ? usableCandidates.find(product => product.productId === configuredProductId) ?? null
-    : null;
-  if (configuredProduct) {
-    return {
-      product: configuredProduct,
-      reason: "configured",
-      preferredProductId: params.snapshot.preferredProductId,
     };
   }
 

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put, Query } from "@nestjs/common";
+import { BadGatewayException, Body, Controller, Get, Param, Put, Query } from "@nestjs/common";
 
 import {
   getHeroSmsCountries as fetchHeroSmsCountries,
@@ -153,9 +153,18 @@ export class SettingsController {
       return { groups: [] };
     }
     const runtimeOverrides = await this.loadRuntimeOverrides(providerId);
-    const groups = await this.sub2api.listGroups({
-      apiUrl: String(runtimeOverrides.sub2apiApiUrl ?? "").trim(),
-      apiKey: String(runtimeOverrides.sub2apiApiKey ?? "").trim(),
+    if (!Boolean(runtimeOverrides.sub2apiEnabled ?? false)) {
+      return { groups: [] };
+    }
+
+    const apiUrl = String(runtimeOverrides.sub2apiApiUrl ?? "").trim();
+    const apiKey = String(runtimeOverrides.sub2apiApiKey ?? "").trim();
+    if (!apiUrl || !apiKey) {
+      return { groups: [] };
+    }
+
+    const groups = await this.sub2api.listGroups({ apiUrl, apiKey }).catch((error: unknown) => {
+      throw new BadGatewayException(`Sub2API 分组读取失败: ${formatSettingsError(error)}`);
     });
     return { groups };
   }
@@ -789,6 +798,10 @@ function resolveProviderScope(value: unknown): RuntimeProviderScope | null {
 function normalizeScheduleTime(value: unknown): string {
   const text = String(value || "").trim();
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : "";
+}
+
+function formatSettingsError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function pickKnownMailOverrides(value: RuntimeMailOverrides | undefined): RuntimeMailOverrides {

@@ -273,6 +273,30 @@ function normalizeUsdAmount(value: unknown): string | undefined {
   return raw;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isSmsCodeNoOfferError(error: unknown): boolean {
+  if (error instanceof NoOfferAvailableError) {
+    return true;
+  }
+  const values = [
+    error instanceof Error ? error.name : "",
+    error instanceof Error ? error.message : "",
+  ];
+  if (isRecord(error)) {
+    for (const key of ["name", "message", "code", "error", "type", "title", "details"]) {
+      values.push(String(error[key] ?? ""));
+    }
+  }
+  const normalized = values.join(" ").toLowerCase();
+  return normalized.includes("no_offer_available")
+    || normalized.includes("no offer available")
+    || normalized.includes("no_numbers")
+    || normalized.includes("no numbers available");
+}
+
 function buildCreateOrderBody(options: SmsCodeGgOrderRequestOptions): V2CreateOrderRequest {
   const productId = parsePositiveInteger(options.productId);
   const catalogProductId = parsePositiveInteger(options.catalogProductId);
@@ -424,6 +448,16 @@ async function resolveProductSelection(
         operatorId: product.operatorId,
         operatorName: product.operatorName,
       }));
+    if (configuredProductId && !candidates.some(product => product.productId === configuredProductId)) {
+      config.logger?.warn("SMSCode 精确产品当前不在可用目录候选中，直接按产品 ID 下单", {
+        countryId,
+        platformId,
+        configuredProductId,
+        catalogProductId,
+        excludedProductIds: [...excludedProductIds],
+      });
+      return null;
+    }
     if (candidates.length === 0) {
       config.logger?.warn("SMSCode 产品段目录当前无可用库存，回退现有下单策略", {
         countryId,
@@ -659,7 +693,7 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
           }
           return activation;
         } catch (error) {
-          if (!(error instanceof NoOfferAvailableError) || !strategy) {
+          if (!isSmsCodeNoOfferError(error) || !strategy) {
             throw error;
           }
 
@@ -673,6 +707,16 @@ export function createSmsCodeGgProvider(config: SmsCodeGgProviderConfig): SmsCod
           lastNoOfferRetryAt = noOffer?.cooldownUntil
             ?? new Date(observedAt.getTime() + SMSCODE_NO_OFFER_BACKOFF_MS);
           noOfferProductIds.add(strategy.product.productId);
+          if (strategy.selection.reason === "configured") {
+            config.logger?.warn("SMSCode 精确产品下单时无可购号码，停止改试其他产品段", {
+              productId: strategy.product.productId,
+              catalogProductId: strategy.product.catalogProductId,
+              priceUsd: strategy.product.priceUsd,
+              retryAt: lastNoOfferRetryAt.toISOString(),
+              strategyScope: buildSmsCodeProductStrategyScopeKey(strategy.scope),
+            });
+            throw new SmsCodeProductNoOfferBackoffError(lastNoOfferRetryAt);
+          }
           config.logger?.warn("SMSCode 产品段下单时无可购号码，短暂退避并改试其他段", {
             productId: strategy.product.productId,
             catalogProductId: strategy.product.catalogProductId,

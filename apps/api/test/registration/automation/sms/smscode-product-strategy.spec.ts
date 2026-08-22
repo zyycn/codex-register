@@ -48,7 +48,6 @@ describe("SMSCode product strategy", () => {
     const now = new Date("2026-08-08T14:00:00.000Z");
     const selection = selectSmsCodeProduct({
       candidates: products,
-      configuredProductId: 101,
       snapshot: {
         preferredProductId: 102,
         lastCheaperProbeAt: new Date(now.getTime() - SMSCODE_CHEAPER_PROBE_INTERVAL_MS + 1000),
@@ -60,6 +59,25 @@ describe("SMSCode product strategy", () => {
     expect(selection).toEqual(expect.objectContaining({
       reason: "sticky",
       product: expect.objectContaining({ productId: 102 }),
+    }));
+  });
+
+  it("honors an explicitly configured product before sticky history", () => {
+    const now = new Date("2026-08-08T14:00:00.000Z");
+    const selection = selectSmsCodeProduct({
+      candidates: products,
+      configuredProductId: 101,
+      snapshot: {
+        preferredProductId: 102,
+        lastCheaperProbeAt: new Date(now.getTime() - SMSCODE_CHEAPER_PROBE_INTERVAL_MS + 1000),
+        products: [],
+      },
+      now,
+    });
+
+    expect(selection).toEqual(expect.objectContaining({
+      reason: "configured",
+      product: expect.objectContaining({ productId: 101 }),
     }));
   });
 
@@ -85,7 +103,6 @@ describe("SMSCode product strategy", () => {
     const now = new Date("2026-08-08T14:00:00.000Z");
     const selection = selectSmsCodeProduct({
       candidates: products,
-      configuredProductId: 101,
       snapshot: {
         preferredProductId: null,
         lastCheaperProbeAt: null,
@@ -104,6 +121,27 @@ describe("SMSCode product strategy", () => {
       reason: "cheapest_available",
       product: expect.objectContaining({ productId: 102 }),
     }));
+  });
+
+  it("does not fall back when the explicitly configured product is cooling down", () => {
+    const now = new Date("2026-08-08T14:00:00.000Z");
+
+    expect(() => selectSmsCodeProduct({
+      candidates: products,
+      configuredProductId: 101,
+      snapshot: {
+        preferredProductId: null,
+        lastCheaperProbeAt: null,
+        products: [{
+          productId: 101,
+          consecutiveFailures: 3,
+          cooldownUntil: new Date(now.getTime() + 60000),
+          lastSuccessAt: null,
+        }],
+      },
+      maxPrice: "0.0950",
+      now,
+    })).toThrow(SmsCodeProductSegmentsBackoffError);
   });
 
   it("refuses to order when every eligible segment is backing off", () => {

@@ -270,6 +270,115 @@ describe("createSmsCodeGgProvider", () => {
     expect(productStrategyStore.recordOtpTimeout).not.toHaveBeenCalled();
   });
 
+  it("treats the SDK no-numbers message as no-offer and tries the next segment in range", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockOrders.create
+      .mockRejectedValueOnce(new Error("No numbers available right now. Try another option."))
+      .mockResolvedValueOnce({
+        orders: [{
+          id: 502,
+          phone_number: "+34 612 345 679",
+          product_id: 102,
+          catalog_product_id: 2889,
+          amount: { amount: "0.0948" },
+        }],
+      });
+    const productStrategyStore = createProductStrategyStore({});
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      catalogProductId: 2889,
+      minPrice: "0.03",
+      maxPrice: "0.10",
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "502",
+      productId: 102,
+    }));
+
+    expect(mockOrders.create).toHaveBeenNthCalledWith(1, { product_id: 101, quantity: 1 });
+    expect(mockOrders.create).toHaveBeenNthCalledWith(2, { product_id: 102, quantity: 1 });
+    expect(productStrategyStore.recordNoOffer).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
+      expect.any(Date),
+      2 * 60 * 1000,
+    );
+  });
+
+  it("does not try another segment when an explicitly configured product has no offer", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockOrders.create.mockRejectedValue(new NoOfferAvailableError("NO_OFFER_AVAILABLE"));
+    const productStrategyStore = createProductStrategyStore({
+      preferredProductId: 102,
+      lastCheaperProbeAt: new Date(),
+    });
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      productId: 101,
+    })).rejects.toBeInstanceOf(SmsCodeProductNoOfferBackoffError);
+
+    expect(mockOrders.create).toHaveBeenCalledTimes(1);
+    expect(mockOrders.create).toHaveBeenCalledWith({ product_id: 101, quantity: 1 });
+    expect(productStrategyStore.recordNoOffer).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
+      expect.any(Date),
+      2 * 60 * 1000,
+    );
+    expect(productStrategyStore.recordSelection).toHaveBeenCalledWith(
+      { countryId: 34, platformId: 20, catalogProductId: 2889, operatorId: 0 },
+      expect.objectContaining({ productId: 101, priceUsd: "0.0550" }),
+      "configured",
+      expect.any(Date),
+    );
+  });
+
+  it("orders an exact product id directly when it is absent from catalog candidates", async () => {
+    mockCatalog.products.mockResolvedValue({ products: routedProducts });
+    mockOrders.create.mockResolvedValue({
+      orders: [{
+        id: 503,
+        phone_number: "+34 612 345 680",
+        product_id: 999,
+        catalog_product_id: 2889,
+        amount: { amount: "0.0314" },
+      }],
+    });
+    const productStrategyStore = createProductStrategyStore({
+      preferredProductId: 102,
+      lastCheaperProbeAt: new Date(),
+    });
+    const provider = createSmsCodeGgProvider({
+      apiKey: "sc-token",
+      productStrategyStore,
+    });
+
+    await expect(provider.requestPhoneNumber({
+      countryId: 34,
+      platformId: 20,
+      productId: 999,
+    })).resolves.toEqual(expect.objectContaining({
+      activationId: "503",
+      productId: 999,
+      priceUsd: "0.0314",
+    }));
+
+    expect(mockOrders.create).toHaveBeenCalledTimes(1);
+    expect(mockOrders.create).toHaveBeenCalledWith({ product_id: 999, quantity: 1 });
+    expect(productStrategyStore.recordSelection).not.toHaveBeenCalled();
+  });
+
   it("stops after all available product segments report no purchasable offer", async () => {
     mockCatalog.products.mockResolvedValue({ products: routedProducts });
     mockOrders.create.mockRejectedValue(new NoOfferAvailableError("NO_OFFER_AVAILABLE"));

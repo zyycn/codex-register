@@ -38,8 +38,8 @@ importers:
         specifier: ^0.15.1
         version: 0.15.1
       cloakbrowser:
-        specifier: ^0.5.1
-        version: 0.5.1(mmdb-lib@3.0.2)(playwright-core@1.61.1)
+        specifier: ^0.5.8
+        version: 0.5.8(mmdb-lib@3.0.2)(playwright-core@1.61.1)
       dayjs:
         specifier: ^1.11.21
         version: 1.11.21
@@ -1661,8 +1661,8 @@ packages:
     resolution: {integrity: sha512-BSeNnyus75C4//NQ9gQt1/csTXyo/8Sb+afLAkzAptFuMsod9HFokGNudZpi/oQV73hnVK+sR+5PVRMd+Dr7YQ==}
     engines: {node: '>=12'}
 
-  cloakbrowser@0.5.1:
-    resolution: {integrity: sha512-GdRvMrNVWbOGczo8FMaS3rMGws7kNrSiJHQYIjczzAGG8OiHhANx0kBKEKL3roPCITulzqArxqeLfvKO+oYgDQ==}
+  cloakbrowser@0.5.8:
+    resolution: {integrity: sha512-k69iAhtzki3ajccUZlVNJvPxrrZXas8LRQYR5Vdv8lpsoAW+V8mV2lBzg6KfuQpKPGdZ/1fbF/17ydPPHs9Y5Q==}
     engines: {node: '>=20.0.0'}
     hasBin: true
     peerDependencies:
@@ -5408,7 +5408,7 @@ snapshots:
       strip-ansi: 6.0.1
       wrap-ansi: 7.0.0
 
-  cloakbrowser@0.5.1(mmdb-lib@3.0.2)(playwright-core@1.61.1):
+  cloakbrowser@0.5.8(mmdb-lib@3.0.2)(playwright-core@1.61.1):
     dependencies:
       tar: 7.5.20
     optionalDependencies:

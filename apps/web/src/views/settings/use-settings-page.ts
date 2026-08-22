@@ -463,7 +463,8 @@ export function useSettingsPage(providerId?: "openai" | "grok") {
 
   function canLoadSub2ApiGroups(): boolean {
     return Boolean(
-      String(integrationSettings.value.sub2apiApiUrl || "").trim()
+      integrationSettings.value.sub2apiEnabled
+      && String(integrationSettings.value.sub2apiApiUrl || "").trim()
       && String(integrationSettings.value.sub2apiApiKey || "").trim(),
     );
   }

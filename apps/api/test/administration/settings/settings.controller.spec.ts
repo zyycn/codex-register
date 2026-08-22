@@ -206,6 +206,7 @@ describe("SettingsController", () => {
     ]);
     const controller = new SettingsController({
       ensureRuntimeOverrides: jest.fn().mockResolvedValue({
+        sub2apiEnabled: true,
         sub2apiApiUrl: "https://sub2api.example.com",
         sub2apiApiKey: "secret",
       }),
@@ -217,6 +218,38 @@ describe("SettingsController", () => {
     expect(listGroups).toHaveBeenCalledWith({
       apiUrl: "https://sub2api.example.com",
       apiKey: "secret",
+    });
+  });
+
+  it("does not load Sub2API groups when delivery is disabled", async () => {
+    const listGroups = jest.fn();
+    const controller = new SettingsController({
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
+        sub2apiEnabled: false,
+        sub2apiApiUrl: "https://sub2api.example.com",
+        sub2apiApiKey: "stale-secret",
+      }),
+    } as any, undefined, { listGroups } as any);
+
+    await expect(controller.getSub2ApiGroups("openai")).resolves.toEqual({ groups: [] });
+    expect(listGroups).not.toHaveBeenCalled();
+  });
+
+  it("reports Sub2API group loading errors without leaking an unhandled exception", async () => {
+    const listGroups = jest.fn().mockRejectedValue(new Error("Invalid admin API key"));
+    const controller = new SettingsController({
+      ensureProviderRuntimeOverrides: jest.fn().mockResolvedValue({
+        sub2apiEnabled: true,
+        sub2apiApiUrl: "https://sub2api.example.com",
+        sub2apiApiKey: "bad-secret",
+      }),
+    } as any, undefined, { listGroups } as any);
+
+    await expect(controller.getSub2ApiGroups("openai")).rejects.toMatchObject({
+      status: 502,
+      response: expect.objectContaining({
+        message: "Sub2API 分组读取失败: Invalid admin API key",
+      }),
     });
   });
 
